@@ -22,14 +22,14 @@ class WriteLost(Exception):
     """No usable answer: the write may have happened."""
 
 
-def send(method: str, path: str, body: dict) -> tuple[int, dict]:
-    """(status, answer). Raises WriteLost when nobody can say what came of it."""
+def send(method: str, path: str, body: dict, org: str = "") -> tuple[int, dict]:
+    """(status, answer). A call whose path names no owner (GraphQL) says in `org` whose it is. Raises WriteLost when nobody can say what came of it."""
     base, token = ((os.environ.get(k) or "").strip().rstrip("/") for k in ("GITHUB_BASE_URL", "FACTORY_RUN_TOKEN"))
     if not base or not token:
         raise GateReadError("github_not_configured", "This agent has no GitHub route: GITHUB_BASE_URL or FACTORY_RUN_TOKEN is not set.")
     req = urllib.request.Request(base + path, data=json.dumps(body).encode("utf-8"), method=method, headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fleet-write"})
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fleet-write", **({"X-GitHub-Org": org} if org else {})})
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as resp:
             return resp.status, rec(json.loads(resp.read().decode("utf-8") or "{}"))

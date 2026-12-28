@@ -1,0 +1,15 @@
+# Factory skill package manifest (spec: 1). The fleet's own description of this skill (needs, tools,
+# rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; plan_ops.py serves it to the agent.
+spec: 1
+id: plan-ops
+version: 0.1.0
+name: Plan Ops
+description: "Archie's work on GitHub: read a PRD, write epics and stories, hand an epic map over to Flo."
+language: python
+entry: plan_ops
+requires:
+  routes: [github]
+smoke:
+  action: plan_ops_instructions
+  input: {}
+  dryRun: true

@@ -33,9 +33,12 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 
 ## flow-ops
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `DELETE /repos/{}/issues/{}/labels/blocked`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `PUT /repos/{}/pulls/{}/merge`
-- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `pull_requests: write`, `statuses: read`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `POST /repos/{}/git/refs`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
+- GraphQL queries: `organization.projectV2`, `repository.issue`
+- GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
+- Product Portal, tools: `POST /api/products/{}/ready`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
 
@@ -44,6 +47,12 @@ writes would stop them. "Declared beyond the tools" names the permissions for th
 - GraphQL queries: `node.ProjectV2`, `organization.id`, `organization.projectV2`, `organization.projectsV2`, `repository.issues`, `repository.projectsV2`
 - GraphQL mutations: `copyProjectV2`, `createProjectV2`, `linkProjectV2ToRepository`, `updateProjectV2Field`
 - GitHub permissions the tools need: `administration: write`, `contents: write`, `issues: read`, `metadata: read`, `organization_projects: write`, `workflows: write`
+
+## plan-ops
+
+- GitHub reads: `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
+- GitHub writes: `PATCH /repos/{}/issues/{}`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`
+- GitHub permissions the tools need: `contents: read`, `issues: write`, `metadata: read`
 
 ## qa
 
@@ -102,15 +111,6 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 ### flow
 
-- `POST /repos/{}/issues` (issues: write): opens the phase issue ([phases.md](../process/phases.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): closes the phase issue and keeps its record ([phases.md](../process/phases.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): opens a story again after a failed deploy ([workflow.md](../process/workflow.md))
-- `POST /repos/{}/issues/{}/labels` (issues: write): epic-map:proposed ([epic-map.md](../process/epic-map.md))
-- `DELETE /repos/{}/issues/{}/labels/{}` (issues: write): takes back an approval label from someone who may not give it ([epic-map.md](../process/epic-map.md))
-- `GraphQL addProjectV2ItemById` (organization_projects: write): puts epics and stories on the board ([work-online.md](../process/work-online.md))
-- `GraphQL updateProjectV2ItemFieldValue` (organization_projects: write): moves cards ([work-online.md](../process/work-online.md))
-- `git push` (contents: write): the map's data file, picture and table ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
-- `POST /repos/{}/pulls` (pull_requests: write): the pull request with the map ([fleet-skill.yaml](../skills/epic-map/fleet-skill.yaml))
 
 ### cody
 
@@ -127,8 +127,6 @@ included, with the least its GitHub App is created with. An app can hold more.
 
 ### archie
 
-- `POST /repos/{}/issues` (issues: write): epics and stories ([roles.md](../process/roles.md))
-- `PATCH /repos/{}/issues/{}` (issues: write): fixes an epic a review sent back ([roles.md](../process/roles.md))
 - **The minimum of its GitHub App lacks:** `pull_requests: read` (only when rules_check_change is given a pull request; Archie opens none)
 
 ### tessa

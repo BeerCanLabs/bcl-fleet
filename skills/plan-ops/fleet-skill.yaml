@@ -1,0 +1,23 @@
+id: plan-ops
+version: 0.1.0
+summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
+needs:
+  access:
+    github: { permissions: { contents: read, issues: write } }
+  models: none
+tools:
+  plan_ops_read_issue:    { inputs: { required: [repo, number], optional: [start, dryRun] }, outputs: { required: [ok, kind, title, state, labels, author, text, text_cut, text_sha256, comments, comments_left_out] } }
+  plan_ops_read_file:     { inputs: { required: [repo, path], optional: [start, dryRun] }, outputs: { required: [ok, path, text, text_cut, next_start] } }
+  plan_ops_save_epic:     { inputs: { required: [repo, key, title, text], optional: [replaces_sha256, dryRun] }, outputs: { required: [ok, number, created, changed, url, text_sha256] } }
+  plan_ops_hand_over_map: { inputs: { required: [repo, epic, map], optional: [dryRun] }, outputs: { required: [ok, version], optional: [already, comment_url] } }
+  plan_ops_save_story:    { inputs: { required: [repo, epic, key, title, text], optional: [replaces_sha256, dryRun] }, outputs: { required: [ok, number, created, changed, url, text_sha256] } }
+rules:
+  - 'the order: read the PRD, save each epic, write its map with epic.number set to that issue, check the map with intent_map_validate, hand it over with plan_ops_hand_over_map, and wake Flo with the repo and the epic only'
+  - texts follow the templates of epics and stories (process/templates), front matter first. Write {{number}} where the issue names itself, as in "#{{number}}"
+  - stories come only after the product team approved the map (process/grooming.md). epic_unapproved means wait; never ask for the label yourself and never put it on
+  - to change a text, read it first, keep what others wrote, and give its text_sha256 as replaces_sha256. text_changed means someone changed it since; read it again
+  - a changed map gets a higher version and is handed over again, on the same epic
+  - a changed epic text needs a new review of Rev (process/quality-dial.md), and a changed story voids its signatures
+errors: [input_invalid, secret_rejected, map_invalid, map_unreadable, epic_unapproved, text_changed, issue_not_saved, comment_not_posted, file_not_found, github_not_configured, github_unreachable, github_failed, incomplete_read]
+side_effects: [makes and changes epic and story issues; comments a map on an epic]
+idempotency: an epic is found again by its key and a story by its epic and key; the same map is handed over once
