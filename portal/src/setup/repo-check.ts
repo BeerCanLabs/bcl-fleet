@@ -3,6 +3,7 @@
 import type { FleetIdentity } from '../../../access/interface.ts';
 import { type IdentityApp, identitiesFor, installLinks } from '../github/identities.ts';
 import { type InstallationInspector, validateRepos } from '../github/validate.ts';
+import type { Deadline } from './shared-reads.ts';
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GH_API = 'https://api.github.com';
@@ -48,12 +49,14 @@ export async function checkRepo(opts: {
   optionalAgents?: string[];
   fetch?: typeof fetch;
   nonce?: () => string;
+  /** How long the page waits. The inspector has it too. */
+  deadline?: Deadline;
 }): Promise<RepoCheckResult> {
   const repo = opts.repo;
   const fetchFn = opts.fetch ?? globalThis.fetch;
   const identities = identitiesFor(opts.optionalAgents ?? []);
   const [pub, checks] = await Promise.all([
-    publicReachability(repo, fetchFn),
+    opts.deadline ? opts.deadline.within(publicReachability(repo, fetchFn), 'unknown' as const) : publicReachability(repo, fetchFn),
     validateRepos(opts.inspector, identities, [repo]),
   ]);
   const links = installLinks(opts.apps, identities, () => (opts.nonce ?? (() => 'setup'))());
