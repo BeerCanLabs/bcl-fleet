@@ -16,6 +16,6 @@ actions:
     path: /api/products/{product}/ready
     hold: false
 smoke:
-  action: flow_ops_instructions
+  action: flow_ops_check_ready
   input: {}
   dryRun: true
