@@ -8,6 +8,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 RUN, HELPER = "run-1", "acme-juror"
 
 
+class _Server(ThreadingHTTPServer):
+    #: Every part of every juror starts at once. With the usual 5 a start can be refused, and the round then waits as for a lost answer.
+    request_queue_size = 128
+
+
 class FakeFactory:
     """`juror(prompt, model, n)` gives (seconds, reply) for the n-th run that is started. A reply of None is a failed run."""
 
@@ -63,7 +68,7 @@ class FakeFactory:
                     return self._send(lost, {})
                 self._send(201, {"runId": f"helper-{n}", "state": "STARTING"})
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = _Server(("127.0.0.1", 0), Handler)
 
     def __enter__(self):
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()

@@ -237,16 +237,35 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
     return list(out.values())
 
 
-def late_found(reviews: list[dict], head_sha: str, room: int = 14_000) -> list[dict]:
-    """The late blockers of answers that are too long to count, with less text on each: the round fails, and they stay open."""
-    whole = late_list(reviews, head_sha)
-    for most in (400, 150, 50, 0):
-        out = [{**{k: v for k, v in f.items() if k not in ("suggested_fix", "change", "safe_placeholder")}, "finding": f["finding"] if len(f["finding"]) <= most else f["finding"][:most].rstrip() + SHORTENED} for f in whole]
+def late_brief(late: list[dict], room: int = 6_500, least: bool = False) -> list[dict]:
+    """Late blockers of a round that failed, for the next one to check: with their words while there is room, else one for each
+    section or file that says where to look. Nothing is dropped, and a long list never keeps a change from being reviewed."""
+    place = lambda f: f.get("section") or f["file"]  # noqa: E731
+    base = lambda f: {k: f[k] for k in ("id", "file", "line", "section", "head_sha", "raised_by") if k in f} | {"severity": "blocker", "open": True, "late": True}  # noqa: E731
+    for most in () if least else (400, 150, 60):
+        out = [{**base(f), "finding": f["finding"] if len(f["finding"]) <= most else f["finding"][:most].rstrip() + SHORTENED} for f in late]
         if len(json.dumps(out, ensure_ascii=False)) <= room:
             return out
-    while len(json.dumps(out, ensure_ascii=False)) > room:
-        out.pop()
+    groups: dict[str, list[dict]] = {}
+    for f in late:
+        groups.setdefault(place(f), []).append(f)
+    out = []
+    for some in groups.values():
+        lines = sorted({int(f["line"]) for f in some})
+        at = "" if some[0].get("section") else f" (lines {', '.join(map(str, lines[:12]))}{' and more' if len(lines) > 12 else ''})"
+        one = {**base(some[0]), "finding": f"A round that failed found a blocker here{at}. Read it as if it had changed."}
+        out.append({**one, "id": late_id(one)})
     return out
+
+
+def split_late(kept: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(what a full round kept, what a failed round found late)."""
+    return [k for k in kept if k.get("late") is not True], [k for k in kept if k.get("late") is True]
+
+
+def as_previous(late: list[dict]) -> list[dict]:
+    """Late blockers as findings the next jurors check."""
+    return [{k: v for k, v in f.items() if k not in ("open", "late", "head_sha", "raised_by")} for f in late]
 
 
 def late_as_kept(late: list[dict]) -> list[dict]:

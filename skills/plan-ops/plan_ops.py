@@ -90,12 +90,19 @@ def _older_key(repo: str, product: str, map_id: str, epic_id: str) -> dict | Non
         note = epic_maps.from_portal(repo, number) if re.fullmatch(r"epic-\d+", key) else None
         if not re.fullmatch(r"epic-\d+", key) or (note and note["product"] != product):
             continue
-        # When the portal does not answer for that map nobody knows, and a second issue would be worse than a wait.
-        said = epic_maps.approved_map({"product": product, "map": key}, needed=False)
-        if said is None or rec(said.get("epic")).get("id") != epic_id:
+        look = f"{repo}#{number} was saved with the key {key} and may be the epic of the map {map_id}. Read it. When it is, give Flo that number. When it is another epic, save this one with a key of its own."
+        try:
+            said = epic_maps.approved_map({"product": product, "map": key}, needed=False)
+        except GateReadError as err:
+            if err.error != "epic_unapproved":
+                raise  # when the portal is away nobody knows, and a second issue would be worse than a wait
+            raise GateReadError("epic_known", f"{look} The portal did not say which epic the map {key} is of: {err.reason}") from None
+        if said is None and note is None:
+            continue  # a key of Archie's own that only looks like a map's id
+        if said is not None and rec(said.get("epic")).get("id") != epic_id:
             continue
-        if note is None:
-            raise GateReadError("epic_known", f"{repo}#{number} was saved with the key {key} and may be the epic of the map {map_id}; it does not say so. Read it. When it is, give Flo that number. When it is another epic, save this one with a key of its own.")
+        if said is None or note is None:
+            raise GateReadError("epic_known", look)
         return {"key": key}
     return None
 

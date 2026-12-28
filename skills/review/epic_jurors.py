@@ -16,7 +16,7 @@ from fleet_github import REPO, GateReadError, may_write, read, read_all, read_se
 from fleet_markers import is_int, parse_epic_verdict
 from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, split)
-from round_tally import late_found
+from round_tally import late_brief, late_list
 
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
@@ -209,12 +209,17 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     rows = [{"file": name, "line": 1} for name in given.get("changed", [])]
 
+    #: Every late blocker that was named, also in a part of an answer that never got whole. A failed round hands them on.
+    seen: list[dict] = []
+
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
         found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(parse_findings(reply, source, None, names_of))]
-        return scope_later_round(found, given["round"], rows, given["previous_kept"])
+        in_scope, late = scope_later_round(found, given["round"], rows, given["previous_kept"])
+        seen.append({"juror": name, "late_blockers": late})
+        return in_scope, late
 
     def join(answers: list):
         if voting:
@@ -239,15 +244,18 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     key = "ballots" if voting else "reviews"
 
+    def found_late() -> dict:
+        late = late_brief(late_list(seen, sha))
+        return {"late_found": late} if late else {}
+
     def void(outcome: str, reason: str) -> dict:
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
-        return {**about, "outcome": outcome, "reason": reason, key: [entry(m, usable=False) for m in panel]}
+        return {**about, "outcome": outcome, "reason": reason, **found_late(), key: [entry(m, usable=False) for m in panel]}
 
     if now is None:
         return void("text_unknown", "GitHub could not say whether the epic still has the text the jurors read.")
     entries = [entry(m) for m in panel]
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        late = {} if voting else {"late_found": late_found(entries, sha)}
-        return {**void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic."), **late}
-    return result
+        return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic.")
+    return result if result["outcome"] == "answered" else {**result, **found_late()}

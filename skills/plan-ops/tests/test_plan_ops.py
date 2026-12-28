@@ -73,7 +73,7 @@ class PlanOpsTest(unittest.TestCase):
             if one in away:
                 raise fleet_portal.PortalError("portal_unreachable", "away")
             if one in broken:
-                return 503, {}
+                return broken[1]
             return (200, {"productId": where.split("/")[3], "map": one, "approved": True, "data": maps[one]}) if one in maps else (404, {})
         self.assertEqual([call(hub, "plan_ops_save_epic", **given, key=k)["number"] for k in ("epic-9", "epic-1")], [41, 42])
         with mock.patch.object(fleet_portal, "call", portal):
@@ -89,7 +89,10 @@ class PlanOpsTest(unittest.TestCase):
             self.assertEqual((call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["error"], max(hub.issues)), ("portal_unreachable", 42), "nobody knows, so nothing is made")
             away.clear()
             broken.append("epic-1")
-            self.assertEqual((call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["error"], max(hub.issues)), ("epic_unapproved", 42), "nor when it answers with an error")
+            for answer in ((503, {}), (404, {}), (200, {"approved": False, "reason": "a newer revision"})):
+                broken[1:] = [answer]
+                got = call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")
+                self.assertEqual((got["error"], "#42 " in got["reason"], max(hub.issues)), ("epic_known", True, 42), "nor when it does not give the map")
             broken.clear()
             self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="shop", map="epic-3")["number"], 43)
             self.assertEqual(call(hub, "plan_ops_save_epic", **given, product_id="other", map="epic-1")["number"], 44, "the epic of another product is not this one")

@@ -24,7 +24,7 @@ import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_verdict
-from round_tally import late_found
+from round_tally import late_brief, late_list
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
 DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
@@ -509,6 +509,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
 
+    #: Every late blocker that was named, also in a part of an answer that never got whole. A failed round hands them on.
+    seen: list[dict] = []
+
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
@@ -516,7 +519,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         found = parse_findings(reply, source, list(files))
         if len(parts) > 1:
             found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(found)]
-        return scope_later_round(found, given["round"], rows, given["previous_kept"])
+        in_scope, late = scope_later_round(found, given["round"], rows, given["previous_kept"])
+        seen.append({"juror": name, "late_blockers": late})
+        return in_scope, late
 
     def join(answers: list):
         if voting:
@@ -545,16 +550,19 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     key, entries = "ballots" if voting else "reviews", [entry(m) for m in panel]
 
+    def found_late() -> dict:
+        late = late_brief(late_list(seen, pull["head"]))
+        return {"late_found": late} if late else {}
+
     def void(outcome: str, reason: str) -> dict:
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
         empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
         kept = {k: v for k, v in about.items() if k not in ("changed_files", "changed_lines")}
-        return {**kept, "outcome": outcome, "reason": reason, key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+        return {**kept, "outcome": outcome, "reason": reason, **found_late(), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
 
     if now is None:
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")
     result = {**about, "outcome": "answered" if all(m["value"] is not None for m in panel) else "panel_incomplete", key: entries}
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
-        late = {} if voting else {"late_found": late_found(entries, pull["head"])}
-        return {**void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request."), **late}
-    return result
+        return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and split the pull request.")
+    return result if result["outcome"] == "answered" else {**result, **found_late()}

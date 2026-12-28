@@ -12,8 +12,8 @@ import merge_gate
 import pin_check
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
-from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, redact, with_marker
-from round_tally import SHORTENED, late_as_kept, late_list
+from fleet_markers import _SECRETS, format_marker, is_int, one_line, parse_pin_check, parse_verdict, redact, with_marker
+from round_tally import SHORTENED, as_previous, late_brief, split_late
 from fleet_write import WriteLost, check_text, comment, send
 
 #: What a later round gets from the one before.
@@ -73,6 +73,30 @@ def with_carry(report: str, carry: dict, name: str = "fleet-verdict", parse=pars
     for pattern in _SECRETS:
         whole = pattern.sub("[redacted]", whole)
     return check_text(whole)
+
+
+def _with_late(report: str, more: list[dict]) -> str:
+    """The report of a failed round with the late blockers the tally could not count, so a person sees them and may accept them."""
+    record = parse_verdict(report)
+    if not more or record is None:
+        return report
+    said = report.rstrip().rpartition("\n")[0].rstrip()
+    lines = "\n".join(f"- {f['id']} (open) {f['raised_by']}: {one_line(f['file'])}:{f['line']} — {one_line(redact(f['finding'], f['file']))}" for f in more)
+    named = record.get("late_blocker_ids") if isinstance(record.get("late_blocker_ids"), list) else []
+    return with_marker(f"{said}\n\n### Found late in this failed round\n\nThe next round checks these again.\n\n{lines}",
+                       format_marker("fleet-verdict", {**record, "late_blockers": len(named) + len(more), "late_blocker_ids": [*named, *(f["id"] for f in more)]}))
+
+
+def _accepted(pull: dict, reviewer: str, late: list[dict]) -> list[str]:
+    """Those of them a person accepted, by the rule of the merge gate, each on the commit it was found on."""
+    heads = {f["head_sha"] for f in late if isinstance(f.get("head_sha"), str)}
+    if not heads:
+        return []
+    comments = read_all(f"/repos/{pull['repo']}/issues/{pull['number']}/comments")
+    mine = lambda p: same_login(text(rec(p.get("user")).get("login")), reviewer)  # noqa: E731
+    posted = [(text(r.get("submitted_at")), text(r.get("body"))) for r in read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/reviews") if mine(r)]
+    posted += [(text(c.get("updated_at")), text(c.get("body"))) for c in comments if mine(c)]
+    return sorted({i for head in heads for i in merge_gate._late_blockers({**pull, "head": head}, reviewer, posted, comments)[1]})
 
 
 def _approve(pull: dict, head: str, said: str) -> None:
@@ -181,10 +205,16 @@ def run(repo, pr, config=None, config_version=0) -> dict:
                 **({"posted": True, **comment(repo, pr, said)} if missing else {})}
 
     before = _carry(records)
+    accepted = _accepted(pull, reviewer, [*before["late_blockers"], *before["kept"]])
+    before["late_blockers"] = [{**f, "open": False} if f.get("id") in accepted else f for f in before["late_blockers"]]
     # Found late in a round that failed, on an earlier commit: it went back to nobody, so the jurors check it now.
-    lost = [f for f in before["late_blockers"] if f.get("open") and f.get("head_sha") != pull["head"] and not any(f.get("id") == k.get("id") for k in before["kept"])]
-    before["kept"] += [{k: v for k, v in f.items() if k not in ("late", "source_ids")} for f in late_as_kept(lost)]
-    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config)
+    real, late = split_late(before["kept"])
+    late = [f for f in [*late, *(f for f in before["late_blockers"] if f.get("open") and f.get("head_sha") != pull["head"])] if f.get("id") not in {*accepted, *(k.get("id") for k in real)}]
+    late = late_brief(late) if late else []
+    first = jurors.run(repo, pr, previous_kept=[*real, *as_previous(late)], config=config)
+    if late and first["outcome"] == "needs_split":  # nobody was started, so it is asked again with less to read
+        late = late_brief(late, least=True)
+        first = jurors.run(repo, pr, previous_kept=[*real, *as_previous(late)], config=config)
     if "reviews" not in first:
         return _too_big(pull, first, records, int(config_version))
     head = first["head_sha"]
@@ -192,7 +222,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         raise GateReadError("head_moved", "the base changed while the jurors ran, so their verdict is void; start a new round")
     given = {k: v for k, v in (("juror_count", rec(config).get("juror_count")), ("max_retry_loops", rec(config).get("max_retry_loops")), ("keep_threshold", rec(config).get("keep_threshold"))) if v is not None}
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
-               "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
+               "changed_files": first.get("changed_files"), "previous_kept": [*real, *as_previous(late)], "accepted_late_blockers": accepted, "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
                "config": given}
     started = first["started"]
     try:
@@ -215,12 +245,14 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was kept before it.
-    kept = before["kept"] if result["outcome"] == "review_error" else result["kept"]
-    # The tally shortens many late blockers to fit in one answer. The record on GitHub has room for their words.
-    whole = {f["id"]: {k: v for k, v in f.items() if k not in ("open", "dropped")} for f in late_list(first["reviews"], head, before["late_blockers"])}
-    late = [{**f, **whole.get(f["id"], {})} for f in result["late_blockers"]]
-    late += [f for f in first.get("late_found") or [] if f["id"] not in whole]
-    said = with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": late})
+    kept = [*real, *late] if result["outcome"] == "review_error" else result["kept"]
+    late_now, more = result["late_blockers"], []
+    if result["outcome"] == "review_error":
+        # Short enough that the next round on this commit can count and report them with its own.
+        named = {f["id"] for f in late_now}
+        still = late_brief([*(f for f in late_now if f["open"]), *(f for f in first.get("late_found") or [] if f["id"] not in named)])
+        late_now, more = [*(f for f in late_now if not f["open"]), *still], [f for f in still if f["id"] not in named]
+    said = with_carry(_with_late(result["report"], more), {"kept": kept, "open_questions": result["open_questions"], "late_blockers": late_now})
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
     # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.

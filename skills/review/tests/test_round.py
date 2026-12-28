@@ -1,4 +1,5 @@
 """A whole review round against stand-ins for GitHub, which keeps what is posted, and for the factory's helper runs."""
+import copy
 import json
 import re
 import unittest
@@ -121,19 +122,63 @@ class RoundTest(unittest.TestCase):
             _, factory = run(live, juror())
             self.assertEqual("nine is wrong" in factory.started[0]["prompt"], asked, blocker)
 
-    def test_many_late_blockers_keep_their_words_in_the_record(self):
-        def panel(words):
-            some = lambda prompt: [{"severity": "blocker", "file": "src/a.py", "line": 400 + n, "finding": w, "suggested_fix": "s"} for n, w in enumerate(words) if n % 3 == int(re.search(r"juror-(\d)", prompt).group(1)) - 1]  # noqa: E731
-            return lambda prompt, model, n: juror(some(prompt) if "juror-" in prompt else [])(prompt, model, n)
-        for size, count, whole in ((9, 45, True), (30, 60, False)):
-            live = Live(repo([(REV, verdict("send_back", 1))]))
-            words = [f"{n} breaks " + "for this " * size for n in range(count)]
-            got, _ = run(live, panel(words))
-            carried = {f["line"]: f for f in parse_verdict(live.writes[0][2]["body"])["carry"]["late_blockers"]}
-            self.assertEqual((got["outcome"], len(carried), all(f["open"] for f in carried.values())), ("review_error", count, True), got)
-            for n, word in enumerate(words):
-                said = carried[400 + n]["finding"]
-                self.assertTrue(said.strip() == word.strip() if whole else said.endswith("[...]"), said)
+    def panel(self, count, size):
+        """Every juror names a share of `count` late blockers, and no voter gives a ballot."""
+        some = lambda j: [{"severity": "blocker", "file": "src/a.py", "line": 9_000 + n, "finding": f"nr{n} " + "w" * size} for n in range(count) if n % 3 == j - 1]  # noqa: E731
+        return lambda prompt, model, n: (0, "no ballot") if "MERGED LIST" in prompt else (0, {"findings": some(int(re.search(r"juror-(\d)", prompt).group(1)))})
+
+    def commit(self, live, to):
+        """A new commit on the pull request, with the same diff."""
+        a, pull = live.answers, f"/repos/{REPO}/pulls/{PR}"
+        was, a[pull] = a[pull]["head"]["sha"], {**a[pull], "head": {"sha": to}}
+        for k in [k for k in a if f"/commits/{was}/" in k]:
+            a[k.replace(was, to)] = a[k]
+        a[f"/repos/{REPO}/compare/{BEFORE}...{to}"] = a[f"/repos/{REPO}/compare/{BEFORE}...{was}"]
+
+    def test_many_late_blockers_of_a_failed_round_stop_no_later_round(self):
+        rows = "\n".join("+" + f"line {i} ".ljust(70, "x") for i in range(800))
+        for count, size, patch in ((20, 250, {}), (45, 100, {}), (90, 150, {}), (20, 250, {"patch": f"@@ -1,1 +1,801 @@\n one\n{rows}"})):
+            live = Live(repo([(REV, verdict("send_back", 1))], **patch))
+            got, _ = run(live, self.panel(count, size))
+            record = parse_verdict(live.writes[-1][2]["body"])
+            late = record["carry"]["late_blockers"]
+            self.assertEqual((got["outcome"], bool(late), {f["id"] for f in late} <= set(record["late_blocker_ids"])), ("review_error", True, True), got)
+            for f in late:
+                self.assertIn(f["id"], live.writes[-1][2]["body"].partition("<!--")[0], "a person can see and accept it")
+            before = copy.deepcopy(live.answers)
+            self.assertEqual(run(live, juror())[0]["outcome"], "send_back", "on this commit they go back to Cody")
+            live.answers.clear()
+            live.answers.update(before)
+            self.commit(live, sha(98))
+            got, factory = run(live, juror())
+            self.assertEqual((got["outcome"], all("src/a.py" in s["prompt"].partition("PREVIOUS FINDINGS")[2] for s in factory.started)), ("approve", True), got)
+
+    def test_what_a_person_accepted_after_a_failed_round_does_not_come_back(self):
+        for by, asked in ((DEV, False), (STRANGER, True)):
+            for new in (False, True):
+                live = Live(repo([(REV, verdict("send_back", 1))]))
+                found = juror([BUG, {"severity": "blocker", "file": "src/a.py", "line": 400, "finding": "four hundred is wrong"}])
+                self.assertEqual(run(live, lambda prompt, model, n: (0, "no ballot") if "MERGED LIST" in prompt else found(prompt, model, n))[0]["outcome"], "review_error")  # noqa: B023
+                live.answers[COMMENTS + PAGE].append({"id": 900, "user": by, "body": "late blocker: accept", "created_at": "2026-01-02T01:00:00Z", "updated_at": "2026-01-02T01:00:00Z"})
+                if new:
+                    self.commit(live, sha(98))
+                got, factory = run(live, juror())
+                self.assertEqual("four hundred" in factory.started[0]["prompt"], asked and new)
+                self.assertEqual(got["outcome"], "send_back" if asked and not new else "approve", (by, new))
+
+    def test_a_late_blocker_is_handed_on_when_the_head_is_unknown_or_a_part_fails(self):
+        rows = "\n".join("+" + f"line {i} ".ljust(70, "x") for i in range(420))
+        find = {"severity": "blocker", "file": "src/a.py", "line": 9_000, "finding": "nine thousand is wrong"}
+        for part in (False, True):
+            live = Live(repo([(REV, verdict("send_back", 1))], patch=f"@@ -1,1 +1,421 @@\n one\n{rows}"))
+            if part:
+                got, _ = run(live, lambda prompt, model, n: (0, "junk") if "part 2 of" in prompt else (0, {"findings": [find]}))
+            else:
+                with mock.patch.object(jurors, "_head_now", lambda *a: None):
+                    got, _ = run(live, juror([find]))
+            self.assertEqual(got["outcome"], "review_error", got)
+            self.commit(live, sha(98))
+            self.assertIn("nine thousand is wrong", run(live, juror())[1].started[0]["prompt"])
 
     def test_nothing_is_posted_when_no_round_was_held(self):
         for change, want in (({"green": False}, "checks_not_green"),):
