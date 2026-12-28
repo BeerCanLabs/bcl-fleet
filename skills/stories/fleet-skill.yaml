@@ -47,6 +47,7 @@ actions:
       properties:
         product_id: { type: string }
         story: { description: "the story, as in next" }
+        small_work: { type: boolean, description: "true for small work (process/small-work.md), which has no place in stories_next" }
         head_sha: { type: string, pattern: "^[0-9a-f]{40}$", description: "the pull request head that was sent back" }
     outputs:
       type: object
@@ -67,7 +68,7 @@ actions:
         story: { description: "the story the run was for, when it was for one" }
         phase: { type: integer, description: "the phase issue's number; always for a run that was for no story" }
         round: { type: integer, minimum: 1, description: "the review round the run was for, when the story has gone on since" }
-    outputs: { type: object, required: [run, charged], properties: { budget: { type: object, description: "the phase budget, when one is set" } } }
+    outputs: { type: object, required: [run, charged], properties: { budget: { type: object, description: "the phase budget, when one is set" }, note: { type: string, description: "the cost counts toward no phase yet; record the run again with its phase once there is one" } } }
   finish:
     inputs:
       type: object
@@ -88,21 +89,21 @@ rules:
   - leave a needed API contract story out of depends_on once its contract is stubbed (process/frontend.md)
   - wake Cody once for each story in start, in the same turn, and name one story in each wake; never wake Cody for a story that is waiting
   - a factory that runs one Cody at a time queues the second wake; leave it queued, and the stories run one after the other
-  - when the factory refuses a wake, call stories_finish with released for that story; do not call stories_next again in this turn, because it would offer the same story. Report the refusal, and ask again on the next event
+  - when the factory refuses the wake of a story in start that is not in resumed, call stories_finish with released for that story; do not call stories_next again in this turn, because it would offer the same story. Report the refusal, and ask again on the next event
+  - when the factory refuses the wake of a story that has a pull request (it is in resumed, or it was sent back), keep its place and report the refusal; the story comes back in check
   - a story only in running needs nothing from you; another run of Flo may be waking Cody for it now
-  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; call stories_finish with lost. When retry is true, wake Cody once for it, on its branch when it has one. When retry is false, wake nobody; the story gave its place back and waits for a person, so say so on the story and do not list it. When you cannot see whether a run of Cody is live, wake nobody and say on the story that a person should look; a person on the product can give its place back in the portal
+  - for each story in check, look for a live or queued Cody run, and for CI, QA, review or a person it waits for. When there is none, its run was lost; call stories_finish with lost. When retry is true, wake Cody once for it, on its branch when it has one. When retry is false, wake nobody; the story gave its place back and waits for a person. Say so on the story, move its card out of Ready so that no later run lists it, and do not list it until a person has made it Ready again. When you cannot see whether a run of Cody is live, wake nobody and say on the story that a person should look; a person on the product can give its place back in the portal
   - before stories_next_round, record the cost of every run of that round that has ended (Cody, Rev, the jurors, Tessa); a cost recorded later may let a story past a spent budget
   - call stories_next_round before every send-back to Cody, whether Rev or Tessa sent the story back; wake Cody only when go is true. When it answers story_not_started, the story's place was given back; wake nobody and report it
-  - when go is false, wake nobody for the story and say the reason on its pull request; the story is offered again by stories_next once the product owner has raised the cap. Small work is not offered by stories_next; ask stories_next_round again when the cap is raised
+  - when go is false, wake nobody for the story and say the reason on its pull request; the story is offered again by stories_next once the product owner has raised the cap. For small work, which stories_next never offers, pass small_work true, and ask again when the cap is raised
   - when a budget has state warn or spent, post its message on the phase issue, once for each state and cap; never raise a cap or ask an agent to. When the product owner has raised one, note it on the phase issue
   - record what each run cost with stories_record_cost when the run has ended, as the factory reports it; a run is counted once, so recording it again is safe. Always give the story, or for a run of no story (Archie's planning, a deploy, an estimate) the phase. Never guess a cost; say on the phase issue when a run's cost is not known
   - call stories_finish with done when the story is Done, and with released when its pull request was closed for a rethink, or it goes back to the backlog, is blocked for a person, or is reopened
   - when a tool answers ok false, start nothing and report its reason
 errors:
   - stories_invalid: the list names something that is not a story of this product, lists a story twice, or stories wait for each other in a circle
-  - story_not_started: the story is not in progress, or done was reported for one that was never started here
+  - story_not_started: the story is not in progress, so it has no place to give back and no run to retry; nothing changed
   - run_invalid: the run id, the cost or the agent is missing or wrong; nothing was recorded
-  - phase_required: no story has started yet and a phase budget is set, so say which phase the run was for; nothing was recorded
   - cost_center_required: the run's cost was recorded and counts, but the product has no cost center to charge it to
   - product_not_found: the portal has no such product
 side_effects: [records in the Product Portal which stories are in progress and what each run cost]

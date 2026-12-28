@@ -2339,7 +2339,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!st.ns && payload.costUsd === undefined) return send(res, 200, { run: { runId: payload.runId, productId: payload.productId }, charged: false, charge: null });
         const recorded = await recordRunCost(stories, runCosts, product, config, payload);
         if ('status' in recorded) return send(res, recorded.status, recorded.body);
-        const budget = recorded.budget && recorded.budget.state !== 'no-cap' ? { budget: recorded.budget } : {};
+        const budget = recorded.budget && recorded.budget.state !== 'no-cap' ? { budget: recorded.budget } : recorded.note ? { note: recorded.note } : {};
         if (!st.ns) {
           return send(res, 200, {
             run: { runId: payload.runId, productId: payload.productId, costUsd: payload.costUsd },

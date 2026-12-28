@@ -37,7 +37,7 @@ function flo(base: string) {
   return {
     call,
     next: (stories: unknown[], phase = PHASE) => call('POST', '/api/products/shop/stories/next', { phase, stories }),
-    sentBack: (n: number, h: string) => call('POST', '/api/products/shop/stories/next-round', { story: n, head_sha: h }),
+    sentBack: (n: number, h: string, more: object = {}) => call('POST', '/api/products/shop/stories/next-round', { story: n, head_sha: h, ...more }),
     finish: (n: number, outcome = 'done') => call('POST', '/api/products/shop/stories/finish', { story: n, outcome }),
     cost: (runId: string, costUsd: number, more: Record<string, unknown> = {}) => call('POST', '/api/runs/finish', { productId: 'shop', runId, costUsd, ...more }),
     board: () => call('GET', '/api/products/shop/stories'),
@@ -232,14 +232,15 @@ test('small work waits while the phase budget is spent, and stops at a send-back
       await p.call('POST', `/api/small-work/${id}/size-check`, { scope: 'single-change', effort: 'hours', risk: 'low', rationale: 'one label' });
       return (await p.call('POST', `/api/small-work/${id}/start`, {})).body;
     };
-    assert.equal((await p.sentBack(90, head('a'))).body.go, true, 'no phase has started');
+    assert.equal((await p.sentBack(90, head('a'), { small_work: true })).body.go, true, 'no phase has started');
+    assert.equal((await p.sentBack(90, head('a'))).status, 404, 'an unknown story is not taken for small work');
     await p.next([story(11)]);
     assert.equal((await small('First')).status, 'started');
-    assert.equal((await p.sentBack(90, head('a'))).body.go, true);
+    assert.equal((await p.sentBack(90, head('a'), { small_work: true })).body.go, true);
     await p.cost('run-1', 10, { agent: 'cody', story: 90 });
     const waits = await small('Second');
     assert.deepEqual([waits.status, waits.startCheck.reason], ['waiting', 'the phase budget is spent ($10.00 of $10.00); only the product owner can raise phase.budget_usd; small work waits']);
-    const stopped = (await p.sentBack(90, head('b'))).body;
+    const stopped = (await p.sentBack(90, head('b'), { small_work: true })).body;
     assert.deepEqual([stopped.go, 'round' in stopped], [false, false]);
     assert.match(stopped.reason, /^the phase budget is spent/);
   } finally { p.close(); }
@@ -248,16 +249,21 @@ test('small work waits while the phase budget is spent, and stops at a send-back
 test('a cost from before the first story is never left out of the budget unnoticed', async () => {
   const p = await portal({ phase: { budget_usd: 10 } });
   try {
-    assert.equal((await p.cost('run-1', 50, { agent: 'archie' })).body.error, 'phase_required');
+    const early = (await p.cost('run-1', 50, { agent: 'archie' })).body;
+    assert.match(early.note, /counts toward no phase budget; record the run again with its phase/);
     assert.equal((await p.cost('run-1', 50, { agent: 'archie', phase: PHASE })).body.budget.state, 'spent');
     assert.deepEqual((await p.next([story(11)])).body.start, []);
+    // Recorded again without a phase, a run does not move to the phase in progress.
+    await p.cost('run-2', 1, { agent: 'archie' });
+    await p.next([story(21)], 8);
+    await p.cost('run-2', 1, { agent: 'archie' });
+    assert.equal((await p.board()).body.budget.spentUsd, 0);
   } finally { p.close(); }
-  // With no cap it is recorded, and gets its phase when it is recorded again with one.
-  const q = await portal({});
+  // With the cost module on it is charged as ever.
+  const q = await portal({ phase: { budget_usd: 10 } }, { fleet: await startFleet({ modules: ['cost'] }), extra: { costCenter: 'CC-100' } });
   try {
-    assert.equal((await q.cost('run-1', 5, { agent: 'archie' })).status, 200);
-    await q.configs.put('shop', { phase: { budget_usd: 10 } }, 'pat.po');
-    assert.equal((await q.cost('run-1', 5, { agent: 'archie', phase: PHASE })).body.budget.spentUsd, 5);
+    const { charged, note } = (await q.cost('run-1', 3)).body;
+    assert.deepEqual([charged, typeof note], [true, 'string']);
   } finally { q.close(); }
 });
 
