@@ -8,8 +8,10 @@ export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | '
   // Organization projects (write): Flo creates a brand-new product's board (#202). Administration: SETUP_PERMISSIONS.
   // Workflows (write): she adds the starter workflow to a repo she creates, so its pull requests can merge.
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write', workflows: 'write' },
-  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+  // Issues (write): the rethink note on the story.
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+  // Issues (write): the round report on an epic. Contents stays read: Rev cannot push.
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
   // Comment on stories and post a UX verdict. No contents write: cannot merge. No deploy permissions.
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
@@ -81,7 +83,7 @@ export function installLinks(apps: IdentityApp[], identities: FleetIdentity[], n
  * How a permission reaches a GitHub App that already exists. The factory cannot add it: GitHub asks two people.
  * New apps are created with every permission in REQUIRED_PERMISSIONS and SETUP_PERMISSIONS.
  */
-export const HOW_TO_ADD_PERMISSIONS = "An app that already exists does not get a new permission by itself: the person who manages the app adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request there";
+export const HOW_TO_ADD_PERMISSIONS = "An app that already exists does not get a new permission by itself: the person who manages the app adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request in the organization's Settings, GitHub Apps. Until then the app keeps the permissions it has";
 
 const RANK = { read: 1, write: 2 } as const;
 
