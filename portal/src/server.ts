@@ -158,6 +158,7 @@ import { reviseEpicMapFromComments } from './maps/revise.ts';
 import { ArchieRevisionStore, publicArchieRevision, revisedEpicFor, revisionPending, type ArchieRevisionRecord } from './intake/archie-revisions.ts';
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError } from './maps/lock.ts';
+import { mapApproval } from './maps/approval.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
 import { resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
@@ -3266,6 +3267,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
       }
 
+      if (req.method === 'GET' && parts[3] === 'map-approvals') {
+        const mapId = parts[4] ?? '';
+        const found = resolveProductMap({ productId: id, mapId, drafts });
+        const lock = locks.get(id, mapId);
+        if (!lock && found?.map.kind !== 'epic-map') return send(res, 404, { error: 'map_not_found' });
+        return send(res, 200, mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data));
+      }
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -3302,7 +3310,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as { stories?: unknown };
         try { grooming.peek(id); } catch { /* as for items */ }
-        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, { approvals, reviews: epicReviews });
+        const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
+          approvals, reviews: epicReviews,
+          lockedMaps: {
+            ids: () => locks.list(id).map((l) => l.mapId),
+            get: (mapId) => {
+              const lock = locks.get(id, mapId);
+              return lock ? { contentHash: lock.contentHash, data: revisions.stored(id, mapId).find((r) => r.revision === lock.revision)?.data } : null;
+            },
+          },
+        });
         return send(res, 200, {
           productId: id,
           ready: results.every((r) => r.ready),

@@ -47,8 +47,18 @@
     },
     "slice": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9]{1,5}$",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,48}$",
       "description": "Slice id in the epic map"
+    },
+    "map": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$",
+      "description": "The epic map's id in the Product Portal, when the map was approved on its page there, e.g. epic-3"
+    },
+    "demo": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,48}$",
+      "description": "Id of the demo on that map the story is for. Needed when the map is an intent map (epic-map-v3)"
     },
     "layer": {
       "enum": ["frontend", "backend"],

@@ -119,6 +119,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products/:product/maps/:map/approve', access: 'team', refusal: 'comment_forbidden', confirm: true },
   { methods: 'POST', path: '/api/products/:product/maps/:map/go', access: 'team', refusal: 'comment_forbidden', confirm: true },
   { methods: '*', path: '/api/products/:product/maps/**', access: 'team', refusal: 'comment_forbidden' },
+  { methods: 'GET', path: '/api/products/:product/map-approvals/:map', access: 'product', agents: ['archie', 'flow'] },
   { methods: 'GET', path: '/api/products/:product/team', access: 'product' },
   { methods: 'PUT', path: '/api/products/:product/team', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
   { methods: 'GET', path: '/api/products/:product/config', access: 'product' },
