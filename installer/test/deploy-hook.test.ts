@@ -4,11 +4,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runFleet, type CommandCtx } from '../src/command.ts';
 import { buildDefinition, validateDefinition } from '../src/definition.ts';
+import { DEPLOY_HOOK_SECRET } from '../../thanos/src/deploy-hook.ts';
 import { deployHookItem } from '../../portal/src/setup/deploy-hook-item.ts';
 import { TEST_PORTAL_IMAGE, type FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 
-const HOOK = [{ type: 'webhook', secretRef: 'DEPLOY_HOOK_SECRET' }];
+const HOOK = [{ type: 'webhook', secretRef: DEPLOY_HOOK_SECRET }];
 const SETTINGS = '/api/v1/agents/acme-thanos/settings';
 const INSTALL = ['install', '--yes', '--portal-image', TEST_PORTAL_IMAGE];
 type Run = (...args: string[]) => Promise<{ code: number; text: string }>;

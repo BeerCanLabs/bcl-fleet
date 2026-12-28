@@ -7,7 +7,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddonAction, FleetDefinition, FleetRole } from './types.ts';
 import { addonActionsOf } from './skill-package.ts';
-import { DEPLOY_HOOK_SECRET } from '../../thanos/src/deploy-hook.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const INSTALLER_ROOT = join(HERE, '..');
@@ -157,7 +156,7 @@ function roles(): FleetRole[] {
       },
       secretRefs: [...githubAppSecrets('thanos'), ...THANOS_CLOUD_CREDENTIALS.map((c) => ({ name: c.name, purpose: c.purpose }))],
       // A failed CI/CD deploy starts him with a signed call (docs/thanos-environments.md, section 4d).
-      triggers: [{ type: 'webhook', secretRef: DEPLOY_HOOK_SECRET }],
+      triggers: [{ type: 'webhook', secretRef: 'DEPLOY_HOOK_SECRET' }],
     },
   ];
 }

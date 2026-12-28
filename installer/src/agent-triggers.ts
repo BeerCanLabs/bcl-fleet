@@ -2,7 +2,7 @@
 // The definition names it; the install writes it as a change of its own, so that a factory which does not know the
 // field, or a person who may not set it, never stops the install. The secret is a person's to enter, on the factory.
 
-import { DEPLOY_HOOK_SECRET, hookSecretSteps, hookSecretStored, webhookSecretRef } from '../../thanos/src/deploy-hook.ts';
+import { hookSecretSteps, hookSecretStored, webhookSecretRef } from '../../thanos/src/deploy-hook.ts';
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
 import { redact } from './secrets.ts';
@@ -16,7 +16,7 @@ const WITHOUT = 'Until then a failed deploy is recorded and posted on the pull r
 async function one(t: FactoryTransport, id: string, secretRef: string, write: boolean): Promise<AgentTrigger> {
   const say = (state: TriggerState, detail: string): AgentTrigger => ({ id, state, detail: redact(detail) });
   const url = `/api/v1/agents/${encodeURIComponent(id)}/settings`;
-  t.forget?.();
+  if (write) t.forget?.();
   const live = await t.request('GET', url);
   if (live.status !== 200) return say('unknown', live.status === 404 ? 'the agent is not on the factory yet' : `its settings could not be read (HTTP ${live.status}); run the command again`);
   let have = webhookSecretRef(live.body);
@@ -62,5 +62,3 @@ export function renderAgentTriggers(list: AgentTrigger[]): string {
   return ['A failed deploy starts Thanos (webhook on the factory):',
     ...list.flatMap((x) => [`  ${LABEL[x.state]}  ${x.id}: ${x.detail}`, ...(x.steps ?? []).map((s, i) => `    ${i + 1}. ${s}`)])].join('\n') + '\n';
 }
-
-export { DEPLOY_HOOK_SECRET };

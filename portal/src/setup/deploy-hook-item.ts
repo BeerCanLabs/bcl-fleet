@@ -10,12 +10,12 @@ const WITHOUT = 'Until then a failed deploy is posted on its pull request and st
 
 export async function deployHookItem(thanosId: string, read: FactoryRead): Promise<ReadinessItem> {
   const path = encodeURIComponent(thanosId);
-  const settings = await read(`/api/v1/agents/${path}/settings`);
+  // Both at once: the setup page answers within one time limit.
+  const [settings, credentials] = await Promise.all([read(`/api/v1/agents/${path}/settings`), read(`/api/v1/keymaster/agents/${path}/credentials`)]);
   if (settings?.status !== 200) return item('not-checked', `Not checked: the settings of ${thanosId} could not be read from the factory${settings ? ` (HTTP ${settings.status})` : ''}.`);
   const secretRef = webhookSecretRef(settings.body);
   if (secretRef === undefined) return item('not-ready', `Not ready: ${thanosId} has no webhook on the factory yet. A factory admin runs factory fleet upgrade, which sets it or says that the factory must be updated first. ${WITHOUT}`);
   if (secretRef !== DEPLOY_HOOK_SECRET) return item('not-checked', `Not checked: ${thanosId} has a webhook that the fleet did not set (${secretRef}).`);
-  const credentials = await read(`/api/v1/keymaster/agents/${path}/credentials`);
   const stored = credentials?.status === 200 ? hookSecretStored(credentials.body, secretRef) : undefined;
   if (stored === undefined) return item('not-checked', `Not checked: the factory did not say whether the secret of ${thanosId}'s webhook is stored.`);
   if (stored) return item('ready', `Ready: ${thanosId}'s webhook has its secret. Each product's CI/CD job needs the same one.`);

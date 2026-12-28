@@ -332,6 +332,8 @@ const working = (path: string): Response =>
   : path === '/api/v1/registry/subagents' ? json(200, [{ id: 'factory-juror', approvedModels: ['m1'] }])
   : path.endsWith('/models') ? json(200, { currentModel: 'm1' })
   : path.endsWith('/installations') ? json(200, { configured: true, owners: [{ org: 'acme', installed: true, repositories: [], permissions: {} }] })
+  : path.endsWith('/settings') ? json(200, { settings: { triggers: [{ type: 'webhook', secretRef: 'DEPLOY_HOOK_SECRET' }] } })
+  : path.endsWith('/credentials') ? json(200, { credentials: [] })
   : path.endsWith('/policy') ? json(200, { budgetUsd: { perMonth: 10 } })
   : path === '/api/v1/spend/budgets' ? json(200, { current: { budgets: { totalMonthUsd: 100 } } })
   : json(404, {});
