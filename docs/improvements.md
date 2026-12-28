@@ -1,6 +1,6 @@
 # BCL Fleet improvement tracker
 
-BCL Fleet only. Checked against the code on `main` (`48179fb7`) on 28 December 2026. "Done" means built, tested and on `main`. Nothing here is proven on a live site yet: the tests use stand-ins for the factory, GitHub and the clouds.
+BCL Fleet only. Checked against the code on `main` (`c6395c96`) on 28 December 2026. "Done" means built, tested and on `main`. Nothing here is proven on a live site yet: the tests use stand-ins for the factory, GitHub and the clouds.
 
 **What belongs here:** anything fixed in `BeerCanLabs/bcl-fleet`: the agents' rules and skills, the portal, the installer, Thanos, QA and the fleet's CI.
 **What does not:** anything fixed in `BeerCanLabs/agent-factory`. That repository tracks its own work. If fleet work finds a factory problem, it goes there and is only mentioned here as a dependency.
@@ -110,7 +110,10 @@ BCL Fleet only. Checked against the code on `main` (`48179fb7`) on 28 December 2
 |---|---|
 | Jira as a backlog tool | The agents' Jira apps need write rights like those on GitHub Issues: Rev for epic reports, Cody for story notes |
 | Waking Flo on GitHub events | Flo is not yet woken by labels, reviews or comments |
-| Late blockers in an epic | With 45 or more late blockers, the text of some is lost |
+| Blockers found late in a review | After a failed round the next one reviews everything again, so the reviewers must find such a blocker again. With 45 or more on one commit, some keep only their place and lose their text. When 40 files each have one, every round fails until a new commit |
+| A product that moves to another repo | On Google Cloud its existing build trigger keeps building the old repo |
+| The package registry in CI | Tests no longer call GitHub, but a slow npm registry can still turn a build red |
+| Progress on maps in the portal | Drawing the states waits for the next version of the intent-map skill |
 | Cody's note when an approach is rethought | There is no tool for it |
 | One team per product | Needs factory changes |
 | Code in submodules of submodules | Cody's self-check leaves it out |
