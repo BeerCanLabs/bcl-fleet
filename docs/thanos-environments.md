@@ -488,8 +488,9 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
   The secret can start Thanos and do nothing else. It is kept twice: in the cloud's secret store for the job, and in the factory
   for the hook. Only its name is recorded. It is never sent, logged or given to a program as an argument, and the job that runs
   repository code never has it.
-- On the factory, Thanos needs a trigger `- type: webhook` with a `secretRef` that names that secret. The fleet install does not
-  set it yet: it has to be possible for an agent made from a configuration.
+- **Today a failed deploy starts nobody on a fleet that the install made.** On the factory Thanos needs a trigger `- type: webhook`
+  with a `secretRef` that names the hook's secret, and the factory does not yet give one to an agent made from a configuration.
+  Until it does, a failed deploy is recorded and posted on the pull request, and a person or Flo has to notice it.
 - Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
 - A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
