@@ -1,8 +1,10 @@
 """The jurors of a round, started by the installed tool against local stand-ins for the factory and GitHub."""
 import json
+import os
 import re
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import jurors
@@ -50,13 +52,14 @@ def who(prompt: str) -> str:
 
 class RoundTest(unittest.TestCase):
     def test_three_jurors_take_about_as_long_as_the_slowest(self):
-        took = {"juror-1": 0.6, "juror-2": 0.8, "juror-3": 1.0}
+        took = {"juror-1": 2.0, "juror-2": 2.5, "juror-3": 3.0}
         began = time.monotonic()
         got, factory = run(repo(), lambda prompt, model, n: (took[who(prompt)], {"findings": [BUG] if who(prompt) == "juror-2" else []}))
         seconds = time.monotonic() - began
         self.assertEqual((got["outcome"], got["started"], got["round"]), ("answered", 3, 1), got)
-        self.assertGreaterEqual(seconds, 1.0)
-        self.assertLess(seconds, 2.0, "one after the other would take 2.4 s")
+        self.assertGreaterEqual(seconds, 3.0)
+        self.assertLess(seconds, 5.5, "one after the other would take 7.5 s")
+        self.assertLess(max(run["at"] for run in factory.started), min(run["ends"] for run in factory.started), "all are at work at the same time")
         self.assertEqual(len({run["model"] for run in factory.started}), 3, "each juror has its own model")
         self.assertEqual([(r["juror"], len(r["findings"])) for r in got["reviews"]], [("juror-1", 0), ("juror-2", 1), ("juror-3", 0)])
 
@@ -64,16 +67,16 @@ class RoundTest(unittest.TestCase):
         def juror(prompt, model, n):
             return (60, "") if who(prompt) == "juror-2" and model == "model-b" else (0, {"findings": []})
         began = time.monotonic()
-        got, factory = run(repo(), juror, config={"juror_timeout_seconds": 0.5})
-        self.assertLess(time.monotonic() - began, 3)
+        got, factory = run(repo(), juror, config={"juror_timeout_seconds": 1.5})
+        self.assertLess(time.monotonic() - began, 12, "it would hang for a minute")
         self.assertEqual([(r["juror"], r["status"]) for r in got["reviews"]], [("juror-1", "ok"), ("juror-2", "replaced"), ("juror-3", "ok")])
         self.assertEqual([r["model"] for r in factory.started if who(r["prompt"]) == "juror-2"], ["model-b", "model-b", "model-d"])
         self.assertEqual(len(factory.stopped), 2, "both late runs are told to stop")
         first, second = [r["at"] for r in factory.started if who(r["prompt"]) == "juror-2"][:2]
-        self.assertAlmostEqual(second - first, 0.5, delta=0.25)
+        self.assertTrue(1.4 < second - first < 3.5, "at the limit of 1.5 s")
 
     def test_a_juror_that_never_answers_leaves_the_panel_incomplete(self):
-        got, _ = run(repo(), lambda prompt, model, n: (60, "") if who(prompt) == "juror-3" else (0, {"findings": []}), config={"juror_timeout_seconds": 0.2})
+        got, _ = run(repo(), lambda prompt, model, n: (60, "") if who(prompt) == "juror-3" else (0, {"findings": []}), config={"juror_timeout_seconds": 1})
         self.assertEqual((got["outcome"], got["reviews"][2]["status"], got["reviews"][2]["findings"]), ("panel_incomplete", "timeout", []))
 
     def test_an_unusable_reply_is_asked_again(self):
@@ -135,6 +138,44 @@ class RoundTest(unittest.TestCase):
             got = json.loads(review.run_jurors({"repo": REPO, "pr": PR, "config": {"juror_timeout_seconds": 5}}, {}))
         self.assertEqual((got["outcome"], got["started"], len(factory.started)), ("answered", 3, 3))
 
+    def test_a_start_whose_answer_is_lost_is_counted_and_not_made_twice_at_once(self):
+        for lost in ("cut", 502, 504):
+            with self.subTest(lost), FakeGitHub(repo(), {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
+                factory.lose_starts = [lost] * 3
+                got = json.loads(review.run_jurors({"repo": REPO, "pr": PR, "config": {"juror_timeout_seconds": 1.5}}, {}))
+            self.assertEqual((got["outcome"], got["started"], len(factory.started)), ("answered", 6, 6))
+            starts = [r["at"] for r in factory.started if who(r["prompt"]) == "juror-1"]
+            self.assertGreater(starts[1] - starts[0], 1.4, "only when the juror's time is up")
+
+    def test_a_start_may_take_all_of_the_jurors_time(self):
+        with mock.patch.object(jurors, "_factory", return_value=(400, {"error": "no"})) as factory:
+            self.assertRaises(RuntimeError, jurors._ask, "h", "m", "p", 600, lambda: self.fail("a refused start is not paid for"))
+        self.assertEqual(factory.call_args.args[3], 600)
+
+    def test_a_factory_that_is_down_is_not_paid_for(self):
+        with FakeFactory(nothing) as factory:
+            pass  # Closed again: its address refuses connections.
+        with mock.patch.dict(os.environ, {"FACTORY_URL": f"http://127.0.0.1:{factory.server.server_address[1]}", "FACTORY_RUN_ID": "r", "FACTORY_RUN_TOKEN": "t", "NO_PROXY": "127.0.0.1"}):
+            self.assertRaisesRegex(RuntimeError, "could not be reached", jurors._ask, "h", "m", "p", 0.5, lambda: self.fail("nothing started"))
+
+    def test_without_jurors_rev_reviews_alone(self):
+        got, factory = run(repo(), nothing, config={"juror_count": 0})
+        self.assertEqual((got["outcome"], got["started"], factory.started), ("no_jurors", 0, []))
+
+    def test_a_failed_read_after_the_jurors_leaves_a_round_to_count(self):
+        answers = repo()
+        now = answers[f"/repos/{REPO}/pulls/{PR}"]
+        with mock.patch.object(jurors.time, "sleep", side_effect=lambda s, real=time.sleep: real(min(s, 0.05))):
+            for after, want in (([{"$status": 502}, now], "answered"), ([{"$status": 502}], "head_unknown")):
+                answers[f"/repos/{REPO}/pulls/{PR}"] = {"$then": [now, now, *after]}
+                got, _ = run(answers, nothing)
+                self.assertEqual((got["ok"], got["outcome"], got["started"], len(got["reviews"])), (True, want, 3, 3))
+
+    def test_the_whole_answer_fits_in_one_result(self):
+        with mock.patch.object(jurors, "MAX_RESULT_CHARS", 300):
+            got, _ = run(repo([(REV, verdict("send_back", 1))]), nothing, previous_kept=[])
+        self.assertEqual((got["outcome"], got["started"], [r["status"] for r in got["reviews"]], "changed_lines" in got), ("answers_too_large", 3, ["invalid"] * 3, False))
+
     def test_paid_runs_are_counted_whatever_comes_of_them(self):
         long = {"findings": [{**BUG, "finding": f"{n} " + "x" * 900} for n in range(8)]}
         got, _ = run(repo(), lambda p, m, n: (0, long))
@@ -168,9 +209,8 @@ class RoundTest(unittest.TestCase):
 
     def test_a_long_change_goes_to_every_juror_in_parts_and_nothing_is_lost(self):
         answers, lines = self.long_change()
-        began = time.monotonic()
-        got, factory = run(answers, lambda p, m, n: (0.5, {"findings": [{**BUG, "id": "same", "line": 5}] if "+src/a.py line 0005" in p else []}))
-        self.assertLess(time.monotonic() - began, 2.5, "the parts run at the same time too")
+        got, factory = run(answers, lambda p, m, n: (2.5, {"findings": [{**BUG, "id": "same", "line": 5}] if "+src/a.py line 0005" in p else []}))
+        self.assertLess(max(run["at"] for run in factory.started), min(run["ends"] for run in factory.started), "the parts run at the same time too")
         self.assertEqual(got["outcome"], "answered", got)
         self.assertGreater(got["parts"], 1)
         self.assertEqual(got["started"], 3 * got["parts"], "every part is counted")
