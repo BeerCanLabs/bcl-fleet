@@ -112,8 +112,12 @@ export async function sharedStore(stateDir: string, env: EnvironmentRecord, name
   if (!c.ok) throw new Error(`the state bucket cannot be used: ${c.reason}`);
   const bucket = namesOf(env).prefix + '-fleet-state';
   const key = `${name}/${env.environment}.json`;
-  const childEnv = credentialChildEnv(c);
+  // Resolved again for each call: a wait for a turn can outlast a temporary credential.
+  const call = async (cmd: string, args: string[]) => {
+    const now = await resolveCredentialAsync(env.cloud, env.credentialRef);
+    return exec(cmd, [...args, ...now.args], { env: credentialChildEnv(now) });
+  };
   return env.cloud === 'aws'
-    ? s3Store((a) => exec('aws', [...a, '--region', env.region, ...c.args], { env: childEnv }), bucket, key)
-    : gcsStore((a) => exec('gcloud', [...a, '--project', env.account, ...c.args], { env: childEnv }), bucket, key);
+    ? s3Store((a) => call('aws', [...a, '--region', env.region]), bucket, key)
+    : gcsStore((a) => call('gcloud', [...a, '--project', env.account]), bucket, key);
 }

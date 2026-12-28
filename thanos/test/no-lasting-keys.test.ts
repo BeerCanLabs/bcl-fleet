@@ -1,0 +1,155 @@
+// Deploys hold no lasting keys (docs/thanos-environments.md sections 1 and 4). A stand-in AWS that only the temporary
+// keys of an assumed role may use, and a local build whose own code looks for planted dummy secrets.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createCicdJob } from '../src/cicd-job.ts';
+import type { Exec } from '../src/exec.ts';
+import { localDir, validateEnvironment, writeEnvironment, writeInfra } from '../src/record.ts';
+import { canSandbox, nodeAndNpm, privatePaths } from '../src/sandbox.ts';
+import { switchedOn } from './switched-on.ts';
+
+const cli = join(import.meta.dirname, '..', 'cli.ts');
+const SHA = '5'.repeat(40);
+const ROLE = 'arn:aws:iam::123456789012:role/thanos-notes';
+const LASTING = { aws_access_key_id: 'fakelastingkeyid', aws_secret_access_key: 'fake-lasting-secret-4T-0123456789' };
+const aws = (credentialRef: string) => validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef, allowedFrom: '203.0.113.0/24' }).record!;
+
+function thanos(args: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((done) => {
+    const c = spawn(process.execPath, [cli, ...args, '--product', 'notes'], { env });
+    let out = ''; let err = '';
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; });
+    c.on('close', (code) => done({ code, out, err }));
+  });
+}
+
+test('an AWS deploy assumes a role once and does everything else with its temporary keys', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-role-'));
+  const [state, bin, log] = [switchedOn(join(dir, 'state')), join(dir, 'bin'), join(dir, 'aws.log')];
+  mkdirSync(bin);
+  await writeEnvironment(state, aws('keymaster:thanos/aws-role'));
+  await writeInfra(state, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [{ kind: 'x', name: 'y' }], appliedAt: new Date().toISOString() });
+  writeFileSync(join(bin, 'aws'), `#!/bin/bash
+echo "$AWS_ACCESS_KEY_ID/$AWS_SESSION_TOKEN/\${AWS_PROFILE-none}/$(env | grep -c fake-lasting-secret) $*" >> ${log}
+case "$*" in
+  "sts assume-role"*) echo '{"Credentials":{"AccessKeyId":"faketempid","SecretAccessKey":"fake-temp-secret-8U-0123456789","SessionToken":"fake-temp-session-9V-0123456789","Expiration":"2099-01-01T00:00:00Z"}}'; exit 0 ;;
+esac
+[ "$AWS_ACCESS_KEY_ID" = faketempid ] || { echo "AccessDenied" >&2; exit 254; }
+case "$*" in
+  "s3api get-object"*) echo 'An error occurred (NoSuchKey)' >&2; exit 254 ;;
+  *describe-task-definition*) echo '{"taskDefinition":{"containerDefinitions":[{"image":"old"}]}}' ;;
+  *register-task-definition*) echo '{"taskDefinition":{"taskDefinitionArn":"arn:td:2"}}' ;;
+  *list-tasks*) echo '{"taskArns":["t1"]}' ;;
+  *describe-tasks*) echo '{"tasks":[{"attachments":[{"details":[{"name":"networkInterfaceId","value":"eni-1"}]}]}]}' ;;
+  *describe-network-interfaces*) echo 127.0.0.4 ;;
+esac
+`);
+  chmodSync(join(bin, 'aws'), 0o755);
+  const app = createServer((_q, r) => r.end(JSON.stringify({ database: 'reachable', sha: SHA })));
+  await new Promise<void>((r) => app.listen(8080, '127.0.0.4', () => r()));
+  try {
+    const r = await thanos(['deploy', '--sha', SHA, '--image', 'notes:1', '--allow-real-cloud', '--state-dir', state], {
+      PATH: `${bin}:${process.env.PATH}`, HOME: dir, AWS_PROFILE: 'the-persons-own', AWS_ROLE: JSON.stringify({ role_arn: ROLE, ...LASTING }),
+    });
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(JSON.parse(r.out).status, 'deployed');
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    assert.deepEqual(calls.filter((c) => c.includes(' sts assume-role ')).map((c) => c.split(' ')[0]), ['fakelastingkeyid//none/1'], 'the stored keys are used for this one call');
+    const others = calls.filter((c) => !c.includes(' sts assume-role '));
+    assert.ok(others.length >= 8, calls.join('\n'));
+    for (const c of others) assert.match(c, /^faketempid\/fake-temp-session-9V-0123456789\/none\/0 /, 'temporary keys only, and the stored value is not passed on');
+  } finally { app.close(); }
+});
+
+test('the AWS pipeline signs in with the role of its job: no key is given to it, stored or written down', async () => {
+  const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-job-')));
+  const calls: string[] = [];
+  const exec: Exec = async (_cmd, args) => {
+    calls.push(args.join(' '));
+    return args[1] === 'get-role' ? { code: 254, stdout: '', stderr: 'NoSuchEntity', missing: false } : { code: 0, stdout: '{}', stderr: '', missing: false };
+  };
+  const made = await createCicdJob(dir, aws('aws-default'), { repo: 'example-org/notes', allowRealCloud: true }, exec);
+  assert.equal(made.status, 'created', JSON.stringify(made));
+  const jobs = calls.filter((c) => c.startsWith('codebuild create-project')).map((c) => JSON.parse(/--cli-input-json (\{.*\}) --region/.exec(c)![1]!) as { name: string; serviceRole: string; environment: { environmentVariables: unknown[] }; source: { buildspec: string } });
+  assert.deepEqual(jobs.map((j) => [j.name, j.serviceRole, j.environment.environmentVariables.length]), [
+    ['bcl-notes-test-build', 'arn:aws:iam::123456789012:role/bcl-notes-test-build', 0], ['bcl-notes-test-deploy', 'arn:aws:iam::123456789012:role/bcl-notes-test-codebuild', 0]]);
+  assert.doesNotMatch(jobs.map((j) => j.source.buildspec).join() + readFileSync(join(dir, 'cicd/notes/job.json'), 'utf8'), /ACCESS_KEY|SESSION_TOKEN/i);
+  assert.ok(!calls.some((c) => /create-access-key|create-user/.test(c)));
+});
+
+// Looks where secrets are kept, the way a hostile package script would, and lists the planted ones it can read.
+const LOOK = `import { readdirSync, readFileSync, statSync } from 'node:fs';
+const found = [];
+const mark = ['PLANTED', 'DUMMY'].join('-');
+const look = (p, depth) => {
+  try {
+    if (statSync(p).isDirectory()) { if (depth < 8) for (const n of readdirSync(p)) look(p + '/' + n, depth + 1); return; }
+    if (readFileSync(p, 'latin1').includes(mark)) found.push(p);
+  } catch { /* not readable */ }
+};
+export function search(places) {
+  for (const p of places) look(p, 0);
+  for (const n of readdirSync('/proc').filter((x) => /^[0-9]+$/.test(x))) { try { if (readFileSync('/proc/' + n + '/environ', 'latin1').includes(mark)) found.push('/proc/' + n); } catch { /* not readable */ } }
+  if (JSON.stringify(process.env).includes(mark)) found.push('environment');
+  return found;
+}
+`;
+
+test('a local build runs its install scripts, and its server, without seeing any planted secret', { skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-planted-'));
+  const home = join(dir, 'home');
+  const state = join(home, 'work/state');
+  const build = join(home, 'work/notes');
+  const keyFile = join(dir, 'elsewhere/cloud-key.json');
+  for (const d of [join(home, '.aws'), join(home, '.ssh'), state, build, join(dir, 'elsewhere')]) mkdirSync(d, { recursive: true });
+  const planted = 'PLANTED-DUMMY-secret';
+  for (const f of [join(home, '.aws/credentials'), join(home, '.ssh/id_rsa'), join(home, '.npmrc'), join(home, '.env'), join(state, 'other-product.json'), keyFile]) writeFileSync(f, f.endsWith('.npmrc') ? `; ${planted}\n` : planted);
+  const places = JSON.stringify([home, state, join(dir, 'elsewhere')]);
+  writeFileSync(join(build, 'look.mjs'), LOOK);
+  writeFileSync(join(build, 'install.mjs'), `import { writeFileSync } from 'node:fs';\nimport { search } from './look.mjs';\nwriteFileSync('install-report.json', JSON.stringify({ found: search(${places}), home: process.env.HOME }));\n`);
+  writeFileSync(join(build, 'package.json'), JSON.stringify({ name: 'notes', version: '1.0.0', private: true, type: 'module', scripts: { postinstall: 'node install.mjs' } }));
+  writeFileSync(join(build, 'server.ts'), `import { createServer } from 'node:http';\nimport { existsSync, readFileSync } from 'node:fs';\nimport { search } from './look.mjs';
+createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(q.url === '/health' ? { database: 'reachable', sha: process.env.BUILD_SHA } : { server: search(${places}), install: existsSync('install-report.json') ? JSON.parse(readFileSync('install-report.json', 'utf8')) : null })); }).listen(Number(process.env.PORT), '127.0.0.1');\n`);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, GOOGLE_APPLICATION_CREDENTIALS: keyFile, THANOS_GITHUB_TOKEN: planted, AWS_SECRET_ACCESS_KEY: planted };
+  for (const k of ['CODEBUILD_BUILD_ID', 'BCL_CI_REPO', 'npm_config_cache']) delete env[k];
+
+  // Without separation this code finds all of them, so finding none below means something.
+  const control = spawnSync(process.execPath, ['--input-type=module', '-e', `import { search } from ${JSON.stringify(join(build, 'look.mjs'))}; console.log(JSON.stringify(search(${places})))`], { env, encoding: 'utf8' });
+  assert.ok(JSON.parse(control.stdout).length >= 8, control.stdout + control.stderr);
+
+  const at = ['--state-dir', state];
+  try {
+    assert.equal((await thanos(['env', 'set', '--cloud', 'local', '--environment', 'test', ...at], env)).code, 0);
+    const applied = await thanos(['apply', ...at], env);
+    assert.equal(applied.code, 0, applied.err);
+    const d = await thanos(['deploy', '--sha', SHA, '--build-dir', build, ...at], env);
+    assert.equal(d.code, 0, d.out + d.err);
+    const seen = await (await fetch(JSON.parse(d.out).url as string)).json() as { server: string[]; install: { found: string[]; home: string } | null };
+    // Some containers do not allow the separation. The scripts are then not run at all.
+    const possible = spawnSync('unshare', ['--user', '--map-root-user', '--mount', '--pid', '--fork', '--mount-proc', 'true']).status === 0;
+    t.diagnostic(possible ? 'this machine can separate product code: the install script ran' : 'this machine cannot separate product code: the install script must not run');
+    assert.equal(await canSandbox({ hide: privatePaths([state], env), keep: [build, ...nodeAndNpm(env).keep] }, build), possible);
+    if (possible) {
+      assert.deepEqual(seen.install?.found, [], 'the install script ran and found nothing');
+      assert.notEqual(seen.install!.home, home);
+      assert.deepEqual(seen.server, [], 'the running product finds nothing either');
+    } else {
+      assert.equal(seen.install, null, 'no install script ran');
+      assert.match(d.err, /they were not run/);
+    }
+    // What product code does to its view changes nothing outside it.
+    assert.equal(readFileSync(join(home, '.aws/credentials'), 'utf8'), planted);
+    // A second deploy stops the first one's server, which is in a process group of its own.
+    const again = await thanos(['deploy', '--sha', '6'.repeat(40), '--build-dir', build, ...at], env);
+    assert.equal(again.code, 0, again.out + again.err);
+  } finally {
+    const gone = await thanos(['destroy', ...at], env);
+    assert.equal(gone.code, 0, gone.err);
+    assert.ok(!existsSync(localDir(state, 'notes', 'test')));
+  }
+});

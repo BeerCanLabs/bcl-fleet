@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { infraUsable, localDir, namesOf, readInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
 import { assertOwner, type Owner } from './ownership.ts';
 import { run } from './exec.ts';
+import { canSandbox, nodeAndNpm, privatePaths, sandboxed, type Hidden } from './sandbox.ts';
 
 export const LOCAL_RESOURCES = [
   { kind: 'local:network', name: 'loopback-port', purpose: 'networking: loopback port' },
@@ -23,8 +24,9 @@ export const LOCAL_RESOURCES = [
  * credential Thanos holds under any name is never passed on.
  */
 const APP_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR'];
-/** Installing a build's dependencies also runs product code (package scripts); npm needs its cache and the network settings too. */
-const INSTALL_VARIABLES = [...APP_VARIABLES, 'HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile', 'npm_config_https_proxy', 'npm_config_noproxy', 'npm_config_registry', 'npm_config_cache'];
+/** Installing a build's dependencies also runs product code (package scripts); npm needs the network settings too. It gets an empty home folder and a cache of its own. */
+const INSTALL_VARIABLES = [...APP_VARIABLES, 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile', 'npm_config_https_proxy', 'npm_config_noproxy', 'npm_config_registry'];
+const CERTIFICATE_FILES = ['NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile'];
 
 function only(names: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return Object.fromEntries(names.filter((n) => env[n] !== undefined).map((n) => [n, env[n]]));
@@ -152,9 +154,11 @@ export async function localStopHosting(stateDir: string, env: EnvironmentRecord)
   const dir = localDir(stateDir, env.product, env.environment);
   const pid = await readPid(dir);
   if (pid && alive(pid)) {
-    try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
+    // The process was started as the leader of its own group, which also holds what it runs in.
+    const stop = (signal: NodeJS.Signals) => { try { process.kill(-pid, signal); } catch { try { process.kill(pid, signal); } catch { /* already gone */ } } };
+    stop('SIGTERM');
     for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
-    if (alive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    if (alive(pid)) stop('SIGKILL');
   }
   await rm(join(dir, 'server.pid'), { force: true });
 }
@@ -179,6 +183,23 @@ export async function checkHealth(url: string, timeoutMs = 5000): Promise<Health
   }
 }
 
+/** Install a build's packages. Their scripts run only where they cannot see the person's files; elsewhere they do not run. */
+async function installPackages(dir: string, stored: string, hidden: Hidden, isolated: boolean): Promise<void> {
+  const { npmCli, path } = nodeAndNpm();
+  const home = join(dir, 'install-home');
+  const cache = join(dir, 'npm-cache');
+  await rm(home, { recursive: true, force: true });
+  for (const d of [home, cache]) await mkdir(d, { recursive: true });
+  const args = [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund', ...(isolated ? [] : ['--ignore-scripts'])];
+  const npm = npmCli ? { cmd: process.execPath, args: [npmCli, ...args] } : { cmd: 'npm', args };
+  const env = { ...only(INSTALL_VARIABLES), PATH: path, HOME: home, npm_config_cache: cache };
+  const s = isolated ? sandboxed({ hide: hidden.hide, keep: [...hidden.keep, home, cache] }, npm.cmd, npm.args) : npm;
+  const r = await run(s.cmd, s.args, { cwd: stored, env, timeoutMs: 300_000 });
+  await rm(home, { recursive: true, force: true });
+  if (r.code !== 0) throw new Error('could not install the build dependencies: ' + (r.stderr || r.stdout).trim().split('\n').slice(-2).join(' '));
+  if (!isolated) console.error("this machine cannot keep the product's install scripts away from your files, so they were not run (docs/thanos-environments.md section 4)");
+}
+
 /** Deploy a build directory (must contain server.ts) to the local environment and wait for health. */
 export async function localDeploy(stateDir: string, env: EnvironmentRecord, buildDir: string, sha: string): Promise<{ url: string; databaseReachable: boolean }> {
   const infra = await readInfra(stateDir, env.product, env.environment);
@@ -194,17 +215,21 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   const stored = join(dir, 'builds', sha);
   await rm(stored, { recursive: true, force: true });
   await cp(buildDir, stored, { recursive: true });
+  // Product code runs from here on. It sees the build and Node, and nothing else of the home folder or of Thanos's state.
+  const runDir = join(dir, 'current');
+  const certificates = CERTIFICATE_FILES.map((n) => process.env[n]).filter((f): f is string => Boolean(f));
+  const hidden: Hidden = { hide: privatePaths([stateDir]), keep: [stored, runDir, ...nodeAndNpm().keep, ...certificates] };
+  const isolated = await canSandbox(hidden, stored);
   // Dependencies: a build that names packages but has none installed gets them installed, as a Docker build does.
   if (await exists(join(stored, 'package.json')) && !(await exists(join(stored, 'node_modules')))) {
-    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, env: only(INSTALL_VARIABLES), timeoutMs: 300_000 });
-    if (npm.code !== 0) throw new Error('could not install the build dependencies: ' + (npm.stderr || npm.stdout).trim().split('\n').slice(-2).join(' '));
+    await installPackages(dir, stored, hidden, isolated);
   }
   await localStopHosting(stateDir, env);
   // Hosting: run the stored build against the environment database.
-  const runDir = join(dir, 'current');
   await rm(runDir, { recursive: true, force: true });
   await cp(stored, runDir, { recursive: true });
-  const child = spawn(process.execPath, ['server.ts'], {
+  const server = isolated ? sandboxed(hidden, process.execPath, ['server.ts']) : { cmd: process.execPath, args: ['server.ts'] };
+  const child = spawn(server.cmd, server.args, {
     cwd: runDir, detached: true, stdio: 'ignore',
     env: { ...only(APP_VARIABLES), PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });

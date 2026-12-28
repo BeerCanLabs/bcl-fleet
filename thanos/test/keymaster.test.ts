@@ -16,6 +16,8 @@ const tmp = () => { const dir = mkdtempSync(join(tmpdir(), 'thanos-keymaster-'))
 // Fake values, not real credentials, and not shaped like a known secret format.
 const AWS_ID = 'fakekeyid-for-thanos';
 const AWS_SECRET = 'fake-aws-secret-held-in-keymaster-7Q';
+const ROLE = 'arn:aws:iam::123456789012:role/thanos-pantry';
+const TEMP = { AccessKeyId: 'faketempkeyid-for-thanos', SecretAccessKey: 'fake-temporary-secret-from-sts-3K', SessionToken: 'fake-session-token-from-sts-5W-0123456789' };
 const GCP_TOKEN = 'fake-gcp-access-token-held-in-keymaster-9Z';
 
 function fakeClouds(dir: string): string {
@@ -23,11 +25,17 @@ function fakeClouds(dir: string): string {
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'aws'), `#!/usr/bin/env node
 const fs = require('node:fs');
-fs.appendFileSync(process.env.FAKE_LOG, 'aws ' + process.argv.slice(2).join(' ') + ' id=' + (process.env.AWS_ACCESS_KEY_ID || '') + '\\n');
+fs.appendFileSync(process.env.FAKE_LOG, 'aws ' + process.argv.slice(2).join(' ') + ' id=' + (process.env.AWS_ACCESS_KEY_ID || '') + ' delivered=' + ('AWS_ROLE' in process.env) + '\\n');
+const is = (k) => process.env.AWS_ACCESS_KEY_ID === k.id && process.env.AWS_SECRET_ACCESS_KEY === k.secret && (process.env.AWS_SESSION_TOKEN || '') === k.token;
+if (process.argv[2] === 'sts' && process.argv[3] === 'assume-role') {
+  if (!is({ id: ${JSON.stringify(AWS_ID)}, secret: ${JSON.stringify(AWS_SECRET)}, token: '' }) && process.env.AWS_PROFILE !== 'machine-that-may-assume') { console.error('An error occurred (AccessDenied) when calling the AssumeRole operation'); process.exit(254); }
+  console.log(JSON.stringify({ Credentials: { ...${JSON.stringify(TEMP)}, Expiration: new Date(Date.now() + 3600000).toISOString() } }));
+  process.exit(0);
+}
 if (process.argv[2] === 'sts' && process.argv[3] === 'get-caller-identity') {
-  if (process.env.AWS_ACCESS_KEY_ID === ${JSON.stringify(AWS_ID)} && process.env.AWS_SECRET_ACCESS_KEY === ${JSON.stringify(AWS_SECRET)}) {
+  if (is(${JSON.stringify({ id: TEMP.AccessKeyId, secret: TEMP.SecretAccessKey, token: TEMP.SessionToken })})) {
     if (process.env.FAKE_ECHO_SECRET) { console.error('InvalidClientTokenId: bad key ' + process.env.AWS_SECRET_ACCESS_KEY + ' id ' + process.env.AWS_ACCESS_KEY_ID); process.exit(255); }
-    console.log(JSON.stringify({ UserId: 'AIDAFAKE', Account: '123456789012', Arn: 'arn:aws:iam::123456789012:user/thanos-pantry' }));
+    console.log(JSON.stringify({ UserId: 'AIDAFAKE', Account: '123456789012', Arn: 'arn:aws:sts::123456789012:assumed-role/thanos-pantry/bcl-thanos' }));
     process.exit(0);
   }
   console.error('Unable to locate credentials');
@@ -76,13 +84,13 @@ function allFiles(dir: string): string[] {
 }
 
 function assertNoSecretAnywhere(dir: string, ...outputs: string[]) {
-  for (const v of [AWS_SECRET, GCP_TOKEN]) {
+  for (const v of [AWS_SECRET, GCP_TOKEN, TEMP.SecretAccessKey, TEMP.SessionToken]) {
     for (const o of outputs) assert.ok(!o.includes(v), 'a secret value was printed');
     for (const f of allFiles(join(dir, 'state'))) assert.ok(!readFileSync(f, 'utf8').includes(v), 'a secret value was written to ' + f);
   }
 }
 
-const awsValue = JSON.stringify({ aws_access_key_id: AWS_ID, aws_secret_access_key: AWS_SECRET });
+const awsValue = JSON.stringify({ role_arn: ROLE, aws_access_key_id: AWS_ID, aws_secret_access_key: AWS_SECRET });
 
 test('AWS: thanos check resolves a keymaster: reference delivered by the factory harness and the cloud accepts it', () => {
   const dir = tmp(); const bin = fakeClouds(dir);
@@ -92,7 +100,8 @@ test('AWS: thanos check resolves a keymaster: reference delivered by the factory
   const j = JSON.parse(c.out);
   assert.equal(j.status, 'reachable');
   assert.match(j.detail, /keymaster:thanos\/aws-role/);
-  assert.match(readFileSync(join(dir, 'fake.log'), 'utf8'), new RegExp('id=' + AWS_ID));
+  const calls = readFileSync(join(dir, 'fake.log'), 'utf8').trim().split('\n');
+  assert.deepEqual(calls.map((l) => [/assume-role/.test(l), / id=(\S*)/.exec(l)![1], / delivered=(\S*)/.exec(l)![1]]), [[true, AWS_ID, 'false'], [false, TEMP.AccessKeyId, 'false']], 'the stored keys only assume the role; everything else uses the temporary ones');
   const ready = thanos(dir, bin, ['readiness', '--product', 'pantry-list'], { AWS_ROLE: awsValue });
   const items = JSON.parse(ready.out);
   assert.equal(items[0].stateLabel, 'Ready');
@@ -115,6 +124,36 @@ test('AWS: a keymaster: reference the harness did not deliver is Not reachable w
   const items = JSON.parse(ready.out);
   assert.equal(items[0].stateLabel, 'Not reachable');
   assert.notEqual(items[0].stateLabel, 'Not checked');
+});
+
+test('AWS: a role alone is assumed with the identity of the machine, which is used for nothing else', () => {
+  const dir = tmp(); const bin = fakeClouds(dir);
+  recordEnv(dir, bin, 'pantry-list', 'aws', 'keymaster:thanos/aws-role');
+  const value = JSON.stringify({ role_arn: ROLE, external_id: 'pantry-7' });
+  const c = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: value, AWS_PROFILE: 'machine-that-may-assume' });
+  assert.equal(JSON.parse(c.out).status, 'reachable', c.out + c.err);
+  const calls = readFileSync(join(dir, 'fake.log'), 'utf8');
+  assert.match(calls, new RegExp(`assume-role --role-arn ${ROLE} .*--duration-seconds 3600 --external-id pantry-7 `));
+  // The machine may not: said plainly, and its own identity is not used instead.
+  const no = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: value, AWS_PROFILE: 'other' });
+  assert.equal(JSON.parse(no.out).status, 'not-reachable');
+  assert.match(JSON.parse(no.out).detail, /could not be assumed: .*AccessDenied/);
+  assert.equal(readFileSync(join(dir, 'fake.log'), 'utf8').match(/get-caller-identity/g)!.length, 1);
+});
+
+test('AWS: stored keys that do not expire are refused with what to store instead; temporary ones are used as they are', () => {
+  const dir = tmp(); const bin = fakeClouds(dir);
+  recordEnv(dir, bin, 'pantry-list', 'aws', 'keymaster:thanos/aws-role');
+  const lasting = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: JSON.stringify({ aws_access_key_id: AWS_ID, aws_secret_access_key: AWS_SECRET }) });
+  assert.equal(JSON.parse(lasting.out).status, 'not-reachable');
+  assert.match(JSON.parse(lasting.out).detail, /do not expire.*role_arn/);
+  const temporary = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: JSON.stringify({ aws_access_key_id: TEMP.AccessKeyId, aws_secret_access_key: TEMP.SecretAccessKey, aws_session_token: TEMP.SessionToken }) });
+  assert.equal(JSON.parse(temporary.out).status, 'reachable', temporary.out);
+  for (const role_arn of ['arn:aws:iam::123456789012:user/x', '--profile', 7]) {
+    const bad = thanos(dir, bin, ['check', '--product', 'pantry-list'], { AWS_ROLE: JSON.stringify({ role_arn }) });
+    assert.match(JSON.parse(bad.out).detail, /role_arn is not the ARN/);
+  }
+  assertNoSecretAnywhere(dir, lasting.out, lasting.err, temporary.out, temporary.err);
 });
 
 test('AWS: a delivered value that is not AWS keys is Not reachable and the value is not repeated', () => {
