@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Definition of Ready
 
 A story may start only when it passes every **required field** and every **lens** below, and every signer the product
@@ -6,6 +7,7 @@ requires has signed its **current version**. Template: [templates/story.md](temp
 form: [templates/story.schema.json](templates/story.schema.json) (checked by `process/templates/validate.mjs`).
 
 ## Required fields
+<!-- rule-for: flow, archie, ux-designer -->
 
 1. **Product and repo.** The product id, and the repo(s), each claimed by that product in the Product Portal.
 2. **Goal.** One user-facing sentence: who gets what, and why.
@@ -34,6 +36,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
 
 ## The epic gate
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, rev -->
 
 A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
 

@@ -1,3 +1,4 @@
+<!-- rule-for: flow, archie -->
 # Approval comment format
 
 The only way a person records a grooming decision on an epic, a story, or an epic map. The `sdlc-trio` skill writes

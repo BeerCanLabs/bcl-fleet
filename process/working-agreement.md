@@ -29,5 +29,6 @@ appended only when fleet setup turns that add-on on.
 2. Each slice ends with a demo the product owner accepts or reopens.
 
 ## Secrets
+<!-- rule-owner: dale -->
 
 Secrets never land in text: files, commits, issues, comments, config, logs, or agent memory.
