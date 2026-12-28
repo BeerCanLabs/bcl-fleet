@@ -128,7 +128,8 @@ function repoNotice(product: Product): string {
   const stopped = product.kind === 'new' && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
   if (!q && !stopped) return '';
   const text = !q ? product.flowRun?.failure || product.flowRun?.progress || 'Flo did not finish setting this product up.'
-    : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo name.`
+    : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo${product.kind === 'new' ? ' name' : ''}.`
+      : q.kind === 'prove' ? `${q.repo} is not registered for this product yet. First someone who may write to it shows that it is your team's.`
       : q.kind === 'protect' ? `Flo protects the default branch of ${q.repo} only after you prove that the repo is yours.`
         : q.kind === 'not-proven' ? `It is not proven that ${q.repo} is yours, so nothing in it was changed.`
           : `A repo named ${q.repo} already exists, so Flo stopped before changing anything in it. Prove that it is yours, or use another repo name.`;

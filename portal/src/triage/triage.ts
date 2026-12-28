@@ -12,6 +12,12 @@ export const DEFAULT_FALLBACK_PRODUCT_ID = 'fallback';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+/**
+ * The most requests one person may have that nobody has sized yet. Sized requests are not counted: there is no cap on how
+ * many single-story requests may be in the backlog (process/small-work.md).
+ */
+export const MAX_UNSIZED_PER_PERSON = 200;
+
 export interface SmallWorkInput {
   repo?: unknown;
   title?: unknown;
@@ -93,6 +99,10 @@ export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): 
   };
   if (body !== undefined) request.body = body;
   if (deps.submittedBy) request.submittedBy = deps.submittedBy;
+  // Counted just before it is stored, so requests that arrive together are counted too.
+  if (deps.submittedBy && deps.store.countUnsized(deps.submittedBy) >= MAX_UNSIZED_PER_PERSON) {
+    throw new SmallWorkError('small_work_full', [`You have ${MAX_UNSIZED_PER_PERSON} requests that nobody has sized yet, the most there can be. Try again later, when some of them are sized.`]);
+  }
   return deps.store.put(request);
 }
 
