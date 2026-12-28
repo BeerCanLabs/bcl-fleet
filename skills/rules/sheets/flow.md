@@ -231,9 +231,10 @@ flowchart TD
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
    where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
    Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
-   (`Preview: https://…`), and a visual or browser check.
+   (`Preview: https://…`), and a visual or browser check. When the work is done, Cody's self-check marks the draft ready for
+   review, or keeps it a draft and says why ([self-check.md](self-check.md)).
 9. **CI.** The repo's required checks run on every push. Flo moves the card to In Review when the PR is open
-   for review. A send-back keeps the card In Review.
+   and ready for review. Nobody reviews a draft. A send-back keeps the card In Review.
 
 ## workflow.md: Steps in prose > QA and review [agent]
 
@@ -1373,6 +1374,12 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## self-check.md: Nobody reviews a draft [owner]
+
+Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
+the current commit: after a later push, also one with GitHub's "Update branch", they wait, and Flo has Cody run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
+
 ## severity-rubric.md: Severity rubric [owner]
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
@@ -1535,6 +1542,14 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
 | `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
+
+## tunables.md: Tests of a repo [agent]
+
+Read from `sdlc.yaml` on the repo's default branch, not from the portal, because it belongs to the code.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Unset: Cody names the command, and the pull request says so. |
 
 ## tunables.md: Fleet roles [agent]
 

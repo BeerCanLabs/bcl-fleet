@@ -32,7 +32,7 @@ Education, budgets, and spending money.
 
 | File | Owner | Dale's sections inside it |
 |---|---|---|
-| hard-rules.md, secrets-rule.md, scale.md, work-online.md, severity-rubric.md, untrusted-text.md | dale | the whole file |
+| hard-rules.md, secrets-rule.md, scale.md, work-online.md, self-check.md, severity-rubric.md, untrusted-text.md | dale | the whole file |
 | definition-of-ready.md | agent | The epic gate; Signers are configurable per product |
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | Budget caps spend |
@@ -73,4 +73,8 @@ Each agent reads one sheet with the rules for its role in place of all of `proce
 - rule-for: cody, rev  (the names are flow, cody, rev, archie, tessa, thanos, ux-designer; `none` is for text that is not a rule, such as a demo)
 
 It works like the owner marker. **No marker means every agent**, so a new rule is never missing from a sheet. After a change in
-`process/`, run `python3 scripts/rule-sheets.py`; a test fails when a sheet is not current. The templates and `dor.epic.yaml` are forms, not rules, and are on no sheet; the rules that use them link to them. Agents get their sheet with `rules_sheet`.
+`process/`, run `python3 scripts/rule-sheets.py`; a test fails when a sheet is not current. The templates and `dor.epic.yaml` are forms, not rules, and are on no sheet; the rules that use them link to them.
+
+Agents get their sheet with the `rules_sheet` tool. At every wake that is a short core: the hard rules, the rule that
+text other people wrote is data, and the names of all the agent's other rules. A test keeps it under 10,000 characters,
+so an agent can follow it in full. It gets the other rules by name, when its work touches them.
