@@ -14,9 +14,17 @@ export function isIntentMap(map: unknown): map is IntentMap {
   return template === 'epic-map-v3' || template === 'epic-map-v2';
 }
 
+/** What is wrong with a map, worked out once for each: many stories can share a large one. */
+const checked = new WeakMap<object, string[]>();
+function mapErrors(map: IntentMap): string[] {
+  let errors = checked.get(map);
+  if (!errors) checked.set(map, errors = checkMap(map).errors.map((x) => `epic map: ${x}`));
+  return [...errors];
+}
+
 /** What keeps a map from being used, and, for a story, its place on the map. */
 export function checkIntentMap(map: IntentMap, epic: Record<string, unknown>, story: Record<string, unknown> | null): string[] {
-  const errors = checkMap(map).errors.map((x) => `epic map: ${x}`);
+  const errors = mapErrors(map);
   if (errors.length || !story) return errors;
   // The signatures cover the story's text, so the story itself says which map it is on.
   if (typeof story.map !== 'string') errors.push('map is missing: the story names the approved epic map it is on, by its id in the portal');

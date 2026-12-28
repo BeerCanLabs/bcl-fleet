@@ -87,6 +87,19 @@ export function assertWithinLimits(value: unknown, limits: Pick<YamlLimits, 'max
   visit(value, 1);
 }
 
+/** JSON is read in time that follows its length, so it may be as large as a request, and hold more. */
+const JSON_LIMITS = { maxNodes: 50_000, maxDepth: YAML_LIMITS.maxDepth };
+
+/** The value of a text that is JSON, or undefined when it is not. */
+export function parseLimitedJson(text: string): { value: unknown } | undefined {
+  if (!/^\s*\{/.test(text)) return undefined;
+  assertShallowSource(text);
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  assertWithinLimits(value, JSON_LIMITS);
+  return { value };
+}
+
 /** Parses one YAML document within the limits. Throws YamlLimitError when it is over one. */
 export function parseLimitedYaml(text: string, budget?: YamlBudget, limits: YamlLimits = YAML_LIMITS): unknown {
   if (text.length > limits.maxChars) throw new YamlLimitError(`the document is longer than ${limits.maxChars} characters`);
