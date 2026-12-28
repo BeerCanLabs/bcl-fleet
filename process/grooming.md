@@ -95,7 +95,8 @@ is the next step, and it runs only after that gate.
    capability, assigned to the matching slice. The stories are drafts: they are not Ready until they pass that
    product's Ready rules.
 5. **A change needs re-approval.** If the epic or map version moves, earlier approvals are stale and breakdown
-   is refused until the current version is approved again.
+   is refused until the current version is approved again. An intent map that waits for approval does not touch the approved
+   one, which counts until then ([definition-of-ready.md](definition-of-ready.md#the-epic-gate)).
 
 ```bash
 node portal/src/grooming/cli.ts propose process/templates/examples/prd.example.md --product widget-shop --team team.yaml --data .portal-data

@@ -78,8 +78,9 @@ flowchart TD
    approval counts: team member, role held, current version. Missing items go back to the author as a single comment listing them.
 4. **Sign.** Every signer the product requires signs the **current version** of the story. Any edit to the goal,
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
-5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses
-   Ready until the product team approves the new version.
+5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the
+   [epic gate](definition-of-ready.md#the-epic-gate) says what holds: with an intent map, work goes on from the last approved
+   one until the product team approves the change; with a map approved on GitHub, the story loses Ready until then.
 6. **Plan.** At phase planning ([phases.md](phases.md)) the product owner has chosen to start the phase. Flo
    proposes the Ready stories of this phase's slices whose needed demos are already [green](phases.md#when-a-demo-is-green). Flo
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
