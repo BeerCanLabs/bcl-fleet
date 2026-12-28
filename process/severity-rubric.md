@@ -25,8 +25,8 @@ any kept blocker**: it counts as a send-back, Cody fixes it, and Rev reviews the
 waits for one ([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
 
 The merge gate does not merge the head it was found on. A new head that Rev approves clears it. It is one
-juror's finding, so on its own it never closes a pull request (decided by Dale Sackrider, December 28, 2026). At the round
-limit (`max_retry_loops`, [workflow.md](workflow.md) step 12) it goes on the round's ballot with everything else, under the
+juror's finding, so on its own it never closes a pull request (decided by Dale Sackrider, December 28, 2026). On the
+story's last attempt (`max_retry_loops`, [workflow.md](workflow.md) step 12) it goes on the round's ballot with everything else, under the
 usual `review.keep_threshold.blocker`. Kept, it closes the pull request for a rethink. Not kept, it is dropped and the
 round ends as it would without it. Rev's record names a dropped one, so it is not voted on again on the same head. A vote
 that fails is `review-error`, as for any finding: nothing is closed and nothing approved. When it names a file and rule whose question is already open, or asks for the

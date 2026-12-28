@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.3.0",
-  "bclFleetCommit": "23ac8d09e94cba4335dc72ad216dfa87f8e518c7",
+  "bclFleetCommit": "8969de784b102c27699a809c958f28d61b6b6324",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         },
         {
           "id": "epic-map",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
         },
         {
           "id": "triage",
@@ -53,12 +53,11 @@
           "contents": "write",
           "pull_requests": "write",
           "issues": "write",
+          "administration": "write",
           "organization_projects": "write",
           "workflows": "write"
         },
-        "optional": {
-          "administration": "write"
-        }
+        "optional": {}
       },
       "secretRefs": [
         {
@@ -107,7 +106,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.2.0"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -154,12 +153,12 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.3.0",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.3.0"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -290,7 +289,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.2.0",
+          "version": "0.3.0",
           "addon": "fleet"
         },
         {

@@ -219,8 +219,8 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
 ([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
 reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
 
-**Definition versions.** A change to the fleet definition takes a new version (this list is version `0.3.0`, in
-which Administration is no longer part of Flo's minimum; `0.1.0` did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
+**Definition versions.** A change to the fleet definition takes a new version (`DEFINITION_VERSION` in
+`installer/src/definition.ts`; `0.1.0` did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
 
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 

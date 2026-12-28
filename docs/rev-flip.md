@@ -21,7 +21,7 @@ review:
   juror_model_tier: economy
   rev_model_tier: premium
   require_distinct_juror_models: true
-  max_retry_loops: 3
+  max_retry_loops: 5             # failed attempts of any kind that stop the story
   keep_threshold:
     blocker: 1
     bug: 2
@@ -69,16 +69,17 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
 8. **Verdict.**
    - No kept blocker or bug, CI green on the reviewed head: Rev **approves** pinned to the head SHA.
    - Kept blocker or bug: Rev posts the findings as a comment (never REQUEST_CHANGES), Flo sends the PR back to
-     Cody, send-back count + 1. After `max_retry_loops` send-backs (three by default) the next kept blocker or bug
-     closes the PR instead: Cody closes it and writes a rethink note (`process/workflow.md` step 12).
+     Cody, failed attempts + 1. The failed attempt with number `max_retry_loops` (5 by default; QA failures and juror errors
+     count too) closes the PR instead: Cody closes it and writes a rethink note, and the story stops
+     (`process/review-loop.md`, "When a story stops"). `send_backs` in the record is this shared count.
    - Nits: posted in the report as notes.
    - Owner decisions: one that any voter keeps is an open question. It never sends back and never withholds approval.
    - Contradiction: a kept finding that asks for the opposite of the last round's change, for the same file and rule,
      becomes an open question with its safe placeholder. It is not a send-back and is not counted as one, and neither
      is a later finding on a question that is already open (`process/review-loop.md`). Pull requests only, not epics.
-   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back. At the round limit it is on the
+   - Late blocker: counted as a kept blocker without a vote, so it sends the pull request back. On the last attempt it is on the
      pass 2 ballot, also when no juror found anything else, and closes the pull request only when the vote keeps it (`process/severity-rubric.md`, "A blocker found late").
-   - Incomplete panel: `review-error`, no approval and no send-back.
+   - Incomplete panel: `review-error`, no approval and no send-back, one failed attempt.
 9. **Later rounds.** Round 2 and later give jurors the previous kept findings and a list of the lines changed since the
    previously reviewed head, and ask them to review only those. A new finding on an unchanged line is refused unless it is a kept finding still not
    fixed. A **blocker** found there does not fail the round: it is not voted on, and it
@@ -124,10 +125,11 @@ GitHub through `access/`: the author, the reviews, the head, the comments and th
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
 request, when Rev posted another verdict for the same head later, or when a required check is not green.
-It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
+The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
+read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
 takes no one's word for it. A late blocker of an earlier head holds nothing: the approved head was reviewed since. Neither does one that Rev's record
-for this head lists in `dropped_late_blocker_ids`: the jury voted on it at the round limit and did not keep it.
+for this head lists in `dropped_late_blocker_ids`: the jury voted on it on the last attempt and did not keep it.
 When a person has accepted every late blocker of a head that was sent back for nothing else, it answers
 `late_blocker_accepted` with their ids. Flo hands the pull request to Rev again with those ids, and Rev counts the same round
 once more. Nobody has to ask for that, and no step waits for an acceptance.
@@ -145,7 +147,7 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 |---|---|
 | Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
-| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back. The panel never continues short. |
+| Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back, one failed attempt. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |
 | Head moved mid-round | Discard, start a new round on the new head. |
 | Diff could not load in full | `review-error` with `incomplete_diff`; never review a partial diff. |
@@ -178,7 +180,7 @@ product team is asked to approve it. The round is the story round, on the epic t
    Ready. Rev needs its GitHub login configured (section 4), and a factory that supports agent calls
    to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)). When the portal cannot be reached that way the
    tool says why and records nothing.
-6. After `max_retry_loops` send-backs the epic is held for a person.
+6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.
 
 The epic text and map are fenced as untrusted data. If the text changes during the round, the verdict is discarded.
