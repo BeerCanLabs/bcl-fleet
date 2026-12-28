@@ -372,10 +372,14 @@ never calls GitHub for it.
    dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
    or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
    is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
-   product, and the product page and the run's progress say whether the default branch is protected.
-3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
-   projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. They ask for Workflows (write) too, for
+   product. For existing repos nobody asked to protect, the wake holds `branchCheck` and Flo only looks
+   (`check_default_branches`). She looks again at every go on an approved map, since rules change. The product page and the run's progress always say whether the default branch is protected
+   and when Flo looked. When it is not, or nobody has confirmed it, they, and the setup chat if the run ends while it is
+   open, warn that an agent could merge its own work, and work carries on.
+3. **Flo's GitHub App permissions.** Flo's minimum permissions include Organization projects (write) on the
+   organization, so readiness ("GitHub Apps with the permissions correct for that agent") and the GitHub App guided setup
+   creates both ask for it. The app also starts with Administration (write), which Flo needs only while she sets up a
+   repo and which is then removed ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
    the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's

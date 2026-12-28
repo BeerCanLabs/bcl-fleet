@@ -12,7 +12,7 @@ import { agentListOf } from './installed-agent.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
-import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
 import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
@@ -140,9 +140,10 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink };
+  const setup = holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : '';
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink };
 }
 
 export class FactoryReadiness {

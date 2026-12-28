@@ -140,7 +140,7 @@ class FakeGitHub:
             if self.not_ready.get(m.group(1)):
                 self.not_ready[m.group(1)] -= 1
                 return 404, {"message": "Branch not found"}
-            return (200, {"name": m.group(2)}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
+            return (200, {"name": m.group(2), "protected": bool(repo.get("older_protection") or self.rulesets.get(m.group(1))), "protection": {"enabled": bool(repo.get("older_protection"))}}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/sdlc\.yaml$", path)
         if m:
             repo = m.group(1)
@@ -311,7 +311,7 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "protect_default_branch", "check_repo_access"])
+        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "protect_default_branch", "check_repo_access"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertIn("README.md", text)
@@ -679,6 +679,39 @@ class OnboardProductSkillTest(unittest.TestCase):
         # Read back later without the yes: it is protected, and nothing is changed.
         self.assertTrue(self.commit(**own)["protection"]["protected"])
         self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+
+    def test_looking_at_repos_says_whether_an_agent_could_merge_its_own_work_and_changes_nothing(self):
+        rules = onboard_product._ruleset()
+        without = lambda kind: [{**rules, "rules": [r for r in rules["rules"] if r["type"] != kind]}]
+        pull = next(r for r in rules["rules"] if r["type"] == "pull_request")
+        unapproved = {**pull, "parameters": {**pull["parameters"], "required_approving_review_count": 0}}
+        stale = {**pull, "parameters": {**pull["parameters"], "dismiss_stale_reviews_on_push": False}}
+        # name -> rulesets, expected answer, what the reason names
+        cases = {
+            "safe": ([rules], True, None),
+            "other-check": (without("required_status_checks"), True, "also does not require the test status check"),
+            "open": ([], False, "a pull request, one approval"),
+            "checks-only": (without("pull_request"), False, "a pull request"),
+            "no-approval": ([{**rules, "rules": [unapproved]}], False, "one approval"),
+            "stale": ([{**rules, "rules": [stale]}], False, "dismissing approvals"),
+            "older": ([], None, "older branch protection"),
+            "older-and-ruleset": (without("pull_request"), None, "older branch protection"),
+        }
+        for name, (have, _, _) in cases.items():
+            self.gh.add_repo(f"acme/{name}")
+            self.gh.rulesets[f"acme/{name}"] = have
+        for name in ("older", "older-and-ruleset"):
+            self.gh.repos[f"acme/{name}"]["older_protection"] = True
+        out = call("check_default_branches", repos=[f"acme/{n}" for n in cases] + ["acme/nowhere"])
+        self.assertTrue(out["ok"], out)
+        *seen, nowhere = out["branches"]
+        for branch, (name, (_, protected, why)) in zip(seen, cases.items(), strict=True):
+            self.assertEqual((branch["repo"], branch["protected"]), (f"acme/{name}", protected), branch)
+            self.assertIn(why, branch["reason"]) if why else self.assertNotIn("reason", branch)
+        self.assertEqual((nowhere["repo"], nowhere["protected"]), ("acme/nowhere", None))
+        self.assertEqual({c["method"] for c in self.gh.calls}, {"GET"})
+        for bad in (None, [], ["acme"], "acme/safe"):
+            self.assertEqual(call("check_default_branches", repos=bad)["error"], "input_invalid")
 
     def test_protecting_an_existing_repo_needs_the_person_who_said_yes(self):
         self.gh.add_repo("acme/acme-widgets", made=True)

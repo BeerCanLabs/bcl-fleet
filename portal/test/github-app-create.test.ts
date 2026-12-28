@@ -11,7 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
-import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
+import { REQUIRED_PERMISSIONS, SETUP_PERMISSIONS } from '../src/github/identities.ts';
 import { freePort } from './helpers/free-port.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
@@ -176,7 +176,7 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     const starts = ff.calls.filter((c) => c.path.endsWith('/github-app/start'));
     assert.equal(starts.length, 1);
     assert.equal(starts[0]!.path, '/api/v1/keymaster/agents/acme-flow/github-app/start');
-    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: REQUIRED_PERMISSIONS.flow }, 'the start carries the fleet org and Flo\'s minimum permissions');
+    assert.deepEqual(starts[0]!.body, { org: 'acme', permissions: { ...REQUIRED_PERMISSIONS.flow, administration: 'write' } }, 'the start carries the fleet org, Flo\'s minimum permissions and the one she needs for setup');
     assert.match(starts[0]!.auth, /^tok-/, 'the start uses the signed-in admin\'s own factory authorization');
 
     const form = formOf(page);
@@ -379,7 +379,7 @@ test('each agent\'s start carries that agent\'s minimum permissions', async () =
     const cookie = await signIn(base, origin);
     for (const role of ROLES) assert.equal((await create(base, cookie, role)).status, 200, role);
     const bodies = Object.fromEntries(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).map((c) => [c.path.split('/')[5]!.replace(/^acme-/, ''), c.body]));
-    for (const role of ROLES) assert.deepEqual(bodies[role], { org: 'acme', permissions: (REQUIRED_PERMISSIONS as Record<string, unknown>)[role] }, role);
+    for (const role of ROLES) assert.deepEqual(bodies[role], { org: 'acme', permissions: { ...(REQUIRED_PERMISSIONS as Record<string, object>)[role], ...SETUP_PERMISSIONS[role] } }, role);
   } finally { await close(app, ff.server); }
 });
 

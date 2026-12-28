@@ -754,6 +754,15 @@ test('the chat says whether the test product\'s default branch is protected', as
   }
 });
 
+test('the chat gives the warning that an agent could merge its own work, after setting up the test product', async () => {
+  const progress = "Flo's run run-1 finished. Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.";
+  const c = await startChat({ saved: complete, search: '?testproduct=1', flowRun: () => ({ runId: 'run-1', state: 'succeeded', progress, result: 'Done.', purpose: 'onboarding' }) });
+  try {
+    await c.click("Create the fleet's test product");
+    assert.ok(c.messages().some((m) => m.startsWith('Warning: an agent may be able to merge its own work.')), c.messages().join('\n'));
+  } finally { c.close(); }
+});
+
 /** Product onboarding for an existing product, kept at the repo question. */
 async function atRepo(admin = true) {
   const flowRun = () => ({ runId: 'run-1', state: 'running' as const, progress: 'Flo is onboarding it.' });

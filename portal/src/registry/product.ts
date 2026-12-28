@@ -101,6 +101,8 @@ export interface FlowOnboardingReport {
   repoExisted?: boolean;
   /** Whether GitHub showed the default branch rules in force after onboarding. */
   branchProtected?: boolean;
+  /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
+  branches?: Array<{ repo: string; protected: boolean | null }>;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
@@ -108,6 +110,8 @@ export interface FlowOnboardingReport {
 }
 
 export interface FlowOnboardingRecord {
+  /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
+  branchCheck?: { productId: string; repos: string[] };
   /** The person whose one-time code this run checks. */
   ownershipBy?: string;
   /** The existing repo this run checks before it is registered. */
@@ -127,8 +131,13 @@ export interface Product extends RegistrationInput {
   boardUrl?: string;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
-  /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
+  /** Whether the default branch was protected when Flo set the product up or was asked to protect it. Not known when left out. */
   branchProtected?: boolean;
+  /**
+   * What Flo saw when she last looked at the repos: whether an agent could merge its own work, null when that is not
+   * known. Kept apart from branchProtected, which settles a person's yes to protecting the repo; a look does not.
+   */
+  branchLook?: { protected: boolean | null; repos: string[]; at: string };
   /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
@@ -325,6 +334,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
+    delete next.branchLook;
     this.products.set(productId, next);
     return next;
   }
@@ -334,6 +344,16 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, branchProtected };
+    delete next.branchLook;
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** What Flo saw when she looked at the product's repos and changed nothing. */
+  async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, branchLook: structuredClone(branchLook) };
     this.products.set(productId, next);
     return next;
   }
@@ -549,6 +569,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
     return this.change(() => super.recordBranchProtection(productId, branchProtected));
+  }
+
+  override async recordBranchLook(productId: string, branchLook: NonNullable<Product['branchLook']>): Promise<Product> {
+    return this.change(() => super.recordBranchLook(productId, branchLook));
   }
 
   override async recordRepo(productId: string, change: RepoChange): Promise<Product> {
