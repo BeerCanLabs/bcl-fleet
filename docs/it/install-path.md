@@ -502,6 +502,21 @@ agent declares it and a person approved it. The fleet's skills declare every Git
   factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
   `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
 
+### Cody's workspace
+
+A factory with workspaces (agent-factory TSK-727) gives an agent a container with git and build tools for each job. Cody builds, tests
+and pushes there, and only in the repositories that his policy names (`workspace.repositories`, exact names, at most 50).
+
+- **The portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
+  fleet setup. It never takes one away, and changes nothing else in the policy.
+- **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
+  in `workspace.packageSites` of Cody's policy. What an admin set there stays.
+- **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`).
+- **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit. It does not take the agent's word for it.
+- **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
+  Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.
+- A workspace ends with its job, and what was not pushed is lost.
+
 ### Stories at the same time
 
 A factory with teams (agent-factory TSK-726) runs the jobs of an agent side by side once the agent's policy names a team, and
@@ -540,7 +555,7 @@ tried on a running factory). So, whatever is set up:
 
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
-| Cody | build, test or push code, or open a pull request | a workspace for coding agents |
+| Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
 | Every agent | write comments, issues, epics, stories, labels, cards, statuses, approvals, merges or tickets on GitHub | tools for it in the fleet's skills |

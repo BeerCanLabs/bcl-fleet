@@ -26,7 +26,7 @@ def available() -> bool:
     return _factory_call() is not None
 
 
-def call(name: str, arguments: dict) -> dict:
+def ask_workspace(name: str, arguments: dict) -> dict:
     """The workspace's own answer. Anything that is not one is an error, never a pass."""
     ask = _factory_call()
     try:
@@ -53,7 +53,7 @@ class Workspace:
 
     def _shell(self, command: str, seconds: float) -> dict:
         seconds = min(max(1, int(seconds)), MOST_SECONDS)
-        said = call("workspace_run", {"repository": self.repo, "command": command, "timeout_seconds": seconds})
+        said = ask_workspace("workspace_run", {"repository": self.repo, "command": command, "timeout_seconds": seconds})
         code = said.get("exitCode")
         stopped = bool(said.get("stopped"))
         if not stopped and (not isinstance(code, int) or isinstance(code, bool)):

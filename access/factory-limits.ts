@@ -3,16 +3,17 @@
 // no shell, no general GitHub tool (agent-factory runtimes/agent-runtime, GAP-549 and GAP-550, read at ab22cdb). A line goes
 // when its tool is there.
 
+const CODY = 'Cody cannot build, test or push code, or open a pull request';
 const CANNOT = [
-  'Cody cannot build, test or push code, or open a pull request',
   'Tessa cannot run browser or load checks',
   'Thanos cannot run the deploy commands or read a build log, so a person creates the CI/CD job that deploys',
   'no agent has a tool yet to write comments, issues, labels, cards, statuses, approvals or merges on GitHub',
 ];
 
 export const AGENT_WORK_LABEL = 'Agents do all of their work on the factory';
-export const AGENT_WORK_DETAIL = `Not ready, and nothing you can set up changes it yet: ${CANNOT.join('; ')}. `
-  + 'Building, testing and deploying wait for two factory features, a workspace for coding agents and a connector for CI jobs. The GitHub work waits for tools in the fleet. '
+/** `codyBuilds`: Cody has a workspace on this factory. */
+export const agentWorkDetail = (codyBuilds: boolean): string => `Not ready, and nothing you can set up changes it yet: ${[...(codyBuilds ? [] : [CODY]), ...CANNOT].join('; ')}. `
+  + `${codyBuilds ? 'Browser checks and deploying wait for a factory feature, a connector for CI jobs.' : 'Building, testing and deploying wait for two factory features, a workspace for coding agents and a connector for CI jobs.'} The GitHub work waits for tools in the fleet. `
   + "Until then people do these steps, and review and merge by the repo's own branch protection: Flo's merge check counts only Rev's own approval, so it says no.";
 
 /** Chat a factory can have and the fleet cannot use: nothing in the fleet or the shared runtime reads or answers there. */

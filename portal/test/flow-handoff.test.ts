@@ -25,6 +25,8 @@ interface FactoryOpts {
   noRunId?: boolean;
   runState?: string;
   expireFirstToken?: boolean;
+  /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
+  cody?: { policy: Record<string, unknown>; put?: number };
 }
 
 /** Stand-in for the factory authorization server and API. Records every call; never a real factory. */
@@ -85,6 +87,15 @@ async function fakeFactory(opts: FactoryOpts = {}) {
     if (url.pathname === '/api/v1/whoami') {
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
       return json(200, { actor: 'user:pat.po', roles: [] });
+    }
+    if (opts.cody && tokens.has(bearer)) {
+      if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
+      if (url.pathname === '/api/v1/agents/acme-cody/policy') {
+        if (req.method === 'GET') return json(200, { ...opts.cody.policy, revision: 'p1:1' });
+        if (opts.cody.put) return json(opts.cody.put, { error: 'forbidden' });
+        opts.cody.policy = JSON.parse(raw) as Record<string, unknown>;
+        return json(200, opts.cody.policy);
+      }
     }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
     if (wake && agents.down) return void req.socket.destroy();
@@ -273,6 +284,21 @@ test('go waits while Flo checks another repo of the product, and not when that c
     await registry.recordFlowRun('widget-shop', { ...check, state: 'stuck' });
     assert.equal((await go(base, cookie)).status, 200);
   } finally { await closeAll(app, ff.server); }
+});
+
+test('go lets Cody work in the product\'s repo when the person may; when not, Flo starts all the same', async () => {
+  for (const put of [undefined, 403, 500]) {
+    const cody = { policy: { routes: ['github'] } as Record<string, unknown>, ...(put ? { put } : {}) };
+    const ff = await fakeFactory({ cody });
+    const { app, base, registry } = await startPortal(ff.url);
+    try {
+      const cookie = await factorySignIn(base);
+      await registerAndApprove(base, cookie, registry);
+      assert.equal((await go(base, cookie)).status, 200, `HTTP ${put ?? 200}`);
+      assert.deepEqual((cody.policy.workspace as { repositories?: string[] } | undefined)?.repositories, put ? undefined : ['example-org/widget-shop']);
+      assert.equal(ff.calls.filter((c) => c.path.endsWith('/wake')).length, 2, 'the onboarding and the go');
+    } finally { await closeAll(app, ff.server); }
+  }
 });
 
 test('go is refused while the product\'s repo is not registered', async () => {
