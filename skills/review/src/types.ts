@@ -35,7 +35,7 @@ export interface JurorReview {
 }
 
 /** A late blocker of an earlier round, as that round's result gave it. */
-export interface PriorLateBlocker extends Pick<Finding, 'file' | 'line' | 'finding' | 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder'> {
+export interface PriorLateBlocker extends Pick<Finding, 'file' | 'line' | 'finding' | 'suggested_fix' | 'rule' | 'change' | 'safe_placeholder' | 'section'> {
   /** The head it was found on. A round on another head reviews that head's code, so it no longer counts there. */
   head_sha: string;
   dropped?: true;

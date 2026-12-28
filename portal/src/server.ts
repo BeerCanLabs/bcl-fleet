@@ -104,6 +104,7 @@ import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, 
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
+import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import {
@@ -1261,7 +1262,7 @@ export function createPortal(deps: PortalDeps) {
   // It lives as long as the portal, so GitHub's return finds the setup this session started.
   const setupReads = new SharedReads();
   const thanosChecks = new SharedReads();
-  /** Whose rights were used for a product's CI job entries already, so that looking at a product does not ask the factory each time. */
+  /** Whose rights were used for what a product needs in the agents' policies, so that looking at a product does not ask the factory each time. */
   const jobsTried = new Map<string, number>();
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
@@ -1488,15 +1489,31 @@ export function createPortal(deps: PortalDeps) {
   };
   // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
   const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
+  const productRepos = async (): Promise<string[]> => [...new Set((await deps.registry.list()).flatMap((p) => p.repos))];
+  /** Adds repos to those Cody may work in on the factory, as this person. */
+  const allowCody = async (by: PortalSession, repos: readonly string[]): Promise<WorkspaceAnswer> => {
+    const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+    if (!factory || !repos.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
+    const found = await factory.fleetAgents(by);
+    if ('problem' in found) return { state: 'unknown', missing: [...repos], detail: found.problem.replace(/\.$/, '') };
+    const cody = found.agents.find((x) => x.role === 'cody')!;
+    return allowWorkspace((method, path, body) => factory.request(by, method, path, body), cody.id, repos);
+  };
+  /** What adding a product needs in the agents' policies, as the person who added it: Cody's repos and the CI jobs. False when something is missing. */
+  const allowAgents = async (by: PortalSession, product: Product): Promise<boolean> => {
+    if (!appSetupFactory || !product.repos.length) return true;
+    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product)]);
+    return cody.state === 'ready' && jobs;
+  };
   // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
     const [real, fleet] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
-      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, { products: await deps.registry.list(), branch: jobsBranch() }) ?? null,
+      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }) ?? null,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -1538,7 +1555,7 @@ export function createPortal(deps: PortalDeps) {
           defaults: await defaults(),
         });
         const saved = await deps.registry.get(product.productId) ?? product;
-        await allowJobsFor(signedIn, saved);
+        await allowAgents(signedIn, saved);
         return { status: 201, body: { product: saved, flowRun, repoQuestion: repoQuestion(saved) } };
       };
       const isView = req.method === 'GET';
@@ -1553,7 +1570,7 @@ export function createPortal(deps: PortalDeps) {
         if (now.flowRun?.state === 'succeeded' && now.flowRun.startedBy === signedIn.principal && now.repos.length && !(Date.now() < (jobsTried.get(key) ?? 0))) {
           // Asked again after ten minutes when it did not work, for example because the factory did not answer.
           jobsTried.set(key, Date.now() + 10 * 60_000);
-          if (await allowJobsFor(signedIn, now)) jobsTried.set(key, Infinity);
+          if (await allowAgents(signedIn, now)) jobsTried.set(key, Infinity);
         }
         return now;
       };
@@ -1928,6 +1945,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
           return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
+        }
+        // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
+        if (url.pathname === '/portal-api/cody-repos') {
+          if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          setupReads.forget(session.id + ' ');
+          const done = await allowCody(session, await productRepos());
+          setupReads.forget(session.id + ' ');
+          return send(res, done.state === 'ready' ? 200 : 409, { state: done.state, message: `${done.detail}.` });
         }
         // Thanos environment for a product, recorded from guided setup (#108). Fleet admin only.
         if (parts[1] === 'thanos-environments' && parts[2] && parts.length === 3) {
@@ -2965,6 +2991,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
         if (!already) {
+          // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
+          if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
           flow = flowRunner.takeOverApprovedMap
             ? await flowRunner.takeOverApprovedMap({
               product,

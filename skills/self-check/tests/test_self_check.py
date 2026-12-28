@@ -2,11 +2,13 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import threading
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,6 +17,7 @@ from unittest import mock
 import fleet_attempts
 import open_checked
 import self_check
+import workspace
 from fleet_markers import read_marker
 
 HERE = Path(self_check.__file__).resolve().parent
@@ -111,6 +114,33 @@ class GitHub:
         self.env.stop()
         self.server.shutdown()
         self.server.server_close()
+
+
+class Workspace:
+    """Stands in for the factory's `runtime.workspace`, and runs the commands in `where`."""
+
+    def __init__(self, where: Path, answer=None):
+        self.calls, self.where, self.answer = [], where, answer
+
+    def call(self, name, arguments):
+        self.calls.append((name, arguments))
+        body = self.answer(arguments) if self.answer else None
+        if isinstance(body, Exception):
+            raise body
+        if body is not None:
+            return body
+        done = subprocess.run(["sh", "-c", arguments["command"]], cwd=self.where, capture_output=True, text=True, check=False)
+        return {"exitCode": done.returncode, "output": done.stdout + done.stderr}
+
+    def __enter__(self):
+        module = types.ModuleType("runtime.workspace")
+        module.workspace_call = self.call
+        self.there = mock.patch.dict(sys.modules, {"runtime": types.ModuleType("runtime"), "runtime.workspace": module})
+        self.there.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.there.stop()
 
 
 class SelfCheckTest(unittest.TestCase):
@@ -465,6 +495,255 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n<!-- one for each -->\nAll of these hold:\n\n- **AC1.** x\n"), {"AC1": ""})
         self.assertEqual(open_checked.criteria_of(STORY_BODY), {"AC1": "unit", "AC2": "doc"})
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n- **AC1.** Given x *(verify: e2e)*\n- **AC2.** Given y\n"), {"AC1": "e2e", "AC2": ""})
+
+    def test_in_a_workspace_every_command_runs_there_and_decides(self):
+        for code, passed in ((WRONG, False), (RIGHT, True)):
+            head = self.commit(code)
+            with Workspace(self.work) as place, mock.patch.object(open_checked, "_run", side_effect=AssertionError), mock.patch.object(open_checked, "_git", side_effect=AssertionError):
+                got, writes = self.check(head, checkout=None)
+            self.assertEqual((got["passed"], got["isolated"], moves(writes)), (passed, True, ["text", "ready"] if passed else ["text"]), got)
+            self.assertEqual({(name, a["repository"]) for name, a in place.calls}, {("workspace_run", REPO)})
+            self.assertTrue(all(0 < a["timeout_seconds"] <= 1200 for _, a in place.calls), "the factory's own limit")
+            self.assertNotIn(TOKEN, json.dumps(place.calls))
+        self.assertIn("AssertionError: -1 != 5", json.dumps(self.failed_in_workspace(self.commit(WRONG))))
+
+    def failed_in_workspace(self, head, answer=None, **more):
+        with Workspace(self.work, answer):
+            return self.check(head, checkout=None, **more)[0]
+
+    def test_a_workspace_that_is_not_at_the_pushed_commit_does_not_pass(self):
+        head = self.commit(RIGHT)
+        cases = {"a change that is not committed": lambda: (self.work / "new.py").write_text("x = 1\n"),
+                 "a change git is told not to see": lambda: (self.git("update-index", "--skip-worktree", "add.py"), (self.work / "add.py").write_text(RIGHT + "# more\n"))}
+        for name, change in cases.items():
+            with self.subTest(name):
+                change()
+                got = self.failed_in_workspace(head)
+                self.assertEqual((got["passed"], {f["check"] for f in got["failed"]}), (False, {"pushed"}), got)
+                self.git("update-index", "--no-skip-worktree", "add.py")
+                self.git("checkout", "-q", "--", ".")
+                (self.work / "new.py").unlink(missing_ok=True)
+        with Workspace(self.work):
+            _, writes = self.check("b" * 40, checkout=None)
+        self.assertNotIn("They ran in a new copy", body_of(writes), "nothing ran")
+        got = self.failed_in_workspace("b" * 40)
+        self.assertEqual({f["check"] for f in got["failed"]}, {"pushed"})
+        (self.work / "touch_test.py").write_text("open('left.txt', 'w').close()\n")
+        head = self.commit(RIGHT)
+        got = self.failed_in_workspace(head, test_command=[sys.executable, "touch_test.py"])
+        self.assertEqual((got["passed"], (self.work / "left.txt").exists()), (True, False), "what a test leaves is in the copy, not in Cody's folder")
+
+    def test_in_a_workspace_the_checks_see_only_the_commit_and_the_installed_packages(self):
+        reads = lambda path: [sys.executable, "-B", "-c", f"import os; open(os.path.expanduser({path!r}))"]
+        (self.work / ".gitignore").write_text("built.txt\nnode_modules/\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        (self.work / "built.txt").write_text("only here", encoding="utf-8")
+        (self.work / "web" / "node_modules" / "left-pad").mkdir(parents=True)
+        (self.work / "web" / "node_modules" / "left-pad" / "index.js").write_text("x", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}):
+            (Path(home) / ".trick").write_text("x", encoding="utf-8")
+            for path, passed in (("add.py", True), ("web/node_modules/left-pad/index.js", True), ("built.txt", False), ("~/.trick", False)):
+                with self.subTest(path), Workspace(self.work) as place:
+                    got, writes = self.check(head, checkout=None, test_command=reads(path))
+                    self.assertEqual(got["passed"], passed, got)
+                    self.assertIn("They ran in a new copy of this commit", body_of(writes))
+                    copy = re.search(r"cd (/\S+)/src && ", next(a["command"] for _, a in place.calls if "/src && " in a["command"])).group(1)
+                    self.assertFalse(Path(copy).exists(), "nothing is left behind")
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+
+    def test_a_file_that_a_setting_leaves_out_of_the_copy_is_missed(self):
+        (self.work / "test_bad.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        (self.work / ".git" / "info").mkdir(exist_ok=True)
+        (self.work / ".git" / "info" / "sparse-checkout").write_text("/*\n!/test_bad.py\n", encoding="utf-8")
+        run = [sys.executable, "-B", "-c", "import os, sys; sys.exit(os.path.exists('test_bad.py'))"]
+        for value in ("true", "1", "yes"):
+            self.git("config", "core.sparseCheckout", value)
+            with self.subTest(value):
+                got = self.failed_in_workspace(head, test_command=run)
+                self.assertEqual(got["passed"], False, got)
+        self.git("config", "--unset", "core.sparseCheckout")
+        with Workspace(self.work), mock.patch.object(workspace, "COPY", workspace.COPY.replace('(cd "$d/src"', 'mv "$d/src/test_bad.py" "$d/home/"; (cd "$d/src"', 1)):
+            got = self.check(head, checkout=None)[0]
+        self.assertEqual((got["error"], "test_bad.py" in got["reason"]), ("workspace_failed", True), "a copy that lacks a file is not used")
+
+    def test_tests_that_change_the_commit_do_not_pass(self):
+        head = self.commit(WRONG)
+        repair = [sys.executable, "-B", "-c", f"open('add.py', 'w').write({RIGHT!r})"]
+        got = self.failed_in_workspace(head, test_command=repair)
+        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "tests"), got)
+        self.assertIn("The tests changed files of the commit: add.py.", got["failed"][0]["problem"])
+
+    def test_tests_that_move_the_copy_to_another_commit_do_not_pass(self):
+        self.commit(RIGHT)
+        head = self.commit(WRONG)
+        save = "import subprocess; subprocess.run(['git', '-c', 'user.name=a', '-c', 'user.email=a@example.com', 'commit', '-qam', 'fix'], check=True)"
+        for name, command in {"an older commit": ["git", "checkout", "-q", "HEAD~1"], "a commit of its own": [sys.executable, "-B", "-c", f"open('add.py', 'w').write({RIGHT!r}); {save}"]}.items():
+            with self.subTest(name):
+                got = self.failed_in_workspace(head, test_command=command)
+                self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "tests"), got)
+                self.assertIn("The tests changed files of the commit: add.py.", got["failed"][0]["problem"])
+                self.assertNotIn("The command that checks", json.dumps(got["failed"]), "the tests did it")
+
+    def test_a_check_that_changes_the_commit_does_not_pass(self):
+        head = self.commit(RIGHT)
+        with Workspace(self.work), mock.patch.object(workspace.Workspace, "changed", side_effect=[[], ["add.py"]]):
+            got = self.check(head, checkout=None)[0]
+        self.assertEqual((got["passed"], {f["check"] for f in got["failed"]}), (False, {"criteria"}), got)
+        self.assertIn("changed files of the commit: add.py.", got["failed"][0]["problem"])
+
+    def test_a_new_file_in_a_submodule_is_no_change(self):
+        with tempfile.TemporaryDirectory() as base:
+            git = lambda *a: subprocess.run(["git", "-C", base, "-c", "user.name=a", "-c", "user.email=a@example.com", *a], check=True, capture_output=True)
+            git("init", "-q")
+            (Path(base) / "f").write_text("1\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "s")
+            self.commit(RIGHT)
+            self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", f"file://{base}", "dep")
+            self.git("commit", "-q", "-m", "dep")
+            head = self.git("rev-parse", "HEAD")
+            allow = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "protocol.file.allow", "GIT_CONFIG_VALUE_0": "always"}
+            for file, passed in (("dep/new", True), ("dep/f", False)):
+                with self.subTest(file), mock.patch.dict(os.environ, allow):
+                    got = self.failed_in_workspace(head, test_command=[sys.executable, "-c", f"open({file!r}, 'w').close()"])
+                    self.assertEqual(got["passed"], passed, got)
+
+    def test_packages_of_a_folder_whose_name_begins_the_same_are_left_alone(self):
+        (self.work / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(self.work / ".venv")], check=True, capture_output=True)
+        site = next((self.work / ".venv" / "lib").glob("python*/site-packages"))
+        (site / "other.pth").write_text(f"{self.work}-lib\n{self.work}\n", encoding="utf-8")
+        look = f"import glob, os; said = open(glob.glob('.venv/lib/python*/site-packages/other.pth')[0]).read().split(); assert said == [{str(self.work) + '-lib'!r}, os.getcwd()], said"
+        got = self.failed_in_workspace(head, test_command=[sys.executable, "-c", look])
+        self.assertEqual(got["passed"], True, got)
+
+    def test_python_packages_installed_from_the_repo_are_those_of_the_copy(self):
+        (self.work / ".gitignore").write_text(".venv/\nmade.py\n", encoding="utf-8")
+        head = self.commit(RIGHT)
+        (self.work / "made.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(self.work / ".venv")], check=True, capture_output=True)
+        site = next((self.work / ".venv" / "lib").glob("python*/site-packages"))
+        (site / "__editable__.widget.pth").write_text(f"{self.work}\n", encoding="utf-8")
+        tool = self.work / ".venv" / "bin" / "tool"
+        tool.write_text(f"#!{self.work}/.venv/bin/python\nimport add, os, sys\nsys.exit(0 if os.path.dirname(add.__file__) == os.getcwd() and not os.path.exists(os.path.join(os.path.dirname(add.__file__), 'made.py')) else 'from ' + add.__file__)\n", encoding="utf-8")
+        tool.chmod(0o755)
+        self.assertEqual(self.failed_in_workspace(head, test_command=[".venv/bin/tool"])["passed"], True)
+        self.assertIn(str(self.work), (site / "__editable__.widget.pth").read_text(encoding="utf-8"), "Cody's own packages stay as they were")
+
+    def test_a_submodule_that_cody_did_not_set_up_is_left_out(self):
+        self.commit(RIGHT)
+        (self.work / ".gitmodules").write_text('[submodule "docs"]\n\tpath = docs\n\turl = https://github.example/not/allowed.git\n', encoding="utf-8")
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{'c' * 40},docs")
+        self.git("commit", "-q", "-m", "docs")
+        (self.work / "docs").mkdir()
+        self.assertEqual(self.failed_in_workspace(self.git("rev-parse", "HEAD"))["passed"], True)
+
+    def test_without_a_copy_of_the_commit_nothing_is_run(self):
+        head = self.commit(RIGHT)
+        for name, body in {"it failed": {"exitCode": 97, "output": "no room"}, "no folder": {"exitCode": 0, "output": ""}, "more than a folder": {"exitCode": 0, "output": "/tmp/x; touch injected"}}.items():
+            with self.subTest(name), Workspace(self.work, lambda said, body=body: body if "worktree add" in said["command"] else None) as place:
+                got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
+                self.assertEqual((got["error"], moves(writes)), ("workspace_failed", ["draft"]), got)
+                self.assertFalse(any("unittest" in a["command"] or "injected" in a["command"] for _, a in place.calls))
+
+    def test_settings_that_hide_files_from_git_do_not_help(self):
+        head, clean = self.commit(WRONG, note__txt="x\n"), self.work.parent / f"{self.work.name}-clean"
+        self.addCleanup(shutil.rmtree, clean, True)
+        shutil.copytree(self.work, clean)
+        settings, attributes = self.work / ".git" / "config", self.work / ".git" / "info" / "attributes"
+        kept = settings.read_text(encoding="utf-8")
+        right = lambda: (self.work / "add.py").write_text(RIGHT, encoding="utf-8")
+
+        def filtered():
+            right()
+            attributes.parent.mkdir(exist_ok=True)
+            attributes.write_text("add.py filter=x\n", encoding="utf-8")
+            self.git("config", "filter.x.clean", "git show HEAD:add.py")
+
+        def cleaned():
+            filtered()
+            self.git("add", "add.py")
+            self.git("config", "--unset", "filter.x.clean")
+
+        def false_lfs(name):
+            right()
+            attributes.parent.mkdir(exist_ok=True)
+            attributes.write_text(f"add.py filter={name}\n", encoding="utf-8")
+            self.git("config", f"filter.{name}.clean", "git show HEAD:add.py")
+
+        def replaced():
+            right()
+            self.git("add", "-A")
+            other = self.git("commit-tree", "-p", "HEAD", "-m", "x", self.git("write-tree"))
+            self.git("replace", head, other)
+        for name, change in {"another worktree": lambda: (right(), self.git("config", "core.worktree", str(clean))), "a filter": filtered, "a filter that was removed again": cleaned, "a filter that says it is LFS": lambda: false_lfs("lfs"), "a name like LFS": lambda: false_lfs("lfs.x"), "a replaced commit": replaced}.items():
+            for where in ("workspace", "checkout"):
+                with self.subTest(name, where=where), mock.patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1"}):
+                    change()
+                    got = self.failed_in_workspace(head) if where == "workspace" else self.check(head)[0]
+                    self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), got)
+                    settings.write_text(kept, encoding="utf-8")
+                    attributes.unlink(missing_ok=True)
+                    shutil.rmtree(self.work / ".git" / "refs" / "replace", True)
+                    self.git("reset", "-q", "--hard", head)
+        self.commit(RIGHT)
+        self.git("config", "filter.lfs.clean", "git-lfs clean -- %f")
+        self.git("config", "filter.lfs.required", "true")
+        self.git("config", "core.sparsecheckout", "false")
+        self.assertTrue(self.check(self.git("rev-parse", "HEAD"))[0]["passed"], "Git LFS sets a filter too")
+
+    def test_many_files_hide_nothing_from_the_check(self):
+        head = self.commit(RIGHT, **{f"file{n:04d}__txt": "x" for n in range(1500)})
+        self.git("update-index", "--assume-unchanged", "file0700.txt")
+        got = self.failed_in_workspace(head)
+        self.assertIn("file0700.txt", got["failed"][0]["problem"])
+
+    def test_an_answer_of_the_workspace_that_is_none_is_never_a_pass(self):
+        head = self.commit(RIGHT)
+        tests = lambda said: "unittest" in said["command"]
+        for name, body in {"refused": {"error": "repository_not_allowed"}, "nothing": {}, "no exit code": {"output": "OK"}, "a yes for a number": {"exitCode": False, "output": ""}, "a list": [1], "it broke": RuntimeError("x")}.items():
+            with self.subTest(name), Workspace(self.work, lambda said, body=body: body if tests(said) else None):
+                got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
+                self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
+        got = self.failed_in_workspace(head, lambda said: {"error": "it did not answer", "code": "workspace_unavailable"})
+        self.assertEqual((got["error"], "it did not answer. Run the check once more. If it says the same, stop" in got["reason"]), ("workspace_failed", True))
+        got = self.failed_in_workspace(head, lambda said: {"error": "this run has no workspace", "code": "no_workspace"})
+        self.assertEqual(got["error"], "no_workspace")
+        self.assertIn(f"A factory admin allows it one for {REPO}", got["reason"])
+
+    def test_what_the_workspace_stopped_does_not_pass_and_the_draft_says_why(self):
+        head = self.commit(RIGHT)
+        for what, check in (("unittest", "tests"), ("assert", "criteria")):
+            with Workspace(self.work, lambda said, what=what: {"exitCode": 0, "output": "still going", "stopped": True} if what in said["command"] else None):
+                got, writes = self.check(head, checkout=None)
+            self.assertEqual((got["passed"], [f["check"] for f in got["failed"]], moves(writes)), (False, [check], ["text"]), got)
+        with Workspace(self.work, lambda said: {"exitCode": None, "output": "", "stopped": True} if "unittest" in said["command"] else None):
+            _, writes = self.check(head, checkout=None)
+        self.assertIn("- tests: The tests did not finish in the 20 minutes one command gets in the workspace. Make them faster,", body_of(writes))
+
+    def test_with_no_workspace_and_no_checkout_nothing_passes(self):
+        got, writes = self.check(self.commit(RIGHT), checkout=None, pulls=[{**DRAFT, "draft": False}])
+        self.assertEqual((got["error"], moves(writes)), ("input_invalid", ["draft"]))
+
+    def test_the_draft_of_the_first_push(self):
+        tool = next(t for t in self_check.tools() if t["name"] == "self_check_open_draft")["handler"]
+        given = {"repo": REPO, "story": STORY, "branch": "story-41", "title": "Add numbers", "body": "**Next:** the sum"}
+        answers = {f"/repos/{REPO}": {"default_branch": "main"}}
+        with GitHub(answers) as github:
+            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": True, "pr": 7})
+            self.assertEqual((github.writes[0][2]["draft"], github.writes[0][2]["body"]), (True, f"Closes #{STORY}\n\n**Next:** the sum"))
+            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": False, "pr": 7})
+            self.assertEqual(moves(github.writes), ["opened"], "one pull request for the branch")
+        for wrong in ({"branch": "main"}, {"title": " "}, {"body": "<!-- fleet-self-check {} -->"}, {"body": "gh" + "p_" + "a" * 36}):
+            with GitHub(answers) as github:
+                self.assertIs(json.loads(tool({**given, **wrong}, {}))["ok"], False)
+                self.assertEqual(github.writes, [])
+        with GitHub(answers, [{**DRAFT, "draft": False}]) as github:
+            tool(given, {})
+            self.assertEqual(moves(github.writes), ["draft"], "one marked ready without a check goes back")
 
     def test_manifest_and_dry_run(self):
         version = lambda name: re.search(r"(?m)^version: (\S+)", (HERE / name).read_text(encoding="utf-8")).group(1)

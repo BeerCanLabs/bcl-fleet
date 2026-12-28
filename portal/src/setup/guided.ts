@@ -64,7 +64,7 @@ export interface ReadinessItem {
   detail: string;
   gap?: string;
   /** For the agents item: what the agents still wait for, in setup order (the readiness chips lead to it). */
-  needs?: Array<'budget' | 'model'>;
+  needs?: Array<'budget' | 'model' | 'repos'>;
   /** For the CI jobs item: entries are missing that the chat can write (POST /portal-api/agent-jobs). */
   canAllow?: true;
 }

@@ -1,4 +1,4 @@
-// Tessa's and Thanos's CI jobs in the factory's policy (docs/agent-ci-jobs.md): written as part of adding a product when the
+// Tessa's and Thanos's CI jobs in the factory's policy (docs/agent-ci-jobs.md), and the repos Cody may work in: written as part of adding a product when the
 // person may set policy, otherwise shown in fleet setup and written there for every product at once. The real portal, with a
 // fake factory whose policy answers are like agent-factory's (whole replacement, with a revision).
 import { test } from 'node:test';
@@ -85,6 +85,7 @@ const cases = (name: string, body: (w: Awaited<ReturnType<typeof world>>) => Pro
 
 cases('whoever may set policy adds a product, and both jobs are allowed with nothing to approve', async (w) => {
   w.maySet.add('tok-pat').add('tok-lee');
+  w.policies['acme-cody']!.workspace = { repositories: ['acme/other'], packageSites: ['npm.example.com'] };
   const other = entry('acme/other', 'thanos');
   w.policies['acme-thanos']!.ciJobs = [other];
   w.flo.jobs = { repo: SHOP, branch: 'trunk', state: 'ready' };
@@ -101,7 +102,9 @@ cases('whoever may set policy adds a product, and both jobs are allowed with not
   assert.deepEqual(w.policies['acme-thanos']!.ciJobs, [other, entry(SHOP, 'thanos', 'trunk')]);
   assert.deepEqual(w.policies['acme-thanos']!.routes, ['github'], 'the rest of the policy is kept');
   await w.look('pat');
-  assert.deepEqual(w.puts.sort(), ['tok-pat acme-tessa', 'tok-pat acme-thanos']);
+  assert.deepEqual(w.puts.sort(), ['tok-pat acme-cody', 'tok-pat acme-tessa', 'tok-pat acme-thanos']);
+  // Cody's repos too, beside what an admin set there.
+  assert.deepEqual(w.policies['acme-cody']!.workspace, { repositories: ['acme/other', SHOP], packageSites: ['npm.example.com'] });
   assert.equal((await w.item())!.state, 'ready');
 });
 

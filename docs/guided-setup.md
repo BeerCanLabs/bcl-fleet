@@ -288,6 +288,21 @@ both agents' policies on the factory list the job of every product, and Flo last
 
 Code: `portal/src/setup/agent-jobs.ts` and `access/agent-policy.ts`. Tests: `portal/test/agent-jobs.test.ts`.
 
+### Setup shows whether Cody can work in each product's repo
+
+The readiness list has "Cody can work in the products' repos" as soon as a product has a repo. It compares those repos with the ones
+in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
+values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
+(`POST /portal-api/cody-repos`). Adding a product, and telling Flo to go, do the same for that product's repos when the person may; when not, Flo starts all the same.
+
+### Setup shows whether stories run at the same time
+
+The readiness list has "Stories run at the same time" on a factory with teams: ready when the policies of Cody, Rev and Tessa name
+a team ([it/install-path.md](it/install-path.md), "Stories at the same time"). When one does not, it says which, and that a factory
+admin runs `factory fleet upgrade`. When the factory has chat channels that belong to a team, it says that instead, because an upgrade
+would not change it. On a factory without teams, or while one of the three is
+missing there, the item is not shown.
+
 ### Setup shows each juror's model and price
 
 The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a

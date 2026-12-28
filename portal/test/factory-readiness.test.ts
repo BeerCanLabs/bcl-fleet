@@ -30,6 +30,10 @@ interface Opts {
   revPolicyStatus?: number;
   /** GET /agents/:id/action-grants by agent; a factory without approved actions answers 404. A number is a status. */
   actionGrants?: Record<string, unknown>;
+  /** Teams in the policies, by agent. Absent: a factory without teams. A number: how the list of teams answers. */
+  teams?: Record<string, string[]>;
+  teamsStatus?: number;
+  teamList?: unknown[];
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -96,9 +100,11 @@ async function fakeFactory(opts: Opts = {}) {
     if (m && req.method === 'GET') {
       const id = decodeURIComponent(m[1]!);
       const o = opts.models?.[id];
+      if (opts.teams?.[id]) return json(200, { teams: opts.teams[id] });
       if (id === `${company}-rev`) return json(opts.revPolicyStatus ?? 200, opts.revPolicy ?? { subagents: [`${company}-juror`], env: { SDLC_JUROR_ID: `${company}-juror` }, ...(o?.policyModel ? { currentModel: o.policyModel } : {}) });
       return json(200, o?.policyModel ? { currentModel: o.policyModel } : {});
     }
+    if (url.pathname === '/api/v1/teams' && opts.teams) return json(opts.teamsStatus ?? 200, { teams: opts.teamList ?? [] });
     m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(url.pathname);
     const grants = m && req.method === 'GET' ? opts.actionGrants?.[decodeURIComponent(m[1]!)] : undefined;
     if (grants !== undefined) return typeof grants === 'number' ? json(grants, { error: 'refused' }) : json(200, grants);
@@ -367,6 +373,23 @@ test('the setup data says whether a failed deploy can start Thanos', async () =>
   }, { PORTAL_FLEET_COMPANY: 'acme' });
 });
 
+test('the setup data says when stories cannot run at the same time; on a factory without teams it says nothing', async () => {
+  const of = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, ['acme-fleet']]));
+  await run({ teams: of('acme-cody', 'acme-rev', 'acme-tessa') }, (r) => assert.equal(r.items['side-by-side']!.state, 'ready', r.items['side-by-side']!.detail));
+  for (const teamsStatus of [200, 403]) {
+    await run({ teams: of('acme-rev', 'acme-tessa'), teamsStatus }, (r) => {
+      assert.equal(r.items['side-by-side']!.state, 'not-ready');
+      assert.match(r.items['side-by-side']!.detail, /^Not ready: acme-cody does one job at a time\. A factory admin runs factory fleet upgrade, which sets it\. .*Nothing else changes\.$/);
+    });
+  }
+  await run({ teams: { 'acme-rev': ['x'] }, teamList: [{ id: 'payments', channels: ['discord:1'] }] }, (r) => {
+    assert.equal(r.items['side-by-side']!.state, 'not-ready');
+    assert.match(r.items['side-by-side']!.detail, /chat channels that belong to a team \(payments\), and there acme-cody, acme-tessa would no longer answer/);
+    assert.doesNotMatch(r.items['side-by-side']!.detail, /runs factory fleet upgrade/, 'an upgrade would not change it');
+  });
+  await run({}, (r) => assert.equal(r.items['side-by-side'], undefined));
+});
+
 test('the setup data has each juror\'s model and price, and says when Rev may not start them', async () => {
   const prices = { 'eco-a': [0.1, 0.5], 'eco-b': [0.2, 0.8], 'eco-c': [0.3, 1.2], 'eco-d': [0.4, 1.6], big: [3, 9] } as const;
   const catalog: NonNullable<Opts['catalog']> = [{ name: 'model-economy' }, ...Object.entries(prices).map(([name, [inputPerMTok, outputPerMTok]]) => ({ name, provider: 'p', id: `p/${name}`, price: { inputPerMTok, outputPerMTok } }))];
@@ -429,7 +452,7 @@ test('what agents cannot do on a factory yet is said for each of them, and does 
   await run({}, (r) => {
     const work = r.items['agent-work']!;
     assert.equal(work.state, 'not-ready');
-    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Rev has no tool yet for the report on an epic, and Tessa and Thanos none for comments, statuses or tickets/);
+    assert.match(work.detail, /Cody cannot build, test or push code, or open a pull request; Tessa and Thanos have no tool yet for comments, statuses or tickets/);
     assert.match(work.detail, /Building waits for a factory feature, a workspace for coding agents/);
     assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
     assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');

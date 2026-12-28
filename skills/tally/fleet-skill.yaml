@@ -1,5 +1,5 @@
 id: tally
-version: 0.6.1
+version: 0.6.2
 summary: Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record.
 needs:
   access: {}
@@ -7,9 +7,9 @@ needs:
   config: [review.juror_count, review.max_retry_loops, review.keep_threshold.blocker, review.keep_threshold.bug]
 tools:
   # What an agent calls. Both merge the same reviews with the same code, so the list voted on is the list counted.
-  tally_merge_reviews: { inputs: { required: [reviews], optional: [groups, changed_files, head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers, config] }, outputs: { required: [ok, voter_list, sources] } }
+  tally_merge_reviews: { inputs: { required: [reviews], optional: [groups, changed_files, head_sha, text_sha256, prior_send_backs, prior_late_blockers, accepted_late_blockers, config] }, outputs: { required: [ok, voter_list, sources] } }
   tally_votes:         { inputs: { required: [pr, head_sha, round, reviews], optional: [groups, changed_files, ballots, previous_kept, prior_open_questions, prior_late_blockers, accepted_late_blockers, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, report] } }
-  tally_epic_votes:    { inputs: { required: [epic, round, reviews], optional: [epic_text, text_sha256, sections, groups, ballots, prior_send_backs, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
+  tally_epic_votes:    { inputs: { required: [epic, round, reviews], optional: [epic_text, text_sha256, sections, groups, ballots, prior_send_backs, prior_open_questions, config_version, config] }, outputs: { required: [ok, outcome, kind, send_backs, kept, open_questions, late_blockers, text_sha256, report] } }
 actions:
   merge:
     inputs:
@@ -53,6 +53,7 @@ rules:
   keep: blocker or bug kept when keep votes meet review.keep_threshold for that severity
   pull_requests: on a factory Rev calls review_run_round, which does everything below for a pull request itself. The rules for tally_merge_reviews and tally_votes are for a harness without it
   record: post report unchanged; its last line is the verdict record the merge gate reads
+  epics: on a factory Rev calls review_run_epic_round instead. By hand, give tally_merge_reviews text_sha256, prior_send_backs and config too, because on the last attempt its voter_list holds the late blockers
   epic_record: post the report of tally_epic_votes unchanged on the epic; review_record_epic reads the outcome from it
   limit: review send-backs, QA failures and juror errors share review.max_retry_loops (process/review-loop.md). prior_send_backs is failed_attempts from review_attempts; a kept blocker or bug on the last attempt answers close_rethink (process/workflow.md step 12)
   required_checks: this skill does not read them; Rev approves only when they are green, and the merge gate reads them again

@@ -18,7 +18,7 @@ a call, run `python3 scripts/skill-access.py`.
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
-| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_run_round`, `review_run_jurors`, `review_run_epic_jurors`, `review_attempts`, `review_check_findings`, `review_pin_check`, `review_record_epic` |
+| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_run_round`, `review_run_epic_round`, `review_run_jurors`, `review_run_epic_jurors`, `review_attempts`, `review_check_findings`, `review_pin_check`, `review_record_epic` |
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes`, `tally_epic_votes` |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [plan-ops/](plan-ops/) | Archie's reads and writes on GitHub: a PRD, epics, the hand-over of a map, stories | implementation; tools `plan_ops_*` |

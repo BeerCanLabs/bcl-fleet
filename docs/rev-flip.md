@@ -127,7 +127,9 @@ the same without merging) and merges into the default branch at exactly the head
 GitHub through `access/`: the author, the reviews, the head, the comments and the required checks. It answers `merge`
 with the head to merge, or a reason to hold. It holds when the latest review by the reviewer is not an approval of the
 current head, when that approval does not carry the one record described above, when the reviewer wrote the pull
-request, when Rev posted another verdict for the same head later, or when a required check is not green.
+request, when Rev posted another verdict for the same head later, or when a required check is not green. It also holds
+(`sent_back_in_the_same_round`) when another report of the same round and head kept a finding, whichever came first: two runs of Rev can hold
+one round at the same time, and the approval of one does not settle what the other kept. A new commit does.
 The packaged tool also holds (`story_stopped`) when the story has reached its limit of failed attempts; the TypeScript reference does not
 read that count. It also holds (`late_blocker_to_fix`) when a record Rev posted for the current head names a late blocker, unless a person
 accepted it before the approval. It reads that comment, and whether the person may write to the repo, from GitHub, and
@@ -190,7 +192,7 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
 - `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
 - The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
   is ignored; its run ends by the factory's own limits.
-- Epic rounds do the same with `review_run_epic_jurors` (section 7).
+- Epic rounds do the same with `review_run_epic_round` (section 7).
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. Rev reads that one pull request's
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to
@@ -209,16 +211,15 @@ product team is asked to approve it. The round is the story round, on the epic t
 4. A kept blocker or bug sends the epic back to Archie with the surviving findings. Nits are notes.
 5. A clean round passes the epic to the team for approval. Rev's record carries the outcome and the sha256 of the
    reviewed text. The record counts only from Rev's identity. An edit to the epic makes the review stale.
-   On a factory Rev counts the round with `tally_epic_votes`, posts its report unchanged on the epic, and calls
-   `review_record_epic`. That tool reads the outcome and the sha256 from the record in Rev's latest report on GitHub,
-   never from the caller, and records them in the Product Portal (`PUT /api/products/:id/epic-reviews/:number`). The
-   portal's Ready check reads the review only from there, so an unrecorded review leaves every story of the epic not
-   Ready. Rev needs its GitHub login configured (section 4), and a factory that supports agent calls
-   to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)). When the portal cannot be reached that way the
-   tool says why and records nothing.
-   Rev starts the jurors of both passes with `review_run_epic_jurors`: all at the same time, with the same time limit,
-   replacement and parts for a long text as for a pull request (section 6). It reads the epic from GitHub, so the text that is
-   reviewed is the one that is there, and it counts the failed attempts from Rev's reports on the epic.
+   On a factory Rev calls `review_run_epic_round` once for each round. It runs both passes as for a pull request (section 6), counts,
+   posts the report on the epic and, given the product's id, records it in the Product Portal
+   (`PUT /api/products/:id/epic-reviews/:number`). The portal's Ready check reads the review only from there, so an unrecorded
+   review leaves every story of the epic not Ready. `review_record_epic` records the last round again when the portal was away;
+   it reads the outcome and the sha256 from the report on GitHub, never from the caller. Rev needs its GitHub login configured
+   (section 4), and a factory that supports agent calls to add-ons ([portal-sign-in.md](portal-sign-in.md#agents-on-a-factory)).
+   The tool reads the epic and its map from GitHub. Its report keeps (`carry`) what is still open and a hash of each section, so the next
+   round knows which sections changed; a changed map puts every section in question. A blocker found late, in a section that did not
+   change, goes back to Archie like a kept one, and is voted on only on the last attempt (`process/severity-rubric.md`).
 6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person. A comment on the epic from
    someone who may write to the repo starts it again with a fresh count.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.

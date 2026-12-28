@@ -25,7 +25,7 @@ export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]
 const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
 
 const STORY_STOPS = 'The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
-export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts.';
+export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
 
 /** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {
@@ -98,7 +98,7 @@ export function renderReport(input: {
   }
   const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
   if (late.length) {
-    lines.push('', '### Late blockers', '', 'Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.', '', ...late);
+    lines.push('', '### Late blockers', '', 'Found in sections this round did not change. Each sends the epic back to Archie like a kept finding, without a vote. On the last attempt the jury votes on it, and only a kept one holds the epic for a person.', '', ...late);
   }
   return lines.join('\n');
 }

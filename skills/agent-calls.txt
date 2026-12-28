@@ -20,7 +20,6 @@ cody | git push | contents: write | the branch of a story | process/work-online.
 cody | POST /repos/{}/pulls | pull_requests: write | a draft pull request on the first push | process/workflow.md
 cody | PATCH /repos/{}/pulls/{} | pull_requests: write | the handoff note and the open questions in its text; closes it for a rethink | process/workflow.md
 cody | POST /repos/{}/issues/{}/comments | issues: write | the rethink note on the story | process/workflow.md
-rev | POST /repos/{}/issues/{}/comments | issues: write | the round report on an epic | skills/review/fleet-skill.yaml
 rev | GET /repos/{}/commits/{}/check-runs | checks: read | CI is green before an approval | process/quality-dial.md
 rev | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/quality-dial.md
 tessa | POST /repos/{}/issues/{}/comments | pull_requests: write | pass or fail for each criterion, on the pull request | skills/qa/fleet-skill.yaml

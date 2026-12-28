@@ -83,6 +83,8 @@ NEEDS = [
 ]
 #: Skills that comment on issues only and refuse a pull request there, so issues: write is enough for them.
 ISSUES_ONLY = ("plan-ops",)
+#: Skills that comment on both, so they need both.
+ISSUES_TOO = ("review",)
 #: The same for the named GraphQL operations.
 GRAPHQL = {
     "repository.issues": {"issues": "read"}, "repository.projectsV2": {"organization_projects": "read"},
@@ -372,6 +374,8 @@ def needed(skill: Skill) -> dict[str, str]:
             raise AccessError(f"{skill.folder.name}: {method} {path} has no permission in scripts/skill-access.py. Add it to NEEDS there; give a repo as one value (owner/name), and write out what follows it")
         if skill.folder.name in ISSUES_ONLY and path.endswith("/issues/{}/comments") and method == "POST":
             rule = {"issues": "write"}
+        if skill.folder.name in ISSUES_TOO and path.endswith("/issues/{}/comments") and method == "POST":
+            rule = {**rule, "issues": "write"}
         _join(found, rule)
     for _, name in skill.operations:
         _join(found, GRAPHQL[name])
@@ -544,7 +548,7 @@ its `skill.yaml` are not exactly the calls its tools and commands make.
 `{}` stands for a value. Every GraphQL call is `POST /graphql`; its operations are listed by name.
 
 **Every call is also an action in the `skill.yaml` of a skill the agent adopts**, for a factory that refuses what is not declared.
-What an agent is told to do without a tool (the report on an epic, a deploy record) is in the skill named for it under "What agents are
+What an agent is told to do without a tool (a rethink note, a deploy record) is in the skill named for it under "What agents are
 told to do without a tool"; in the factory's shared runtime it needs a tool first. A factory looks at all actions of an agent's skills together, so a call left out here is refused there. `**` in an
 action stands for the rest of a path.
 

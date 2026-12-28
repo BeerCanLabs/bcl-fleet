@@ -170,6 +170,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
   { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: '*', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget', confirm: true },
+  { methods: '*', path: '/portal-api/cody-repos', access: 'admin', adminOnly: 'let Cody work in the products\' repos', confirm: true },
   { methods: 'GET', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product' },
   { methods: '*', path: '/portal-api/thanos-environments/:id', access: 'admin', adminOnly: 'see or set up Thanos\'s environment for a product', confirm: true },
   { methods: 'GET', path: '/portal-api/fleet-test-product', access: 'admin', adminOnly: 'see or create the fleet\'s test product' },

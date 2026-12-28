@@ -62,13 +62,13 @@ def _clean(value, where: str = "the carried findings"):
     return out
 
 
-def _with_carry(report: str, carry: dict) -> str:
+def with_carry(report: str, carry: dict, name: str = "fleet-verdict", parse=parse_verdict) -> str:
     """The report as it is posted: the same text, with what the next round needs in its record."""
-    record = parse_verdict(report)
+    record = parse(report)
     if record is None:
         raise GateReadError("report_unreadable", "the tally's report has no readable record, so nothing was posted")
     said = report.rstrip().rpartition("\n")[0].rstrip()
-    whole = f"{said}\n\n{format_marker('fleet-verdict', {**record, 'carry': _clean(carry)})}"
+    whole = f"{said}\n\n{format_marker(name, {**record, 'carry': _clean(carry)})}"
     # A file name can look like a secret too. The round was paid for, so its report goes out without that.
     for pattern in _SECRETS:
         whole = pattern.sub("[redacted]", whole)
@@ -213,9 +213,14 @@ def run(repo, pr, config=None, config_version=0) -> dict:
 
     # After a failed round the next one still checks what was kept before it.
     kept = before["kept"] if result["outcome"] == "review_error" else result["kept"]
-    said = _with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]})
+    said = with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]})
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
+    # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.
+    meanwhile = [r for _, r, _ in _records(now, reviewer)[len(records):] if r["head_sha"] == head and r["outcome"] not in ("review_error", "needs_split")]
+    if meanwhile and (approved or result["outcome"] == "review_error" or meanwhile[-1]["outcome"] != "approve"):
+        last = meanwhile[-1]
+        return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), "approved": last["outcome"] == "approve", "started": started}
     if approved:
         _approve(now, head, said)
     return {"outcome": result["outcome"], "kind": result["kind"], "head_sha": head, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "approved": approved, "posted": True,
