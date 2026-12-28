@@ -1,3 +1,4 @@
+import { chatAvailable, chatNotYetText } from '../../access/factory-limits.ts';
 import { actionGapText, FACTORY_CAME_FIRST, FLEET_FIRST, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
 import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
@@ -234,7 +235,8 @@ export function planFleet(opts: {
 
   // A route goes to a system an admin approved on the factory. Without it the agent's calls are refused there, one by one.
   const wanted = new Map<string, string[]>();
-  const chat = answers.chatSurfaces.map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s);
+  if (chatNotYetText(answers.chatSurfaces)) checks.push({ id: 'chat', status: 'warn', detail: `${chatNotYetText(answers.chatSurfaces)}. The choice is kept` });
+  const chat = answers.chatSurfaces.filter(chatAvailable).map((s) => definition.chatSurfaces.find((c) => c.id === s)?.route ?? s);
   for (const role of definition.roles) for (const route of new Set([...role.routes, ...chat])) if (route !== 'models') wanted.set(route, [...(wanted.get(route) ?? []), ids[role.role]!]);
   const absent = live.systems ? [...wanted].filter(([route]) => !live.systems!.includes(route)) : [];
   for (const [route, agents] of absent) {

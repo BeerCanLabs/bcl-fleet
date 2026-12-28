@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { runFleet } from '../src/command.ts';
 import { installFleet } from '../../fleet/install.ts';
 import { actionGaps } from '../../access/action-grants.ts';
-import { captureIo, tempHome, withFactory } from './helpers.ts';
+import { planFleet, renderPlan } from '../src/plan.ts';
+import { buildDefinition } from '../src/definition.ts';
+import { collectAnswers, parseAnswers } from '../src/prompts.ts';
+import { captureIo, sampleAnswers, tempHome, withFactory } from './helpers.ts';
 
 const action = (method: string, path: string, approved: boolean) => ({ id: path, method, path, approved, hold: false });
 const github = (...actions: unknown[]) => ({ applies: true, systems: [{ system: 'github', allowed: true, actions }] });
@@ -69,4 +72,23 @@ test('a system that is only proposed is named as missing; when the list may not 
     f.systems = null;
     assert.match(await plan(), /could not confirm that the factory has the systems github/);
   });
+});
+
+test('a new team is not offered Slack or Teams; a team that has one keeps it and is told that nobody answers there', async () => {
+  const definition = buildDefinition({ version: '0.1.0', commit: 'abcdef1' });
+  const ask = async (chat: string) => {
+    let said = '';
+    const io = { write: (t: string) => { said += t; }, question: async (q: string) => (/Chat/.test(q) ? chat : 'acme/web') };
+    const answers = await collectAnswers({ definition, surfaces: ['discord', 'slack', 'teams'], io, seed: { company: 'acme' } } as unknown as Parameters<typeof collectAnswers>[0]);
+    return { said, answers };
+  };
+  const { said, answers } = await ask('discord');
+  assert.match(said, /Chat surfaces available: discord\nSlack and Microsoft Teams are not available yet: no fleet agent reads or answers there\./);
+  assert.deepEqual(answers.chatSurfaces, ['discord']);
+  await assert.rejects(ask('slack'), /Slack is not available yet.*Leave it out/);
+
+  const kept = planFleet({ definition, answers: { ...parseAnswers(sampleAnswers), chatSurfaces: ['slack'] }, catalog: [], live: { agents: {}, helpers: [], apps: {}, secrets: {}, systems: ['github', 'models'] }, factory: 'https://factory.example', actor: 'user:admin' });
+  assert.match(renderPlan(kept), /Slack is not available yet: no fleet agent reads or answers there\. The choice is kept/);
+  assert.match(JSON.stringify(kept.writes.find((w) => w.id === 'acme-cody')), /"slack"/);
+  assert.equal(kept.items.some((i) => i.kind === 'system'), false, 'nobody is sent to add a system that nothing would use');
 });

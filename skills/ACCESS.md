@@ -96,7 +96,8 @@ Its tools ask nothing of GitHub, the portal or the factory.
 From `skills/agent-calls.txt`, kept by hand from the agents' instructions. "Lacks" compares all of an agent's writes and its
 tools' calls with the least its GitHub App is created with. An app can hold more.
 
-`git push` is no action of the `github` route: a factory sends git itself to github.com through a route of its own.
+`git push` is no action here. The factory's shared runtime has no git, so no agent can make it there yet
+(docs/it/install-path.md, "What agents cannot do on a factory yet").
 
 ### flow
 

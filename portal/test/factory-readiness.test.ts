@@ -415,3 +415,25 @@ test('an agent with actions nobody approved is not Ready, and the person who can
     assert.match(r.items.agents!.detail, /could not read which of its actions are approved \(HTTP 403\)/);
   });
 });
+
+test('what agents cannot do on a factory yet is said for each of them, and does not make another item wait', async () => {
+  await run({}, (r) => {
+    const work = r.items['agent-work']!;
+    assert.equal(work.state, 'not-ready');
+    assert.match(work.detail, /Cody cannot build, test or push code, Tessa cannot run browser or load checks, Thanos can deploy only through a CI\/CD job/);
+    assert.match(work.detail, /a workspace for coding agents and a connector for CI jobs/);
+    assert.equal(r.items.agents!.state, 'ready', 'what works is not held back');
+    assert.equal(r.items.chat, undefined, 'no chat was chosen that does not work');
+  });
+  // Without a sign-in to the factory nothing else is known, and this still is.
+  await run({ listStatus: 500 }, (r) => assert.equal(r.items['agent-work']!.state, 'not-ready'));
+});
+
+test('a team that chose Slack or Teams is told that no agent answers there yet; Discord is not mentioned', async () => {
+  const policy = (routes: string[]) => ({ routes, subagents: ['acme-juror'], env: { SDLC_JUROR_ID: 'acme-juror' } });
+  await run({ revPolicy: policy(['github', 'models', 'discord', 'slack', 'teams']) }, (r) => {
+    assert.equal(r.items.chat!.state, 'not-ready');
+    assert.match(r.items.chat!.detail, /Slack and Microsoft Teams are not available yet: no fleet agent reads or answers there\. Your team's choice is kept/);
+  });
+  await run({ revPolicy: policy(['github', 'models', 'discord']) }, (r) => assert.equal(r.items.chat, undefined));
+});

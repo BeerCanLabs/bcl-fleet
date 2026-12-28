@@ -11,6 +11,7 @@ import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
+import { AGENT_WORK_DETAIL, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
@@ -172,7 +173,9 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = ''): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem }> {
+    // Says what no setup can change yet. No later step waits for it.
+    const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: AGENT_WORK_DETAIL };
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -181,7 +184,7 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, why, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, why),
         githubOrg: orgAccessNotChecked(org, why),
-        jurors: jurorsNotChecked(why),
+        jurors: jurorsNotChecked(why), work,
       };
     }
     // Each address is read once, also when two items need it.
@@ -199,17 +202,23 @@ export class FactoryReadiness {
         finley: notChecked('finley', FINLEY_LABEL, `${listProblem}.`, FINLEY_GAP),
         githubApps: this.appsNotChecked(configuredApps, `${listProblem}.`),
         githubOrg: orgAccessNotChecked(org, `${listProblem}.`),
-        jurors: jurorsNotChecked(`${listProblem}.`),
+        jurors: jurorsNotChecked(`${listProblem}.`), work,
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
     const rev = this.pick('rev', rows);
+    const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const [apps, agents, jurors] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
-      !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id) ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
+      revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
     ]);
+    // The chats a team chose are routes of every fleet agent, so one agent's policy shows them.
+    const policy = revFound ? await call(`/api/v1/agents/${encodeURIComponent(rev.id!)}/policy?include=revision`) : null;
+    const routes = rec(policy?.body).routes;
+    const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors,
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work,
+      ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
   }
@@ -605,7 +614,7 @@ export class FactoryReadiness {
       try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
     }
     const read = () => this.ask(session, grant, path);
-    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200, this.deadline);
+    if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && path.endsWith('/action-grants')), this.deadline);
     if (this.deadline?.passed) return null;
     return this.deadline ? this.deadline.within(read(), null) : read();
   }

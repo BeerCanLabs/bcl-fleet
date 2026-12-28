@@ -427,7 +427,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
     return plan.summary.blocked ? EXIT.check : EXIT.ok;
   }
   // Said before anything is written. The printed plan already has it; the one command and --json print no plan first.
-  for (const c of plan.checks.filter((x) => ['wake-list', 'upgrade-order', 'systems', 'actions'].includes(x.id) && x.status === 'warn')) {
+  for (const c of plan.checks.filter((x) => ['wake-list', 'upgrade-order', 'systems', 'actions', 'chat'].includes(x.id) && x.status === 'warn')) {
     if (ctx.oneCommand) ctx.oneCommand.say(`warning: ${c.detail}`);
     else if (o.json) err(io, `warning: ${c.detail}\n`);
   }

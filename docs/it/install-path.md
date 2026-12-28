@@ -488,6 +488,24 @@ agent declares it and a person approved it. The fleet's skills declare every Git
   factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
   `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
 
+### What agents cannot do on a factory yet
+
+Every fleet agent runs in the factory's shared runtime. It has no git and no shell, and it starts no programs for an agent
+(read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not tried on a running factory). So, whatever is set up:
+
+| Agent | Cannot do yet | Waits for |
+|---|---|---|
+| Cody | build, test or push code | a workspace for coding agents |
+| Tessa | run browser or load checks | the workspace or a connector for CI jobs |
+| Thanos | plan, create or deploy by a command; a deploy through a CI/CD job does not need the agent | a connector for CI jobs |
+
+What needs neither goes on: grooming, maps, reviews, the board and merges. The setup page shows this as an item of its own
+that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
+
+**Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
+runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the
+installer and the setup page say that it does not work yet.
+
 ### Wake lists added by hand
 
 The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer
