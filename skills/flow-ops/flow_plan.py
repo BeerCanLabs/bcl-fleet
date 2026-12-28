@@ -8,7 +8,7 @@ import re
 import epic_maps
 import fleet_portal
 from fleet_github import GateReadError, read, read_all, read_file, rec, records, segment, text
-from fleet_issues import checked, digest, labels_of, read_issue, save, set_label, trusted
+from fleet_issues import checked, digest, label_given_by_person, labels_of, read_issue, save, set_label, trusted
 from fleet_markers import escape_comments, format_marker, is_int, read_marker, with_marker
 from fleet_write import WriteLost, comment, send
 
@@ -107,7 +107,7 @@ def show_map(repo, epic, take_back=None) -> dict:
     marks = [m for c in read_all(f"/repos/{repo}/issues/{epic}/comments") if (m := read_marker(text(c.get("body")), SHOWN)) and m.get("epic") == epic and trusted(repo, c)]
     same = bool(marks) and marks[-1].get("sha256") == sha
     out: dict = {"path": path, **({"version": shape["version"], "slices": shape["slices"]} if shape else {}), "posted": False}
-    if APPROVED in labels and (not same or take_back is True):
+    if APPROVED in labels and (not same or take_back is True or not label_given_by_person(repo, epic, APPROVED)):
         set_label(repo, epic, APPROVED, False)
         labels.remove(APPROVED)
         out["approval_taken_back"] = True

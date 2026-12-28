@@ -23,7 +23,7 @@ rules:
   - before you hand a story to Cody, Tessa or Rev again, after every round report of Rev, and on a pr-comment for a stopped story, call flow_ops_sync_stop. Start no agent on the story while stopped is true. It posts why, and sets and takes off the label blocked. A blocked label a person put there stays
   - flow_ops_comment is for your own words, such as a handoff note, a decision brief or a budget message. A record of a verdict, a QA result or a stop comes only from the tool that decides it
   - when Archie wakes you with a map, call flow_ops_save_map with the epic; it takes the map from his comment. Hand its pull request to Rev and merge it like any other. A map that came with your wake from the Product Portal goes in as map, unchanged
-  - after every merge that changed a map, call flow_ops_show_map. It posts the map once for each version and takes an approval of an earlier version off. You never approve a map; give take_back_approval true when an agent, or a person without a role that signs the product lens, put the label there
+  - after every merge that changed a map, call flow_ops_show_map. It posts the map once for each version and takes an approval off that is for an earlier version, or that no person who may write to the repo gave. You never approve a map; give take_back_approval true when the person has no role that signs the product lens
   - open, change and close the phase issue only with flow_ops_save_phase (process/phases.md)
   - at every change of state call flow_ops_set_card for the epic, story or phase issue, so the board shows what is real
   - a story is Ready only when flow_ops_check_ready says ready true. When the portal cannot be reached, no story is Ready

@@ -96,8 +96,10 @@ class MapTest(unittest.TestCase):
         hub.files["docs/epic-maps/epic-40.json"] = epic_maps.file_text(a_map(2))
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["approval_taken_back"], hub.labels()), (True, True, ["epic-map:proposed"]))
-        hub.label(EPIC, "epic-map:approved", FLO)
-        self.assertEqual((call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC, take_back_approval=True)["posted"], hub.labels()), (False, ["epic-map:proposed"]))
+        for who, given in ((FLO, {}), (STRANGER, {}), (PO, {"take_back_approval": True})):
+            hub.label(EPIC, "epic-map:approved", who)
+            got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC, **given)
+            self.assertEqual((got["posted"], got["approval_taken_back"], hub.labels()), (False, True, ["epic-map:proposed"]), who)
 
     def test_a_yaml_map_is_shown_by_its_link(self):
         hub = Hub()
