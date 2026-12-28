@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import socketserver
 import tempfile
 import time
 import threading
@@ -15,6 +16,7 @@ from unittest import mock
 import fleet_attempts
 import open_checked
 import self_check
+import workspace
 from fleet_markers import read_marker
 
 HERE = Path(self_check.__file__).resolve().parent
@@ -111,6 +113,57 @@ class GitHub:
         self.env.stop()
         self.server.shutdown()
         self.server.server_close()
+
+
+class Workspace:
+    """Answers POST /call on a Unix socket as the factory's workspace does, and runs the commands in `where`."""
+
+    def __init__(self, where: Path, answer=None):
+        self.calls, fake = [], self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def address_string(self):
+                return "socket"
+
+            def do_POST(self):
+                said = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.calls.append((self.path, said["name"], said["arguments"]))
+                body = answer(said) if answer else None
+                if body is None:
+                    done = subprocess.run(["sh", "-c", said["arguments"]["command"]], cwd=where, capture_output=True, text=True, check=False)
+                    body = {"exitCode": done.returncode, "output": done.stdout + done.stderr}
+                raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.folder.name) / "w.sock")
+        self.server = socketserver.ThreadingUnixStreamServer(self.path, Handler)
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.env = mock.patch.dict(os.environ, {"FACTORY_WORKSPACE_SOCKET": self.path})
+        self.env.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.env.stop()
+        self.server.shutdown()
+        self.server.server_close()
+        self.folder.cleanup()
+
+
+def ci(head: str, *runs, required=("test",)) -> dict:
+    """GitHub's answers about the checks of `head`: runs are (name, status, conclusion)."""
+    at = f"/repos/{REPO}/commits/{head}"
+    return {f"/repos/{REPO}/branches/main": {"protection": {"required_status_checks": {"contexts": list(required)}}}, f"/repos/{REPO}/rules/branches/main": [],
+            **{f"{at}/check-runs{q}": {"check_runs": [{"name": n, "status": s, "conclusion": c} for n, s, c in runs]} for q in ("", "?per_page=100", "?per_page=100&page=1")},
+            **{f"{at}/status{q}": {"statuses": []} for q in ("", "?per_page=100", "?per_page=100&page=1")}}
 
 
 class SelfCheckTest(unittest.TestCase):
@@ -465,6 +518,99 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n<!-- one for each -->\nAll of these hold:\n\n- **AC1.** x\n"), {"AC1": ""})
         self.assertEqual(open_checked.criteria_of(STORY_BODY), {"AC1": "unit", "AC2": "doc"})
         self.assertEqual(open_checked.criteria_of("## Acceptance criteria\n\n- **AC1.** Given x *(verify: e2e)*\n- **AC2.** Given y\n"), {"AC1": "e2e", "AC2": ""})
+
+    def test_in_a_workspace_every_command_runs_there_and_decides(self):
+        for code, passed in ((WRONG, False), (RIGHT, True)):
+            head = self.commit(code)
+            with Workspace(self.work) as place, mock.patch.object(open_checked, "_run", side_effect=AssertionError), mock.patch.object(open_checked, "_git", side_effect=AssertionError):
+                got, writes = self.check(head, checkout=None)
+            self.assertEqual((got["passed"], got["isolated"], moves(writes)), (passed, True, ["text", "ready"] if passed else ["text"]), got)
+            self.assertEqual({(path, name, a["repository"]) for path, name, a in place.calls}, {("/call", "workspace_run", REPO)})
+            self.assertTrue(all(0 < a["timeout_seconds"] <= 1200 for _, _, a in place.calls), "the factory's own limit")
+            self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "self-check")
+            self.assertNotIn(TOKEN, json.dumps(place.calls))
+        self.assertIn("AssertionError: -1 != 5", json.dumps(self.failed_in_workspace(self.commit(WRONG))))
+
+    def failed_in_workspace(self, head, answer=None, **more):
+        with Workspace(self.work, answer):
+            return self.check(head, checkout=None, **more)[0]
+
+    def test_a_workspace_that_is_not_at_the_pushed_commit_does_not_pass(self):
+        head = self.commit(RIGHT)
+        cases = {"a change that is not committed": lambda: (self.work / "new.py").write_text("x = 1\n"),
+                 "a change git is told not to see": lambda: (self.git("update-index", "--skip-worktree", "add.py"), (self.work / "add.py").write_text(RIGHT + "# more\n"))}
+        for name, change in cases.items():
+            with self.subTest(name):
+                change()
+                got = self.failed_in_workspace(head)
+                self.assertEqual((got["passed"], [f["check"] for f in got["failed"]]), (False, ["pushed"]), got)
+                self.git("update-index", "--no-skip-worktree", "add.py")
+                self.git("checkout", "-q", "--", ".")
+                (self.work / "new.py").unlink(missing_ok=True)
+        got = self.failed_in_workspace("b" * 40)
+        self.assertEqual([f["check"] for f in got["failed"]], ["pushed"])
+        (self.work / "touch_test.py").write_text("open('left.txt', 'w').close()\n")
+        head = self.commit(RIGHT)
+        got = self.failed_in_workspace(head, test_command=[sys.executable, "touch_test.py"])
+        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "a test that changes the checkout")
+
+    def test_many_files_hide_nothing_from_the_check(self):
+        head = self.commit(RIGHT, **{f"file{n:04d}__txt": "x" for n in range(1500)})
+        self.git("update-index", "--assume-unchanged", "file0700.txt")
+        got = self.failed_in_workspace(head)
+        self.assertIn("file0700.txt", got["failed"][0]["problem"])
+
+    def test_an_answer_of_the_workspace_that_is_none_is_never_a_pass(self):
+        head = self.commit(RIGHT)
+        tests = lambda said: "unittest" in said["arguments"]["command"]
+        for name, body in {"refused": {"error": "repository_not_allowed"}, "nothing": {}, "no exit code": {"output": "OK"}, "a yes for a number": {"exitCode": False, "output": ""}, "not JSON": b"<html>", "a list": b"[]"}.items():
+            with self.subTest(name), Workspace(self.work, lambda said, body=body: body if tests(said) else None):
+                got, writes = self.check(head, checkout=None, pulls=[{**DRAFT, "draft": False}])
+                self.assertEqual((got["ok"], got["error"], moves(writes)), (False, "workspace_failed", ["draft"]), got)
+        with mock.patch.dict(os.environ, {"FACTORY_WORKSPACE_SOCKET": "/nowhere/w.sock"}):
+            self.assertEqual(self.check(head)[0]["error"], "workspace_failed", "a checkout on this machine is not used instead")
+
+    def test_tests_too_long_for_the_workspace_are_judged_by_ci_for_the_same_commit(self):
+        head = self.commit(RIGHT)
+        long = lambda said: {"exitCode": None, "output": "still going", "stopped": True} if "unittest" in said["arguments"]["command"] else None
+        for name, runs, passed in (("green", [("test", "completed", "success")], True), ("red", [("test", "completed", "failure")], False), ("running", [("test", "in_progress", None)], False), ("none", [], False), ("another check", [("lint", "completed", "success")], False)):
+            with self.subTest(name), Workspace(self.work, long):
+                got, writes = self.check(head, checkout=None, contents=ci(head, *runs))
+                self.assertEqual((got["ok"], got["passed"], moves(writes)), (True, passed, ["text", "ready"] if passed else ["text"]), got)
+                self.assertIn("so the result is CI's, for this same commit.", body_of(writes))
+                self.assertEqual(read_marker(body_of(writes), "fleet-self-check")["tests_by"], "ci")
+                self.assertRegex(body_of(writes), r"\| AC1 \| passed \|", "the criteria were still run in the workspace")
+        with Workspace(self.work, lambda said: {"exitCode": 0, "output": "", "stopped": True} if "assert" in said["arguments"]["command"] else None):
+            got = self.check(head, checkout=None, contents=ci(head, ("test", "completed", "success")))[0]
+        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "criteria"), "a criterion's own check has no such way out")
+
+    def test_with_no_workspace_and_no_checkout_ci_decides_and_the_text_says_so(self):
+        head = self.commit(RIGHT)
+        for done, passed in (("success", True), ("failure", False)):
+            got, writes = self.check(head, checkout=None, contents=ci(head, ("test", "completed", done)))
+            self.assertEqual((got["ok"], got["passed"]), (True, passed), got)
+            self.assertIn("Nothing here can run the tests, so the result is CI's, for this same commit. The checks of the criteria were not run.", body_of(writes))
+            self.assertIn("| AC1 | not run here |", body_of(writes))
+        moved = lambda fake, path: fake.answers.update({f"/repos/{REPO}/branches/story-41": {"commit": {"sha": "c" * 40}}}) if "/compare/" in path else None
+        got, _ = self.check(head, checkout=None, contents=ci(head, ("test", "completed", "success")), on_read=moved)
+        self.assertEqual((got["passed"], got["failed"][0]["check"]), (False, "pushed"), "a push meanwhile")
+
+    def test_the_draft_of_the_first_push(self):
+        tool = next(t for t in self_check.tools() if t["name"] == "self_check_open_draft")["handler"]
+        given = {"repo": REPO, "story": STORY, "branch": "story-41", "title": "Add numbers", "body": "**Next:** the sum"}
+        answers = {f"/repos/{REPO}": {"default_branch": "main"}}
+        with GitHub(answers) as github:
+            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": True, "pr": 7})
+            self.assertEqual((github.writes[0][2]["draft"], github.writes[0][2]["body"]), (True, f"Closes #{STORY}\n\n**Next:** the sum"))
+            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": False, "pr": 7})
+            self.assertEqual(moves(github.writes), ["opened"], "one pull request for the branch")
+        for wrong in ({"branch": "main"}, {"title": " "}, {"body": "<!-- fleet-self-check {} -->"}, {"body": "gh" + "p_" + "a" * 36}):
+            with GitHub(answers) as github:
+                self.assertIs(json.loads(tool({**given, **wrong}, {}))["ok"], False)
+                self.assertEqual(github.writes, [])
+        with GitHub(answers, [{**DRAFT, "draft": False}]) as github:
+            tool(given, {})
+            self.assertEqual(moves(github.writes), ["draft"], "one marked ready without a check goes back")
 
     def test_manifest_and_dry_run(self):
         version = lambda name: re.search(r"(?m)^version: (\S+)", (HERE / name).read_text(encoding="utf-8")).group(1)

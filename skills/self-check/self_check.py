@@ -29,6 +29,11 @@ def ready_for_review(arguments: dict, context: dict) -> str:
     return answer(open_checked.run, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")})
 
 
+def open_draft(arguments: dict, context: dict) -> str:
+    keys = ("repo", "story", "branch", "title", "body")
+    return answer(open_checked.open_draft, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")})
+
+
 def tools() -> list[dict]:
     words = {"type": "array", "items": {"type": "string"}}
     return [
@@ -40,14 +45,14 @@ def tools() -> list[dict]:
         },
         {
             "name": "self_check_ready_for_review",
-            "description": "Checks a story's work and decides whether its pull request is ready for review. It runs the tests and the check of every acceptance criterion itself, in your checkout, and puts the result on the pull request. All passed: the draft is marked ready. Anything failed: it stays a draft, or becomes one again, and failed says what to fix.",
+            "description": "Checks a story's work and decides whether its pull request is ready for review. It runs the tests and the check of every acceptance criterion itself, in your workspace or checkout, and puts the result on the pull request. All passed: the draft is marked ready. Anything failed: it stays a draft, or becomes one again, and failed says what to fix.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "repo": {"type": "string", "description": "owner/name"},
                     "story": {"type": "integer", "minimum": 1, "description": "The story's issue number."},
                     "branch": {"type": "string", "description": "The pushed branch."},
-                    "checkout": {"type": "string", "description": "Full path of your working copy, at the pushed commit."},
+                    "checkout": {"type": "string", "description": "Full path of your working copy, at the pushed commit. Leave it out when you have a workspace: the checks then run there."},
                     "title": {"type": "string"},
                     "body": {"type": "string", "description": "The pull request's text with the handoff note. Used only when the branch has no pull request yet: it is then opened as a draft."},
                     "test_command": {**words, "description": "The repo's own test command, as words: [\"npm\", \"test\"]. Used only when sdlc.yaml on the default branch sets no test_command."},
@@ -55,11 +60,28 @@ def tools() -> list[dict]:
                         "id": {"type": "string", "description": "The criterion's id in the story, for example AC1."},
                         "command": {**words, "description": "The command that checks it."},
                         "evidence": {"type": "string", "description": "Only when the story verifies it by hand (manual, visual or doc): where to see it."}}, "required": ["id"]}},
-                    "timeout_seconds": {"type": "number", "description": "How long one command may run. Default 1800."},
+                    "timeout_seconds": {"type": "number", "description": "How long one command may run. Default 1800; in a workspace at most 1200."},
                     "dryRun": {"type": "boolean"},
                 },
-                "required": ["repo", "story", "branch", "checkout", "title", "body", "test_command", "criteria"],
+                "required": ["repo", "story", "branch", "title", "body", "test_command", "criteria"],
             },
             "handler": ready_for_review,
+        },
+        {
+            "name": "self_check_open_draft",
+            "description": "Opens the story's pull request as a draft. Call it right after the first push of the branch, also when you push with workspace_push. A branch that has a pull request keeps it.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name"},
+                    "story": {"type": "integer", "minimum": 1, "description": "The story's issue number."},
+                    "branch": {"type": "string", "description": "The pushed branch."},
+                    "title": {"type": "string"},
+                    "body": {"type": "string", "description": "The pull request's text with the handoff note."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "story", "branch", "title", "body"],
+            },
+            "handler": open_draft,
         },
     ]
