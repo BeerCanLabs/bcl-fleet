@@ -37,10 +37,8 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   const id = product.productId;
   const onTeam = mayActForTeam(who, product.team);
   const mine = (d: Delegation) => !d.endedAt && d.map === map?.mapId && same(d.to, who);
-  // Flo reads every map, to wake the agent a demo was given to.
-  const reads = req.method === 'GET' && who.kind === 'agent' && who.id === 'flow';
   // The same answer whether the product, the map or the right to see it is missing.
-  if (!map || !(onTeam || reads || store.get(id).delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
+  if (!map || !(onTeam || store.get(id).delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
   const progress = () => mapProgress(map, board.list(id), store.get(id));
   const action = req.path.join('/');
 

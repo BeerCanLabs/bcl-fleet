@@ -1,5 +1,5 @@
 id: self-check
-version: 0.2.1
+version: 0.2.2
 summary: Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review.
 needs:
   access:

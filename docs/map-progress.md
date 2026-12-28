@@ -51,7 +51,7 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
 
 | Address | Who | What |
 |---|---|---|
-| `GET /api/demos/:product/:map` | the team, whom it asked, Flo | The states, and for the team the delegations |
+| `GET /api/demos/:product/:map` | the team, whom it asked | The states, and for the team the delegations |
 | `POST /api/demos/:product/:map/sign-offs` | the team, whom it asked | `demo`, `seen`, `link` |
 | `POST /api/demos/:product/:map/withdraw` | the team | `demo`, `reason` |
 | `POST /api/demos/:product/:map/interaction` | the team | `demo`, `text`; empty text goes back to the map's steps |

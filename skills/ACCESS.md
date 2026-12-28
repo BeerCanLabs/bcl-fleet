@@ -46,7 +46,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 ## qa
 
 - GitHub reads: `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- Product Portal, tools: `GET /api/agent/products/{}/environment`, `POST /api/demos/{}/{}/sign-offs`
 - Product Portal, commands: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `PUT /api/agent/tessa-setup`
 - GitHub permissions the tools need: `issues: read`, `metadata: read`, `pull_requests: read`
 - Declared beyond the tools: `checks: read`, `contents: read`, `pull_requests: write`, `statuses: read`

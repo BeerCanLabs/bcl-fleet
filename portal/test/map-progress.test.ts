@@ -164,7 +164,7 @@ test('the team can let a person or an agent sign off, for one demo or for all, a
   try {
     const seen = { demo: 'd2', seen: 'I found the retried event.' };
     for (const who of ['out.sider', 'agent:tessa']) {
-      assert.equal((await p.as(who, 'GET', `/api/demos/shop/${MAP}`)).status, 404, who);
+      assert.equal((await p.as(who, 'GET', `/api/demos/shop/${MAP}`)).status, who === 'out.sider' ? 404 : 403, who);
       assert.equal((await p.demos(who, 'sign-offs', seen)).status, 404, who);
       assert.equal((await p.as('dev.kim', 'POST', `/api/demos/shop/${MAP}/delegations`, { demo: 'd2', to: { kind: 'agent', id: 'nobody' } })).status, 400);
     }
@@ -183,6 +183,7 @@ test('the team can let a person or an agent sign off, for one demo or for all, a
     assert.equal((await p.demos('out.sider', 'delegations', { to: { kind: 'person', id: 'x' } })).status, 403);
     assert.equal((await p.demos('out.sider', 'withdraw', { demo: 'd2', reason: 'x' })).status, 403);
 
+    assert.equal((await p.demos('agent:tessa', 'withdraw', { demo: 'd2', reason: 'x' })).status, 403, 'an agent can only sign off');
     const signed = await p.demos('agent:tessa', 'sign-offs', seen);
     assert.equal(signed.status, 201);
     assert.deepEqual([signed.body.sign_off.by, signed.body.sign_off.delegation], [{ kind: 'agent', id: 'tessa' }, toAgent.id]);
