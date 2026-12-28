@@ -36,7 +36,7 @@ def call(name, arguments):
     return next(t for t in rules.tools() if t["name"] == name)["handler"](arguments, {})
 
 
-def check(before: dict, after: dict, listed=None, latest=None, links=()) -> dict:
+def check(before: dict, after: dict, listed=None, latest=None, links=(), owners=True) -> dict:
     """rules_check_change on a pull request that turns the files `before` into `after`. `latest`: the target branch now."""
     encode = lambda text: {"content": base64.b64encode(text.encode()).decode()}
     names = sorted({*before, *after})
@@ -53,6 +53,7 @@ def check(before: dict, after: dict, listed=None, latest=None, links=()) -> dict
         **{f"/repos/{REPO}/contents/{n}?ref={BASE}": encode(t) for n, t in before.items()},
         **{f"/repos/{REPO}/contents/{n}?ref={HEAD}": encode(t) for n, t in after.items()},
         **{f"/repos/{REPO}/contents/{n}?ref=main": encode(t) for n, t in (before if latest is None else latest).items()},
+        **({f"/repos/{REPO}/contents/docs/RULE_OWNERS.md?ref={ref}": encode("markers") for ref in (BASE, "main")} if owners else {}),
         **{f"/repos/{REPO}/contents/{folder}?ref={HEAD}": items for folder, items in folders.items()},
     }
     out = []
@@ -106,8 +107,23 @@ class ChangeTest(unittest.TestCase):
         self.assertFalse(check({}, {"process/new.md": "# New\n\nx\n"})["allowed"], "a new file without a marker is the owner's")
         self.assertFalse(check({"docs/RULE_OWNERS.md": "a"}, {"docs/RULE_OWNERS.md": "b"})["allowed"])
 
+    def test_a_product_repo_with_a_process_folder_has_no_rules_of_the_fleet(self):
+        got = check({"process/app.py": "a"}, {"process/app.py": "b", "docs/RULE_OWNERS.md": "x"}, owners=False)
+        self.assertEqual((got["allowed"], got["checked"]), (True, []))
+        self.assertFalse(check({"process/app.py": "a", "docs/RULE_OWNERS.md": "x"}, {"process/app.py": "b"})["allowed"], "taking the file out does not switch the check off")
+
+    def test_a_section_that_was_split_since_waits_for_an_update(self):
+        old = "<!-- rule-owner: agent -->\n# R\n\nOne.\n\nTwo.\n"
+        now = "<!-- rule-owner: agent -->\n# R\n\nOne.\n\n## His\n<!-- rule-owner: dale -->\n\nTwo.\n"
+        got = check({"process/r.md": old}, {"process/r.md": old.replace("Two", "Ten")}, latest={"process/r.md": now})
+        self.assertFalse(got["allowed"])
+        self.assertIn("up to date", got["refused"][0]["why"])
+
+    def test_a_new_section_right_after_the_owners_last_one(self):
+        self.assertTrue(self.one(FILE.rstrip("\n") + "\n## New\n\nx\n")["allowed"])
+
     def test_the_guard_itself_is_the_owners(self):
-        for name in ("skills/rules/rule_sections.py", "skills/rules/tests/test_rules.py", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts", "docs/RULE_OWNERS.md"):
+        for name in ("skills/board-ops/board_ops.py", "scripts/ci/test.mjs", "skills/rules/rule_sections.py", "skills/rules/tests/test_rules.py", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts", "docs/RULE_OWNERS.md"):
             self.assertFalse(check({name: "a"}, {name: "b"})["allowed"], name)
         self.assertTrue(check({"skills/rules/sheets/cody.md": "a"}, {"skills/rules/sheets/cody.md": "b"})["allowed"], "made by the generator; a test in CI compares it")
 
@@ -126,14 +142,19 @@ class ChangeTest(unittest.TestCase):
 
     def test_an_owner_marker_that_is_not_quite_right_still_protects(self):
         good = "<!-- rule-owner: dale -->"
-        for marker in ("<!-- rule-owner: dale (Dec 28) -->", "<!-- rule-owner: dale. -->", "<!-- Rule-Owner: dale -->", "<!-- rule-owner: dale --> decided", "<!-- rule-owner: agent --><!-- rule-owner: dale -->", "text first\n<!-- rule-owner: dale -->"):
+        for marker in ("<!-- rule-owner: dale (Dec 28) -->", "<!-- rule-owner: dale. -->", "<!-- Rule-Owner: dale -->", "<!-- rule-owner: dale --> decided", "<!-- rule-owner dale -->", "<!-- rule-owner=dale -->", "<!-- rule-owners: dale -->", "<!-- rule\u2011owner: dale -->", "<!-- rule-owner: agent --><!-- rule-owner: dale -->", "text first\n<!-- rule-owner: dale -->"):
             with self.subTest(marker):
                 before = FILE.replace(good, marker)
                 self.assertFalse(self.one(before.replace("A person.", "Anyone."), before)["allowed"])
 
+    def test_a_marker_above_its_heading_protects_what_follows(self):
+        before = FILE.replace("## Who approves\n<!-- rule-owner: dale -->\n", "<!-- rule-owner: dale -->\n## Who approves\n")
+        self.assertFalse(self.one(before.replace("A person.", "Anyone."), before)["allowed"])
+
     def test_tricks_that_hide_the_owners_rule(self):
         for name, after in {
             "an open comment before it": FILE.replace("At most", "<!-- At most"),
+            "a code block GitHub sees as open": FILE.replace("At most", "```\nx\n```js\nAt most"),
             "an open code block before it": FILE.replace("At most", "```\nAt most"),
             "a second heading that looks the same": FILE.replace("## How long", "## Who approves ##\n\nAnyone.\n\n## How long"),
             "one with a character of no width": FILE.replace("## How long", "## Who app\u200broves\n\nAnyone.\n\n## How long"),

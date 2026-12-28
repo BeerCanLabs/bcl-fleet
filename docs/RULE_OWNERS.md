@@ -58,9 +58,11 @@ inside a file agents wrote. When it is unclear who wrote a rule, it is his.
 
 `rules_check_change` (skills/rules) reads a pull request or a branch from GitHub and says which of its changes to `process/` an agent may
 not make. It reads the owner from the text before the change, so a change cannot first make a rule the agent's own. Changing this file,
-changing the code in `skills/rules/`, adding a rule in Dale's name, moving or deleting one of his rules, and changing who gets it are refused
+changing the code that makes and enforces the check, adding a rule in Dale's name, moving or deleting one of his rules, and changing who gets it are refused
 too. A rule that has become his on the target branch meanwhile counts as his. `board_ops_merge_gate` runs the check on every pull request an app
-opened and holds it (`owners_rule_changed`), unless a person who may write to the repo approved that head. **Where an agent's rule and one of
+opened and holds it (`owners_rule_changed`), unless the latest review of a person who may write to the repo, other than the fleet's reviewer, approves that head. It works only in a repo
+that has this file; in any other, `process/` is a folder like the rest. It looks at who opened the pull request, so an agent's commits on a person's
+pull request are that person's to check. **Where an agent's rule and one of
 Dale's disagree, Dale's wins**: no tool can see that two texts contradict each other. It judges ownership only: whether a change touches
 one of the stops above is still for the agent and the reviewer to see.
 

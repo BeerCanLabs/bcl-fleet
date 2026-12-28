@@ -6,7 +6,10 @@ from fleet_markers import is_sha
 from rule_sections import refused_changes
 
 #: What the markers mean, and the code that reads them and makes the sheets, are the owner's.
-ALWAYS_OWNER = ("docs/RULE_OWNERS.md", "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts")
+#: So is the code that makes the check count: the merge gate, and what runs the tests in CI.
+OWNERS_FILE = "docs/RULE_OWNERS.md"
+ALWAYS_OWNER = (OWNERS_FILE, "scripts/rule-sheets.py", "scripts/test/rule-sheets.test.ts", "scripts/ci/test.mjs", "scripts/pack-skill.mjs",
+                "skills/board-ops/board_ops.py", "skills/board-ops/merge_gate.py")
 GUARD = "skills/rules/"
 #: Made from process/ by scripts/rule-sheets.py. A test in CI fails when one is not what process/ says.
 MADE = "skills/rules/sheets/"
@@ -67,6 +70,11 @@ def run(repo, pr=None, branch=None) -> dict:
             if not isinstance(files, list) or len(files) >= MAX_COMPARED_FILES:
                 raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
     checked, refused = [], []
+    touched = any(is_rule_file(text(rec(f).get(k))) for f in files for k in ("filename", "previous_filename"))
+    # Only a repo that has owner markers has rules of the fleet: in any other, process/ is a folder like the rest. Read from
+    # before the change, so a change cannot switch the check off.
+    if not touched or all(_contents(repo, OWNERS_FILE, ref, missing=True) is None for ref in (start, segment(base))):
+        return {"allowed": True, "head_sha": head, "checked": [], "refused": []}
     for f in map(rec, files):
         path, before, status = text(f.get("filename")), text(f.get("previous_filename")), f.get("status")
         moved = [(before, True, False)] if status == "renamed" and before else []

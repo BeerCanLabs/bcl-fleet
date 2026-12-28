@@ -52,12 +52,13 @@ class GateToolTest(unittest.TestCase):
         head, base = pull["head"]["sha"], pull["base"]["ref"]
         said = lambda t: {"content": base64.b64encode(t.encode()).decode()}
 
-        def gate(owner: str, author: str = "Bot", approved_by: str | None = None) -> dict:
+        def gate(owner: str, author: str = "Bot", approved_by: str | None = None, then: str | None = None) -> dict:
             rule = f"<!-- rule-owner: {owner} -->\n# R\n\nsix\n"
             person = [{"user": {"login": approved_by, "type": "User"}, "state": "APPROVED", "commit_id": head, "submitted_at": "2026-01-01T00:00:00Z", "body": ""}] if approved_by else []
+            person += [{**person[0], "state": then}] if then else []
             answers = {**github, f"{repo}/pulls/7": {**pull, "changed_files": 1, "user": {**pull["user"], "type": author}}, reviews: [*person, *github[reviews]],
                        f"{repo}/pulls/7/files?per_page=100&page=1": [{"filename": "process/r.md", "status": "modified"}], f"{repo}/compare/{base}...{head}": {"merge_base_commit": {"sha": "c" * 40}},
-                       f"{repo}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}], f"{repo}/contents/process/r.md?ref={'c' * 40}": said(rule), f"{repo}/contents/process/r.md?ref={base}": said(rule),
+                       **{f"{repo}/contents/docs/RULE_OWNERS.md?ref={ref}": said("markers") for ref in ("c" * 40, base)}, f"{repo}/contents/process?ref={head}": [{"name": "r.md", "type": "file"}], f"{repo}/contents/process/r.md?ref={'c' * 40}": said(rule), f"{repo}/contents/process/r.md?ref={base}": said(rule),
                        f"{repo}/contents/process/r.md?ref={head}": said(rule.replace("six", "ten")), f"{repo}/collaborators/dev/permission": {"permission": "write"}, f"{repo}/collaborators/stranger/permission": {"permission": "read"}}
             with FakeGitHub(answers, env):
                 return json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
@@ -66,7 +67,11 @@ class GateToolTest(unittest.TestCase):
         self.assertEqual((got["merge"], got["reason"], got["refused"][0]["section"]), (False, "owners_rule_changed", "R"), got)
         self.assertFalse(gate("dale", approved_by="stranger")["merge"])
         self.assertTrue(gate("dale", approved_by="dev")["merge"])
+        self.assertFalse(gate("dale", approved_by="dev", then="CHANGES_REQUESTED")["merge"], "a withdrawn approval")
         self.assertTrue(gate("dale", author="User")["merge"], "a person's own pull request")
+        plain = {**github[reviews][-1]["user"], "type": "User"}
+        github[reviews] = [{**r, "user": plain} for r in github[reviews]]
+        self.assertFalse(gate("dale")["merge"], "the fleet's reviewer is an agent, also on a plain account")
 
     def test_the_caller_cannot_state_the_facts(self):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
