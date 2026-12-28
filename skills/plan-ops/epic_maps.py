@@ -201,7 +201,7 @@ def portal_ids(product, map_id) -> dict | None:
     if product is None and map_id is None:
         return None
     if not all(isinstance(v, str) and PORTAL_ID.fullmatch(v) for v in (product, map_id)):
-        raise GateReadError("input_invalid", "the product's id and the map's id in the portal are given together")
+        raise GateReadError("input_invalid", "the product's id and the map's id in the portal are given together, each in lowercase letters, digits and dashes, for example epic-3")
     return {"product": product, "map": map_id}
 
 
