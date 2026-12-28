@@ -503,14 +503,14 @@ Decided by Dale Sackrider, December 28, 2026.
   jurors and ended without a verdict) count together. The story stops at the failed attempt with number
   `review.max_retry_loops`: 5 by default, and each product can change it.
 - **The count belongs to the story.** A new pull request for the same story goes on with it. It is read from the
-  records on the story's pull requests, so no agent keeps it or can lower it.
+  records on the story's pull requests, so no agent keeps it.
 - **A stopped story says why.** Flo posts how many attempts of each kind failed and adds the `blocked` label. No agent
   works on that story. Other stories carry on. This holds even when its pull request is still open.
 - **A comment from someone on the team restarts it with a fresh count**, on the pull request or on the story. The team
-  is a person who may write to the repo. A comment from anyone else, or from an agent or app, changes nothing, and
+  is a person who may write to the repo. It has to be a normal comment, not a review or a reply inside one. A comment from anyone else, or from an agent or app, changes nothing, and
   neither does any comment before the story stops.
 
-A round that starts no juror (checks not green, `needs-split`) is not an attempt.
+A round that starts no juror (checks not green, `needs-split`) is not an attempt. A stopped story is not merged.
 
 ## scale.md: Scale: one event stays on one product [owner]
 
