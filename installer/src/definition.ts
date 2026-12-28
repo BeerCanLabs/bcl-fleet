@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.30.0';
+export const DEFINITION_VERSION = '0.33.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
