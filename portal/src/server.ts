@@ -1108,7 +1108,7 @@ export function createPortal(deps: PortalDeps) {
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   const thanosSwitches = new ThanosSwitches(stateDir, adminStore, deps.configs, deps.thanosExec);
-  const agentRecords = new AgentRecords(stateDir, thanosSwitches);
+  const agentRecords = new AgentRecords(stateDir, thanosSwitches, async (id) => (await deps.registry.list()).find((p) => p.productId === id)?.repos[0]);
   // An install from before the setting, and settings changed while the portal was stopped.
   void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
@@ -1287,6 +1287,8 @@ export function createPortal(deps: PortalDeps) {
   // It lives as long as the portal, so GitHub's return finds the setup this session started.
   const setupReads = new SharedReads();
   const thanosChecks = new SharedReads();
+  /** Whose rights were used for what a product needs in the agents' policies, so that looking at a product does not ask the factory each time. */
+  const jobsTried = new Map<string, number>();
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
@@ -1503,6 +1505,13 @@ export function createPortal(deps: PortalDeps) {
     thanosChecks.get(JSON.stringify([product, prefill]), () => fleetTestProductReadiness(stateDir, product, prefill, deps.thanosCredentialCheck), () => deadline.passed, deadline);
   const late = (item: ReadinessItem): ReadinessItem =>
     ({ ...item, state: 'not-checked', detail: 'Not checked yet: the check is taking longer than this page waits. Check again in a moment.' });
+  // Which branch is a repo's default one, until Flo has said it (docs/agent-ci-jobs.md).
+  const jobsBranch = (): string => settings.new_product.base_branch || 'main';
+  // As part of adding a product and of a go. It never stops either: what is missing is shown in fleet setup.
+  const allowJobsFor = async (signedIn: PortalSession, product: Product | null): Promise<boolean> => {
+    if (!appSetupFactory || !product?.repos.length) return true;
+    return (await appSetupFactory.allowAgentJobs(signedIn, [product], jobsBranch()).catch(() => ['not known'])).length === 0;
+  };
   // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
   const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
   const productRepos = async (): Promise<string[]> => [...new Set((await deps.registry.list()).flatMap((p) => p.repos))];
@@ -1515,15 +1524,21 @@ export function createPortal(deps: PortalDeps) {
     const cody = found.agents.find((x) => x.role === 'cody')!;
     return allowWorkspace((method, path, body) => factory.request(by, method, path, body), cody.id, repos);
   };
+  /** What adding a product needs in the agents' policies, as the person who added it: Cody's repos and the CI jobs. False when something is missing. */
+  const allowAgents = async (by: PortalSession, product: Product): Promise<boolean> => {
+    if (!appSetupFactory || !product.repos.length) return true;
+    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product)]);
+    return cody.state === 'ready' && jobs;
+  };
   // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
     const [real, fleet] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
-      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos()) ?? null,
+      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }) ?? null,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -1565,6 +1580,7 @@ export function createPortal(deps: PortalDeps) {
           defaults: await defaults(),
         });
         const saved = await deps.registry.get(product.productId) ?? product;
+        await allowAgents(signedIn, saved);
         return { status: 201, body: { product: saved, flowRun, repoQuestion: repoQuestion(saved) } };
       };
       const isView = req.method === 'GET';
@@ -1573,6 +1589,17 @@ export function createPortal(deps: PortalDeps) {
       const onPage = <T>(work: Promise<T>, stored: T): Promise<T> => (isView ? pageDeadline.within(work, stored) : work);
       // A product's Flo run as it stands now, refreshed from the harness while it is still going.
       const withFreshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
+        const now = await freshFlowRun(saved, signedIn);
+        // The product is added: with the rights of the person who added it, never of someone else who looks at it. Once.
+        const key = [signedIn.principal, now.productId, ...now.repos, now.agentJobs?.branch].join(' ');
+        if (now.flowRun?.state === 'succeeded' && now.flowRun.startedBy === signedIn.principal && now.repos.length && !(Date.now() < (jobsTried.get(key) ?? 0))) {
+          // Asked again after ten minutes when it did not work, for example because the factory did not answer.
+          jobsTried.set(key, Date.now() + 10 * 60_000);
+          if (await allowAgents(signedIn, now)) jobsTried.set(key, Infinity);
+        }
+        return now;
+      };
+      const freshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
         const unconfirmed = needsOnboardingCheck(saved);
         if (flowRunner.refreshRun && saved.flowRun && (isUnfinished(saved.flowRun.state) || saved.flowRun.state === 'unknown' || saved.flowRun.state === 'lost' || unconfirmed)) {
@@ -1932,6 +1959,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
           }
           return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // Tessa's and Thanos's CI jobs, for every product at once: for products added before, or by someone who may not set policy.
+        if (url.pathname === '/portal-api/agent-jobs' && req.method === 'POST') {
+          if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can let Tessa and Thanos start their CI jobs'] });
+          // A JSON body only, so another site's form cannot do it.
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          if (!appSetupFactory) return send(res, 200, { message: 'This portal is not pointed at a factory, so there is nothing to allow.' });
+          setupReads.forget(session.id + ' ');
+          const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
+          return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
+            : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
         }
         // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
         if (url.pathname === '/portal-api/cody-repos') {
@@ -3020,6 +3058,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             };
           locks.setFlow(id, mapId, flow);
           await deps.registry.recordFlowRun(id, flow);
+          await allowJobsFor(session, await deps.registry.get(id));
         } else if (flowRunner.refreshRun) {
           flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
           locks.setFlow(id, mapId, flow);

@@ -138,7 +138,7 @@ function roles(): FleetRole[] {
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'standard',
-      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'read' }, optional: {} },
+      github: { required: { ...READ, contents: 'read', pull_requests: 'write', issues: 'read', actions: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('tessa'),
     },
     {
@@ -151,7 +151,7 @@ function roles(): FleetRole[] {
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'standard',
       github: {
-        required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+        required: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
         optional: {},
       },
       secretRefs: [...githubAppSecrets('thanos'), ...THANOS_CLOUD_CREDENTIALS.map((c) => ({ name: c.name, purpose: c.purpose }))],

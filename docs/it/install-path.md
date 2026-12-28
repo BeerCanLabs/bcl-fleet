@@ -563,8 +563,6 @@ tried on a running factory). So, whatever is set up:
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
 | Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
-| Tessa | run browser or load checks | the workspace or a connector for CI jobs |
-| Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
 | Cody | leave the rethink note on a story | a tool for it in the fleet's skills |
 | Tessa, Thanos | write comments, statuses or tickets on GitHub | the same |
 
@@ -576,6 +574,12 @@ product's repo and board has its tools, and those do write to GitHub. The action
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
 The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
+
+**Tessa's checks and Thanos's commands** run as GitHub Actions jobs of the product's repository
+([agent-ci-jobs.md](../agent-ci-jobs.md); not tried on a running factory). It needs a factory that can start CI jobs (agent-factory from pull request 1456 on),
+**Actions (write)** on both agents' GitHub Apps, and for deploys the [AWS role](cloud-access-for-ci-jobs-aws.md). The setup page item
+"Tessa and Thanos may start their CI jobs" says what is missing. Not supported: a product whose CI is not GitHub Actions, and
+deploys to Google Cloud. There a person still does these steps.
 
 **Chat.** The factory answers on Discord for every agent. On Slack and Microsoft Teams nothing in the fleet or the shared
 runtime reads or answers, so the installer does not offer them. A fleet that chose one before keeps the choice, and the

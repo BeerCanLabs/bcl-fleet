@@ -45,7 +45,8 @@ export const MAX_CI_JOBS = 50;
 export function allowCiJob(job: CiJob): (now: Readonly<Policy>) => Policy | undefined {
   return (now) => {
     const have = Array.isArray(now.ciJobs) ? now.ciJobs as CiJob[] : [];
-    const same = (j: CiJob) => j?.repository === job.repository && j?.workflow === job.workflow;
+    // The factory compares repositories without regard to case, and refuses a list that names one job twice.
+    const same = (j: CiJob) => String(j?.repository).toLowerCase() === job.repository.toLowerCase() && j?.workflow === job.workflow;
     if (have.filter(same).length === 1 && have.some((j) => same(j) && j.ref === job.ref)) return undefined;
     const next = [...have.filter((j) => !same(j)), { repository: job.repository, workflow: job.workflow, ref: job.ref }];
     if (next.length > MAX_CI_JOBS) throw new Error(`the factory lets one agent have ${MAX_CI_JOBS} CI jobs, and this would be one more`);

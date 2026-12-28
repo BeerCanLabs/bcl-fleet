@@ -15,10 +15,11 @@ export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | '
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
   // Comment on stories and post a UX verdict. No contents write: cannot merge. No deploy permissions.
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
-  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-  // Deploy, watchdog, diagnose-and-ticket. Reads code, pull requests, checks, statuses and workflow runs;
+  // Actions (write): she starts her checks as a CI job (docs/agent-ci-jobs.md). The factory starts only approved jobs.
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+  // Deploy, watchdog, diagnose-and-ticket. Reads code, pull requests, checks and statuses; starts and reads his CI jobs;
   // writes commit statuses (deploy results) and issues (tickets). No contents or pull requests write: cannot push, approve or merge.
-  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
 
 /**

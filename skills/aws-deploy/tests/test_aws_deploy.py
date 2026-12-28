@@ -23,7 +23,7 @@ class AwsDeploySkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in aws_deploy.tools()]
-        self.assertEqual(names, ["aws_deploy_instructions", "read_environment"])
+        self.assertEqual(names, ["aws_deploy_instructions", "read_environment", "thanos_start", "thanos_result"])
         self.assertRegex((HERE / "skill.yaml").read_text(encoding="utf-8"), r"(?m)^  action: read_environment$")
 
     def test_instructions_carry_the_fleet_spec(self):

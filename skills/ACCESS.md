@@ -17,8 +17,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## aws-deploy
 
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
+- GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
 
 ## board-ops
 
@@ -28,8 +31,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## cloud-deploy
 
-- Product Portal, tools: `GET /api/agent/products/{}/environment`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
+- GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
 
 ## epic-map
 
@@ -46,11 +52,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## onboard-product
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/contents/`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `POST /orgs/{}/repos`, `POST /repos/{}/generate`, `POST /repos/{}/rulesets`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/topics`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/contents/`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/pulls`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `POST /orgs/{}/repos`, `POST /repos/{}/generate`, `POST /repos/{}/git/refs`, `POST /repos/{}/pulls`, `POST /repos/{}/rulesets`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/.github/workflows/{}`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/topics`
 - GraphQL queries: `node.ProjectV2`, `organization.id`, `organization.projectV2`, `organization.projectsV2`, `repository.issues`, `repository.projectsV2`
 - GraphQL mutations: `copyProjectV2`, `createProjectV2`, `linkProjectV2ToRepository`, `updateProjectV2Field`
-- GitHub permissions the tools need: `administration: write`, `contents: write`, `issues: read`, `metadata: read`, `organization_projects: write`, `workflows: write`
+- GitHub permissions the tools need: `administration: write`, `contents: write`, `issues: read`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `workflows: write`
 
 ## plan-ops
 
@@ -61,11 +67,12 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## qa
 
-- GitHub reads: `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
-- Product Portal, tools: `GET /api/agent/products/{}/environment`, `POST /api/demos/{}/{}/sign-offs`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/statuses`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- Product Portal, tools: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `POST /api/demos/{}/{}/sign-offs`
 - Product Portal, commands: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `PUT /api/agent/tessa-setup`
-- GitHub permissions the tools need: `issues: read`, `metadata: read`, `pull_requests: read`
-- Declared beyond the tools: `checks: read`, `contents: read`, `pull_requests: write`, `statuses: read`
+- GitHub permissions the tools need: `actions: write`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
+- Declared beyond the tools: `checks: read`, `pull_requests: write`
 
 ## qa-browser
 

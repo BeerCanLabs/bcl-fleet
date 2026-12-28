@@ -32,8 +32,8 @@ const PERMS: Record<string, Record<string, string>> = {
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
-  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
-  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
+  tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
+  thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
 const ROLES = Object.keys(PERMS);
 
