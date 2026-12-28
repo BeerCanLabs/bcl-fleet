@@ -34,7 +34,7 @@ Only a comment from a person who may write to the repo restarts a stopped story.
 
 The story's pull requests are those by an app or a person who may write to the repo that close it, or that close no story
 and name it in their text (or did once). A stranger's pull request never joins it, and neither does one that only someone
-else's comment links. When a pull request closes several, the story is the one named with `Closes`. A pull request that
+else's comment links. A comment restarts the story only on the story itself or on a pull request that closes it. When a pull request closes several, the story is the one named with `Closes`. A pull request that
 belongs to no story is counted alone, with a warning.
 A stop is recorded (`fleet-story-stopped`), so raising the limit later does not bring back failures from before a restart.
 

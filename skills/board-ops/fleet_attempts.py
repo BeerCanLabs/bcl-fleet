@@ -49,23 +49,35 @@ def count(events: list[dict], limit: int) -> dict:
     return {"failed_attempts": failed, "limit": limit, "by": by, "stopped": failed >= limit, **({"why": why(by, limit)} if failed >= limit else {})}
 
 
-_NOT_SAID = re.compile(r"<!--.*?(?:-->|\Z)|^[ \t]*(```|~~~).*?(?:^[ \t]*\1|\Z)|`[^`\n]*`", re.DOTALL | re.MULTILINE)
+def _said(body: str) -> str:
+    """The text without what GitHub does not read as said: closed comments, code blocks and code in a line."""
+    out, fence = [], ""
+    for line in re.sub(r"<!--.*?-->", " ", body, flags=re.DOTALL).splitlines():
+        tick = re.match(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})(.*)$", line)
+        if fence:
+            if tick and tick.group(1)[0] == fence[0] and len(tick.group(1)) >= len(fence) and not tick.group(2).strip():
+                fence = ""
+        elif tick:
+            fence = tick.group(1)
+        else:
+            out.append(re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", " ", line))
+    return "\n".join(out)
 
 
 def stories_of(body: str, repo: str) -> list[int]:
     """The stories of this repo a pull request closes. One named with `Closes`, as process/workflow.md step 8 says, comes first."""
-    found = [(not m.group(1).lower().startswith("close"), int(m.group(4))) for m in _CLOSES.finditer(_NOT_SAID.sub(" ", body)) if same_login(m.group(2) or m.group(3) or repo, repo)]
+    found = [(not m.group(1).lower().startswith("close"), int(m.group(4))) for m in _CLOSES.finditer(_said(body)) if same_login(m.group(2) or m.group(3) or repo, repo)]
     return list(dict.fromkeys(n for _, n in sorted(found, key=lambda f: f[0])))
 
 
-def _pulls_of(repo: str, story: int, trusted) -> list[int]:
-    """The story's pull requests, so a new pull request does not start a new count.
+def _pulls_of(repo: str, story: int, trusted) -> dict[int, bool]:
+    """{number: closes the story} of the story's pull requests, so a new pull request does not start a new count.
 
     Those by an app or a person who may write to the repo that close the story, or that close none and name it, or named
     it once: taking the line out later does not take the failures away. A stranger's pull request never joins, and a
     mention in someone else's comment does not make one join.
     """
-    out = []
+    out = {}
     for e in read_all(f"/repos/{repo}/issues/{story}/timeline"):
         issue = rec(rec(e.get("source")).get("issue"))
         if e.get("event") != "cross-referenced" or not isinstance(issue.get("pull_request"), dict) or not is_int(issue.get("number")):
@@ -74,8 +86,8 @@ def _pulls_of(repo: str, story: int, trusted) -> list[int]:
             continue
         body, stories = text(issue.get("body")), stories_of(text(issue.get("body")), repo)
         by_author = same_login(text(rec(e.get("actor")).get("login")), text(rec(issue.get("user")).get("login")))
-        if story in stories or (not stories and (by_author or re.search(rf"(?:#|/issues/){story}\b", body))):
-            out.append(int(issue["number"]))
+        if story in stories or (not stories and (by_author or re.search(rf"(?:(?<![\w.-])#|/{re.escape(repo)}/issues/){story}\b", _said(body), re.IGNORECASE))):
+            out[int(issue["number"])] = story in stories
     return out
 
 
@@ -138,7 +150,9 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     # A stranger's pull request does not join a story by naming it; a caller that knows the story may still ask for it.
     joins = named if trusted(pull["user"]) else []
     story = int(story) if story is not None else joins[0] if joins else None
-    pulls = sorted({pull["number"], *(_pulls_of(repo, story, trusted) if story else [])})
+    # A failure counts wherever the story was named; a comment restarts it only where people speak about the story.
+    closes = {**(_pulls_of(repo, story, trusted) if story else {}), pull["number"]: True}
+    pulls = sorted(closes)
     posts: list[tuple[str, int, dict]] = []
     for number in pulls:
         posts += [(text(r.get("submitted_at")), number, r) for r in read_all(f"/repos/{repo}/pulls/{number}/reviews")]
@@ -157,7 +171,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
             if trusted(user):
                 agents.add(text(user.get("login")).lower())
                 events += ([failure] if failure else []) + ([{"kind": "stop"}] if stop else [])
-        elif body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
+        elif closes.get(number, True) and body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
     for where, user in reversed(comments):

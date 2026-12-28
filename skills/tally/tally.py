@@ -185,9 +185,21 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
 
     every_late = late_list(reviews, head_sha, *late) if late is not None else []
 
-    def answer(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None) -> dict:
+    def answer(outcome: str, kind: str, send_backs: int, *rest, reason=None) -> dict:
+        """The result, always with a report that can be posted: the jurors were paid, so the round has to leave a record."""
+        fits = lambda result: len(json.dumps({"ok": True, **result}, ensure_ascii=False)) <= MAX_RESULT
+        for short in (False, True):
+            result = written(outcome, kind, send_backs, *rest, reason=reason, short=short)
+            if fits(result):
+                return result
+        nonlocal reviews, every_late
+        reviews = [{**r, "status": "invalid", "findings": [], "late_blockers": []} for r in reviews]
+        every_late = []
+        return written("review_error", "error", prior + 1, reason="The round found more than one report can hold. Split the pull request.", short=True)
+
+    def written(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None, short=False) -> dict:
         brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
-        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"]}
+        done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"], **({"short": True} if short else {})}
         why = {"reason": reason} if reason else {}
         if late is None:
             text = write(done, reviews, list(merged), list(ballots), reason)
@@ -202,7 +214,8 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         shown = [{**f, "open": False, "dropped": True} if f["id"] in lost else f for f in every_late if f["id"] not in questioned]
         text = write(done, reviews, list(merged), list(ballots), reason, shown, carried)
         # The next round's jurors check these, so they need the words too.
-        kept_full = [{**k, **{t: m[t] for t in ("finding", "suggested_fix") if t in m}} for k, m in zip(brief(kept), kept)]
+        cut = lambda said, most: said if not short or len(said) <= most else said[:most].rstrip() + " [...]"
+        kept_full = [{**k, **{t: cut(m[t], most) for t, most in (("finding", 250), ("suggested_fix", 100)) if t in m}} for k, m in zip(brief(kept), kept)]
         asked = [{**q, "finding": m["finding"]} for q, m in zip(brief(questions), questions)]
         return {"outcome": outcome, "kind": kind, "send_backs": send_backs, "kept": kept_full, "open_questions": asked + carried,
                 "late_blockers": shown, "report": text, **why}
