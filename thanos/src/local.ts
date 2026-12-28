@@ -42,16 +42,16 @@ const FIRST_PORT = 20_000;
 const PORTS = 10_000;
 
 /**
- * A port for a local app or database, which keeps it for as long as the environment is there. From a range the system
- * never gives out by itself: one it chose could be taken by any program's next connection before the server starts, or
- * while the server is stopped for the next deploy.
+ * A port for a local app or database, which keeps it for as long as the environment is there. From a range that systems
+ * with their usual settings never give out by themselves: a port the system chose could be taken by any program's next
+ * connection before the server starts, or while the server is stopped for the next deploy.
  */
-export async function freePort(): Promise<number> {
+export async function freePort(pick: () => number = () => FIRST_PORT + randomInt(PORTS)): Promise<number> {
   for (let tries = 0; tries < 200; tries++) {
-    const port = FIRST_PORT + randomInt(PORTS);
-    const free = await new Promise<boolean>((done) => {
+    const port = pick();
+    const free = await new Promise<boolean>((done, fail) => {
       const s = createServer();
-      s.once('error', () => done(false));
+      s.once('error', (err: NodeJS.ErrnoException) => (err.code === 'EADDRINUSE' || err.code === 'EACCES' ? done(false) : fail(err)));
       s.listen(port, '127.0.0.1', () => s.close(() => done(true)));
     });
     if (free) return port;
