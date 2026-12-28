@@ -6,10 +6,10 @@
 import type { InMemoryApprovalStore } from '../approval/store.ts';
 import { hashContent, hashEpicMap, hashMarkdown } from '../approval/content.ts';
 import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
-import { isIntentMap, type IntentMap } from '../dor/intent-map.ts';
+import { isIntentMap } from '../dor/intent-map.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
-import { demoChange, fromMapOn, type Approved } from '../maps/changed-map.ts';
+import { fromMapOn, placeNow } from '../maps/changed-map.ts';
 import { assertWithinLimits, parseLimitedJson, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
 import { checkStoryForProduct, type ProductReadyRules, type StoryReadyResult } from './loop.ts';
@@ -43,6 +43,7 @@ export class ReadyInputError extends Error {
 
 /** An epic map the team approved on its page: the locked revision, as it is stored. */
 export interface LockedMap {
+  mapId: string;
   /** What was approved. Missing on locks from before it was recorded. */
   contentHash?: string;
   data: unknown;
@@ -51,8 +52,8 @@ export interface LockedMap {
 export interface ReadyRecords {
   approvals: InMemoryApprovalStore;
   reviews: EpicReviewStore;
-  /** The ids of the product's maps approved on their page, in the order they were approved, and one of them. Asked only for a story of an intent map. */
-  lockedMaps?: { ids(): string[]; get(mapId: string): LockedMap | null };
+  /** The product's maps approved on their page, in the order they were approved. Asked only for a story of an intent map. */
+  lockedMaps?: () => LockedMap[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -65,24 +66,35 @@ function agreedContent(map: Record<string, unknown>): string {
 
 /** The maps of a request: every story brings its own copy, so each text is read once and each map is hashed once. */
 class ApprovedMaps {
-  private readonly read = new Map<string, { data: Record<string, unknown>; agreed: string } | null>();
   private readonly texts = new Map<string, unknown>();
   private readonly agreed = new WeakMap<object, string>();
+  private readonly fits = new Map<LockedMap, boolean>();
   private readonly from: ReadyRecords['lockedMaps'];
-  private all?: Approved[];
+  private read?: { maps: LockedMap[]; placeNow: ReturnType<typeof placeNow> };
   constructor(from: ReadyRecords['lockedMaps']) { this.from = from; }
 
-  get(mapId: unknown): { data: Record<string, unknown>; agreed: string } | null {
-    if (typeof mapId !== 'string') return null;
-    let found = this.read.get(mapId);
-    if (found === undefined) {
-      const lock = this.from?.get(mapId);
-      // A stored revision that is not what was approved approves nothing.
-      found = lock && isRecord(lock.data) && (lock.contentHash === undefined || hashContent(lock.data) === lock.contentHash)
-        ? { data: lock.data, agreed: agreedContent(lock.data) } : null;
-      this.read.set(mapId, found);
-    }
-    return found;
+  /** The approved maps, read once and only for a story of an intent map. */
+  private get all() {
+    if (!this.read) { const maps = (this.from?.() ?? []).filter((m) => isRecord(m.data)); this.read = { maps, placeNow: placeNow(maps) }; }
+    return this.read;
+  }
+
+  /** A stored revision that is not what was approved approves nothing. */
+  private valid(m: LockedMap): boolean {
+    let fits = this.fits.get(m);
+    if (fits === undefined) this.fits.set(m, fits = m.contentHash === undefined || hashContent(m.data) === m.contentHash);
+    return fits;
+  }
+
+  private says(map: object): string {
+    let agreed = this.agreed.get(map);
+    if (agreed === undefined) this.agreed.set(map, agreed = agreedContent(map as Record<string, unknown>));
+    return agreed;
+  }
+
+  get(mapId: unknown): Record<string, unknown> | null {
+    const m = this.all.maps.find((x) => x.mapId === mapId);
+    return m && this.valid(m) ? m.data as Record<string, unknown> : null;
   }
 
   /** A map given as text: an intent map is JSON and may be large, an older one is YAML within the usual limits. */
@@ -94,18 +106,23 @@ class ApprovedMaps {
     return this.texts.get(text);
   }
 
-  /** The approved maps of an epic from the one a story names to the last, which is the one that counts. */
-  line(mapId: unknown): Approved[] {
-    this.all ??= (this.from?.ids() ?? []).flatMap((id) => { const m = this.get(id); return m ? [{ mapId: id, data: m.data }] : []; });
-    return typeof mapId === 'string' ? fromMapOn(this.all, mapId) : [];
+  /** Whether any map of the product with this content is approved: for an epic, which names no map. */
+  any(map: Record<string, unknown>): boolean {
+    return this.all.maps.some((m) => this.says(m.data as object) === this.says(map) && this.valid(m));
   }
 
-  /** The approval of this content: of the map a story names or a later one of its epic, or, for an epic, of any map of the product. */
-  of(map: Record<string, unknown>, mapId: unknown, isEpic: boolean): { data: Record<string, unknown> } | null {
-    let agreed = this.agreed.get(map);
-    if (agreed === undefined) this.agreed.set(map, agreed = agreedContent(map));
-    const ids = isEpic ? this.from?.ids() ?? [] : this.line(mapId).map((m) => m.mapId);
-    return ids.map((id) => this.get(id)).find((m) => m?.agreed === agreed) ?? null;
+  /**
+   * The approved map a story is checked with, when this content is approved: that of the map it names or of a later one of the
+   * epic. The last one counts when the story's demo is the same there. When it is not, the story is checked where it is, and
+   * `changed` keeps it from being Ready.
+   */
+  forStory(map: Record<string, unknown>, mapId: unknown, demo: unknown): { data: Record<string, unknown>; changed: string | null } | null {
+    const line = typeof mapId === 'string' ? fromMapOn(this.all.maps, mapId) : [];
+    const [named, last] = [line[0], line.at(-1)];
+    if (!named || !last || !this.valid(named) || !this.valid(last) || !line.some((m) => this.says(m.data as object) === this.says(map) && this.valid(m))) return null;
+    const known = typeof demo === 'string' && ((named.data as { demos?: Array<{ id?: unknown }> }).demos ?? []).some((d) => d?.id === demo);
+    const changed = known ? this.all.placeNow(named.mapId, demo as string).reason ?? null : null;
+    return { data: (known && changed === null ? last : named).data as Record<string, unknown>, changed };
   }
 }
 
@@ -148,7 +165,7 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     return { ...checked, unverified: [], ready_if_claims_hold: false };
   }
   // Read outside the try: a data folder that cannot be read is the portal's problem, not the story's.
-  if (!s.map && header?.map !== undefined) documents.map = approved.get(header.map)?.data as never;
+  if (!s.map && header?.map !== undefined) documents.map = (approved.get(header.map) ?? undefined) as never;
 
   const isEpic = header?.kind === 'epic';
   const own = storyNumber(isEpic ? header?.number : header?.ref);
@@ -166,19 +183,15 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
   const mapApprovals = epicNumber && documents.map && !onPage ? recorded(mapItemId(epicNumber), hashEpicMap(documents.map)) : null;
   const groomed = mapApprovals !== null && itemApproved(mapApprovals, roles);
   // An intent map is approved on its page, which locks it.
-  const lock = onPage ? approved.of(documents.map as unknown as Record<string, unknown>, header?.map, isEpic) : null;
-  // The last approved map of the epic counts for a story that names an earlier one, when its demo is the same on both. When
-  // it is not, the story is checked where it is, and the difference keeps it from being Ready.
-  const line = lock && !isEpic ? approved.line(header?.map) : [];
-  const [named, last] = [line[0], line.at(-1)];
-  const demo = typeof header?.demo === 'string' && (named?.data as IntentMap | undefined)?.demos?.some((d) => d.id === header!.demo) ? header.demo : null;
-  const changed = named && last && demo !== null ? demoChange(named, last, demo) : null;
-  const counts = named && last ? (demo !== null && changed === null ? last : named) : null;
-  if (counts) documents.map = counts.data as never;
-  const mapApproved = groomed || lock !== null;
+  const onIts = documents.map as unknown as Record<string, unknown>;
+  const place = onPage && !isEpic ? approved.forStory(onIts, header?.map, header?.demo) : null;
+  const locked = onPage && isEpic ? (approved.any(onIts) ? onIts : null) : place?.data ?? null;
+  const changed = place?.changed ?? null;
+  if (place) documents.map = place.data as never;
+  const mapApproved = groomed || locked !== null;
   const approval: EpicContext['approval'] = {
     label: mapApproved ? 'epic-map:approved' : mapApprovals ? 'epic-map:proposed' : null,
-    approved_version: groomed ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : lock ? ((counts?.data ?? lock.data) as unknown as IntentMap).version : null,
+    approved_version: groomed ? records.approvals.getItem(product.productId, mapItemId(epicNumber!))!.version : locked ? locked.version as number : null,
   };
   const review = epicNumber ? records.reviews.get(product.productId, epicNumber) : null;
 

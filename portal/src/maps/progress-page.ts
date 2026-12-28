@@ -28,7 +28,7 @@ const CSS = `
 // Text from people, agents and maps is only ever set as text, never as HTML.
 const SCRIPT = `
 (function () {
-  var root = document.getElementById('demos'), said = document.getElementById('said'), url = root.getAttribute('data-url');
+  var root = document.getElementById('demos'), said = document.getElementById('said'), base = root.getAttribute('data-base'), map = root.getAttribute('data-map'), url = base + encodeURIComponent(map);
   var last = '', view = null, drafts = {}, opened = {};
   var NAMES = { done: 'Done', in_progress: 'In progress', waiting: 'Waiting', not_started: 'Not started' };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
@@ -137,7 +137,15 @@ const SCRIPT = `
       var wait = t !== last && !now && typing();
       document.getElementById('fresh').textContent = wait ? 'Something changed. It shows when you leave the field you are in.' : 'Up to date as of ' + new Date().toLocaleTimeString() + '.';
       if (t === last || wait) return;
-      last = t; view = JSON.parse(t); draw();
+      last = t; view = JSON.parse(t);
+      if (view.map !== map) {
+        // The team approved a changed map while this page was open: it goes on with that one.
+        said.textContent = 'The team approved a changed map after ' + map + '. This page now shows ' + view.map + '. ' + said.textContent;
+        map = view.map; url = base + encodeURIComponent(map);
+        history.replaceState(null, '', encodeURIComponent(map));
+        var link = document.getElementById('map'); if (link) link.href = link.href.replace(/[^/]+$/, encodeURIComponent(map));
+      }
+      draw();
     }).catch(function (e) { document.getElementById('fresh').textContent = e.message; });
   }
   load(true);
@@ -158,11 +166,11 @@ export function progressPage(opts: { productId: string; productName: string; map
   <style>${CSS}</style>
 </head>
 <body>
-  ${opts.onTeam ? `<p><a href="/ui/products/${product}/maps/${map}">The map</a> · <a href="/ui/products/${product}/maps">All maps</a></p>` : ''}
+  ${opts.onTeam ? `<p><a id="map" href="/ui/products/${product}/maps/${map}">The map</a> · <a href="/ui/products/${product}/maps">All maps</a></p>` : ''}
   <h1>${escapeHtml(opts.title)}</h1>
   <p id="fresh" class="quiet" role="status">Reading the states.</p>
   <p id="said" class="problem" role="alert"></p>
-  <div id="demos" data-url="/api/demos/${product}/${map}"></div>
+  <div id="demos" data-base="/api/demos/${product}/" data-map="${escapeHtml(opts.mapId)}"></div>
   <script>${SCRIPT}</script>
 </body>
 </html>

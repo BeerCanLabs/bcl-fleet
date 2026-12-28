@@ -135,9 +135,9 @@ export class MapProgressStore {
     return ended;
   }
 
-  /** The team's own words for what the interaction is; empty text goes back to the map's steps. */
+  /** The team's own words for what the interaction is; empty text goes back to the map's steps, also from words on an earlier map. */
   interaction(productId: string, interaction: Omit<Interaction, 'at'>): void {
     const others = this.get(productId).interactions.filter((i) => i.map !== interaction.map || i.demo !== interaction.demo);
-    this.change(productId, { interactions: interaction.text ? [...others, { ...interaction, at: this.now() }] : others });
+    this.change(productId, { interactions: [...others, { ...interaction, at: this.now() }] });
   }
 }

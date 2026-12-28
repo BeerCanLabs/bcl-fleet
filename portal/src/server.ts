@@ -1254,14 +1254,15 @@ export function createPortal(deps: PortalDeps) {
   const locks = deps.locks ?? new MapLockStore();
   const demoRecords = deps.mapProgress ?? new MapProgressStore();
   /** The product's approved epic maps, each as it was approved, in the order they were approved. */
-  const approvedMaps = (productId: string) => locks.list(productId).flatMap((l) => {
-    const data = revisions.stored(productId, l.mapId).find((r) => r.revision === l.revision)?.data;
-    return data === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data }];
-  });
+  const approvedMaps = (productId: string) => {
+    const locked = locks.list(productId);
+    const data = revisions.dataOf(productId, locked);
+    return locked.flatMap((l, i) => (data[i] === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data: data[i], ...(l.contentHash === undefined ? {} : { contentHash: l.contentHash }) }]));
+  };
   /** What the demos of each approved map that counts now have come to. */
   const progressNow = (productId: string) => {
     const maps = approvedMaps(productId);
-    const { records } = currentRecords(demoRecords.get(productId), maps);
+    const records = currentRecords(demoRecords.get(productId), maps);
     return currentMaps(maps).map((m) => mapProgress(m, stories.list(productId), records));
   };
   /** Models and prices for an estimate, read as the person who asks. */
@@ -3411,13 +3412,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         try { grooming.peek(id); } catch { /* as for items */ }
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
           approvals, reviews: epicReviews,
-          lockedMaps: {
-            ids: () => locks.list(id).map((l) => l.mapId),
-            get: (mapId) => {
-              const lock = locks.get(id, mapId);
-              return lock ? { contentHash: lock.contentHash, data: revisions.stored(id, mapId).find((r) => r.revision === lock.revision)?.data } : null;
-            },
-          },
+          lockedMaps: () => approvedMaps(id),
         });
         return send(res, 200, {
           productId: id,

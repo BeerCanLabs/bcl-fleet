@@ -9,6 +9,9 @@ import type { StoryRecord } from '../stories/board.ts';
 /** A story's place on an approved map. */
 export interface StoryLink { story: string; map: string; demo: string }
 
+/** A story on a demo that is changed or gone on `now`, the map of the epic that counts. */
+export interface LeftBehind extends StoryLink { now: string; reason: string }
+
 /** When a demo last got a story or lost one. */
 export interface DemoChange { map: string; demo: string; at: string }
 
@@ -57,6 +60,8 @@ export interface ProgressRecords {
   interactions: Interaction[];
   /** Stories that will not be built. One counts again once it is Ready or Done. */
   dropped: Array<{ story: string; at: string }>;
+  /** Worked out, never stored (changed-map.ts). */
+  left?: LeftBehind[];
 }
 
 /** Who may sign a demo off for the team now. */
@@ -75,6 +80,8 @@ export interface DemoProgress {
   reason?: string;
   since?: string;
   stories: Array<{ story: string; state: 'not_started' | StoryRecord['state'] }>;
+  /** It is different from the demo its stories were for, and has none yet. */
+  changed?: true;
   /** Its stories are done and nobody has said yet whether the demo's own checks pass. */
   to_check?: true;
   /** For an interactive demo that is ready to try: what to do, and who may do it besides the team. */
@@ -139,6 +146,9 @@ function demoProgress(mapId: string, demo: MapDemo, needs: DemoProgress[], stori
 
   const check = records.checks.find((c) => c.map === mapId && c.demo === demo.id);
   if (!links.length) {
+    // The stories of what it was before do not count for it, and it is not a demo that only shows what others built.
+    const old = (records.left ?? []).filter((l) => l.now === mapId && l.demo === demo.id);
+    if (old.length) return { ...base, state: 'not_started', changed: true, reason: `The team changed this demo, and no story is linked to it as it is now. Before the change it had ${old.map((l) => storyName(l.story)).join(', ')}.` };
     // It only shows what others built, so it comes after them, and is checked again when they were.
     if (needs.some((n) => n.state !== 'done')) return { ...base, state: 'not_started' };
     if (!check) return needs.length ? { ...base, state: 'not_started', to_check: true } : { ...base, state: 'not_started' };
@@ -156,13 +166,13 @@ function demoProgress(mapId: string, demo: MapDemo, needs: DemoProgress[], stori
     if (last?.kind === 'signed' && (changed === undefined || last.at >= changed) && !(check.failedAt && check.failedAt > last.at)) return { ...base, state: 'done', since: last.at, signed_off: last };
     // Tried after its last check: the work goes on until it is checked again.
     if (last?.kind === 'not-right' && last.at >= check.at) return { ...base, state: 'in_progress', reason: `Tried by ${last.by.id}, and it is not right yet: ${last.note}`, since: last.at, not_right: last };
-    const own = records.interactions.find((x) => x.map === mapId && x.demo === demo.id);
+    const own = records.interactions.find((x) => x.map === mapId && x.demo === demo.id)?.text;
     const delegates = delegationsFor(records, mapId, demo.id).map((d) => d.to);
     return {
       ...base, state: 'waiting', waiting_on: [YOUR_TEAM, ...new Set(delegates.map((d) => d.id))].join(' or '),
       reason: last?.kind === 'withdrawn' ? `The last answer was taken back: ${last.note}` : 'Ready to try.',
       since: last?.kind === 'withdrawn' && last.at > check.at ? last.at : check.at,
-      try_it: { checked: check.at, steps: own ? [own.text] : demo.steps, delegates },
+      try_it: { checked: check.at, steps: own ? [own] : demo.steps, delegates },
     };
   }
   return { ...base, state: 'done', since: check.at };

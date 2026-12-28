@@ -404,7 +404,7 @@ test('when a changed map is approved, a demo that is the same keeps its stories,
     const before = files();
     await p.change(105, (m) => {
       m.demos[2].actions[0].summary = 'POST a replay twice and compare the stored rows';
-      Object.assign(m.demos[1], { demo: 7, phase: 5, completed: true, progress: { state: 'waiting' } });
+      Object.assign(m.demos[1], { demo: 7, phase: 5, status: 'Done', status_tone: 'success', completed: true, progress: { state: 'waiting' } });
     });
     const d2 = await demoNow(p, 'd2');
     assert.deepEqual([d2.state, d2.stories, d2.signed_off!.note, d2.signed_off!.signed_on], ['done', [{ story: '12', state: 'done' }], 'Two tries.', MAP]);
@@ -471,9 +471,62 @@ test('a sign-off from before failed checks does not come back with a changed map
     await p.change(105, (m) => { m.demos[2].name = 'Another name'; });
     await p.flow('demo-check', { map: NEW, demo: 'd2', passed: true, commit: COMMIT, evidence: 'x' });
     assert.ok((await demoNow(p, 'd2')).try_it, 'it is tried again');
-    // A third map brings the demo back as it first was: what was recorded for it counts again.
+    // A third map with the same demo: it stays as it is.
     await p.change(106, () => {});
     assert.equal((await demoNow(p, 'd1', 'epic-106')).state, 'done');
     assert.ok((await demoNow(p, 'd2', 'epic-106')).try_it);
+  } finally { p.close(); }
+});
+
+test('a demo that was changed and changed back is checked and signed off again', async () => {
+  const p = await readyToTry();
+  try {
+    await p.demos('pat.po', 'sign-offs', { demo: 'd2', seen: 'Fine.' });
+    await p.demos('pat.po', 'delegations', { demo: 'd2', to: { kind: 'agent', id: 'tessa' } });
+    await p.change(105, (m) => { m.demos[1].demo_line = 'The log shows every try and why it failed'; });
+    await p.next([{ story: 22, map: NEW, demo: 'd2' }]);
+    await p.done(22);
+    await p.flow('demo-check', { map: NEW, demo: 'd2', passed: false, commit: COMMIT, evidence: 'x' });
+    await p.change(106, () => {});
+    const d2 = await demoNow(p, 'd2', 'epic-106');
+    assert.deepEqual([d2.state, d2.to_check, d2.stories, d2.signed_off], ['in_progress', true, [{ story: '12', state: 'done' }], undefined]);
+    await p.flow('demo-check', { map: 'epic-106', demo: 'd2', passed: true, commit: COMMIT, evidence: 'x' });
+    assert.equal((await demoNow(p, 'd2', 'epic-106')).waiting_on, 'your team');
+  } finally { p.close(); }
+});
+
+test('work on a demo that was changed ends with its round, and the new demo is not checked before it has a story', async () => {
+  const p = await readyToTry();
+  try {
+    await p.next([{ story: 13, ...at('d3') }]);
+    await p.next([{ story: 14, ...at('d3') }]);
+    await p.change(105, (m) => { m.demos[2].name = 'Replay twice'; });
+    const seen = await demoNow(p, 'd3');
+    assert.deepEqual([seen.state, seen.to_check, seen.reason], ['not_started', undefined, 'The team changed this demo, and no story is linked to it as it is now. Before the change it had #13, #14.']);
+    assert.equal((await p.next([])).demos_to_check, undefined);
+    assert.equal((await p.flow('demo-check', { map: NEW, demo: 'd3', passed: true, commit: COMMIT, evidence: 'x' })).body.error, 'demo_not_built');
+    const round = (await p.flow('next-round', { story: 13, head_sha: COMMIT })).body;
+    assert.deepEqual([round.go, /^is not Ready: demo d3 of epic-104 was changed/.test(round.reason)], [false, true]);
+    assert.deepEqual((await p.flow('finish', { story: 14, outcome: 'lost' })).body, { productId: 'shop', story: '14', outcome: 'released', retry: false });
+    const next = await p.next([{ story: 13, ...at('d3') }, { story: 14, ...at('d3') }]);
+    assert.deepEqual([next.start, next.resumed, next.waiting.map((w: Body) => w.story).sort()], [[], [], ['13', '14']]);
+    // Its text was changed for the new demo and signed again: it goes on there.
+    assert.deepEqual((await p.next([{ story: 13, map: NEW, demo: 'd3' }])).start, ['13']);
+    assert.equal((await demoNow(p, 'd3')).state, 'in_progress');
+  } finally { p.close(); }
+});
+
+test('a page of the earlier map that is still open gives nobody more than the team saw, and naming somebody twice is ended once', async () => {
+  const p = await readyToTry();
+  try {
+    const to = { kind: 'person', id: 'out.sider' };
+    const first = (await p.demos('pat.po', 'delegations', { demo: 'd2', to })).body.delegation;
+    await p.change(105, (m) => { m.demos.splice(2, 1); });
+    assert.equal((await p.demos('pat.po', 'delegations', { to })).body.error, 'demo_changed');
+    assert.equal((await p.demos('pat.po', 'sign-offs', { demo: 'd3', seen: 'x' })).body.error, 'demo_changed', 'a demo that is gone');
+    assert.equal((await p.as('pat.po', 'POST', `/api/demos/shop/${NEW}/delegations`, { demo: 'd2', to })).body.delegation.id, first.id);
+    assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${NEW}`)).status, 200);
+    assert.equal((await p.as('pat.po', 'POST', `/api/demos/shop/${NEW}/delegations/${first.id}/end`, {})).status, 200);
+    assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${NEW}`)).status, 404);
   } finally { p.close(); }
 });

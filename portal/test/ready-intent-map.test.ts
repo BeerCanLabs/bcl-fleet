@@ -237,6 +237,22 @@ test('a story of an earlier approved map counts for the changed one when its dem
   } finally { p.close(); }
 });
 
+test('when the last approved map of the epic is not what was approved, no story of the epic is Ready on it or on an earlier one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  const p = await portal(v3(), dir);
+  try {
+    await p.approveMap();
+    await p.change(105, { ...v3(), version: 2 });
+    assert.equal((await p.ready(onMap, {})).ready, true);
+  } finally { p.close(); }
+  const file = join(dir, 'map-locks', 'widget-shop.json');
+  const kept = JSON.parse(readFileSync(file, 'utf8')) as { locks: Array<{ contentHash?: string }> };
+  kept.locks[1]!.contentHash = '0'.repeat(64);
+  writeFileSync(file, JSON.stringify(kept));
+  const q = await portal(v3(), dir);
+  try { assert.match((await q.ready(onMap, {})).errors.join(), /epic map is not approved/); } finally { q.close(); }
+});
+
 // ---- Flo's own tool (skills/flow-ops, flow_ops_check_ready), with a stand-in GitHub that has the issues and the map file.
 
 const FLO = `

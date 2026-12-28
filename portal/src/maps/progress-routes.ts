@@ -52,8 +52,8 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   const current = () => currentRecords(store.get(id), maps);
   const mine = (d: Delegation) => !d.endedAt && d.map === map?.mapId && same(d.to, who);
   // The same answer whether the product, the map or the right to see it is missing.
-  if (!map || !(onTeam || current().records.delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
-  const progress = () => mapProgress(map, board.list(id), current().records);
+  if (!map || !(onTeam || current().delegations.some(mine))) return refuse(404, 'demos_not_found', 'there is no such map for you');
+  const progress = () => mapProgress(map, board.list(id), current());
   const action = req.path.join('/');
   const told = async (change: Omit<DemoChanged, 'map'>): Promise<{ flo_not_told?: string }> => {
     const why = await req.tellFlo?.({ map: map.mapId, ...change }) ?? null;
@@ -61,7 +61,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   };
 
   if (req.method === 'GET' && action === '') {
-    const { records, left } = current();
+    const records = current();
     const p = progress();
     const states = new Map(board.list(id).map((s) => [s.story, s.state]));
     const placed = new Set(records.links.map((l) => l.story));
@@ -71,7 +71,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
         product: { id, name: product.name }, ...p,
         ...(onTeam ? {
           not_on_a_map: board.list(id).filter((s) => !placed.has(s.story)).map((s) => ({ story: storyName(s.story), state: s.state })),
-          left_behind: left.filter((l) => l.now === map.mapId).map((l) => ({ story: storyName(l.story), state: states.get(l.story) ?? 'not_started', reason: l.reason })),
+          left_behind: records.left.filter((l) => l.now === map.mapId && states.get(l.story) !== 'done').map((l) => ({ story: storyName(l.story), state: states.get(l.story) ?? 'not_started', reason: l.reason })),
           delegations: records.delegations.filter((d) => d.map === map.mapId && !d.endedAt),
           agents,
         } : {}),
@@ -88,13 +88,15 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   const demo = demosOf(map.data).find((d) => d.id === input.demo);
   const invalid = (...errors: string[]) => refuse(400, 'demo_invalid', ...errors);
   const now = () => progress().demos.find((d) => d.demo === demo?.id);
+  // Said on a page of the earlier map that was still open: about another demo than the one that has this id now, or about them all.
+  if (req.map !== map.mapId && !action.endsWith('/end') && action !== 'tell-flo') {
+    const other = typeof input.demo === 'string' ? placeNow(maps)(req.map, input.demo).reason : `the team approved a changed map after ${req.map}, ${map.mapId}, so please look at that one first`;
+    if (other) return refuse(409, 'demo_changed', other);
+  }
   if (action !== 'delegations' && action !== 'tell-flo' && !/^delegations\/[^/]+\/end$/.test(action) && !demo) return invalid('demo must be the id of a demo on this map');
-  // Said on a page of the earlier map that was still open: about another demo than the one that has this id now.
-  const other = demo && req.map !== map.mapId ? placeNow(maps)(req.map, demo.id).reason : undefined;
-  if (other) return refuse(409, 'demo_changed', other);
 
   if (action === 'sign-offs') {
-    const by = delegationsFor(current().records, map.mapId, demo!.id).find((d) => same(d.to, who));
+    const by = delegationsFor(current(), map.mapId, demo!.id).find((d) => same(d.to, who));
     if (!onTeam && !by) return refuse(403, 'not_delegated', 'the team has not asked you to sign this demo off');
     const note = text(input.seen, 2_000);
     if (!note) return invalid('seen must say what you did and saw, in at most 2000 characters');
@@ -105,7 +107,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
     if (state.state === 'done') return { status: 200, body: { demo: state, sign_off: state.signed_off } };
     if (!state.try_it) return refuse(409, 'demo_not_ready', `this demo is not ready to try: ${state.reason ?? 'its work has not started'}`);
     if (input.checked !== undefined && input.checked !== state.try_it.checked) return refuse(409, 'demo_changed', 'this demo was worked on and checked again since you opened it, so please try it once more');
-    const commit = current().records.checks.find((c) => c.map === map.mapId && c.demo === demo!.id)?.commit;
+    const commit = current().checks.find((c) => c.map === map.mapId && c.demo === demo!.id)?.commit;
     if (input.right !== undefined && typeof input.right !== 'boolean') return invalid('right must be true, or false when the demo does not do what it should');
     const right = input.right !== false;
     const made = store.signOff(id, {
@@ -129,8 +131,6 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   if (action === 'interaction') {
     const own = text(input.text ?? '', 2_000);
     if (own === null) return invalid('text must be at most 2000 characters');
-    // Also gone from an earlier map, or they would come back when these are emptied.
-    for (const i of store.get(id).interactions.filter((x) => x.map !== map.mapId && x.demo === demo!.id && placeNow(maps)(x.map, x.demo).map === map.mapId)) store.interaction(id, { ...i, text: '' });
     store.interaction(id, { map: map.mapId, demo: demo!.id, text: own, by: who.id });
     return { status: 200, body: { demo: now() } };
   }
@@ -142,6 +142,8 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
       return invalid(`to must be a person, by the name they sign in with, or an agent: ${agents.join(', ')}`);
     }
     const known = new Set(store.get(id).delegations);
+    const already = demo && delegationsFor(current(), map.mapId, demo.id).find((d) => d.demo !== undefined && same(d.to, { kind: to.kind as Signer['kind'], id: to.id as string }));
+    if (already) return { status: 201, body: { delegation: already } };
     const made = store.delegate(id, { map: map.mapId, ...(demo ? { demo: demo.id } : {}), to: { kind: to.kind as Signer['kind'], id: to.id as string }, by: who.id });
     const waits = !known.has(made) && to.kind === 'agent' && progress().demos.some((d) => d.try_it && (!demo || d.demo === demo.id));
     return { status: 201, body: { delegation: made, ...(waits ? await told({ id: made.id, ...(demo ? { demo: demo.id } : {}), change: 'delegated', note: `${made.to.id} may sign it off for the team` }) : {}) } };
@@ -149,7 +151,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
   const end = /^delegations\/([^/]+)\/end$/.exec(action);
   if (end) {
     // It may have been given on an earlier map; it ends there and here.
-    const given = current().records.delegations.some((d) => d.id === end[1] && d.map === map.mapId) ? store.get(id).delegations.find((d) => d.id === end[1]) : undefined;
+    const given = current().delegations.some((d) => d.id === end[1] && d.map === map.mapId) ? store.get(id).delegations.find((d) => d.id === end[1]) : undefined;
     const ended = given ? store.endDelegation(id, given.map, given.id, who.id) : null;
     return ended ? { status: 200, body: { delegation: ended } } : refuse(404, 'delegation_not_found');
   }
