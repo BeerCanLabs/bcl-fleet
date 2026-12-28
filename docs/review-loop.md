@@ -21,7 +21,19 @@ contradiction.
 ## Blocked stories (#19)
 
 Before blocking, retry a truncated or failed coder reply once, and refuse to block while an open pull request
-exists for the story. A person's comment on that pull request wakes the story and resets the round count.
+exists for the story.
+
+## One limit for every failure
+
+Review send-backs, QA failures and juror errors share `review.max_retry_loops` (5). `countAttempts` in
+`portal/src/review/loop.ts` and `count` in `skills/review/fleet_attempts.py` run the same cases. The tools
+`board_ops_attempts` and `review_attempts` read the records on every pull request that closes the story, so the count
+does not depend on an agent's memory. A record counts when an app installed on the repo, or a person who may write to
+it, posted it. A failed QA run leaves the record `fleet-qa-result` in the comment that `board_ops_qa_gate` returns.
+Only a comment from a person who may write to the repo restarts a stopped story.
+
+The agents must act as GitHub Apps. An agent on a plain user account is told apart from a person only once it has
+posted a record or opened the pull request.
 
 ## Out of scope here
 

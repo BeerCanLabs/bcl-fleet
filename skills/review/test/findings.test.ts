@@ -162,10 +162,11 @@ const voting = (runtime: ReturnType<typeof sandboxRuntime>, vote: 'keep' | 'drop
   return ballots;
 };
 const LIMIT = DEFAULT_REVIEW_CONFIG.max_retry_loops;
-const atLimit = { round: LIMIT + 1, prior_send_backs: LIMIT };
+/** The story has one attempt left. */
+const atLimit = { round: LIMIT, prior_send_backs: LIMIT - 1 };
 const verdict = (r: { report: string }) => parseMarker(r.report) as unknown as Record<string, unknown>;
 
-test('at the round limit the jury votes on a late blocker, and one it keeps closes the pull request', async () => {
+test('On the last attempt the jury votes on a late blocker, and one it keeps closes the pull request', async () => {
   const runtime = lateRuntime();
   const ballots = voting(runtime, 'keep');
   const result = await runRound(input(atLimit), runtime);
@@ -178,20 +179,20 @@ test('one the jury does not keep is dropped, and is not voted on again on the sa
   const runtime = lateRuntime();
   voting(runtime, 'drop');
   const result = await runRound(input(atLimit), runtime);
-  assert.deepEqual([result.outcome, result.send_backs, result.kept], ['approve', LIMIT, []]);
+  assert.deepEqual([result.outcome, result.send_backs, result.kept], ['approve', LIMIT - 1, []]);
   assert.deepEqual([verdict(result).late_blockers, verdict(result).late_blocker_ids, verdict(result).dropped_late_blocker_ids], [0, [], [result.late_blockers[0]!.id]]);
   assert.match(result.report, /\(not kept by the vote\) juror-2: src\/add\.ts:90/);
   // The same juror says it again on the same head: settled, so no vote runs.
   const again = lateRuntime();
   const votes = voting(again, 'keep');
-  const second = await runRound(input({ ...atLimit, round: LIMIT + 2, prior_late_blockers: result.late_blockers }), again);
+  const second = await runRound(input({ ...atLimit, round: LIMIT + 1, prior_late_blockers: result.late_blockers }), again);
   assert.deepEqual([second.outcome, votes.length], ['approve', 0]);
 });
 
 test('below the limit a late blocker is not voted on', async () => {
   const runtime = lateRuntime();
   const votes = voting(runtime, 'drop');
-  assert.equal((await runRound(input({ round: 2, prior_send_backs: LIMIT - 1 }), runtime)).outcome, 'send_back');
+  assert.equal((await runRound(input({ round: 2, prior_send_backs: LIMIT - 2 }), runtime)).outcome, 'send_back');
   assert.equal(votes.length, 0);
 });
 

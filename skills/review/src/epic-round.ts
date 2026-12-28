@@ -8,7 +8,7 @@ import { tallyVotes } from '../../tally/src/tally.ts';
 import { parseTicketFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
 import { formatMarker, readMarker, withMarker } from './marker.ts';
-import { artifactOf, lateBlockers, openQuestions, renderReport } from './report.ts';
+import { artifactOf, EPIC_STOPS, lateBlockers, openQuestions, renderReport } from './report.ts';
 import { buildEpicReviewTask, buildEpicVoteTask } from './task.ts';
 import { changedSections, hashTicketText, ticketSections } from './ticket.ts';
 import type {
@@ -151,7 +151,11 @@ export function acceptEpicReview(input: {
   return { ok: true, record };
 }
 
+const TEXT_CHANGED = 'epic text changed during the round';
+
 function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, reason: string, outcome: EpicRoundOutcome = 'review_error'): EpicRoundResult {
+  // Jurors ran and gave no verdict: a failed attempt. A text that changed meanwhile is nobody's failure.
+  const send_backs = input.prior_send_backs + (record.reviews.length && reason !== TEXT_CHANGED ? 1 : 0);
   const artifact = artifactOf({
     pr: input.epic,
     head_sha: text_sha256.slice(0, 40),
@@ -162,17 +166,18 @@ function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, r
     reviews: record.reviews,
     merged: record.merged,
     votes: record.ballots.flatMap((b) => b.votes),
-    send_backs: input.prior_send_backs,
+    send_backs,
   });
   const review: EpicReviewRecord = {
     v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
     outcome, kind: 'error', author: 'rev',
   };
   const report = renderReport({
+    max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
     ...artifact, reviews: record.reviews, ballots: record.ballots, reason,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
-  const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, input.prior_send_backs);
+  const marker = renderEpicMarker(review, record.reviews, record.ballots, record.merged, send_backs);
   return {
     outcome,
     kind: 'error',
@@ -180,7 +185,7 @@ function fail(input: EpicRoundInput, record: RoundRecord, text_sha256: string, r
     report: withMarker(report, marker),
     marker,
     review,
-    send_backs: input.prior_send_backs,
+    send_backs,
     kept: [],
     open_questions: [],
     late_blockers: lateBlockers(record.reviews),
@@ -257,7 +262,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   }
 
   if (input.current_text !== undefined && hashTicketText(input.current_text) !== text_sha256) {
-    return fail(input, record, text_sha256, 'epic text changed during the round');
+    return fail(input, record, text_sha256, TEXT_CHANGED);
   }
 
   const anyFindings = record.reviews.some((r) => r.findings.length > 0);
@@ -272,6 +277,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     });
     const marker = renderEpicMarker(review, record.reviews, [], [], input.prior_send_backs);
     const report = renderReport({
+    max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
       ...artifact, reviews: record.reviews, ballots: [],
       later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
     });
@@ -327,7 +333,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   }
 
   if (input.current_text !== undefined && hashTicketText(input.current_text) !== text_sha256) {
-    return fail(input, record, text_sha256, 'epic text changed during the round');
+    return fail(input, record, text_sha256, TEXT_CHANGED);
   }
 
   const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
@@ -343,6 +349,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   });
   const marker = renderEpicMarker(review, record.reviews, record.ballots, tallied.merged, tallied.send_backs);
   const report = renderReport({
+    max_retry_loops: input.config.max_retry_loops, stops: EPIC_STOPS,
     ...artifact, reviews: record.reviews, ballots: record.ballots,
     later_scope: input.round > 1 ? 'Scope: previous kept findings and only the sections changed since the last reviewed text.' : undefined,
   });
@@ -351,7 +358,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     : outcome === 'send_back'
       ? '\n\nSent back to Archie with the surviving findings.'
       : outcome === 'needs_human'
-        ? '\n\nHeld for a person after the send-back limit.'
+        ? '\n\nHeld for a person after the limit of failed attempts.'
         : '';
   return {
     outcome,

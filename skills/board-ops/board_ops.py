@@ -1,7 +1,7 @@
 """Factory entry for the fleet's board-ops skill.
 
 The factory loads a skill's tools from `tools()`. `board_ops_merge_gate` says whether Flo may merge a pull request and
-`board_ops_qa_gate` what follows from a qa-result. Both read the facts from GitHub themselves, so the caller cannot
+`board_ops_qa_gate` what follows from a qa-result; `board_ops_attempts` counts a story's failed attempts. They read the facts from GitHub themselves, so the caller cannot
 state them. `board_ops_instructions` gives the agent the fleet's description of the skill (fleet-skill.yaml). Nothing
 here writes to GitHub or holds a credential.
 """
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import fleet_attempts
 import merge_gate
 import qa_gate
 from fleet_github import answer, is_dry
@@ -33,8 +34,12 @@ def merge_gate_tool(arguments: dict, context: dict) -> str:
 
 
 def qa_gate_tool(arguments: dict, context: dict) -> str:
-    counts = arguments.get("failure_counts_toward_send_back_limit")
-    return answer(qa_gate.run, arguments.get("result"), counts if isinstance(counts, bool) else None, dry=is_dry(arguments, context))
+    return answer(qa_gate.run, arguments.get("result"), arguments.get("max_retry_loops"), dry=is_dry(arguments, context))
+
+
+def attempts_tool(arguments: dict, context: dict) -> str:
+    repo, pr = arguments.get("repo"), arguments.get("pr")
+    return answer(fleet_attempts.run, repo, pr, arguments.get("max_retry_loops"), dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
 
 
 def tools() -> list[dict]:
@@ -61,16 +66,31 @@ def tools() -> list[dict]:
         },
         {
             "name": "board_ops_qa_gate",
-            "description": "Gates one qa-result: checks it against the contract and against the pull request's current head, read from GitHub. Returns move-to-review, send-back-to-cody with the failing criteria, or hold when the result is missing, invalid or for another head.",
+            "description": "Gates one qa-result: checks it against the contract and against the pull request's current head, read from GitHub. Returns move-to-review, send-back-to-cody with the failing criteria, stop-story when that failure was the story's last attempt, or hold when the result is missing, invalid or for another head, or the story has stopped. On a failure Flo posts comment on the pull request unchanged: its last line is the record the count reads.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "result": {"type": "object", "description": "The qa-result, exactly as Tessa returned it."},
-                    "failure_counts_toward_send_back_limit": {"type": "boolean", "description": "The product's qa.failure_counts_toward_send_back_limit. Leave out while it is unset."},
+                    "max_retry_loops": {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."},
                     "dryRun": {"type": "boolean"},
                 },
                 "required": ["result"],
             },
             "handler": qa_gate_tool,
+        },
+        {
+            "name": "board_ops_attempts",
+            "description": "Counts the story's failed attempts from the records on its pull requests: review send-backs, QA failures and juror errors share one limit. Returns failed_attempts, by kind, and stopped. When stopped is true post comment, start no agent on the story, and leave other stories running.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name"},
+                    "pr": {"type": "integer", "minimum": 1},
+                    "max_retry_loops": {"type": "integer", "minimum": 1, "maximum": 10, "description": "The product's review.max_retry_loops: how many failed attempts stop a story (default 5)."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "pr"],
+            },
+            "handler": attempts_tool,
         },
     ]
