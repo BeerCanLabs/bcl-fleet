@@ -123,3 +123,44 @@ test('a GitHub call that gets no answer fails after its timeout', async (t) => {
   t.after(() => clearTimeout(alive));
   for (const call of calls) await assert.rejects(call(), { name: 'TimeoutError' });
 });
+
+test('reading comments carries on after one temporary GitHub error; posting is never sent twice', async (t) => {
+  const real = globalThis.fetch;
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'not-a-real-token';
+  t.after(() => {
+    globalThis.fetch = real;
+    if (token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = token;
+  });
+  const cut = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('[{')); c.error(new TypeError('terminated')); } }));
+  for (const fault of [() => new Response('', { status: 502 }), () => { throw new TypeError('fetch failed'); }, cut]) {
+    const sent: string[] = [];
+    let faults = 1;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      sent.push(init?.method ?? 'GET');
+      return faults-- > 0 ? fault() : Response.json([{ id: 5, body: 'b' }]);
+    }) as typeof fetch;
+    assert.deepEqual(await githubPoster().list('o/r', 1), [{ id: 5, body: 'b' }]);
+    assert.deepEqual(sent, ['GET', 'GET']);
+    for (const write of [() => githubPoster().create('o/r', 1, 'b'), () => githubPoster().update('o/r', 5, 'b')]) {
+      sent.length = 0;
+      faults = 1;
+      await assert.rejects(write());
+      assert.equal(sent.length, 1);
+    }
+  }
+});
+
+test('waiting for the next try ends at the time limit', async (t) => {
+  const real = globalThis.fetch;
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'not-a-real-token';
+  t.after(() => {
+    globalThis.fetch = real;
+    if (token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = token;
+  });
+  globalThis.fetch = (async () => new Response('', { status: 503 })) as typeof fetch;
+  const started = Date.now();
+  await assert.rejects(githubPoster(300).list('o/r', 1), { name: 'TimeoutError' });
+  assert.ok(Date.now() - started < 900);
+});
