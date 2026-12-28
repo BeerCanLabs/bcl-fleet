@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.26.0",
-  "bclFleetCommit": "932c06753b91009bb0fb3359b9e7ec6d00dea368",
+  "version": "0.29.0",
+  "bclFleetCommit": "84d28efd176fdaa531f8d1d971a93cc6cd119737",
   "roles": [
     {
       "role": "flow",
@@ -30,7 +30,7 @@
         },
         {
           "id": "stories",
-          "version": "0.3.5",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -119,6 +119,16 @@
             },
             {
               "method": "POST",
+              "path": "/api/products/{product}/stories/waiting",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/stories/demo-check",
+              "hold": false
+            },
+            {
+              "method": "POST",
               "path": "/api/products/{product}/stories/close-phase",
               "hold": false
             },
@@ -160,11 +170,11 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         },
         {
           "id": "self-check",
-          "version": "0.3.0"
+          "version": "0.2.3"
         }
       ],
       "routes": [
@@ -222,7 +232,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -298,7 +308,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -363,7 +373,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.2",
+          "version": "0.5.0",
           "addon": "fleet"
         },
         {
@@ -376,7 +386,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         }
       ],
       "routes": [
@@ -431,6 +441,11 @@
               "hold": false
             },
             {
+              "method": "POST",
+              "path": "/api/demos/{product}/{map}/sign-offs",
+              "hold": false
+            },
+            {
               "method": "PUT",
               "path": "/api/agent/tessa-setup",
               "hold": false
@@ -454,7 +469,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.0"
         }
       ],
       "routes": [

@@ -81,12 +81,12 @@ flowchart TD
 5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses
    Ready until the product team approves the new version.
 6. **Plan.** At phase planning ([phases.md](phases.md)) the product owner has chosen to start the phase. Flo
-   proposes the Ready stories of this phase's slices whose dependencies are already demoed and accepted. Flo
+   proposes the Ready stories of this phase's slices whose needed demos are already [green](phases.md#when-a-demo-is-green). Flo
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
    at start and that value is on the phase issue; otherwise Flo reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
    from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
-   (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
+   (or unset) go on the phase issue. A slice is not held until the whole previous phase is green.
 
 ### Building
 <!-- rule-for: flow, cody -->
@@ -166,9 +166,9 @@ flowchart TD
 15. **Done.** Flo checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flo reopens it and files a fix-forward or revert story. When the story is Done, Flo
     moves its board card to Done and writes the handoff note on the issue.
-16. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
-    slices it depends on are accepted. It does not wait for unrelated slices. With no time box, the phase runs
-    until its slice demos are accepted.
+16. **Demo.** Each slice is shown in a live demo. A later slice may start once the demos it needs are
+    [green](phases.md#when-a-demo-is-green): checked, and signed off where a person is needed. It does not wait for unrelated slices. With no
+    time box, the phase runs until its demos are green.
 
 **Promotion from a lower environment to an upper environment is a future capability, explicitly out of v1.** v1
 deploys only to the product's single configured environment, which is the product's first runtime environment.

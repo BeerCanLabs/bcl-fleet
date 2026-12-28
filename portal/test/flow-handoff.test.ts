@@ -13,6 +13,8 @@ import { saveWithProvenRepo } from './helpers/proven-repo.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
 import type { FlowRunner } from '../src/setup/flow-run.ts';
+import { demosOf } from '../src/maps/progress.ts';
+import { MapProgressStore } from '../src/maps/progress-store.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { freePort } from './helpers/free-port.ts';
 
@@ -125,7 +127,7 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner, more: { mapProgress?: MapProgressStore } = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
@@ -143,6 +145,7 @@ async function startPortal(factoryUrl: string | null, registry = new InMemoryPro
     isAdmin: () => admin,
     factorySignIn: factoryUrl ? new FactorySignIn({ factoryUrl, publicUrl: base }) : null,
     ...(factoryUrl ? { factoryUrl } : {}),
+    ...more,
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
   return { app, base, registry };
@@ -254,6 +257,31 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     const locked = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.doesNotMatch(locked, /id="flow-go"/);
     assert.ok(!JSON.stringify([...ff.runs.values()]).includes('tok-'));
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('a sign-off wakes Flo in the factory with the person\'s own authorization, once, and says what changed', async () => {
+  const ff = await fakeFactory();
+  const mapProgress = new MapProgressStore();
+  const { app, base, registry } = await startPortal(ff.url, undefined, false, undefined, { mapProgress });
+  try {
+    const cookie = await factorySignIn(base);
+    assert.equal((await registerAndApprove(base, cookie, registry)).approve.status, 201);
+    const demo = demosOf(draftsWithOwnMaps('widget-shop').current('widget-shop')!.maps[0]!.json).find((d) => d.interactive)!.id;
+    mapProgress.check('widget-shop', { map: MAP, demo, passed: true, commit: 'c'.repeat(40), evidence: 'https://ci.example.test/1' });
+    const before = ff.calls.length;
+    const sign = () => fetch(base + `/api/demos/widget-shop/${MAP}/sign-offs`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ demo, seen: 'It works.' }) });
+    const res = await sign();
+    assert.equal(res.status, 201);
+    assert.equal((await res.json() as { flo_not_told?: string }).flo_not_told, undefined);
+    assert.equal((await sign()).status, 200, 'signed already');
+    assert.equal(ff.calls.length, before + 1);
+    const call = ff.calls.at(-1)!;
+    assert.match(call.path, /-flow\/wake$/);
+    assert.ok(call.auth.startsWith('tok-'));
+    const { input } = call.body as { input: Record<string, any> };
+    assert.deepEqual(input.event, { type: 'demo-changed', repo: 'example-org/widget-shop', product: 'widget-shop' });
+    assert.deepEqual(input.demo, { map: MAP, demo, change: 'signed-off', note: 'It works.', by: 'user:pat.po' });
   } finally { await closeAll(app, ff.server); }
 });
 
