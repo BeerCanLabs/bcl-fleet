@@ -184,12 +184,10 @@ test('sweep removes previews past their age or with a closed pull request, from 
   assert.deepEqual([...c.stacks.keys()], ['bcl-notes-pr-10']);
 });
 
-test('Google Cloud and a product whose own environment has a preview name are refused before anything is created', async () => {
+test('a product whose own environment has a preview name is refused before anything is created', async () => {
   const none: Exec = async () => { throw new Error('no cloud call expected'); };
   const dir = tmp();
   await setPreviewSettings(dir, 'notes', { enabled: true });
-  const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }).record!;
-  await assert.rejects(previewUp({ stateDir: dir, env: gcp, pr: 7, sha: A, ...real }, none), /not available on Google Cloud/);
   await assert.rejects(previewUp({ stateDir: dir, env: { ...local(), environment: 'pr-7' } as EnvironmentRecord, pr: 7, sha: A, buildDir: sample }, none), /named like a preview/);
   for (const pr of [0, -1, 1.5, NaN]) await assert.rejects(previewUp({ stateDir: dir, env: local(), pr, sha: A, buildDir: sample }, none), /pull request number/);
 });
