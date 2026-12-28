@@ -2,6 +2,7 @@
 // and "Credentials held in Keymaster"). References are names. Resolved values stay in memory and are never printed or recorded.
 
 import type { Cloud } from './record.ts';
+import { runUnscrubbedStdout } from './exec.ts';
 import { createSign, createPrivateKey } from 'node:crypto';
 import { rememberSecretValue, rememberSecretPiece, scrub } from './secrets.ts';
 
@@ -25,8 +26,21 @@ export interface ResolvedCredential {
    * runs a cloud CLI without the token.
    */
   gcpServiceAccount?: GcpServiceAccountKey;
+  /** AWS Keymaster: the role to assume. resolveCredentialAsync does it; until then ok is false, as for a GCP key. */
+  awsRole?: AwsRole;
+  /** AWS Keymaster only: true when the child environment must not carry the machine's own AWS credentials. */
+  isolateAws?: boolean;
+  /** The variables the harness may deliver the value in. They are never passed on to a child process. */
+  deliveredIn?: string[];
   /** GCP Keymaster only: true when the child environment must not carry the machine's own Google credentials. */
   isolateGcp?: boolean;
+}
+
+export interface AwsRole {
+  roleArn: string;
+  externalId?: string;
+  /** Keys that may do nothing but assume the role. Without them the machine's own AWS identity assumes it. */
+  keys?: Record<string, string>;
 }
 
 export interface GcpServiceAccountKey {
@@ -57,10 +71,13 @@ export function keymasterVariableNames(ref: string): string[] {
   return [...new Set([name, upper])].filter(Boolean);
 }
 
+const AWS_FORM = 'a JSON object with role_arn (and external_id when the role asks for one); aws_access_key_id and aws_secret_access_key may be added for keys that can only assume that role';
+const ROLE_ARN = /^arn:aws(?:-cn|-us-gov)?:iam::[0-9]{12}:role\/[\w+=,.@/-]{1,576}$/;
+
 function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedCredential {
-  const fail = (reason: string, delivered: boolean): ResolvedCredential => ({ ok: false, reason, env: {}, args: [], describe: ref, via: 'keymaster', delivered, ...(cloud === 'gcp' ? { isolateGcp: true } : {}) });
   const vars = keymasterVariableNames(ref);
   const found = vars.find((v) => typeof env[v] === 'string' && env[v]!.trim() !== '');
+  const fail = (reason: string, delivered: boolean): ResolvedCredential => ({ ok: false, reason, env: {}, args: [], describe: ref, via: 'keymaster', delivered, ...(cloud === 'gcp' ? { isolateGcp: true } : { isolateAws: true }), deliveredIn: vars });
   const names = vars.map((v) => v).join(' or ');
   if (!found) {
     return fail(`credential reference ${ref} is held in factory Keymaster, but the factory harness did not deliver it into the environment where Thanos runs (looked for ${names}); Thanos uses it only where the factory harness runs him`, false);
@@ -70,17 +87,26 @@ function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedC
   const unusable = (form: string) => fail(`credential reference ${ref} was delivered by the factory harness in ${found}, but its value is not ${form}; the value is not repeated`, true);
   if (cloud === 'aws') {
     let parsed: unknown;
-    try { parsed = JSON.parse(value); } catch { return unusable('AWS keys as a JSON object with aws_access_key_id and aws_secret_access_key'); }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unusable('AWS keys as a JSON object with aws_access_key_id and aws_secret_access_key');
+    try { parsed = JSON.parse(value); } catch { return unusable(AWS_FORM); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return unusable(AWS_FORM);
     const o = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [k.toLowerCase(), v]));
     const id = o.aws_access_key_id ?? o.accesskeyid;
     const secret = o.aws_secret_access_key ?? o.secretaccesskey;
     const token = o.aws_session_token ?? o.sessiontoken;
-    if (typeof id !== 'string' || typeof secret !== 'string' || !id || !secret) return unusable('AWS keys as a JSON object with aws_access_key_id and aws_secret_access_key');
     for (const v of [id, secret, token]) if (typeof v === 'string') rememberSecretValue(v);
-    const out: Record<string, string> = { AWS_ACCESS_KEY_ID: id, AWS_SECRET_ACCESS_KEY: secret };
-    if (typeof token === 'string' && token) out.AWS_SESSION_TOKEN = token;
-    return { ok: true, env: out, args: [], describe: `the Keymaster credential ${ref} delivered by the factory harness`, via: 'keymaster', delivered: true };
+    const hasKeys = typeof id === 'string' && typeof secret === 'string' && Boolean(id && secret);
+    const keys: Record<string, string> = hasKeys ? { AWS_ACCESS_KEY_ID: id as string, AWS_SECRET_ACCESS_KEY: secret as string } : {};
+    if (hasKeys && typeof token === 'string' && token) keys.AWS_SESSION_TOKEN = token;
+    if (o.role_arn !== undefined) {
+      if (typeof o.role_arn !== 'string' || !ROLE_ARN.test(o.role_arn)) return unusable('usable: its role_arn is not the ARN of an IAM role');
+      if (o.external_id !== undefined && (typeof o.external_id !== 'string' || !/^[\w+=,.@:/-]{2,1224}$/.test(o.external_id))) return unusable('usable: its external_id is not one AWS accepts');
+      if (!hasKeys && (id !== undefined || secret !== undefined)) return unusable(AWS_FORM);
+      return { ...fail(`the role in credential reference ${ref} has not been assumed yet`, true), awsRole: { roleArn: o.role_arn, ...(typeof o.external_id === 'string' ? { externalId: o.external_id } : {}), ...(hasKeys ? { keys } : {}) } };
+    }
+    if (!hasKeys) return unusable(AWS_FORM);
+    // Keys with a session token expire by themselves. Keys without one last until someone removes them.
+    if (!keys.AWS_SESSION_TOKEN) return fail(`credential reference ${ref} holds AWS access keys that do not expire, and Thanos does not deploy with those. Store a role for him to assume instead, as ${AWS_FORM}`, true);
+    return { ok: true, env: keys, args: [], describe: `the Keymaster credential ${ref} delivered by the factory harness (temporary keys)`, via: 'keymaster', delivered: true, isolateAws: true, deliveredIn: vars };
   }
   // gcp: an access token, a JSON object with access_token, or a service-account JSON key (docs/thanos-environments.md,
   // "GCP service-account keys in Keymaster, and partial secret echoes"). Never written to a file.
@@ -104,7 +130,7 @@ function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedC
       return {
         ok: false,
         reason: 'credential reference ' + ref + ' is a Google service-account key whose access token has not been minted yet',
-        env: {}, args: [], describe: ref, via: 'keymaster', delivered: true, isolateGcp: true,
+        env: {}, args: [], describe: ref, via: 'keymaster', delivered: true, isolateGcp: true, deliveredIn: vars,
         gcpServiceAccount: { clientEmail: o.client_email.trim(), privateKey: pem, tokenUri },
       };
     }
@@ -113,7 +139,7 @@ function keymaster(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv): ResolvedC
     rememberSecretValue(token);
   }
   if (/\s/.test(token)) return { ...unusable('a Google access token, a JSON object with access_token, or a Google service-account JSON key'), isolateGcp: true };
-  return { ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: token, GOOGLE_OAUTH_ACCESS_TOKEN: token }, args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness', via: 'keymaster', delivered: true, isolateGcp: true };
+  return { ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: token, GOOGLE_OAUTH_ACCESS_TOKEN: token }, args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness', via: 'keymaster', delivered: true, isolateGcp: true, deliveredIn: vars };
 }
 
 const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
@@ -175,22 +201,57 @@ async function mintGcpToken(ref: string, key: GcpServiceAccountKey): Promise<{ t
   return { token: body.access_token };
 }
 
+/** Assumed roles, reused within one Thanos command while half an hour is left: a deploy waits up to 20 minutes with one. */
+const assumed = new Map<string, { env: Record<string, string>; expiresAt: number }>();
+
+/** One hour: the longest every role allows. */
+async function assumeRole(c: ResolvedCredential, base: NodeJS.ProcessEnv): Promise<{ env?: Record<string, string>; reason?: string }> {
+  const role = c.awsRole!;
+  const cacheKey = JSON.stringify(role);
+  const hit = assumed.get(cacheKey);
+  if (hit && hit.expiresAt - 1_800_000 > Date.now()) return { env: hit.env };
+  // With keys, only those; without, the identity of the machine, which is allowed to assume the role.
+  const childEnv = role.keys ? credentialChildEnv({ ...c, env: role.keys }, base) : { ...base };
+  for (const name of c.deliveredIn ?? []) delete childEnv[name];
+  const partition = role.roleArn.split(':')[1]!;
+  const region = partition === 'aws-cn' ? 'cn-north-1' : partition === 'aws-us-gov' ? 'us-gov-west-1' : base.AWS_REGION || base.AWS_DEFAULT_REGION || 'us-east-1';
+  const r = await runUnscrubbedStdout('aws', ['sts', 'assume-role', '--role-arn', role.roleArn, '--role-session-name', 'bcl-thanos', '--duration-seconds', '3600', ...(role.externalId ? ['--external-id', role.externalId] : []), '--region', region, '--output', 'json'], { env: childEnv, timeoutMs: 30_000 });
+  const why = `the role in the Keymaster credential ${c.describe} could not be assumed`;
+  if (r.missing) return { reason: why + ': the AWS CLI is not installed where Thanos runs' };
+  if (r.code !== 0) return { reason: `AWS refused: ${why}: ${r.stderr.trim().split('\n').pop()?.slice(0, 300) ?? ''}` };
+  let got: { AccessKeyId?: string; SecretAccessKey?: string; SessionToken?: string; Expiration?: string } | undefined;
+  try { got = (JSON.parse(r.stdout) as { Credentials?: typeof got }).Credentials; } catch { /* handled below */ }
+  if (!got?.AccessKeyId || !got.SecretAccessKey || !got.SessionToken) return { reason: why + ': AWS answered without temporary keys' };
+  for (const v of [got.AccessKeyId, got.SecretAccessKey, got.SessionToken]) rememberSecretValue(v);
+  const env = { AWS_ACCESS_KEY_ID: got.AccessKeyId, AWS_SECRET_ACCESS_KEY: got.SecretAccessKey, AWS_SESSION_TOKEN: got.SessionToken };
+  assumed.set(cacheKey, { env, expiresAt: Date.parse(got.Expiration ?? '') || Date.now() + 3_600_000 });
+  return { env };
+}
+
 /**
  * Resolve a credential reference, minting a short-lived access token when a GCP Keymaster credential is a
- * service-account key. Every Thanos command that runs a cloud CLI uses this.
+ * service-account key and assuming the role when an AWS one is a role. Every Thanos command that runs a cloud CLI uses this.
  */
 export async function resolveCredentialAsync(cloud: Cloud, ref: string, env: NodeJS.ProcessEnv = process.env): Promise<ResolvedCredential> {
   const c = resolveCredential(cloud, ref, env);
+  if (c.awsRole) {
+    const { env: temporary, reason } = await assumeRole(c, env);
+    const { awsRole: _done, reason: _pending, ...rest } = c;
+    return temporary ? { ...rest, ok: true, env: temporary, describe: `the Keymaster credential ${ref} delivered by the factory harness (an assumed role)` } : { ...rest, ok: false, reason };
+  }
   if (!c.gcpServiceAccount) return c;
   const key = c.gcpServiceAccount;
   const m = await mintGcpToken(ref, key);
-  const base = { args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness (a service-account key)', via: 'keymaster' as const, delivered: true, isolateGcp: true };
+  const base = { args: [], describe: 'the Keymaster credential ' + ref + ' delivered by the factory harness (a service-account key)', via: 'keymaster' as const, delivered: true, isolateGcp: true, deliveredIn: c.deliveredIn };
   if (!m.token) return { ...base, ok: false, reason: m.reason, env: {} };
   return { ...base, ok: true, env: { CLOUDSDK_AUTH_ACCESS_TOKEN: m.token, GOOGLE_OAUTH_ACCESS_TOKEN: m.token } };
 }
 
 /** The machine's own Google credential sources, removed for GCP keymaster: references so nothing falls back to them. */
 const MACHINE_GCP_CREDENTIALS = ['GOOGLE_APPLICATION_CREDENTIALS', 'CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE', 'CLOUDSDK_AUTH_ACCESS_TOKEN', 'GOOGLE_OAUTH_ACCESS_TOKEN', 'CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT', 'GOOGLE_CREDENTIALS', 'GOOGLE_CLOUD_KEYFILE_JSON', 'GCLOUD_KEYFILE_JSON'];
+
+/** The same for AWS: keys, profiles, and what the machine, its container or its pod signs in with. */
+const MACHINE_AWS_CREDENTIALS = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_SECURITY_TOKEN', 'AWS_CREDENTIAL_EXPIRATION', 'AWS_PROFILE', 'AWS_DEFAULT_PROFILE', 'AWS_ROLE_ARN', 'AWS_ROLE_SESSION_NAME', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI', 'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_CONTAINER_AUTHORIZATION_TOKEN', 'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE'];
 
 /** The environment for a cloud CLI child process: the base environment plus the resolved credential. */
 export function credentialChildEnv(c: ResolvedCredential, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -200,6 +261,11 @@ export function credentialChildEnv(c: ResolvedCredential, base: NodeJS.ProcessEn
     out.GCE_METADATA_HOST = '127.0.0.1:9';
     out.GCE_METADATA_IP = '127.0.0.1';
   }
+  if (c.isolateAws) {
+    for (const k of MACHINE_AWS_CREDENTIALS) delete out[k];
+    Object.assign(out, { AWS_SHARED_CREDENTIALS_FILE: '/dev/null', AWS_CONFIG_FILE: '/dev/null', AWS_EC2_METADATA_DISABLED: 'true' });
+  }
+  for (const name of c.deliveredIn ?? []) delete out[name];
   return { ...out, ...c.env };
 }
 

@@ -33,6 +33,8 @@ export interface StartCheck {
 
 export interface ProductStartState {
   isDeployFrozen(productId: string): Promise<boolean> | boolean;
+  /** Why no work may start for the product now, such as a spent phase budget, or null. */
+  hold?(productId: string): Promise<string | null>;
 }
 
 const MODULE_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -106,6 +108,9 @@ export async function runStartCheck(
   if (opts.productState && await opts.productState.isDeployFrozen(request.productId)) {
     return recorded('wait', 'product is in deploy freeze; small work waits');
   }
+
+  const held = await opts.productState?.hold?.(request.productId);
+  if (held) return recorded('wait', `${held}; small work waits`);
 
   const modules = opts.modules ?? [];
   const ctx = startContext(request);

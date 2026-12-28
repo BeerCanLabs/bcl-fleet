@@ -30,6 +30,9 @@ const LOCATION = 'arn:aws:s3:::bcl-notes-test-fleet-state/untrusted-builds/0a1b2
 const aws = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default', allowedFrom: '203.0.113.0/24' }).record as EnvironmentRecord;
 const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }).record as EnvironmentRecord;
 
+// An address of its own on this machine: the port is always 8080, and two runs of this suite may not meet.
+const APP_ADDRESS = `127.${1 + Math.floor(Math.random() * 254)}.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+
 interface Wake { path: string; key: string; auth: string; input: { event: { type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } }; startKey: string } }
 const wakes: Wake[] = [];
 let factory: Server; let app: Server; let factoryUrl = ''; let appUrl = '';
@@ -45,10 +48,9 @@ before(async () => {
   });
   app = createServer((_q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(health)); });
   await new Promise<void>((r) => factory.listen(0, '127.0.0.1', () => r()));
-  // Its own loopback address: on AWS the port is always 8080, and another test file uses it on 127.0.0.1.
-  await new Promise<void>((r) => app.listen(8080, '127.0.0.3', () => r()));
+  await new Promise<void>((r) => app.listen(8080, APP_ADDRESS, () => r()));
   factoryUrl = `http://127.0.0.1:${(factory.address() as { port: number }).port}`;
-  appUrl = 'http://127.0.0.3:8080';
+  appUrl = `http://${APP_ADDRESS}:8080`;
 });
 after(() => { factory.close(); app.close(); });
 
@@ -95,7 +97,7 @@ async function machine(env: EnvironmentRecord, over: { build?: object; fail?: st
   *register-task-definition*) echo '{"taskDefinition":{"taskDefinitionArn":"arn:td:2"}}' ;;
   *list-tasks*) echo '{"taskArns":["t1"]}' ;;
   *describe-tasks*) echo '{"tasks":[{"attachments":[{"details":[{"name":"networkInterfaceId","value":"eni-1"}]}]}]}' ;;
-  *describe-network-interfaces*) echo 127.0.0.3 ;;
+  *describe-network-interfaces*) echo ${APP_ADDRESS} ;;
 esac\n`);
   program(join(bin, 'docker'), failing);
   program(join(bin, 'gsutil'), failing + `case "$*" in *rsync*) cp -r ${bucket}/environments/. "$5" ;; "cp "*) cp ${dir}/tool.tgz "$3" ;; esac\n`);

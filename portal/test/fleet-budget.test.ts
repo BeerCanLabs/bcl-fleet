@@ -12,6 +12,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { budgetChoices, splitBudget } from '../src/setup/fleet-budget.ts';
+import { expectedUse } from '../src/fleet/expected-use.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 
@@ -141,12 +142,22 @@ const close = (...s: Server[]) => Promise.all(s.map((x) => new Promise<void>((r)
 const budget = (base: string, cookie: string, body: unknown, headers: Record<string, string> = { 'content-type': 'application/json' }) =>
   fetch(`${base}/portal-api/fleet-budget`, { method: 'POST', headers: { cookie, ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 
-test('an even split in cents adds up to the fleet budget exactly, the leftover cents to Cody', () => {
-  const s = splitBudget(100, ROLES);
-  assert.equal(s.flow, 16.66);
-  assert.equal(s.cody, 16.7);
-  assert.equal(Math.round(Object.values(s).reduce((n, v) => n + v, 0) * 100), 10000);
-  assert.deepEqual(splitBudget(300, ROLES), Object.fromEntries(ROLES.map((r) => [r, 50])));
+test('each share follows the agent\'s expected use, adds up to the fleet budget exactly, and is never below 5%', () => {
+  const use = expectedUse();
+  for (const total of [30, 50, 100, 150, 300, 99.99]) {
+    const s = splitBudget(total, ROLES);
+    assert.equal(Math.round(Object.values(s).reduce((n, v) => n + v, 0) * 100), Math.round(total * 100), String(total));
+    // Whoever is expected to use more gets more, so the busiest agent does not run out first.
+    const by = (of: Record<string, number>) => [...ROLES].sort((a, b) => of[b]! - of[a]!);
+    assert.deepEqual(by(s), by(use));
+    // No agent's share runs out before the fleet's does, apart from the one raised to the smallest share.
+    const work = (r: string) => s[r]! / (use as Record<string, number>)[r]!;
+    const rest = ROLES.filter((r) => r !== 'flow').map(work);
+    assert.ok(Math.max(...rest) / Math.min(...rest) < 1.01, 'every share lasts for about the same amount of work');
+    assert.ok(work('flow') > Math.max(...rest));
+    assert.ok(ROLES.every((r) => s[r]! >= Math.floor(total * 5) / 100));
+  }
+  assert.equal(splitBudget(100, ROLES).cody, 36.5);
 });
 
 test('the amounts offered stop at the factory\'s monthly total; unknown, none; below the smallest, the total itself', () => {
@@ -175,7 +186,7 @@ test('Set the fleet budget: each agent gets its share as the admin, then each ag
     const puts = ff.calls.filter((c) => c.method === 'PUT');
     assert.deepEqual(puts.map((c) => c.path), ROLES.map((r) => `/api/v1/budget/agents/acme-${r}`));
     assert.ok(puts.every((c) => /^tok-/.test(c.auth)), 'each budget is set with the signed-in admin\'s own factory authorization');
-    assert.deepEqual(puts.map((c) => c.body), ROLES.map(() => ({ budgetUsd: { perMonth: 25 } })));
+    assert.deepEqual(puts.map((c) => c.body), ROLES.map((r) => ({ budgetUsd: { perMonth: splitBudget(150, ROLES)[r] } })));
     const deploys = ff.calls.filter((c) => c.path.endsWith('/deploy')).map((c) => c.path);
     assert.deepEqual(deploys, ROLES.filter((r) => r !== 'rev').map((r) => `/api/v1/registry/agents/acme-${r}/deploy`), 'Rev was already running, so it is not deployed again');
     assert.equal(done.results.find((r) => r.role === 'rev')!.deploy, 'not-needed');
@@ -183,6 +194,14 @@ test('Set the fleet budget: each agent gets its share as the admin, then each ag
 
     const after = await (await fetch(`${base}/portal-api/fleet-budget`, { headers: { cookie } })).json() as { fleetMonthUsd: number };
     assert.equal(after.fleetMonthUsd, 150);
+
+    // Another portal on the same factory, as after a restart, shows the same shares.
+    const again = await startPortal(ff.url);
+    try {
+      const shown = await (await fetch(`${again.base}/portal-api/fleet-budget`, { headers: { cookie: await signIn(again.base, again.origin) } })).json() as { agents: Array<{ role: string; perMonthUsd: number }>; splits: Record<string, Record<string, number>> };
+      assert.deepEqual(Object.fromEntries(shown.agents.map((a) => [a.role, a.perMonthUsd])), splitBudget(150, ROLES));
+      assert.deepEqual(shown.splits['150'], splitBudget(150, ROLES));
+    } finally { await close(again.app); }
   } finally { await close(app, ff.server); }
 });
 
@@ -221,7 +240,7 @@ test('An agent the factory did not move to waiting for a deploy is named, and th
     const res = await budget(base, cookie, { monthlyUsd: 300 });
     assert.equal(res.status, 207);
     const done = await res.json() as { message: string };
-    assert.equal(done.message, 'The fleet budget is $300 a month, split across the six agents, but 1 of six was not deployed. Tessa: $50 a month; not deployed: the factory says it is PAUSED');
+    assert.equal(done.message, 'The fleet budget is $300 a month, split across the six agents, but 1 of six was not deployed. Tessa: $41.62 a month; not deployed: the factory says it is PAUSED');
     assert.equal(ff.calls.filter((c) => c.path.endsWith('/deploy')).length, 5);
   } finally { await close(app, ff.server); }
 });
