@@ -176,7 +176,7 @@ test('an agent reaches only the addresses agents need', async () => {
   assert.deepEqual(allowed, [
     'GET /api/small-work', 'POST /api/small-work', 'GET /api/small-work/:request', 'POST /api/small-work/:request/size-check',
     'POST /api/small-work/:request/start', 'GET /api/start-state/:product', 'GET /api/repos/:owner/:repo', 'POST /api/runs/start',
-    'POST /api/runs/finish', 'POST /api/qa/gate', 'GET /api/products/:product/review-rounds', 'POST /api/products/:product/review-rounds',
+    'POST /api/runs/finish', 'POST /api/qa/gate', 'GET /api/products/:product/map-approvals/:map', 'GET /api/products/:product/review-rounds', 'POST /api/products/:product/review-rounds',
     'POST /api/demos/:product/:map/sign-offs', 'GET /api/products/:product/stories',
     'POST /api/products/:product/ready', 'GET /api/products/:product/epic-reviews/:epic',
   ]);

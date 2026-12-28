@@ -108,6 +108,7 @@ function checkSafely(...[s, product, ...rest]: Parameters<typeof checkOne>): Por
     return checkOne(s, product, ...rest);
   } catch (err) {
     if (!(err instanceof TypeError)) throw err;
+    console.error('Ready check:', err);
     return { ...checkStoryForProduct({ unreadable: 'the story, its epic or its map holds a value of the wrong type' }, product), unverified: [], ready_if_claims_hold: false };
   }
 }
@@ -122,11 +123,12 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     else if (s.epic) documents.epic = s.epic;
     if (typeof s.map === 'string') documents.map = parseEpicMap(s.map, budget);
     else if (s.map) documents.map = s.map as never;
-    else if (header?.map !== undefined) documents.map = approved.get(header.map)?.data as never;
   } catch (err) {
     const checked = checkStoryForProduct({ header: s.header, unreadable: (err as Error).message }, product);
     return { ...checked, unverified: [], ready_if_claims_hold: false };
   }
+  // Read outside the try: a data folder that cannot be read is the portal's problem, not the story's.
+  if (!s.map && header?.map !== undefined) documents.map = approved.get(header.map)?.data as never;
 
   const isEpic = header?.kind === 'epic';
   const own = storyNumber(isEpic ? header?.number : header?.ref);

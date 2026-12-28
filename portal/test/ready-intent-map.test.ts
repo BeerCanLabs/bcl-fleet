@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashTicketText } from '../../skills/review/src/ticket.ts';
+import { hashContent } from '../src/approval/content.ts';
 import { AgentCredentials } from '../src/agent-credential.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { DraftStore } from '../src/intake/drafts.ts';
@@ -157,4 +158,42 @@ test('a map approved as a grooming item, or a value of the wrong type, does not 
     }
     assert.deepEqual((await p.ready(onMap)).errors, []);
   } finally { p.close(); }
+});
+
+test('a lock file that cannot be read is reported as the portal\'s problem, not as a fault of the story', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  const p = await portal(v3(), dir);
+  try {
+    await p.approveMap();
+    writeFileSync(join(dir, 'map-locks', 'widget-shop.json'), 'not JSON');
+    const answer = await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: onMap, epic: epicMd }] });
+    assert.equal(answer.status, 500);
+  } finally { p.close(); }
+});
+
+test('the agents can ask whether a map is approved, and why not', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  const p = await portal(v3(), dir);
+  const ask = async (q = p, map = 'epic-104') => q.call('GET', `/api/products/widget-shop/map-approvals/${map}`);
+  try {
+    const before = await ask();
+    assert.deepEqual([before.status, before.body.approved, before.body.epicNumber], [200, false, 104]);
+    assert.match(String(before.body.reason), /not approved this map/);
+    assert.equal((await ask(p, 'epic-9')).status, 404);
+    await p.approveMap();
+    const { approvedAt, ...after } = (await ask()).body;
+    assert.deepEqual(after, { productId: 'widget-shop', map: 'epic-104', approved: true, revision: 1, contentHash: hashContent(v3()), epicNumber: 104, approvedBy: 'pat.po', role: 'product_owner' });
+    assert.ok(Date.parse(String(approvedAt)));
+  } finally { p.close(); }
+  const change = async (file: string, edit: (kept: any) => void, want: RegExp) => {
+    const path = join(dir, file, 'widget-shop.json');
+    const was = readFileSync(path, 'utf8');
+    const kept = JSON.parse(was);
+    edit(kept);
+    writeFileSync(path, JSON.stringify(kept));
+    const q = await portal(v3(), dir);
+    try { const { body } = await ask(q); assert.equal(body.approved, false); assert.match(String(body.reason), want); } finally { q.close(); writeFileSync(path, was); }
+  };
+  await change('map-locks', (k) => { k.locks[0].contentHash = '0'.repeat(64); }, /not the one the team approved/);
+  await change('map-revisions', (k) => { k.revisions.push({ ...k.revisions[0], revision: 2 }); }, /approved revision 1, and there is a newer one, 2/);
 });
