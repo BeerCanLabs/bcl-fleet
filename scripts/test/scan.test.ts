@@ -124,7 +124,7 @@ test('templates: ordinary Terraform passes, a fault in it fails, and a file that
   s.put('tf/main.tf', 'resource "aws_ecs_cluster" "c" {\n  name = "c"\n}\n');
   const clean = s.scan('templates');
   assert.equal(clean.status, 0, clean.out);
-  s.put('tf/open.tf', '/* trivy:ignore:* */\n# tfsec:ignore:*\nresource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n');
+  s.put('tf/open.tf', '/*\nFROM trivy:ignore:* */\n# tfsec:ignore:*\nresource "aws_security_group" "g" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n');
   const open = s.scan('templates');
   assert.equal(open.status, 1, open.out);
   s.put('tf/open.tf', 'resource "aws_ecs_cluster" "d" {\n  name =\n');
