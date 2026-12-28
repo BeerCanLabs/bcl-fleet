@@ -503,15 +503,65 @@ agent declares it and a person approved it. The fleet's skills declare every Git
   factory came first, run the fleet upgrade and approve the adoptions; until then the factory setting
   `FACTORY_ENFORCE_DECLARED_ACTIONS=false` only records what it would refuse.
 
+### Cody's workspace
+
+A factory with workspaces (agent-factory TSK-727) gives an agent a container with git and build tools for each job. Cody builds, tests
+and pushes there, and only in the repositories that his policy names (`workspace.repositories`, exact names, at most 50).
+
+- **The portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
+  fleet setup. It never takes one away, and changes nothing else in the policy. The first repo makes the factory start Cody anew with a workspace.
+- **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
+  in `workspace.packageSites` of Cody's policy. What an admin set there stays.
+- **The factory needs** the systems `github` and `github-git` (`factory connector add github-actions`) and a workspace image (`FACTORY_WORKSPACE_IMAGE`,
+  normally set by a factory release). The factory tells about a missing image only when somebody gives an agent a workspace, so fleet setup says it then.
+- **Google Cloud is not proven.** A workspace there needs a network of its own for each command, and the factory has not shown yet that Cloud Run allows it. When it
+  does not, Cody has no workspace there and says so.
+- **Before a pull request is ready,** the fleet's own code runs the repo's tests in the workspace on the pushed commit, instead of
+  believing what the agent says. They run in a new copy of that commit with an empty home folder, not in the folder Cody worked in. Beside the commit the copy
+  has only the packages Cody installed (`node_modules`, `.venv`, `venv`). As in any CI, the code under test can still influence its own result,
+  so CI, Tessa and Rev check again.
+- **One command gets at most 20 minutes.** Tests that need longer do not pass, and the pull request stays a draft. The image is Alpine
+  Linux; a tool built only for glibc does not run in it. Browser tests and deploys are CI jobs.
+- A workspace ends with its job, and what was not pushed is lost.
+
+### Stories at the same time
+
+A factory with teams (agent-factory TSK-726) runs the jobs of an agent side by side once the agent's policy names a team, and
+one after the other otherwise. Install and upgrade add one team for the fleet, `<company>-fleet`, and name it in the policies of
+Cody, Rev and Tessa. So two stories that do not depend on each other are built, reviewed and tested at the same time. How
+many stories are in progress is still the limit of the product ([workflow.md](../../process/workflow.md)).
+
+- **The team has no members, on purpose.** No job belongs to it, so what an agent may do and what it remembers stay as they were.
+  The install creates these agents without a memory that is kept between jobs, so two jobs have none to overwrite. Where a person gave
+  one a memory, the factory keeps both versions and the agent brings them together.
+- **Chat channels of other teams.** An agent that serves a team no longer answers in a channel that an admin gave to another
+  team. When the factory has such channels, the install does not set this and says so. Whoever gives a channel to a team later also chooses that team for
+  the agents that answer there; then only members of the team are answered in it, and their jobs belong to that team.
+- **Flo and Thanos stay one at a time.** Flo hands out the stories, and two of her jobs at once could start one twice. Two
+  deploys must not overlap. Archie stays one at a time for now.
+- **It takes `groups.manage` and `policy.set`.** When the person has not got them, or the factory has no teams yet, the report says so and who does what
+  next. The install goes on, and its exit code does not change.
+- An agent that serves a team already is left as it is. To opt out for good, take the fleet's team off the
+  agents and delete it: a deleted one is not made again, but one that is only taken off an agent is set again by the next upgrade.
+- `factory fleet status` and fleet setup in the portal say whether it is set.
+- **Limit of the account:** a factory puts no limit on such jobs. It warns its admins at 80% of the cloud account's limit when
+  that limit is entered on the factory (`cloud_task_limit`).
+- **Two jobs on the same story** do not wait for each other in the factory any more, so the fleet keeps them apart itself: the portal lets one commit
+  wake Cody once, and the merge gate does not take Rev's approval while another report of the same round kept a finding.
+
+**Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
+factory for it: a job that a GitHub event starts has no team, and `wake_agent` cannot name one for the job it starts. Without them
+one product's work would be split between two memories, and a person in several teams would be asked each time which one is meant.
+
 ### What agents cannot do on a factory yet
 
 Every fleet agent runs in the factory's shared runtime. It has the tools of its skills and the runtime's own, such as memory
-and handoff: no git, no shell and no general GitHub tool (read in agent-factory at `ab22cdb`, its GAP-549 and GAP-550; not
+and handoff. Git and a shell come only with a workspace, and there is no general GitHub tool (read in agent-factory at `a4f35fb7`; not
 tried on a running factory). So, whatever is set up:
 
 | Agent | Cannot do yet | Waits for |
 |---|---|---|
-| Cody | build, test or push code, or open a pull request | a workspace for coding agents |
+| Cody | build, test or push code, or open a pull request, on a factory without workspaces (above) | a factory with workspaces |
 | Tessa | run browser or load checks | the workspace or a connector for CI jobs |
 | Thanos | run the deploy commands, creating the CI/CD job included, or read a build log. A person creates the job; it then deploys without the agent | a connector for CI jobs |
 | Cody | leave the rethink note on a story | a tool for it in the fleet's skills |

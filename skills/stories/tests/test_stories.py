@@ -35,6 +35,7 @@ class StoriesSkillTest(unittest.TestCase):
             ("stories_list", {}, ("GET", "/api/products/shop/stories", None)),
             ("stories_next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}, "other": 1}, ("POST", "/api/products/shop/stories/next", {"phase": 7, "stories": listed, "ended": {"story": 11, "run": "r1"}})),
             ("stories_next_round", {"story": 11, "head_sha": "a" * 40, "other": 1}, ("POST", "/api/products/shop/stories/next-round", {"story": 11, "head_sha": "a" * 40})),
+            ("stories_next_round", {"story": 11, "head_sha": "a" * 40, "no_live_run": True}, ("POST", "/api/products/shop/stories/next-round", {"story": 11, "head_sha": "a" * 40, "no_live_run": True})),
             ("stories_record_cost", {"run": "run-1", "cost_usd": 1.5, "agent": "rev", "story": 11}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "costUsd": 1.5, "agent": "rev", "story": 11})),
             ("stories_record_cost", {"run": "run-1", "agent": "rev"}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "agent": "rev"})),
             ("stories_close_phase", {"phase": 7, "other": 1}, ("POST", "/api/products/shop/stories/close-phase", {"phase": 7})),

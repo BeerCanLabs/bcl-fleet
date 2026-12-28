@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.23.0",
-  "bclFleetCommit": "7b7ed8fcb37a6c71345ac31566103afe6486a9c7",
+  "version": "0.25.0",
+  "bclFleetCommit": "0f75786f16db497028680f14dddb3b27d3384d62",
   "roles": [
     {
       "role": "flow",
@@ -13,11 +13,11 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.7.1"
         },
         {
           "id": "flow-ops",
-          "version": "0.2.0",
+          "version": "0.2.1",
           "addon": "fleet"
         },
         {
@@ -30,7 +30,7 @@
         },
         {
           "id": "stories",
-          "version": "0.3.3",
+          "version": "0.3.4",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -156,15 +156,15 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.0"
+          "version": "0.7.1"
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         },
         {
           "id": "self-check",
-          "version": "0.2.3"
+          "version": "0.2.2"
         }
       ],
       "routes": [
@@ -213,16 +213,16 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.9.0",
+          "version": "0.8.2",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.6.2"
+          "version": "0.6.1"
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -298,7 +298,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -376,7 +376,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         }
       ],
       "routes": [
@@ -454,7 +454,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.4"
+          "version": "0.3.3"
         }
       ],
       "routes": [

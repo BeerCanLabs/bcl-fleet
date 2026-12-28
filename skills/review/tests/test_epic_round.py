@@ -96,6 +96,22 @@ class EpicRoundTest(unittest.TestCase):
         self.edit("One.", "One, paid by us.")
         self.assertEqual(self.round(juror())[0]["open_questions"], [])
 
+    def test_a_new_map_alone_answers_no_question(self):
+        self.round(juror([{"severity": "owner-decision", "section": "Slices", "finding": "who pays?"}]))
+        self.answers[f"/repos/{REPO}/contents/docs/epic-maps/epic-{EPIC}.json?ref=main"] = {"content": "e30="}
+        self.assertEqual(len(self.round(juror())[0]["open_questions"]), 1)
+
+    def test_a_failed_read_before_posting_is_tried_again(self):
+        real, reads = fleet_write.read_all, []
+
+        def flaky(path, *more):
+            reads.append(1)
+            if len(reads) < 3:
+                raise GateReadError("github_unreachable", "away")
+            return real(path, *more)
+        with mock.patch.object(fleet_write, "read_all", flaky), mock.patch.object(fleet_write.time, "sleep"):
+            self.assertEqual((self.round(juror())[0]["posted"], self.posts), (True, 1))
+
     def test_a_failed_read_at_the_end_loses_no_paid_round(self):
         real, reads = epic_jurors._text_now, []
 
@@ -116,6 +132,20 @@ class EpicRoundTest(unittest.TestCase):
             return got
         with mock.patch.object(epic_jurors, "run", then_closed):
             self.assertEqual((self.round(juror())[0]["outcome"], self.posts), ("epic_not_open", 0))
+
+    def test_two_runs_at_once_give_one_verdict(self):
+        real = epic_jurors.run
+        for mine, other, said, posts in (([], "send_back", "send_back", 0), ([BUG], "send_back", "send_back", 0), ([], "pass_to_approval", "pass_to_approval", 0), ([BUG], "pass_to_approval", "send_back", 1)):
+            self.setUp()
+
+            def then_another(*args, **more):
+                got = real(*args, **more)
+                if len(self.answers[COMMENTS]) == 0:
+                    self.answers[COMMENTS].append({"id": 50, "user": REV, "body": record(other), "created_at": "2026-02-01T00:00:00Z"})  # noqa: B023
+                return got
+            with mock.patch.object(epic_jurors, "run", then_another):
+                got, _ = self.round(juror(mine))
+            self.assertEqual((got["outcome"], self.posts), (said, posts), (mine, other))
 
     def test_a_failed_round_forgets_nothing(self):
         self.round(juror([BUG]))

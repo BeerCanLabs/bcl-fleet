@@ -57,6 +57,12 @@ def _still(repo: str, epic: int, sha: str) -> str | None:
     return None
 
 
+def _held(repo: str, epic: int, reviewer: str) -> list[dict]:
+    """The records of the rounds Rev held on this epic, oldest first."""
+    posts = sorted((c for c in read_all(f"/repos/{repo}/issues/{epic}/comments") if same_login(text(rec(c.get("user")).get("login")), reviewer)), key=lambda c: text(c.get("created_at")))
+    return [r for r in (parse_epic_verdict(text(c.get("body"))) for c in posts) if r and r["epic"] == epic and r["outcome"] in (*VERDICTS, "review_error")]
+
+
 def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not is_int(config_version) or config_version < 0:
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number and config_version a whole number")
@@ -76,8 +82,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     none = {"text_sha256": sha, "started": 0, "posted": False}
     if not is_open:
         return {**none, "outcome": "epic_not_open"}
-    posts = sorted((c for c in read_all(f"/repos/{repo}/issues/{epic}/comments") if same_login(text(rec(c.get("user")).get("login")), reviewer)), key=lambda c: text(c.get("created_at")))
-    held = [r for r in (parse_epic_verdict(text(c.get("body"))) for c in posts) if r and r["epic"] == epic and r["outcome"] in (*VERDICTS, "review_error")]
+    held = _held(repo, epic, reviewer)
     last = held[-1] if held else {}
     before = rec(last.get("carry"))
     same_map = before.get("map_sha256") == map_sha
@@ -89,8 +94,8 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     kept = [rec(k) for k in kept] if isinstance(kept, list) else []
     now = _hashes(said)
     changed = _changed(before, sha, now, same_map, sections(said))
-    # A question about a section that changed since may be answered there, and the jurors look at it again.
-    questions = [q for q in map(rec, before.get("open_questions") or []) if isinstance(q.get("file"), str) and q["file"] not in changed]
+    # A question about a section whose own text changed since may be answered there. A new map alone answers none.
+    questions = [q for q in map(rec, before.get("open_questions") or []) if isinstance(q.get("file"), str) and rec(before.get("sections")).get(q["file"]) == now.get(q["file"], "")]
     first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config)
     if "reviews" not in first:
         return {**first, "posted": False}
@@ -121,6 +126,14 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     void = _still(repo, epic, sha)
     if void:
         return {**none, "outcome": void, "started": started, "reason": "The epic changed while the jurors ran, so their verdict is void."}
+    # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.
+    try:
+        meanwhile = [r for r in _held(repo, epic, reviewer)[len(held):] if r["text_sha256"] == sha and r["outcome"] in VERDICTS]
+    except GateReadError:
+        meanwhile = []
+    if meanwhile and (result["outcome"] in ("pass_to_approval", "review_error") or meanwhile[-1]["outcome"] != "pass_to_approval"):
+        other = meanwhile[-1]
+        return {**none, "outcome": other["outcome"], "already_reviewed": True, "round": other.get("round"), "started": started, **_record(product_id, repo, epic, other["outcome"], sha)}
     made = comment(repo, epic, with_carry(result["report"], carry, "fleet-epic-verdict", parse_epic_verdict))
     return {"outcome": result["outcome"], "kind": result["kind"], "text_sha256": sha, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "posted": True, "map": bool(map_text),
             "open_questions": [{k: q[k] for k in ("file", "finding", "safe_placeholder") if k in q} for q in result["open_questions"]],

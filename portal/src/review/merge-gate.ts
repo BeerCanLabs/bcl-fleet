@@ -304,6 +304,9 @@ export async function runMergeGate(get: GitHubGet, input: { repo: string; pr: nu
     ...reviews.filter((r) => r !== latest).map((r) => ({ at: str(r.submitted_at), text: str(r.body) })),
     ...everyComment.filter((c) => sameLogin(str(rec(c.user).login), reviewer)).map((c) => ({ at: str(c.updated_at), text: str(c.body) })),
   ];
+  // Two runs of Rev can hold the same round at once. What one of them kept is not settled by the other's approval.
+  const same = verdict ? posted.map((c) => parseMarker(c.text)).find((o) => o && o.pr === pull.number && o.head_sha === pull.head && o.outcome !== 'approve' && o.round === verdict.round && Array.isArray(o.kept) && o.kept.length > 0) : undefined;
+  if (same) return hold('sent_back_in_the_same_round');
   const later = posted.filter((c) => c.at >= str(latest.submitted_at) && VERDICT_LIKE.test(c.text));
   for (const c of later) {
     const other = parseMarker(c.text);
