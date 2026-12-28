@@ -523,16 +523,26 @@ root that listens on port 8080.
 The CI/CD job builds, deploys, records and posts by itself. **A deploy that works starts nobody. A deploy that fails starts
 Thanos once**, with the product, environment, commit, pull request, reason and build id.
 
-- The job asks the factory: `POST /api/v1/agents/<thanos>/wake` with the event `deploy-failed`
-  ([harness/contract.md](../harness/contract.md)). Give it the address and a token by reference, as with the GitHub App:
+- The job calls Thanos's own hook on the factory, `POST /api/v1/hooks/<thanos>`, with the event `deploy-failed`
+  ([harness/contract.md](../harness/contract.md)) as the body. The body is signed: `x-factory-signature` is
+  `sha256=<HMAC-SHA256 of the body with the hook's secret>`. Give the job the address and the secret by reference, as with the
+  GitHub App:
 
   ```sh
   node thanos/cli.ts cicd --product <id> --create --allow-real-cloud \
-    --wake-url https://<factory> --wake-agent <installed Thanos, for example acme-thanos> --wake-token-secret <name of the secret>
+    --wake-url https://<factory> --wake-agent <installed Thanos, for example acme-thanos> --wake-secret <name of the secret>
   ```
 
-  The token is in the cloud's secret store and needs one right in the factory: `agents.wake` on Thanos. Only its name is
-  recorded. The job that runs repository code never has it. This repo does not know how the factory issues such a token.
+  The secret can start Thanos and do nothing else. It is kept twice: in the cloud's secret store for the job, and in the factory
+  for the hook. Only its name is recorded. It is never sent, logged or given to a program as an argument, and the job that runs
+  repository code never has it. Store it without a line break at the end: the factory may drop one that the job keeps, and then
+  the signatures differ. On the factory its name is in capitals, for example `THANOS_WAKE_SECRET`; the job's copy may have
+  another name.
+- One failure of one build starts him once. On AWS a deploy job that is run again for the same image does not start him again,
+  and its log says so.
+- **Today a failed deploy starts nobody on a fleet that the install made.** On the factory Thanos needs a trigger `- type: webhook`
+  with a `secretRef` that names the hook's secret, and the factory does not yet give one to an agent made from a configuration.
+  Until it does, a failed deploy is recorded and posted on the pull request, and a person or Flo has to notice it.
 - Without these three, a failed deploy starts nobody. It is still recorded, and posted on the pull request, and
   `cicd --create` and the job's log say what is missing.
 - A deploy tool that dies counts too, and so does a failure before it runs: a download, the product records, the sign-in to the image store, and an
@@ -540,10 +550,10 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
 - These start nobody either: a version whose pull request has moved on, and "Let Thanos create and deploy" being off.
 - A version that waited its whole time for the test environment (section 5a) counts as failed: it is not deployed, and the
   record says who has the environment.
-- The request is sent once and not repeated, because after a lost answer the run may have started. It carries one key for
-  each build (`idempotency-key`, and `startKey` in the input), for a factory that can recognise it. On AWS that is the image
-  build, so running a failed deploy job again for the same image may not start him a second time on such a factory.
-- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose token secret was deleted (the cloud then
+- The request is sent once and not repeated, because after a lost answer the run may have started. It carries one delivery id
+  for each build (`x-github-delivery`), and the factory starts one run for each id. On AWS that is the image build, so running a
+  failed deploy job again for the same image does not start him a second time.
+- A job that the cloud ends at its time limit (4 hours), that a person stops, or whose secret was deleted (the cloud then
   does not run it at all) starts nobody.
 - A waiting job takes the test environment over when the pull request that has it is closed or has moved on, so nobody has to
   free it. On a factory, Tessa finds a job's deploy in its commit status (section 6).
