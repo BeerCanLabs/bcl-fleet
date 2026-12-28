@@ -98,7 +98,12 @@ export async function answerStories(board: StoryBoard, req: StoryRequest): Promi
     const story = storyKey(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     const { outcome } = input;
-    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done or released');
+    if (outcome === 'lost') {
+      const retry = await board.lost(productId, story);
+      if (retry === null) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
+      return { status: 200, body: { productId, story, outcome: retry ? 'lost' : 'released', retry } };
+    }
+    if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done, released or lost');
     if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
     return { status: 200, body: { productId, story, outcome } };
   }

@@ -222,6 +222,22 @@ test('a run of Cody that ends early has its story checked at once, and only once
   } finally { p.close(); }
 });
 
+test('a story whose run is lost is tried once more, then left for a person', async () => {
+  const p = await portal();
+  const lost = async () => (await p.ask('POST', '/finish', { story: 11, outcome: 'lost' }));
+  try {
+    assert.equal((await lost()).status, 404, 'it was never started');
+    await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 11 }] });
+    assert.equal((await lost()).body.retry, true);
+    assert.deepEqual(((await p.ask('GET', '')).body.stories as Array<{ state: string }>).map((s: { state: string }) => s.state), ['running'], 'it keeps its place for the second try');
+    assert.deepEqual((await lost()).body, { productId: 'shop', story: '11', outcome: 'released', retry: false });
+    assert.deepEqual((await p.ask('GET', '')).body.stories, []);
+    // Once a person has looked and the story is Ready again, it starts afresh.
+    assert.deepEqual((await p.ask('POST', '/next', { phase: PHASE, stories: [{ story: 11 }] })).body.start, ['11']);
+    assert.equal((await lost()).body.retry, true);
+  } finally { p.close(); }
+});
+
 test('a needed story of an earlier phase counts once it is listed as done; releasing twice is fine', async () => {
   const p = await portal();
   try {

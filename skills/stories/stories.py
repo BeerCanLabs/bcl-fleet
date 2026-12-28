@@ -77,6 +77,6 @@ def tools() -> list[dict]:
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
                     "done": {"type": "boolean", "description": "true when the story is already Done."}}}},
             "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
-        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again.", finish_story, {
-            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released"]}}, ["story", "outcome"]),
+        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more).", finish_story, {
+            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost"]}}, ["story", "outcome"]),
     ]

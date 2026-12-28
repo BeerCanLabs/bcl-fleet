@@ -18,6 +18,8 @@ export interface StoryRecord {
   checkedAt?: string;
   /** The last run of Cody that Flo reported as ended, so one ended run is checked once. */
   endedRun?: string;
+  /** Its run of Cody was lost once and started again. */
+  retried?: boolean;
 }
 
 export interface NextStories extends StoryPlan {
@@ -69,6 +71,21 @@ export class StoryBoard {
       if (outcome === 'released') stories.delete(story);
       else if (known.state !== 'done') stories.set(story, { ...known, state: 'done', updatedAt: at });
       return true;
+    });
+  }
+
+  /**
+   * Its run of Cody ended with nothing to show and nothing to wait for. The first time, Cody may try again and the story
+   * keeps its place (true). The second time it gives its place back, for a person to look at (false), so a run that
+   * always fails is not paid for again and again. Null: the story is not in progress.
+   */
+  lost(productId: string, story: string): Promise<boolean | null> {
+    return this.change(productId, (stories, at) => {
+      const known = stories.get(story);
+      if (known?.state !== 'running') return null;
+      if (known.retried) stories.delete(story);
+      else stories.set(story, { ...known, retried: true, checkedAt: at, updatedAt: at });
+      return !known.retried;
     });
   }
 
