@@ -100,13 +100,20 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     return { status: 200, body: { productId, story, ...next, budget } };
   }
 
-  if (req.method === 'POST' && (action === 'finish' || action === 'release')) {
+  if (req.method === 'POST' && action === 'release') {
+    const input = await req.body();
+    const story = storyKey(isObject(input) ? input.story : null, repos);
+    if (!story) return invalid('story must be the number of a story issue in this product');
+    if (!(await board.release(productId, story))) return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it has no place to give back`] } };
+    return { status: 200, body: { productId, story, outcome: 'released' } };
+  }
+
+  if (req.method === 'POST' && action === 'finish') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
     const story = storyKey(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
-    // A person on the product may only give a place back (`release`); Flo says when a story is done.
-    const outcome = action === 'release' ? 'released' : input.outcome;
+    const { outcome } = input;
     if (outcome !== 'done' && outcome !== 'released') return invalid('outcome must be done or released');
     if (!(await board.finish(productId, story, outcome))) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} was not started`] } };
     return { status: 200, body: { productId, story, outcome } };

@@ -149,6 +149,15 @@ export class StoryBoard {
     });
   }
 
+  /** A person gives back the place of a story in progress. A story that is done stays done. */
+  release(productId: string, story: string): Promise<boolean> {
+    return this.change(productId, (stories, at) => {
+      const known = stories.get(story);
+      if (known?.state === 'running') stories.set(story, ended(known, 'released', at));
+      return known?.state !== 'done';
+    });
+  }
+
   /** One change at a time. It counts only once it is saved, so a failed write changes nothing. */
   private change<T>(productId: string, work: (stories: Map<string, StoryRecord>, at: string) => T): Promise<T> {
     return this.changes.run(async () => {
