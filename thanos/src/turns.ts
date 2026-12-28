@@ -46,8 +46,8 @@ export interface TakeOptions {
   pollMs?: number;
   /** Says why this version no longer needs a turn (the pull request has moved on or is closed), or undefined. */
   superseded?: () => Promise<string | undefined>;
-  /** Whether nobody will test the version that is up any more: its pull request is closed or has moved on. */
-  finished?: (holder: TurnHolder) => Promise<boolean>;
+  /** Whether nobody will test the version that is up any more: it is tested, or its pull request is closed or has moved on. */
+  finished?: (holder: TurnHolder, takenAt: string) => Promise<boolean>;
 }
 
 /**
@@ -62,7 +62,7 @@ export async function takeTurn(store: SharedStore, holder: TurnHolder, opts: Tak
     const now = await store.read<Turn>();
     const current = now?.value;
     const own = holder.pr !== undefined && current?.holder.pr === holder.pr && current.phase === 'testing';
-    if (!isActive(current) || own || (current.phase === 'testing' && await opts.finished?.(current.holder))) {
+    if (!isActive(current) || own || (current.phase === 'testing' && await opts.finished?.(current.holder, current.takenAt))) {
       const turn: Turn = { id: randomUUID(), phase: 'deploying', holder, takenAt: new Date().toISOString(), expiresAt: later(DEPLOY_MINUTES) };
       if (await put(store, turn, now?.version ?? null)) return { taken: turn };
       continue; // someone else was first; look again at once
