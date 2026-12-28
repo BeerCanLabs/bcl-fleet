@@ -59,7 +59,8 @@ environment record (`thanos/src/record.ts`) names:
 | `credentialRef` | Credential reference from section 1. |
 | `stack` | What to create. `database-website` for the GA test product. |
 | `allowedFrom` | AWS: the IPv4 addresses or ranges that may reach the app. Required before `apply` on AWS (section 3). |
-| `protectData` | Whether the database is protected from loss. Off unless the company chooses it (section 3). |
+| `protectData` | Whether the database is protected from loss, and on AWS the app is served over HTTPS only. Off unless the company chooses it (section 3). |
+| `domain`, `hostedZone` | AWS with `protectData`: the name people open and the Route 53 hosted zone it is in (section 3). |
 
 Defaults come from the fleet admin cloud settings (cloud target, region, environment), which hold names only.
 A product can override any of them.
@@ -200,9 +201,8 @@ Record every address that has to get in:
 
 An environment made before this rule keeps its open rule until the next `apply`, which needs the addresses.
 
-**HTTPS.** The app on AWS still answers plain HTTP on port 8080. Before real users it needs a load balancer with a
-certificate in front, accepting app traffic only from it, and a domain name: about $16 to $25 a month for each
-environment. This is not built. Cloud Run has HTTPS, and is open to the internet.
+**HTTPS.** Without data protection the app on AWS answers plain HTTP on port 8080. With it, HTTPS only (below). Cloud Run
+always has an https address, sends plain HTTP requests there, and is open to the internet.
 
 ### Data protection
 
@@ -215,6 +215,23 @@ work the same.
 | Deletion protection of the database | Off | On, on both clouds |
 | Final snapshot when it is deleted | None | AWS: yes. Google Cloud: none, so export the database first |
 | Backups | AWS 1 day, Google Cloud off | 14 days on AWS; 14 backups with point-in-time recovery on Google Cloud |
+| Traffic | AWS: plain HTTP on port 8080. Google Cloud: HTTPS | HTTPS only, on both clouds |
+
+**HTTPS on AWS needs a domain name** in a Route 53 public hosted zone of the same account:
+
+```sh
+node thanos/cli.ts env set --product <id> ... --protect-data --domain notes.example.com --hosted-zone Z0123456789ABCDEFGHIJ
+```
+
+- The stack then also has a certificate (made and renewed by AWS), the address for the name, and a load balancer whose only
+  listener is HTTPS on port 443. The allowed addresses reach the load balancer; only the load balancer reaches the app.
+  Between those two, inside the environment's own network, the traffic is plain HTTP.
+- Without a domain, `apply` refuses and `plan` and readiness say so. An environment made with data protection before this
+  goes on as it is, over HTTP, until its next `apply`, which needs the domain. That `apply` puts the placeholder page back, so
+  deploy again after it. Removing such an environment works without a domain.
+- After the `apply`, run `cicd --create` again where a state directory is uploaded by hand, or upload it again: the deploy job
+  finds the https address in the environment and infrastructure records.
+- A preview is never protected, so it answers plain HTTP.
 
 - **To remove one**, turn the protection off first, only when a person asked for the environment to be removed:
   `apply --product <id> --allow-delete --allow-real-cloud`, then `destroy`. Any later `apply` without `--allow-delete`
@@ -226,7 +243,7 @@ work the same.
 - **A state directory holds one environment for a product** (accepted for now, December 27, 2026). A company that wants a
   second one gives it another name and passes its own directory to every command: `--state-dir <directory>`. Back up both.
   The portal shows only the environment in its own state directory.
-- Added cost, estimated from list prices: snapshots and backups past the size of the database, about $0.10 per GB a month
+- Added cost, estimated from list prices: the load balancer, about $16 to $25 a month on AWS; snapshots and backups past the size of the database, about $0.10 per GB a month
   on AWS; about $0.08 per GB a month and logs on Google Cloud.
 
 Infrastructure is described as code:

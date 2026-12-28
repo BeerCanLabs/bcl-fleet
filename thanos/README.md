@@ -6,6 +6,7 @@ CI/CD, and records the test environment URL that Tessa tests. Design: [`docs/tha
 
 ```
 node thanos/cli.ts env set --product notes --cloud local --environment test      # or --cloud aws|gcp --account ... --region ... --credential-ref ...
+node thanos/cli.ts env set ... --protect-data --domain notes.example.com --hosted-zone <id>   # deletion protection, backups and, on AWS, HTTPS only; off by default
 node thanos/cli.ts switch show --product notes    # may Thanos create and deploy? only a fleet admin changes it, in fleet setup
 node thanos/cli.ts switch push --product notes    # copies that answer to the CI/CD job
 node thanos/cli.ts check --product notes          # is the credential reference reachable?

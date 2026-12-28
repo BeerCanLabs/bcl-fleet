@@ -284,7 +284,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (env.cloud !== 'local' && !opts.allowRealCloud) throw new RealCloudRefused(`refusing to create real ${env.cloud.toUpperCase()} resources without --allow-real-cloud (real databases and hosting cost money while they exist)`);
   // Turning data protection off belongs to a destroy a person asked for, which works while Thanos is off.
   if (!(opts.allowDelete && await readInfra(stateDir, env.product, env.environment))) await assertMayCreate(stateDir, env);
-  const closed = inboundProblem(env);
+  const closed = inboundProblem(env, { removing: opts.allowDelete });
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;

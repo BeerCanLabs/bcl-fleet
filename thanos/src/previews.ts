@@ -54,7 +54,7 @@ export function previewEnv(env: EnvironmentRecord, pr: number): EnvironmentRecor
   if (NAME.test(env.environment)) throw new Error(`the environment ${env.environment} of ${env.product} is named like a preview, so ${env.product} cannot use previews`);
   if (env.cloud === 'gcp') throw new Error('previews are not available on Google Cloud yet (docs/thanos-environments.md section 5b)');
   // A preview has a database of its own and is removed again, so it never takes the main environment's data protection.
-  const { names: _main, protectData: _kept, ...rest } = env;
+  const { names: _main, protectData: _kept, domain: _name, hostedZone: _zone, ...rest } = env;
   return { ...rest, environment: 'pr-' + pr };
 }
 

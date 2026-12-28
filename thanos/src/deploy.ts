@@ -1,12 +1,14 @@
 // CI/CD deploy path (docs/thanos-environments.md sections 4 and 5): deploy an exact commit to the product's
 // test environment, wait for health, and record the test environment URL for Tessa.
 
-import { infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { awsHttps, infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { checkHealth, localDeploy } from './local.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused } from './provision.ts';
 import { assertMayCreate } from './switch.ts';
+
+const LOAD_BALANCER = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
 
 export interface DeployInput {
   stateDir: string;
@@ -67,10 +69,13 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (td.code !== 0) return fail(`cannot read task definition ${name}`);
     let def: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string }> } };
+      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string; command?: string[] }> } };
       def = parsed.taskDefinition;
       for (const k of ['taskDefinitionArn', 'revision', 'status', 'requiresAttributes', 'compatibilities', 'registeredAt', 'registeredBy']) delete def[k];
-      parsed.taskDefinition.containerDefinitions[0]!.image = input.image;
+      // The first apply gives a command only to its placeholder image; the product's own image has its own.
+      const app = parsed.taskDefinition.containerDefinitions[0]!;
+      delete app.command;
+      app.image = input.image;
     } catch { return fail('task definition could not be read'); }
     const reg = await exec('aws', ['ecs', 'register-task-definition', '--cli-input-json', JSON.stringify(def), '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
     if (reg.code !== 0) return fail('could not register the new task definition');
@@ -79,8 +84,11 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (up.code !== 0) return fail('could not update the ECS service');
     const wait = await exec('aws', ['ecs', 'wait', 'services-stable', '--cluster', name, '--services', name, '--region', env.region, ...c.args], { env: childEnv, timeoutMs: 1_200_000 });
     if (wait.code !== 0) return fail('the ECS service did not become stable');
-    const tasks = await exec('aws', ['ecs', 'list-tasks', '--cluster', name, '--service-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
-    try {
+    // Behind the load balancer once an apply has made it; a record of the wish alone changes nothing.
+    const https = awsHttps(env) && infra.resources.some((r) => r.kind === LOAD_BALANCER);
+    if (https) url = `https://${env.domain}/`;
+    const tasks = https ? undefined : await exec('aws', ['ecs', 'list-tasks', '--cluster', name, '--service-name', name, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
+    if (tasks) try {
       const taskArn = (JSON.parse(tasks.stdout) as { taskArns: string[] }).taskArns[0]!;
       const d = await exec('aws', ['ecs', 'describe-tasks', '--cluster', name, '--tasks', taskArn, '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
       const t = (JSON.parse(d.stdout) as { tasks: Array<{ attachments: Array<{ details: Array<{ name: string; value: string }> }> }> }).tasks[0]!;

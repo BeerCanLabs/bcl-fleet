@@ -1,5 +1,5 @@
 // Thanos command line (docs/thanos-environments.md).
-//   node thanos/cli.ts env set --product <id> --cloud aws|gcp|local [--account <id>] [--region <r>] --environment <name> --credential-ref <ref> [--allow-from <address or range>,...] [--protect-data|--no-protect-data] [--state-dir <dir>]
+//   node thanos/cli.ts env set --product <id> --cloud aws|gcp|local [--account <id>] [--region <r>] --environment <name> --credential-ref <ref> [--allow-from <address or range>,...] [--protect-data|--no-protect-data] [--domain <name> --hosted-zone <id>] [--state-dir <dir>]
 //   node thanos/cli.ts env show --product <id>
 //   node thanos/cli.ts check --product <id>
 //   node thanos/cli.ts plan --product <id>
@@ -130,6 +130,7 @@ async function main(): Promise<number> {
       region: flag('region') ?? (cloud === 'local' ? 'local' : ''), environment: need('environment'),
       credentialRef: flag('credential-ref') ?? (cloud === 'local' ? 'local' : ''), stack: flag('stack') ?? 'database-website',
       allowedFrom: flag('allow-from') ?? '', protectData: flags.get('no-protect-data') === true ? false : flags.get('protect-data') === true ? true : undefined,
+      domain: flag('domain') ?? '', hostedZone: flag('hosted-zone') ?? '',
     });
     if (!record) { console.error(errors.join('\n')); return 2; }
     // Do not strand infrastructure: moving a product to another cloud, account or environment needs the old one destroyed first.

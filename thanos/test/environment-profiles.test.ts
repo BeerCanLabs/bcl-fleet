@@ -23,6 +23,8 @@ const env = (over: Record<string, unknown> = {}): EnvironmentRecord => {
 };
 const gcp = (over: Record<string, unknown> = {}) => env({ cloud: 'gcp', account: 'my-project-1', region: 'us-central1', credentialRef: 'gcp-default', ...over });
 const real = { allowRealCloud: true };
+const site = { domain: 'notes.example.com', hostedZone: 'Z0123456789ABC' };
+const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8');
 const resources = (e: EnvironmentRecord, opts = {}) => awsTemplate(e, opts).Resources as Record<string, any>;
 
 function cloud() {
@@ -67,19 +69,91 @@ test('data protection protects the database; without it an environment is made a
   assert.deepEqual([test_.DeletionPolicy, test_.UpdateReplacePolicy, test_.Properties.DeletionProtection, test_.Properties.BackupRetentionPeriod], ['Delete', undefined, false, 1]);
   assert.deepEqual([prod.DeletionPolicy, prod.UpdateReplacePolicy, prod.Properties.DeletionProtection, prod.Properties.BackupRetentionPeriod], ['Snapshot', 'Snapshot', true, 14]);
   assert.deepEqual(awsTemplate(env({ ...from, protectData: false })), awsTemplate(env(from)));
-  // Everything but the database is the same in both.
-  const rest = (e: EnvironmentRecord) => ({ ...resources(e), Database: null });
-  assert.deepEqual(rest(env({ ...from, protectData: true })), rest(env(from)));
   const [g, gp] = [gcpTerraform(gcp()), gcpTerraform(gcp({ protectData: true }))];
   assert.match(g, /backup_configuration \{ enabled = false \}/);
   assert.doesNotMatch(g, /deletion_protection_enabled|deletion_protection\s*= true/);
   assert.match(gp, /deletion_protection = true[\s\S]*deletion_protection_enabled = true[\s\S]*point_in_time_recovery_enabled = true[\s\S]*retained_backups = 14/);
 });
 
-test('an environment with data protection is destroyed only after its protection was turned off, and a later apply turns it on again', async () => {
+test('with data protection on, the AWS template has HTTPS only, backups and deletion protection, all from the one setting', () => {
+  const r = resources(env({ allowedFrom: '203.0.113.7', protectData: true, ...site }));
+  const of = (type: string) => Object.values(r).filter((x) => x.Type === type);
+  // One way in: the HTTPS listener, with the certificate for the domain.
+  const listeners = of('AWS::ElasticLoadBalancingV2::Listener');
+  assert.deepEqual(listeners.map((l) => [l.Properties.Protocol, l.Properties.Port, l.Properties.Certificates]), [['HTTPS', 443, [{ CertificateArn: { Ref: 'Certificate' } }]]]);
+  assert.match(listeners[0].Properties.SslPolicy, /TLS13-1-2/);
+  assert.deepEqual([r.Certificate.Properties.DomainName, r.Certificate.Properties.DomainValidationOptions[0].HostedZoneId, r.DomainRecord.Properties.Name], [site.domain, site.hostedZone, site.domain]);
+  // Only the allowed addresses reach the load balancer, only on 443, and only the load balancer reaches the app.
+  assert.deepEqual(r.LoadBalancerSecurityGroup.Properties.SecurityGroupIngress, [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '203.0.113.7/32' }]);
+  assert.deepEqual(r.AppSecurityGroup.Properties.SecurityGroupIngress, [{ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, SourceSecurityGroupId: { 'Fn::GetAtt': ['LoadBalancerSecurityGroup', 'GroupId'] } }]);
+  assert.equal(r.Service.Properties.LoadBalancers[0].TargetGroupArn.Ref, 'TargetGroup');
+  assert.deepEqual([r.Database.Properties.BackupRetentionPeriod, r.Database.Properties.DeletionProtection, r.Database.DeletionPolicy], [14, true, 'Snapshot']);
+  const guard = (x: Record<string, any>) => x.LoadBalancer.Properties.LoadBalancerAttributes.find((a: any) => a.Key === 'deletion_protection.enabled').Value;
+  assert.deepEqual([guard(r), guard(resources(env({ allowedFrom: '203.0.113.7', protectData: true, ...site }), { deletable: true }))], ['true', 'false']);
+  // Google Cloud: Cloud Run answers on an https address, and nothing else in the stack takes traffic from outside.
+  const g = gcpTerraform(gcp({ protectData: true }));
+  assert.match(g, /output "url" \{ value = google_cloud_run_v2_service\.app\.uri \}/);
+  assert.match(g, /ipv4_enabled\s+= false/);
+  assert.doesNotMatch(g, /google_compute_(forwarding_rule|global_forwarding_rule|target_http_proxy|firewall)|http:\/\//);
+});
+
+test('with data protection off, the templates are exactly what they were before HTTPS was added', () => {
+  assert.equal(JSON.stringify(awsTemplate(env({ allowedFrom: '203.0.113.7' })), null, 2) + '\n', fixture('aws-unprotected.json'));
+  assert.equal(JSON.stringify(awsTemplate(env({ allowedFrom: '203.0.113.7', protectData: false, ...site })), null, 2) + '\n', fixture('aws-unprotected.json'), 'a recorded domain alone changes nothing');
+  assert.equal(gcpTerraform(gcp()), fixture('gcp-unprotected.tf'));
+});
+
+test('data protection on AWS without a domain is refused before anything is asked of the cloud, except to remove the environment', async () => {
   const dir = tmp();
   const c = cloud();
   const e = env({ allowedFrom: '203.0.113.7', protectData: true });
+  await assert.rejects(apply(dir, e, real, c.exec), /answers HTTPS only, and that needs a domain name.*--domain <name> --hosted-zone/s);
+  assert.deepEqual(c.calls, []);
+  // One made before HTTPS was part of the setting can still be taken down as it is.
+  await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: 'x', status: 'ready' });
+  await apply(dir, e, { ...real, allowDelete: true }, c.exec);
+  assert.equal(c.templates[0]!.Resources.LoadBalancer, undefined);
+  await destroy(dir, e, real, c.exec);
+  const bad: Array<[Record<string, unknown>, RegExp]> = [
+    [{ domain: 'notes.example.com' }, /go together/], [{ hostedZone: 'Z0123456789ABC' }, /go together/], [{ ...site, domain: 'https://notes.example.com/' }, /full name/], [{ ...site, domain: 'localhost' }, /full name/],
+    [{ ...site, domain: '203.0.113.7' }, /full name/], [{ ...site, domain: 'a'.repeat(60) + '.example.com' }, /full name/], [{ ...site, hostedZone: 'x y' }, /hosted zone id/],
+  ];
+  for (const [over, why] of bad) assert.match(validateEnvironment({ ...e, ...over }).errors.join(), why, JSON.stringify(over));
+  assert.match(validateEnvironment({ ...gcp(), ...site }).errors.join(), /only be set for an AWS environment/);
+  assert.deepEqual([previewEnv(env({ allowedFrom: '203.0.113.7', protectData: true, ...site }), 7).domain, env({ ...site, domain: 'Notes.Example.com.' }).domain], [undefined, 'notes.example.com']);
+});
+
+test('a deploy behind the load balancer records the https address and drops the placeholder\'s command; before the apply it is as it was', async () => {
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
+  const sha = 'b'.repeat(40);
+  const asked: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: URL) => { asked.push(String(u)); return new Response(JSON.stringify({ database: 'reachable', sha })); }) as typeof fetch;
+  try {
+    for (const [kind, url] of [['AWS::ElasticLoadBalancingV2::LoadBalancer', 'https://notes.example.com/'], ['AWS::ECS::Service', 'http://203.0.113.50:8080/']] as const) {
+      const dir = tmp();
+      await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [{ kind, name: 'x' }], appliedAt: 'x', status: 'ready' });
+      let registered = '';
+      const exec: Exec = async (_c, args) => {
+        const a = args.join(' ');
+        if (a.includes('register-task-definition')) registered = args[args.indexOf('--cli-input-json') + 1]!;
+        const out = a.includes('describe-task-definition') ? '{"taskDefinition":{"containerDefinitions":[{"image":"httpd","command":["sh","-c","placeholder"],"environment":[]}]}}'
+          : a.includes('register-task-definition') ? '{"taskDefinition":{"taskDefinitionArn":"td:2"}}' : a.includes('list-tasks') ? '{"taskArns":["t"]}'
+            : a.includes('describe-tasks') ? '{"tasks":[{"attachments":[{"details":[{"name":"networkInterfaceId","value":"eni"}]}]}]}' : a.includes('network-interfaces') ? '203.0.113.50' : '{}';
+        return { code: 0, stdout: out, stderr: '', missing: false };
+      };
+      const r = await deploy({ stateDir: dir, env: e, sha, image: 'notes@sha256:1', ...real }, exec);
+      assert.deepEqual([r.status, r.url], ['deployed', url]);
+      assert.deepEqual(JSON.parse(registered).containerDefinitions, [{ image: 'notes@sha256:1', environment: [] }]);
+    }
+    assert.deepEqual(asked, ['https://notes.example.com/health', 'http://203.0.113.50:8080/health']);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('an environment with data protection is destroyed only after its protection was turned off, and a later apply turns it on again', async () => {
+  const dir = tmp();
+  const c = cloud();
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
   await apply(dir, e, real, c.exec);
   await assert.rejects(destroy(dir, e, real, c.exec), /protected from deletion.*--allow-delete.*final snapshot/s);
   assert.equal(c.calls.some((x) => /delete-stack|s3 rm/.test(x)), false);
@@ -95,7 +169,7 @@ test('an environment with data protection is destroyed only after its protection
 });
 
 test('data protection is a setting for data, not a kind of environment: pull requests and previews work as in any other', async () => {
-  const e = env({ allowedFrom: '203.0.113.7', protectData: true });
+  const e = env({ allowedFrom: '203.0.113.7', protectData: true, ...site });
   const dir = tmp();
   const c = cloud();
   // The deploy gets past every refusal to the infrastructure check.
@@ -113,9 +187,10 @@ test('env set keeps the addresses and the data protection it is not given, and n
   const args = ['env', 'set', '--state-dir', dir, '--product', 'notes', '--cloud', 'aws', '--account', '123456789012', '--region', 'us-east-1', '--environment', 'test', '--credential-ref', 'aws-default'];
   const set = (...more: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args, ...more], { encoding: 'utf8' })) as { recorded: EnvironmentRecord; note?: string };
   assert.match(set().note!, /no addresses may reach/);
-  assert.equal(set('--allow-from', '203.0.113.7', '--protect-data').note, undefined);
+  assert.match(set('--allow-from', '203.0.113.7', '--protect-data').note!, /answers HTTPS only, and that needs a domain name/);
+  assert.equal(set('--domain', site.domain, '--hosted-zone', site.hostedZone).note, undefined);
   const again = set().recorded;
-  assert.deepEqual([again.allowedFrom, again.protectData], [['203.0.113.7/32'], true]);
+  assert.deepEqual([again.allowedFrom, again.protectData, again.domain, again.hostedZone], [['203.0.113.7/32'], true, site.domain, site.hostedZone]);
   await writeInfra(dir, { product: 'notes', environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: 'x', status: 'ready' });
   const refused = spawnSync(process.execPath, [cli, ...args, '--no-protect-data'], { encoding: 'utf8' });
   assert.equal(refused.status, 1);

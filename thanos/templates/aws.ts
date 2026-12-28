@@ -1,16 +1,49 @@
 // CloudFormation template for a database-backed website in one product environment on AWS
 // (docs/thanos-environments.md section 3): networking, RDS PostgreSQL, ECR, ECS Fargate hosting.
 
-import { namesOf, type EnvironmentRecord } from '../src/record.ts';
+import { awsHttps, namesOf, type EnvironmentRecord } from '../src/record.ts';
 
 export interface PlannedResource { kind: string; name: string; purpose: string }
 
 /** Days of automatic backups with data protection. */
 export const PROTECTED_BACKUP_DAYS = 14;
 
+/** What HTTPS adds: a certificate and an address for the domain, and a load balancer that is the only way to the app. */
+function httpsResources(env: EnvironmentRecord, p: string, tags: unknown[], guarded: boolean): Record<string, unknown> {
+  return {
+    Certificate: { Type: 'AWS::CertificateManager::Certificate', Properties: { DomainName: env.domain, ValidationMethod: 'DNS', DomainValidationOptions: [{ DomainName: env.domain, HostedZoneId: env.hostedZone }], Tags: tags } },
+    LoadBalancerSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} load balancer: HTTPS from the allowed addresses`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: (env.allowedFrom ?? []).map((CidrIp) => ({ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp })), Tags: tags } },
+    LoadBalancer: {
+      Type: 'AWS::ElasticLoadBalancingV2::LoadBalancer',
+      DependsOn: 'VpcGatewayAttachment',
+      Properties: {
+        Type: 'application', Scheme: 'internet-facing', Subnets: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], SecurityGroups: [{ 'Fn::GetAtt': ['LoadBalancerSecurityGroup', 'GroupId'] }],
+        LoadBalancerAttributes: [{ Key: 'deletion_protection.enabled', Value: String(guarded) }, { Key: 'routing.http.drop_invalid_header_fields.enabled', Value: 'true' }], Tags: tags,
+      },
+    },
+    TargetGroup: {
+      Type: 'AWS::ElasticLoadBalancingV2::TargetGroup',
+      Properties: {
+        TargetType: 'ip', Protocol: 'HTTP', Port: { Ref: 'ContainerPort' }, VpcId: { Ref: 'Vpc' }, HealthCheckPath: { Ref: 'HealthPath' }, HealthCheckIntervalSeconds: 15, HealthyThresholdCount: 2,
+        TargetGroupAttributes: [{ Key: 'deregistration_delay.timeout_seconds', Value: '30' }], Tags: tags,
+      },
+    },
+    // The only listener: nothing answers plain HTTP.
+    HttpsListener: {
+      Type: 'AWS::ElasticLoadBalancingV2::Listener',
+      Properties: { LoadBalancerArn: { Ref: 'LoadBalancer' }, Protocol: 'HTTPS', Port: 443, SslPolicy: 'ELBSecurityPolicy-TLS13-1-2-2021-06', Certificates: [{ CertificateArn: { Ref: 'Certificate' } }], DefaultActions: [{ Type: 'forward', TargetGroupArn: { Ref: 'TargetGroup' } }] },
+    },
+    DomainRecord: { Type: 'AWS::Route53::RecordSet', Properties: { HostedZoneId: env.hostedZone, Name: env.domain, Type: 'A', AliasTarget: { DNSName: { 'Fn::GetAtt': ['LoadBalancer', 'DNSName'] }, HostedZoneId: { 'Fn::GetAtt': ['LoadBalancer', 'CanonicalHostedZoneID'] } } } },
+  };
+}
+
+/** The placeholder has to pass the load balancer's health check until the first deploy, on the app's port and path. */
+const PLACEHOLDER = ['sh', '-c', 'sed -i "s/^Listen .*/Listen $PORT/" conf/httpd.conf && echo waiting > htdocs/health && exec httpd-foreground'];
+
 /** `deletable`: an environment with data protection that is about to be removed. Only its deletion protection is off. */
 export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean } = {}): Record<string, unknown> {
   const protect = env.protectData === true;
+  const https = awsHttps(env);
   const p = namesOf(env).prefix;
   const tags = [{ Key: 'bcl:product', Value: env.product }, { Key: 'bcl:environment', Value: env.environment }, { Key: 'bcl:managed-by', Value: 'thanos' }];
   return {
@@ -32,7 +65,7 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
       SubnetARoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetA' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
       SubnetBRoute: { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: 'PublicSubnetB' }, RouteTableId: { Ref: 'PublicRouteTable' } } },
       // The description stays as it was: AWS replaces a security group whose description changes.
-      AppSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} app: HTTP from the internet`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: (env.allowedFrom ?? []).map((CidrIp) => ({ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, CidrIp })), Tags: tags } },
+      AppSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} app: HTTP from the internet`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: (https ? [{ SourceSecurityGroupId: { 'Fn::GetAtt': ['LoadBalancerSecurityGroup', 'GroupId'] } }] : (env.allowedFrom ?? []).map((CidrIp) => ({ CidrIp }))).map((from) => ({ IpProtocol: 'tcp', FromPort: { Ref: 'ContainerPort' }, ToPort: { Ref: 'ContainerPort' }, ...from })), Tags: tags } },
       DbSecurityGroup: { Type: 'AWS::EC2::SecurityGroup', Properties: { GroupDescription: `${p} database: PostgreSQL only from the app`, VpcId: { Ref: 'Vpc' }, SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: { Ref: 'AppSecurityGroup' } }], Tags: tags } },
       DbSubnetGroup: { Type: 'AWS::RDS::DBSubnetGroup', Properties: { DBSubnetGroupDescription: `${p} database subnets`, SubnetIds: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], Tags: tags } },
       Database: {
@@ -67,6 +100,7 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
           ContainerDefinitions: [{
             Name: 'app',
             Image: { 'Fn::If': ['Bootstrap', 'public.ecr.aws/docker/library/httpd:2.4', { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['ImageRepository', 'RepositoryUri'] }, ':', { Ref: 'ImageTag' }]] }] },
+            ...(https ? { Command: { 'Fn::If': ['Bootstrap', PLACEHOLDER, { Ref: 'AWS::NoValue' }] } } : {}),
             PortMappings: [{ ContainerPort: { Ref: 'ContainerPort' } }],
             Environment: [
               { Name: 'PORT', Value: { 'Fn::Sub': '${ContainerPort}' } },
@@ -83,13 +117,15 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
       },
       Service: {
         Type: 'AWS::ECS::Service',
-        DependsOn: 'Database',
+        DependsOn: https ? ['Database', 'HttpsListener'] : 'Database',
         Properties: {
           ServiceName: p, Cluster: { Ref: 'Cluster' }, TaskDefinition: { Ref: 'TaskDefinition' }, DesiredCount: 1, LaunchType: 'FARGATE',
           NetworkConfiguration: { AwsvpcConfiguration: { AssignPublicIp: 'ENABLED', Subnets: [{ Ref: 'PublicSubnetA' }, { Ref: 'PublicSubnetB' }], SecurityGroups: [{ Ref: 'AppSecurityGroup' }] } },
+          ...(https ? { LoadBalancers: [{ ContainerName: 'app', ContainerPort: { Ref: 'ContainerPort' }, TargetGroupArn: { Ref: 'TargetGroup' } }], HealthCheckGracePeriodSeconds: 120 } : {}),
           Tags: tags,
         },
       },
+      ...(https ? httpsResources(env, p, tags, protect && !opts.deletable) : {}),
       StateBucket: {
         Type: 'AWS::S3::Bucket',
         DeletionPolicy: 'Delete',
@@ -111,6 +147,7 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean 
       ServiceName: { Value: { Ref: 'Service' } },
       DatabaseEndpoint: { Value: { 'Fn::GetAtt': ['Database', 'Endpoint.Address'] } },
       DatabaseSecretName: { Value: { Ref: 'DbSecret' } },
+      ...(https ? { Url: { Value: `https://${env.domain}/` } } : {}),
     },
   };
 }
@@ -124,6 +161,7 @@ export function awsPlannedResources(env: EnvironmentRecord): PlannedResource[] {
     'AWS::RDS::DBSubnetGroup': 'database: subnet group', 'AWS::RDS::DBInstance': 'database: PostgreSQL', 'AWS::SecretsManager::Secret': 'database: generated password',
     'AWS::ECR::Repository': 'image store', 'AWS::ECS::Cluster': 'hosting: cluster', 'AWS::Logs::LogGroup': 'hosting: logs',
     'AWS::IAM::Role': 'hosting: task execution role', 'AWS::S3::Bucket': 'deploy records: fleet state bucket for CI/CD', 'AWS::ECS::TaskDefinition': 'hosting: task definition', 'AWS::ECS::Service': 'hosting: service',
+    'AWS::CertificateManager::Certificate': 'HTTPS: certificate', 'AWS::ElasticLoadBalancingV2::LoadBalancer': 'HTTPS: load balancer', 'AWS::ElasticLoadBalancingV2::TargetGroup': 'HTTPS: load balancer', 'AWS::ElasticLoadBalancingV2::Listener': 'HTTPS: the only way in', 'AWS::Route53::RecordSet': 'HTTPS: domain name',
   };
   return Object.entries(t.Resources as Record<string, { Type: string }>).map(([name, r]) => ({ kind: r.Type, name, purpose: purpose[r.Type] ?? '' }));
 }
