@@ -1077,7 +1077,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
-| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
@@ -1089,8 +1089,10 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
-| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
+| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase: at 100% no new story starts, and each story in progress stops after its current review round ([phases.md](phases.md#budget-caps-spend)). Counted from the run costs Flo records. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
+| `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
+| `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## tunables.md: Definition of Ready and Done [agent]
 

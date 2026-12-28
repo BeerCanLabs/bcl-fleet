@@ -157,7 +157,7 @@ flowchart TD
   B -- complete --> C[Signers sign<br/>current version]
   C --> D[Ready]
   D --> E[Phase planning<br/>PO confirms scope]
-  E --> F[Flo assigns story to Cody<br/>in the current phase]
+  E --> F[Flo assigns stories to Cody,<br/>up to stories.max_parallel at once]
   F --> G[Cody branches, pushes,<br/>opens draft PR 'Closes #story']
   G --> H[CI runs]
   H --> QA[Tessa QA<br/>qa-result]
@@ -214,9 +214,15 @@ flowchart TD
 
 ## workflow.md: Steps in prose > Building [agent]
 
-7. **Assign.** Flo assigns one story at a time to Cody. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
-   for both layers. Independent stories (no dependency between them) may be assigned without waiting on each
-   other; a front-end story that consumes an API contract waits until that contract story is done or stubbed
+7. **Assign.** Flo asks the Product Portal which Ready stories may start (`stories_next`,
+   [skills/stories](../skills/stories/)) and wakes Cody once for each, one story in each run. Independent stories
+   start side by side, up to `stories.max_parallel` (default 2, [tunables.md](tunables.md)); a story that needs another
+   one waits until that one is done. A story whose run of Cody was lost is started again once; the second time it waits
+   for a person. Flo asks when a phase starts, when a story becomes Ready, when a run of Cody ends, and each time a story
+   gives its place back. When the phase budget is spent, no story starts ([phases.md](phases.md#budget-caps-spend)).
+   On a factory that runs one Cody at a time, the second run is queued and the stories run one
+   after the other. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
+   for both layers; several runs of Cody are the same role and identity, each with its own story and branch. A front-end story that consumes an API contract waits until that contract story is done or stubbed
    ([frontend.md](frontend.md)). Flo moves the
    story's board card to In Progress once Cody owns it and the branch is pushed
    ([work-online.md](work-online.md)).
@@ -252,7 +258,10 @@ flowchart TD
 
 ## workflow.md: Steps in prose > Send-backs [agent]
 
-12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
+12. **Send-back loop.** Before each send-back Flo asks whether the story may go on to another round
+    (`stories_next_round`). When the phase budget is spent, or the round that just ended reached
+    `review.round_budget_usd`, the story stops there with its reason, and goes on when the product owner raises the
+    cap. A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
     (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).
@@ -457,10 +466,13 @@ in the cost module. Core does not import that package. The fleet loads it only w
 - No FinOps agent, skill or estimate step.
 - The registration form and product record have no cost center, cost-center owner or biller.
 - A product activates and starts work with no billing check.
-- Finished runs are not charged.
+- Finished runs are not charged. What they cost is still recorded, because the phase and round budgets
+  ([tunables.md](tunables.md)) are counted from it and do not need this module.
 - Estimate, billing-approval and charge routes are absent. The rest of the run matches a fleet that never listed the module.
 
 ## cost.md: Module on [agent]
+
+Billing approvals, cost approvals, estimates and charges are kept in the portal's data folder, so a restart keeps them.
 
 Each product bills against a cost center. Finished-run costs are charged to that product's cost center.
 The FinOps agent appears on the fleet. Cost steps appear: estimate, billing approval, and charge.
@@ -1452,6 +1464,10 @@ start that triage or the size check would not allow.
 5. Given a **deploy freeze** on the product, small work **waits**: it does not start, the wait is recorded on
    the request (`status: waiting`), and the request stays in the backlog. When the freeze lifts, Flo may run
    the start check again.
+   Small work **waits** in the same way while the budget of the phase in progress is spent
+   ([phases.md](phases.md#budget-caps-spend)), because its cost counts toward that budget. The portal
+   is not told when a phase closes, so the phase in progress is the one that started a story last, until the next phase
+   starts one. Small work has no round budget.
 6. The cost module's refusal is out of scope for this path. The start check is the seam that module will use
    later; this slice does not implement billing.
 7. Starting a request that already started returns that record unchanged.
@@ -1479,7 +1495,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
-| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
@@ -1491,8 +1507,10 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
-| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
+| `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase: at 100% no new story starts, and each story in progress stops after its current review round ([phases.md](phases.md#budget-caps-spend)). Counted from the run costs Flo records. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
+| `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
+| `stories.check_after_minutes` | int 5-1440 | `60` | A story in progress is given to Flo to check this long after it started or was last checked, so a run of Cody that was lost does not hold its place. |
 
 ## tunables.md: Definition of Ready and Done [agent]
 

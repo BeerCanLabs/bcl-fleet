@@ -168,7 +168,10 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
 
 ## workflow.md: Steps in prose > Send-backs [agent]
 
-12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
+12. **Send-back loop.** Before each send-back Flo asks whether the story may go on to another round
+    (`stories_next_round`). When the phase budget is spent, or the round that just ended reached
+    `review.round_budget_usd`, the story stops there with its reason, and goes on when the product owner raises the
+    cap. A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
     (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).
@@ -701,7 +704,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
 | `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
-| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round. |
+| `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
 

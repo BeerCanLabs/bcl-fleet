@@ -5,7 +5,7 @@ id, version, inputs (JSON Schema), outputs (JSON Schema), errors, side effects, 
 A skill never names a harness and never holds a credential.
 
 See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents adopt (`board-ops`, `epic-map`,
-`onboard-product`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `rules`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
+`onboard-product`, `review`, `rules`, `stories`, `tally`, `triage`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
 `skill.yaml` is the factory manifest and their contract is in `fleet-skill.yaml`.
 
 | Skill | Purpose | Status |
@@ -21,6 +21,7 @@ See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents a
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
 | [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`, `board_ops_attempts`; the board moves are a contract draft |
 | [onboard-product/](onboard-product/) | Flo, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |
+| [stories/](stories/) | Flo asks the Product Portal which Ready stories may start now, side by side up to `stories.max_parallel`, and gives a story's place back | skill package |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |
 | [epic-map/](epic-map/) | Check and render an epic map; JSON maps use the shared `sdlc-map` CLI and map design system | JSON render via sdlc-map |
 | [sdlc-trio/](sdlc-trio/) | Show a product-team member the grooming view for their role; post an approval only after explicit instruction | contract draft |

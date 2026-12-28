@@ -108,6 +108,7 @@ rules:
   - run both passes of a pull request round with review_run_jurors. Never start its jurors yourself. It checks CI, the story's attempts and the size first, starts all jurors at once, and says in outcome why it started nobody (no_jurors means juror_count is 0 and Rev reviews alone)
   - give its reviews unchanged to tally_merge_reviews and tally_votes, with the prior_send_backs, round, head_sha and changed_files it returned; from round 2 on give it the last round's kept list as previous_kept
   - when tally_merge_reviews returns an empty voter_list, start no vote and call tally_votes without ballots
+  - when tally_votes is refused because its arguments are too large, or pass 2 could not be held after pass 1 ran, the round still counts. Call tally_votes again without ballots, and in the first case with every juror as status invalid and no findings, but with its late_blockers. Post that review_error report
   - a helper-ended wake for a round you already counted needs nothing; end the turn
   - for an epic, start no juror until the epic is ready for review
   - call review_attempts before a round. When stopped is true, start no juror; otherwise its failed_attempts is prior_send_backs for the tally tools

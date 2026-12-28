@@ -240,7 +240,8 @@ product is registered, since that environment is per product) and **Check again*
 
 ### Guided setup sets the fleet budget (map demo d9, December 23, 2026)
 
-The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents and
+The fleet admin picks one monthly budget for the whole fleet. The portal splits it across the six fleet agents by how
+much each is expected to use (Cody most, then Rev with the jurors; none less than 5%) and
 sets each agent's monthly budget on the factory, which is the budget Chuck Finley holds each agent to. An agent stays
 held for its budget until then.
 
@@ -253,8 +254,8 @@ held for its budget until then.
    read, so an amount is never offered uncapped). No amount is typed in.
 3. **Confirm.** The portal says the amount and each agent's share before anything is set.
 4. **Set.** `POST /portal-api/fleet-budget` with `{ "monthlyUsd": <an offered amount> }` (a JSON body only; any other
-   amount is refused with the offered list). The portal splits the amount evenly in cents (the leftover cents go to
-   Cody, who writes the code) and sets each agent's monthly budget with the admin's own factory authorization
+   amount is refused with the offered list). The portal splits the amount by expected use, in cents (the leftover cents go to
+   Cody, who writes the code), and sets each agent's monthly budget with the admin's own factory authorization
    (`PUT /api/v1/budget/agents/:id`, body `{ "budgetUsd": { "perMonth": <share> } }`). The factory then moves each
    agent held for its budget to waiting for a deploy, and the portal starts that deploy
    (`POST /api/v1/registry/agents/:id/deploy`). An agent already running is not deployed again.
@@ -263,7 +264,7 @@ held for its budget until then.
    answer names who has the new share. An agent that was not deployed (the factory did not move it to waiting for a
    deploy, or its deploy was refused) is named too, and the answer is never a plain success.
 
-Code: `portal/src/setup/fleet-budget.ts`, the routes in `portal/src/server.ts`, and the step in
+Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/expected-use.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
 
 ### The fleet's test product (intent, December 23, 2026)

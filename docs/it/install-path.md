@@ -201,7 +201,7 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    The juror helper `<company>-juror` is registered for Rev. It is not a fleet agent.
 3. **Sets each agent's routes.** The fleet supports GitHub, so every agent gets the `github` route, and every agent
    gets the `models` route (and the route of each chat surface chosen). A route needs no answer from the fleet admin.
-4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map`, `onboard-product` and `triage`; Archie
+4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map`, `onboard-product`, `stories` and `triage`; Archie
    `triage` and `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
    intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is
@@ -455,7 +455,7 @@ registered, passes the factory's skill check and is approved. No install has run
 ### Each agent's Portal actions
 
 Five agents call the Product Portal, through the factory: Thanos and Tessa for environments and deployments, Rev to record an
-epic's review, and Flo and Archie for small work. This needs a factory that supports agent calls
+epic's review, Flo and Archie for small work, and Flo for which stories may start. This needs a factory that supports agent calls
 to add-ons. No token for agents is asked for, made or stored.
 
 - **Declared once.** Each skill lists what it calls in `skills/<id>/skill.yaml` (`route: addon:fleet`). The fleet definition
@@ -463,7 +463,7 @@ to add-ons. No token for agents is asked for, made or stored.
 - **Checked first.** The install reads the factory's API description before it writes. A factory without the feature keeps the
   skill versions it has: those skills are not registered or adopted, no actions are granted, everything else is installed,
   and the open steps say that this fleet version needs a factory that supports agent calls to add-ons. The skills are `review`,
-  `triage`, `qa`, `aws-deploy` and `cloud-deploy`; what is new in those versions is not on such a factory either. When the description
+  `stories`, `triage`, `qa`, `aws-deploy` and `cloud-deploy`; what is new in those versions is not on such a factory either. When the description
   cannot be read, nothing is guessed: it is an open step to run the command again.
 - **Granted last,** after the Portal is installed, with `hold: false`. The policy is read with its revision and sent back
   whole with only `addons.fleet.actions` changed; when someone changed it in between, it is read again.
