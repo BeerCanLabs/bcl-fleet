@@ -13,7 +13,10 @@ A product whose CI is not GitHub Actions is **not supported** for this yet.
 
 ## The two workflows
 
-| | `fleet-tessa.yml` | `fleet-thanos.yml` |
+Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml` (`agentWorkflow` in `thanos/src/agent-workflows.ts`). A file
+only calls the fleet's own workflow, `.github/workflows/tessa-job.yml` or `thanos-job.yml` in this repository, at the tag `ci-jobs-v1`.
+
+| | Tessa | Thanos |
 |---|---|---|
 | Runs | Browser checks with the database check, or with the load checks | One command of `thanos/cli.ts` from a fixed list |
 | Cloud access | None | A role for one hour, through GitHub's own identity token; no key is stored |
@@ -23,11 +26,13 @@ A product whose CI is not GitHub Actions is **not supported** for this yet.
 - **One input, `request`, as JSON.** It is checked before anything runs: a fixed list of actions, only the fields that action takes,
   strict forms for each. It goes to the program as an environment variable and from there as separate arguments. It is never part
   of a shell command.
-- **The fleet's code only,** at the commit written into the file. The product's repository is not checked out, so nothing in a pull
-  request runs here. Node, Terraform and the actions are pinned.
-- **Who may start it:** the agent's own GitHub App, and only the file on the default branch. Both names are written into the file. A
-  repository variable would not do, because more people can change one.
-- **One Thanos job at a time,** and a new one does not stop the one that runs.
+- **The fleet's code only.** The product's repository is not checked out, so nothing in a pull request runs here. Node, Terraform and
+  the actions are pinned.
+- **Who may start it:** the agent's own GitHub App, and only the file on the default branch.
+- **One job of each kind at a time,** and a new one does not stop the one that runs.
+- **The tag moves with a fleet release,** so products and clouds need no change for one. Whoever can move it decides what runs with the
+  cloud access of every adopter. Before the first use a ruleset on this repository must let only its owner create or move `ci-jobs-*`.
+- An organization that allows only chosen actions has to allow `BeerCanLabs/bcl-fleet` and `actions/*`.
 
 ## The records
 
@@ -39,10 +44,23 @@ an interrupted `apply` is not lost.
 
 ## What the cloud must have
 
-- **AWS:** GitHub's identity provider in the account, and a role that trusts `repo:<owner>/<repo>:ref:refs/heads/<branch>`
-  (`awsJobTrust` in `thanos/src/agent-workflows.ts`). AWS cannot be told which workflow file, so any workflow merged to that branch
-  could take the role too. A merge there can already deploy, so protect the branch.
-- **Google Cloud:** a workload identity provider for GitHub, and a service account it may use.
+One role for each cloud account, made once ([AWS steps](it/cloud-access-for-ci-jobs-aws.md)). Adding a product needs nothing there. The
+role lets in a job only when all of these are true, and GitHub signs each of them:
+
+| Claim | Must be |
+|---|---|
+| `job_workflow_ref` | the fleet's `thanos-job.yml` at its tag. A workflow of the product, merged or not, is refused |
+| `repository_owner_id` | the company's GitHub organization, by its number |
+| `actor_id` | this company's Thanos, by the number of his GitHub App's account |
+
+- AWS lists these as condition keys, and since May 12, 2026 takes `job_workflow_ref` instead of `sub`
+  ([keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html),
+  [history](https://docs.aws.amazon.com/IAM/latest/UserGuide/document-history.html)). The template of `sub` in a repository is not changed, so
+  other cloud roles of a product go on working. `sub` is not used at all: its form differs for repositories made after July 15, 2026.
+- Google Cloud can map any claim of the token and test it
+  ([guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)). The steps for it are not written yet.
+- These statements come from search results of those pages, which could not be opened from where this was written. Read them again before
+  the first real setup.
 - An hour is the limit of the access. An `apply` that takes longer fails and is run again.
 
 ## Approval on the factory
@@ -67,6 +85,6 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 ## Still to do
 
 1. Put the workflows into the repository when a product is added, and keep them up to date.
-2. Where the cloud role for the job is recorded, and the exact steps for the one-time setup in a cloud account.
+2. The steps and the values for Google Cloud.
 3. Writing the `ciJobs` entries when a product is added (`changePolicy` and `allowCiJob` in `access/agent-policy.ts` do the change),
    and the setup item that is ready only when they are there.

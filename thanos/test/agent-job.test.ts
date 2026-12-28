@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Exec } from '../src/exec.ts';
 import { collect, MAX_REQUEST, readRequest, runRequest } from '../src/agent-job.ts';
-import { agentWorkflow, awsJobTrust, ciJobs, WORKFLOWS, type JobSignIn, type WorkflowOptions } from '../src/agent-workflows.ts';
+import { agentWorkflow, awsJobTrust, ciJobs, JOBS_TAG, WORKFLOWS, type JobSignIn, type WorkflowOptions } from '../src/agent-workflows.ts';
 import { writeInfra } from '../src/record.ts';
 import { readRequest as readTessa } from '../../qa/src/agent-job.ts';
 
@@ -85,51 +85,73 @@ test('Tessa\'s job tests only the address in a deployment record of this product
   }
 });
 
-const awsRole: JobSignIn = { cloud: 'aws', roleArn: 'arn:aws:iam::123456789012:role/bcl-notes-thanos-job', region: 'us-east-1' };
+const awsRole: JobSignIn = { cloud: 'aws', roleArn: 'arn:aws:iam::123456789012:role/bcl-fleet-jobs', region: 'us-east-1' };
 const google: JobSignIn = { cloud: 'gcp', provider: 'projects/123456/locations/global/workloadIdentityPools/github/providers/github', serviceAccount: 'thanos-job@my-project-1.iam.gserviceaccount.com', project: 'my-project-1' };
-const opts = (signIn: JobSignIn = awsRole): WorkflowOptions => ({ branch: 'main', fleetCommit: 'c'.repeat(40), tessaApp: 'acme-tessa', thanosApp: 'acme-thanos', signIn });
+const opts = (signIn: JobSignIn = awsRole): WorkflowOptions => ({ tessaApp: 'acme-tessa', thanosApp: 'acme-thanos', signIn });
+const called = (which: 'tessa' | 'thanos') => parse(readFileSync(join(import.meta.dirname, `../../.github/workflows/${which}-job.yml`), 'utf8'));
+const step = (name: string) => called('thanos').jobs.run.steps.find((s: { name?: string }) => s.name === name);
 
-test('the workflows take one input that reaches no shell, pin what they use, and have the least access', () => {
+test('a product\'s file only calls the fleet\'s workflow, with one input and the least access', () => {
   for (const [which, signIn] of [['tessa', awsRole], ['thanos', awsRole], ['thanos', google]] as const) {
-    const text = agentWorkflow(which, opts(signIn));
-    assert.doesNotMatch(text, /__[A-Z]/);
-    const w = parse(text); const job = w.jobs.run;
-    assert.deepEqual(Object.keys(w.on), ['workflow_dispatch']);
-    assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs), ['request']);
-    assert.deepEqual(w.permissions, {});
+    const w = parse(agentWorkflow(which, opts(signIn))); const job = w.jobs.fleet;
+    assert.deepEqual([Object.keys(w.on), Object.keys(w.on.workflow_dispatch.inputs), w.permissions, Object.keys(w.jobs)], [['workflow_dispatch'], ['request'], {}, ['fleet']]);
     assert.deepEqual(job.permissions, which === 'tessa' ? { contents: 'read' } : { contents: 'read', 'id-token': 'write' });
-    assert.equal(job.if, `github.actor == 'acme-${which}[bot]' && github.ref == 'refs/heads/main'`);
+    assert.equal(job.uses, `BeerCanLabs/bcl-fleet/.github/workflows/${which}-job.yml@${JOBS_TAG}`);
+    assert.equal(job.steps, undefined);
     assert.equal(w.concurrency['cancel-in-progress'], false);
+    // Every value it gives is an input the called workflow has.
+    const takes = called(which).on.workflow_call.inputs;
+    for (const k of Object.keys(job.with)) assert.ok(Object.hasOwn(takes, k), k);
+    for (const [k, v] of Object.entries<{ required?: boolean }>(takes)) if (v.required) assert.ok(k in job.with, k);
+  }
+});
+
+test('the fleet\'s workflows put nothing from outside into a command, pin what they use, and run only the fleet\'s code', () => {
+  for (const which of ['tessa', 'thanos'] as const) {
+    const w = called(which); const job = w.jobs.run;
+    assert.deepEqual([Object.keys(w.on), w.permissions], [['workflow_call'], {}]);
+    assert.deepEqual(job.permissions, which === 'tessa' ? { contents: 'read' } : { contents: 'read', 'id-token': 'write' });
+    assert.match(job.if, /^github\.actor == format\('\{0\}\[bot\]', inputs\.app\) && github\.ref == format\('refs\/heads\/\{0\}', github\.event\.repository\.default_branch\)$/);
     for (const s of job.steps) {
       if (s.uses) assert.match(s.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/);
-      if (s.run) assert.doesNotMatch(s.run, /\$\{\{/, 'nothing from GitHub is put into a command');
+      if (s.run) { assert.doesNotMatch(s.run, /\$\{\{/); if (/curl .*-o/.test(s.run)) assert.match(s.run, /sha256sum -c -/); }
     }
-    assert.equal(job.steps[0].with.repository, 'BeerCanLabs/bcl-fleet');
-    assert.equal(job.steps[0].with['persist-credentials'], false);
-    assert.doesNotMatch(text, /secrets\.|vars\./);
+    assert.deepEqual(job.steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout')).map((s: { with: object }) => s.with),
+      [{ repository: 'BeerCanLabs/bcl-fleet', ref: `refs/tags/${JOBS_TAG}`, path: 'fleet', 'persist-credentials': false }]);
+    assert.doesNotMatch(JSON.stringify(w), /secrets\.|vars\./);
   }
 });
 
 test('the AWS sign-in puts temporary keys in the job\'s environment and masks each one', () => {
-  const step = parse(agentWorkflow('thanos', opts())).jobs.run.steps.find((s: { name?: string }) => s.name === 'Cloud access for one hour');
+  const s = step('AWS access for one hour');
   const dir = mkdtempSync(join(tmpdir(), 'sign-in-'));
   const tool = (n: string, body: string) => { writeFileSync(join(dir, n), `#!/bin/bash\n${body}\n`); chmodSync(join(dir, n), 0o755); };
   tool('curl', `echo "$@" > ${dir}/curl.args; echo '{"value":"the.jwt"}'`);
   tool('aws', `echo "$@" > ${dir}/aws.args; echo '{"AccessKeyId":"ID1","SecretAccessKey":"S/2+=","SessionToken":"T3=="}'`);
-  const r = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: join(dir, 'env'), ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://gh.example/t?v=1', ...step.env } });
+  const env = { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: join(dir, 'env'), ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://gh.example/t?v=1', ROLE: 'arn:aws:iam::123456789012:role/bcl-fleet-jobs', AWS_REGION: 'us-east-1' };
+  const r = spawnSync('bash', ['-e', '-c', s.run], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(join(dir, 'env'), 'utf8'), 'AWS_ACCESS_KEY_ID=ID1\nAWS_SECRET_ACCESS_KEY=S/2+=\nAWS_SESSION_TOKEN=T3==\nAWS_REGION=us-east-1\n');
   for (const v of ['the.jwt', 'ID1', 'S/2+=', 'T3==']) assert.ok(r.stdout.includes('::add-mask::' + v));
   assert.match(readFileSync(join(dir, 'curl.args'), 'utf8'), /https:\/\/gh\.example\/t\?v=1&audience=sts\.amazonaws\.com/);
-  assert.match(readFileSync(join(dir, 'aws.args'), 'utf8'), /assume-role-with-web-identity --role-arn arn:aws:iam::123456789012:role\/bcl-notes-thanos-job .*--duration-seconds 3600/);
+  assert.match(readFileSync(join(dir, 'aws.args'), 'utf8'), /assume-role-with-web-identity --role-arn arn:aws:iam::123456789012:role\/bcl-fleet-jobs .*--duration-seconds 3600/);
 });
 
-test('a value that could change a workflow is refused, and the approval and the trust name exactly one workflow place', () => {
-  for (const over of [{ branch: "main' || true" }, { fleetCommit: 'main' }, { thanosApp: 'x[bot]' }, { signIn: { ...awsRole, roleArn: 'arn:aws:iam::1:role/x; id' } }, { signIn: { ...google, project: 'x"' } }] as Array<Partial<WorkflowOptions>>) {
+test('a value that could change a workflow is refused, and the cloud lets in exactly the workflow that products call', () => {
+  for (const over of [{ thanosApp: 'x[bot]' }, { thanosApp: "x' || true" }, { signIn: { ...awsRole, roleArn: 'arn:aws:iam::1:role/x; id' } }, { signIn: { ...google, project: 'x"' } }] as Array<Partial<WorkflowOptions>>) {
     assert.throws(() => agentWorkflow('thanos', { ...opts(), ...over }), /not usable/, JSON.stringify(over));
   }
   assert.deepEqual(ciJobs(REPO, 'main'), { tessa: { repository: REPO, workflow: 'fleet-tessa.yml', ref: 'main' }, thanos: { repository: REPO, workflow: 'fleet-thanos.yml', ref: 'main' } });
   assert.equal(WORKFLOWS.thanos, '.github/workflows/fleet-thanos.yml');
-  assert.match(JSON.stringify(awsJobTrust('123456789012', REPO, 'main')), /"token\.actions\.githubusercontent\.com:sub":"repo:example-org\/notes:ref:refs\/heads\/main"/);
-  assert.doesNotMatch(JSON.stringify(awsJobTrust('123456789012', REPO, 'main')), /StringLike|\*/);
+  const trust = JSON.stringify(awsJobTrust('123456789012', '4242', '777'));
+  assert.ok(trust.includes(`"token.actions.githubusercontent.com:job_workflow_ref":"BeerCanLabs/bcl-fleet/.github/workflows/thanos-job.yml@refs/tags/${JOBS_TAG}"`));
+  assert.match(trust, /repository_owner_id":"4242".*actor_id":"777"/);
+  assert.doesNotMatch(trust, /StringLike|\*/);
+  assert.throws(() => awsJobTrust('123456789012', 'example-org', '777'), /organization/);
+});
+
+test('the setup page for AWS has exactly the trust that the fleet expects', () => {
+  const page = readFileSync(join(import.meta.dirname, '../../docs/it/cloud-access-for-ci-jobs-aws.md'), 'utf8');
+  const given = /```json\n([\s\S]*?)```/.exec(page)![1]!.replace('<ACCOUNT>', '123456789012').replace('<ORGANIZATION ID>', '4242').replace('<THANOS ID>', '777');
+  assert.deepEqual(JSON.parse(given), awsJobTrust('123456789012', '4242', '777'));
 });
