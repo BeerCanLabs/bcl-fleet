@@ -54,9 +54,16 @@ async function proxyFor(f: FakeFactory): Promise<Proxy> {
     for await (const c of req) chunks.push(c as Buffer);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && k !== 'host') headers[k] = v;
-    const up = await fetch(f.url + path, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks), redirect: 'manual' });
-    res.writeHead(up.status, { 'content-type': 'application/json' });
-    res.end(Buffer.from(await up.arrayBuffer()));
+    try {
+      const up = await fetch(f.url + path, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks), redirect: 'manual' });
+      const body = Buffer.from(await up.arrayBuffer());
+      res.writeHead(up.status, { 'content-type': 'application/json' });
+      res.end(body);
+    } catch (err) {
+      // Said at once: a request that is never answered keeps the command waiting for minutes.
+      res.writeHead(502, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: `the test proxy could not reach the fake factory: ${String((err as Error).cause ?? err)}` }));
+    }
   });
   await new Promise<void>((r) => p.server.listen(0, '127.0.0.1', () => r()));
   p.url = `http://127.0.0.1:${(p.server.address() as { port: number }).port}`;
@@ -64,7 +71,7 @@ async function proxyFor(f: FakeFactory): Promise<Proxy> {
 }
 
 async function closeProxy(p: Proxy) {
-  await new Promise<void>((r) => p.server.close(() => r()));
+  await new Promise<void>((r) => { p.server.close(() => r()); p.server.closeAllConnections(); });
 }
 
 for (const status of [403, 500, 401] as const) {

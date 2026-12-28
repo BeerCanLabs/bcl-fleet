@@ -60,3 +60,13 @@ test('a second plan over applied state writes no agent or policy changes', () =>
   assert.equal(plan.writes.filter((w) => w.kind !== 'skill-adopt').length, 0, JSON.stringify(plan.writes));
   assert.equal(plan.humanSteps.length, 0, JSON.stringify(plan.humanSteps));
 });
+
+test('the juror helper Rev starts is created, also when the factory already has a helper named plain "juror"', () => {
+  for (const [helpers, made] of [[[], ['acme-juror']], [['juror'], ['acme-juror']], [['juror', 'acme-juror'], []]] as const) {
+    const live = { agents: {}, helpers, apps: {}, secrets: {} } as unknown as Parameters<typeof planFleet>[0]['live'];
+    const plan = planFleet({ definition, answers: parseAnswers(sampleAnswers), catalog, live, factory: 'https://factory.example', actor: 'user:admin' });
+    assert.deepEqual(plan.writes.filter((w) => w.kind === 'helper-create').map((w) => w.id), made, `with ${helpers.join(', ') || 'none'}`);
+    const rev = plan.writes.find((w) => w.id === 'acme-rev' && JSON.stringify(w).includes('SDLC_JUROR_ID'));
+    assert.match(JSON.stringify(rev), /"SDLC_JUROR_ID":"acme-juror"/);
+  }
+});

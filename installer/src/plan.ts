@@ -214,7 +214,8 @@ export function planFleet(opts: {
   }
 
   const helperId = `${answers.company}-juror`;
-  if (!live.helpers.includes(helperId) && !live.helpers.includes('juror')) {
+  // Rev is given this helper by name, so another one on the factory, such as a plain "juror", does not stand in for it.
+  if (!live.helpers.includes(helperId)) {
     items.push({ op: 'create', kind: 'helper', id: helperId, summary: `register juror helper ${helperId}` });
     writes.push({ kind: 'helper-create', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
   }

@@ -75,6 +75,7 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   const s = scratch(t);
   s.copy('infra/codebuild-ci.yaml');
   s.copy('thanos');
+  s.copy('access'); // what thanos/ imports
   const clean = s.scan('templates');
   assert.equal(clean.status, 0, clean.out);
 
@@ -103,11 +104,15 @@ test('templates: a fault in a cloud template, in one Thanos generates, or in a D
   const aws = s.read('thanos/templates/aws.ts');
   assert.ok(aws.includes('PubliclyAccessible: false'));
   s.put('thanos/templates/aws.ts', aws.replace('PubliclyAccessible: false', 'PubliclyAccessible: true'));
+  const gcp = s.read('thanos/templates/gcp.ts');
+  assert.ok(gcp.includes('ipv4_enabled    = false'));
+  s.put('thanos/templates/gcp.ts', gcp.replace('ipv4_enabled    = false', 'ipv4_enabled    = true'));
   s.put('thanos/test/fixtures/copy.json', JSON.stringify({ Resources: { Files: { Type: 'AWS::S3::Bucket', Properties: { AccessControl: 'PublicReadWrite' } } } }));
   const generated = s.scan('templates');
   assert.equal(generated.status, 1, generated.out);
-  for (const file of [/aws-plain\.json/, /aws-protected\.json/, /aws-https\.json/, /thanos-test-fixtures\/copy\.json/]) assert.match(generated.out, file);
+  for (const file of [/aws-plain\.json/, /aws-protected\.json/, /aws-https\.json/, /gcp-plain\/main\.tf/, /gcp-protected\/main\.tf/, /gcp-preview\/main\.tf/, /thanos-test-fixtures\/copy\.json/]) assert.match(generated.out, file);
   s.put('thanos/templates/aws.ts', aws);
+  s.put('thanos/templates/gcp.ts', gcp);
   s.put('thanos/test/fixtures/copy.json', '{ "Resources": {} }');
 
   s.put('app/Dockerfile', `FROM node:22-slim@sha256:${'a'.repeat(64)}\nCMD ["node"]\n`);
