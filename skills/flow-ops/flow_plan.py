@@ -126,7 +126,7 @@ def show_map(repo, epic, take_back=None) -> dict:
     valid = settle(take_back is True)
     if epic_maps.shown(repo, epic)[0] != sha:
         commit = text(rec((records(read(f"/repos/{repo}/commits?path={path}&sha={segment(default)}&per_page=1")) or [{}])[0]).get("sha"))
-        how = "on its page in the Product Portal" if in_portal else f"with the label `{APPROVED}`"
+        how = "on its page in the Product Portal (one that has no page there has to be drawn there first)" if in_portal else f"with the label `{APPROVED}`"
         words = (f"The epic map on {default}: [its file at this commit](https://github.com/{repo}/blob/{commit}/{path}). When Rev's review of the epic is clean, a person of the product team approves the map "
                  f"{how}. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
         out.update(posted=True, commit=commit, **comment(repo, epic, with_marker(words.rstrip(), format_marker(SHOWN, {"v": 1, "epic": epic, "sha256": sha, "commit": commit}))))

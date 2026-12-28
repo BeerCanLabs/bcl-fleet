@@ -55,7 +55,8 @@ owner decided on December 28, 2026 that this approval is enough for work to star
 
 `GET /api/products/:id/map-approvals/:map` tells Archie and Flo whether a map is approved: `approved`, and when it is not, the
 `reason`. It is approved only when the locked revision is the current one and still says what was approved. The answer also
-has `revision`, `contentHash`, `epicNumber` (or null), `approvedBy`, `role` and `approvedAt`.
+has `revision`, `contentHash`, `agreedHash` (the content without the `approval` field, which Archie's tool compares with the
+map file in the repo before it makes a story), `epicNumber` (or null), `approvedBy`, `role` and `approvedAt`.
 
 Code: `portal/src/quality/ready.ts`, `portal/src/dor/intent-map.ts`, `portal/src/maps/approval.ts`. Tests: `portal/test/ready-intent-map.test.ts`.
 
