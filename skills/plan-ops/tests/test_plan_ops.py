@@ -2,8 +2,10 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import epic_maps
+import fleet_portal
 import plan_ops
 from fleet_issues import digest
 from fleet_markers import format_marker
@@ -37,7 +39,7 @@ class PlanOpsTest(unittest.TestCase):
         self.assertEqual(call(hub, "plan_ops_save_epic", **given)["number"], 42)
 
     def test_stories_come_only_after_a_person_approved_the_map(self):
-        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.yaml"
         show = lambda: hub.comments[EPIC].append({"id": hub.now(), "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest(hub.files[path])}), "created_at": hub.now()})  # noqa: E731
         hub.label(EPIC, "epic-map:approved", PO)
         self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["error"], "epic_unapproved", "there is no map")
@@ -56,6 +58,70 @@ class PlanOpsTest(unittest.TestCase):
         show()
         self.assertEqual(call(hub, "plan_ops_save_story", **{**STORY, "key": "tax"})["error"], "epic_unapproved", "and came before this one was shown")
         self.assertTrue(call(hub, "plan_ops_save_story", **{**STORY, "text": "fixed"}, replaces_sha256=got["text_sha256"])["changed"], "one that is there may be fixed while a new map waits")
+
+    def test_the_label_approves_no_new_format_map(self):
+        hub, path = Hub(ARCHIE), "docs/epic-maps/epic-40.json"
+        hub.files[path] = "{}"
+        hub.comments[EPIC].append({"id": 1, "user": FLO, "body": format_marker(epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": digest("{}")}), "created_at": hub.now()})
+        hub.label(EPIC, "epic-map:approved", PO)
+        got = call(hub, "plan_ops_save_story", **STORY)
+        self.assertEqual((got["error"], "Product Portal" in got["reason"], hub.writes), ("epic_unapproved", True, []))
+
+    def test_for_a_map_in_the_portal_the_approval_there_counts(self):
+        path, here = "docs/epic-maps/epic-40.json", a_map(epic={"id": "e", "title": "Guest checkout"})
+        yes = {"productId": "shop", "map": "epic-3", "approved": True, "revision": 2, "epicNumber": None, "data": here}
+        given, asked = {**STORY, "product_id": "shop", "map": "epic-3"}, []
+
+        def ask(answer, file=json.dumps(here), at=path):
+            hub = Hub(ARCHIE)
+            if file is not None:
+                hub.files[at] = file
+            with mock.patch.object(fleet_portal, "call", lambda method, where: asked.append((method, where)) or answer):
+                got = call(hub, "plan_ops_save_story", **given)
+            self.assertEqual(max(hub.issues), got.get("number", EPIC))
+            return got
+        for answer, number in (((200, yes), 41), ((200, {**yes, "epicNumber": 7}), 41), ((200, {**yes, "approved": False, "reason": "a newer revision"}), None),
+                               ((200, {**yes, "map": "epic-4"}), None), ((200, {**yes, "productId": "other"}), None), ((200, {**yes, "approved": "true"}), None),
+                               ((200, {**yes, "data": None}), None), ((200, {**yes, "data": a_map()}), None), ((200, []), None), ((404, {}), None), ((500, yes), None)):
+            got = ask(answer)
+            self.assertEqual((got.get("number"), got.get("error")), (number, None if number else "epic_unapproved"), answer)
+        self.assertEqual(set(asked), {("GET", "/api/products/shop/map-approvals/epic-3")})
+        self.assertEqual(ask((200, yes), json.dumps({**here, "approval": {"required": True, "state": "approved"}}, indent=2)).get("number"), 41, "the approval written down changes nothing")
+        for file in (json.dumps({**here, "version": 2}), json.dumps(a_map(epic={"id": "f", "title": "Another epic"})), "{", "[]", None):
+            self.assertEqual(ask((200, yes), file).get("error"), "epic_unapproved", file)
+        with Hub(FLO) as hub, mock.patch.object(fleet_portal, "call", lambda method, where: (200, yes)):
+            hub.files[path] = json.dumps(here)
+            hub.user = ARCHIE
+            epic_maps.hand_over(REPO, EPIC, here)
+            self.assertIn("not save it from there", call(hub, "plan_ops_save_story", **STORY)["reason"], "nobody wrote its ids down")
+            epic_maps.note_portal(REPO, EPIC, {"product": "shop", "map": "epic-3"})
+            self.assertEqual(call(hub, "plan_ops_save_story", **STORY)["number"], 41, "the ids are on the epic")
+        self.assertEqual(ask((200, yes), "{}", "docs/epic-maps/epic-40.yaml").get("error"), "epic_unapproved", "the portal does not stand in for the label of an old map")
+
+        def away(method, where):
+            raise fleet_portal.PortalError("portal_unreachable", "away")
+        hub = Hub(ARCHIE)
+        hub.files[path] = json.dumps(here)
+        hub.label(EPIC, "epic-map:approved", PO)
+        with mock.patch.object(fleet_portal, "call", away):
+            self.assertEqual((call(hub, "plan_ops_save_story", **given)["error"], hub.writes), ("portal_unreachable", []), "the label does not stand in for it")
+        for bad in ({"map": None}, {"product_id": None}, {"map": "../x"}, {"product_id": "a/b"}):
+            self.assertEqual(call(hub, "plan_ops_save_story", **{**given, **bad})["error"], "input_invalid")
+
+    def test_the_approved_map_can_be_read_before_it_is_in_the_repo(self):
+        big = a_map(note="x" * 30_000)
+        yes, said, at = {"productId": "shop", "map": "epic-3", "approved": True, "data": big}, "", 0
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, yes)):
+            while True:
+                got = call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop", map="epic-3", start=at)
+                self.assertLess(len(json.dumps(got)), 20_000)
+                said, at = said + got["text"].split("\n", 1)[1].rsplit("\n", 1)[0], got["next_start"]
+                if not got["text_cut"]:
+                    break
+            self.assertEqual(json.loads(said), big)
+            self.assertEqual(call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop")["error"], "input_invalid")
+        with mock.patch.object(fleet_portal, "call", lambda method, where: (200, {**yes, "approved": False})):
+            self.assertEqual(call(Hub(ARCHIE), "plan_ops_read_approved_map", product_id="shop", map="epic-3")["error"], "epic_unapproved")
 
     def test_a_map_is_handed_over_once_and_only_when_it_is_right(self):
         hub = Hub(ARCHIE)
