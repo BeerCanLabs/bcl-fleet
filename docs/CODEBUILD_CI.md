@@ -60,8 +60,8 @@ and they cannot be taken from the code it runs. The approval rule is what limits
 
 ## Scans
 
-`scripts/ci/scan.sh` runs three scans. Each finding is printed with its reason and fails the build; a scan that could not
-run fails it too. The tools are pinned by version and checksum and the code rules by commit, and nothing in the scanned
+`scripts/ci/scan.sh` runs three scans. Each finding is printed with its reason and fails the build. So does a scan that
+could not run, and a file that had to be read and was not: one that does not parse, or that the tool passed over. The tools are pinned by version and checksum and the code rules by commit, and nothing in the scanned
 tree (an ignore file, a settings file, a comment) turns a scan off. `scripts/test/scan.test.ts` plants a fault of each
 kind in a scratch copy and checks that the scan fails.
 
@@ -69,7 +69,7 @@ kind in a scratch copy and checks that the scan fails.
 |---|---|---|
 | `code` | TypeScript, JavaScript and Python, tests left out | any warning or error of the Semgrep community rules, run by Opengrep |
 | `templates` | every Dockerfile, `infra/`, and the AWS and Google Cloud templates Thanos generates, with and without data protection | a high or critical misconfiguration (Trivy) |
-| `images` | every Dockerfile's base images | one not pinned by digest, or a critical flaw with a fix in the operating system packages of the base that ships (Trivy). High ones are printed |
+| `images` | every Dockerfile's base images | any image not pinned by digest, or a critical flaw with a fix in the operating system packages of the base that ships (Trivy). High ones are printed |
 
 **To accept a finding,** add a line with the reason: `scripts/ci/code-accepted.txt` for code,
 `scripts/ci/generated-templates.trivyignore` for the templates Thanos generates. Nothing is accepted for `infra/` or the
@@ -97,7 +97,26 @@ aws codebuild list-curated-environment-images --region us-east-1 \
   --query "platforms[].languages[].images[?name=='aws/codebuild/standard:7.0'].versions[]" --output text
 ```
 
-Set `BUILD_IMAGE` to the newest one before you run the deploy commands below. An exact version is not the one AWS keeps ready on its build hosts, so a build may wait longer to start.
+Take the newest one. To update a stack that is already there, name only this parameter: `aws cloudformation deploy` keeps
+the value of every other one, as `UsePreviousValue` does. Later updates keep `BuildImage` too, unless you name it.
+
+```bash
+export BUILD_IMAGE='<the newest version from the list>'
+aws cloudformation deploy --region us-east-1 --stack-name bcl-fleet-ci \
+  --template-file infra/codebuild-ci.yaml \
+  --parameter-overrides BuildImage="$BUILD_IMAGE" \
+  --capabilities CAPABILITY_NAMED_IAM --no-execute-changeset
+```
+
+Then follow "Updating the live project" from step 2. Until the owner does this, the live project keeps the image it has and
+everything else in CI works as described: the scans run from `scripts/ci/audit.sh`, which the live build already calls.
+
+An exact version is not the one AWS keeps ready on its build hosts, so a build may wait longer to start.
+
+## When no build starts
+
+The project runs at most three builds at a time (`ConcurrentBuildLimit`). A push that arrives while three are running gets no build and
+no `test` status, and GitHub shows it as pending. Push again with your next change once a build has ended.
 
 This follows the same CloudFormation pattern as `BeerCanLabs/submind-aws` and
 `BeerCanLabs/agentic-sdlc`. GitHub Actions is what those repos also use, but this repo's write

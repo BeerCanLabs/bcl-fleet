@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dockerfilesIn, imagesOf, isPinned } from '../ci/base-images.mjs';
 import { IMAGES } from '../../thanos/src/cicd.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -64,18 +65,10 @@ test('a test file that no suite runs fails the run', () => {
 });
 
 test('every base image is pinned to an exact version', () => {
-  const files = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).stdout.split('\n');
-  const all = files.length > 1 ? files : readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => !f.includes('node_modules'));
-  const dockerfiles = all.filter((f) => /(^|\/)Dockerfile$/.test(f));
-  assert.ok(dockerfiles.includes('portal/Dockerfile') && dockerfiles.includes('thanos/sample-product/Dockerfile'), dockerfiles.join());
-  for (const file of dockerfiles) {
-    const text = read(file);
-    const from = text.split('\n').filter((l) => /^FROM /i.test(l));
-    assert.ok(from.length > 0, file);
-    for (const line of from) assert.match(line, /^FROM \S+@sha256:[0-9a-f]{64}( AS \S+)?$/, file);
-    assert.doesNotMatch(text, /^# *syntax=/m, `${file}: a syntax line pulls one more image`);
-  }
-  for (const image of Object.values(IMAGES)) assert.match(image, /@sha256:[0-9a-f]{64}$/);
+  const files = dockerfilesIn(root);
+  assert.ok(files.includes('portal/Dockerfile') && files.includes('thanos/sample-product/Dockerfile'), files.join());
+  for (const file of files) for (const image of imagesOf(read(file)).pulls) assert.ok(isPinned(image), `${file}: ${image}`);
+  for (const image of Object.values(IMAGES)) assert.ok(isPinned(image), image);
 });
 
 test('the CI image must be given at an exact version', () => {

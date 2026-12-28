@@ -57,6 +57,17 @@ trivy() {
   (cd "$work" && ./trivy "$@")
 }
 
+# The target's files, without installed packages, in $work/tree: what the code and template scans read and may change.
+copy_tree() {
+  mkdir "$work/tree"
+  if [ "$(git -C "$target" rev-parse --show-toplevel 2>/dev/null)" = "$target" ]; then
+    git -C "$target" ls-files -z --cached --others --exclude-standard | (cd "$target" && while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done) >"$work/files"
+    tar -C "$target" --null -T "$work/files" -cf - | tar -C "$work/tree" -xf -
+  else
+    tar -C "$target" --exclude node_modules --exclude .git -cf - . | tar -C "$work/tree" -xf -
+  fi
+}
+
 scan_code() {
   echo "scan: code"
   fetch "opengrep_$OPENGREP-$og" "$og_sha" "https://github.com/opengrep/opengrep/releases/download/v$OPENGREP/opengrep_$og"
@@ -65,50 +76,51 @@ scan_code() {
   git init -q "$work/rules"
   git -C "$work/rules" fetch -q --depth 1 https://github.com/semgrep/semgrep-rules "$RULES" || { echo "scan: could not download the code rules" >&2; exit 2; }
   git -C "$work/rules" checkout -q FETCH_HEAD
-  # The rules know Node's own modules as "fs", not "node:fs", so they read a copy of the code without that prefix.
-  mkdir "$work/tree"
-  if [ "$(git -C "$target" rev-parse --show-toplevel 2>/dev/null)" = "$target" ]; then
-    git -C "$target" ls-files -z --cached --others --exclude-standard | (cd "$target" && while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done) >"$work/files"
-    tar -C "$target" --null -T "$work/files" -cf - | tar -C "$work/tree" -xf -
-  else
-    tar -C "$target" --exclude node_modules --exclude .git -cf - . | tar -C "$work/tree" -xf -
-  fi
-  find "$work/tree" -type f \( -name '*.ts' -o -name '*.mts' -o -name '*.js' -o -name '*.mjs' \) -exec perl -pi -e "s/((?:from|import|require\\(|import\\()\\s*['\"])node:/\$1/g" {} +
-  # Run from $work, so a rule's id is always "rules.<its path>". No ignore file or comment in the scanned tree applies.
+  copy_tree
+  # The rules know Node's own modules as "fs", not "node:fs".
+  find "$work/tree" -type f \( -name '*.[jt]s' -o -name '*.[cm][jt]s' -o -name '*.[jt]sx' \) \
+    -exec perl -pi -e "s/((?:from|import|require\\(|import\\()\\s*['\"])node:/\$1/g" {} +
+  # Our own list of what to leave out, in place of the tool's (which also leaves out build/, dist/ and vendor/) and of any
+  # in the tree. Run from $work, so a rule's id is always "rules.<its path>".
+  local ignore=".scan-$RANDOM$RANDOM"
+  printf '%s\n' 'test/' 'tests/' '*.test.*' >"$work/tree/$ignore"
   # The report decides, not the exit code: Opengrep can exit 0 with findings even with --error.
-  (cd "$work" && ./opengrep scan --quiet --disable-nosem --semgrepignore-filename "$(basename "$work")" --severity ERROR --severity WARNING \
+  (cd "$work" && ./opengrep scan --quiet --disable-nosem --semgrepignore-filename "$ignore" --max-target-bytes 0 --severity ERROR --severity WARNING \
     --config rules/javascript --config rules/typescript --config rules/python --json --output code.json tree >/dev/null) \
     || { echo "scan: the code scan did not finish" >&2; exit 2; }
-  node "$here/code-findings.mjs" "$work/code.json" "$here/code-accepted.txt"
+  node "$here/findings.mjs" code "$work/code.json" "$work/tree" "$here/code-accepted.txt"
 }
 
 scan_templates() {
   echo "scan: templates"
-  local status=0 dir
+  local status=0 each
+  copy_tree
   mkdir "$work/generated"
   if [ -d "$target/thanos/templates" ]; then node "$here/render-templates.ts" "$target" "$work/generated" || exit 2; fi
+  # A comment in a template can tell Trivy to ignore it. Not here.
+  find "$work/tree" "$work/generated" -type f -exec perl -pi -e 's/(trivy|tfsec):(?=\s*ignore)/$1 /gi' {} +
   # --skip-check-update: the checks built into the pinned release, so the answer changes only when the pin does.
-  for dir in "$target" "$work/generated"; do
-    trivy config --quiet --exit-code 1 --severity HIGH,CRITICAL --skip-check-update --skip-dirs '**/node_modules' \
-      --skip-files '**/*.dockerignore' --ignorefile "$here/$([ "$dir" = "$target" ] && echo none || echo generated-templates).trivyignore" "$dir" || status=1
+  for each in tree generated; do
+    if [ "$each" = generated ] && [ -z "$(ls "$work/generated")" ]; then continue; fi
+    trivy config --quiet --severity HIGH,CRITICAL --skip-check-update --skip-files '**/*.dockerignore' \
+      --ignorefile "$here/$([ "$each" = tree ] && echo none || echo generated-templates).trivyignore" --format json --output "$work/$each.json" "$each" \
+      || { echo "scan: the template scan did not finish" >&2; exit 2; }
+    node "$here/findings.mjs" templates "$work/$each.json" "$work/$each" || { [ $? = 1 ] && status=1 || exit 2; }
   done
   return "$status"
 }
 
 scan_images() {
   echo "scan: images"
-  local status=0 file image repo from found
-  while IFS= read -r file; do
-    # A stage named earlier in the file is not an image to pull.
-    while read -r image; do
-      if ! [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]]; then
-        echo "scan: ${file#"$target"/}: base image $image is not pinned by digest (name:tag@sha256:...)" >&2
-        status=1
-      fi
-    done < <(awk 'toupper($1)=="FROM"{i=2; while($i ~ /^--/) i++; if(!($i in stage)) print $i; if(toupper($(i+1))=="AS") stage[$(i+2)]=1}' "$file")
-    image="$(awk 'toupper($1)=="FROM"{i=2; while($i ~ /^--/) i++; print $i}' "$file" | tail -1)"
-    [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] || continue
-    echo "scan: ${file#"$target"/}: $image"
+  local status=0 file word image repo from found
+  node "$here/base-images.mjs" "$target" >"$work/images" || exit 2
+  while IFS=$'\t' read -r word file image; do
+    if [ "$word" = unpinned ]; then
+      echo "scan: $file: image $image is not pinned by digest (name:tag@sha256:...)" >&2
+      status=1
+      continue
+    fi
+    echo "scan: $file: $image"
     # Docker Hub limits downloads for each address, so its official images are read from a mirror first. The digest is
     # the same everywhere. Only flaws with a fixed package are listed; a critical one fails.
     # The scan's own cache stays in memory: in CI the tests may read the tool cache but not write to it.
@@ -119,12 +131,12 @@ scan_images() {
         --format json --output "$work/image.json" "$from$image" 2>"$work/image.err"; then found=1; break; fi
     done
     [ -n "$found" ] || { cat "$work/image.err" >&2; echo "scan: no registry gave $image" >&2; exit 2; }
-    node "$here/image-flaws.mjs" "$work/image.json" "${file#"$target"/}" || status=1
-  done < <(find "$target" -name node_modules -prune -o -name .git -prune -o -type f \( -name Dockerfile -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) ! -name '*.dockerignore' -print | sort)
+    node "$here/findings.mjs" image "$work/image.json" "$file" || { [ $? = 1 ] && status=1 || exit 2; }
+  done <"$work/images"
   return "$status"
 }
 
-export TRIVY_CACHE_DIR="$cache/trivy" TRIVY_DISABLE_VEX_NOTICE=true
+export TRIVY_CACHE_DIR="$cache/trivy" TRIVY_DISABLE_VEX_NOTICE=true TRIVY_DISABLE_TELEMETRY=true TRIVY_SKIP_VERSION_CHECK=true
 case "$what" in
   code|templates|images) "scan_$what" ;;
   all)
