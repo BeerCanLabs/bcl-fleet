@@ -4,7 +4,7 @@
 import type { ProductConfig } from '../config/schema.ts';
 import { phaseBudget, phaseHold, roundHold, type PhaseBudget } from './budget.ts';
 import { findLoop, storyName, type PlannedStory } from './plan.ts';
-import { ALREADY_SENT_BACK, roundOf, type StoryBoard, type StoryRecord } from './board.ts';
+import { roundOf, type StoryBoard, type StoryRecord } from './board.ts';
 import type { MeasuredRun } from './factory-costs.ts';
 import { COST_AGENTS, type RunCost, type RunCostStore } from './run-costs.ts';
 
@@ -106,13 +106,13 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const next = await board.nextRound(productId, story, input.head_sha, (s) => {
       budget = budgetOf(s.phase);
       return phaseHold(budget) ?? holdRound(s);
-    }, input.not_woken === true);
+    }, input.no_live_run === true);
     if (!next && input.small_work === true && !board.list(productId).some((s) => s.story === story)) {
       // Small work (process/small-work.md) has no place on the board. Only the phase budget holds it.
       const phase = board.currentPhase(productId);
       const reason = phase === null ? null : phaseHold(budgetOf(phase));
-      const again = reason === null && !(await board.firstSmallSendBack(productId, story, input.head_sha)) && input.not_woken !== true;
-      return { status: 200, body: { productId, story, go: reason === null && !again, ...(reason ? { reason } : again ? { again, reason: ALREADY_SENT_BACK } : {}), budget: phase === null ? null : budgetOf(phase) } };
+      const again = reason === null ? await board.smallSendBack(productId, story, input.head_sha, input.no_live_run === true) : null;
+      return { status: 200, body: { productId, story, go: reason === null && again === null, ...(reason ? { reason } : again ? { again: true, reason: again } : {}), budget: phase === null ? null : budgetOf(phase) } };
     }
     if (!next) return { status: 404, body: { error: 'story_not_started', errors: [`${storyName(story)} is not in progress`] } };
     budget ??= budgetOf(board.list(productId).find((s) => s.story === story)!.phase);

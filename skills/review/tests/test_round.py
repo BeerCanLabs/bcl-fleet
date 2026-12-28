@@ -153,6 +153,14 @@ class RoundTest(unittest.TestCase):
                 with mock.patch.object(review_round, "_open", late):
                     got, _ = run(live, juror(mine))
                 self.assertEqual((got["outcome"], kinds(live), got.get("already_reviewed", False)), (want, wrote, not wrote), got)
+        live, real = Live(repo()), review_round._open
+
+        def approved(*args):
+            live.answers[path] = [*live.answers[path], {"id": 99, "user": REV, "body": verdict("approve", 1).replace(parse_verdict(verdict("approve", 1))["head_sha"], HEAD), "created_at": "2026-01-02T00:00:30Z", "updated_at": "2026-01-02T00:00:30Z"}]
+            return real(*args)
+        with mock.patch.object(review_round, "_open", approved):
+            got, _ = run(live, lambda p, m, n: (0, "no idea"))
+        self.assertEqual((got["outcome"], kinds(live)), ("approve", []), "a run that failed does not undo the other's approval")
 
     def test_a_lost_answer_is_looked_up_and_not_sent_twice(self):
         live = Live(repo(), lose=2)
