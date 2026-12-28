@@ -1,0 +1,19 @@
+id: self-check
+version: 0.1.0
+summary: Cody checks a story's tests and acceptance criteria before its pull request is opened.
+needs:
+  access:
+    github: { permissions: { contents: read, issues: read, pull_requests: write } }
+  models: none
+  runtime: the agent's working copy of the repo, git, and whatever the repo's own tests need. The factory's shared runtime has only Node and Python today
+tools:
+  self_check_open_pull_request: { inputs: { required: [repo, story, branch, checkout, title, body, test_command, criteria], optional: [timeout_seconds, dryRun] }, outputs: { required: [ok, passed, opened, head_sha, checks], optional: [pr, updated, failed] } }
+rules:
+  - open a story's pull request only with this tool, and run it again after every fix round before you hand the pull request on
+  - test_command is the repo's own full test command. Never weaken it, skip a test or name a command that checks nothing to get a pass
+  - give every acceptance criterion of the story its own check. When one cannot be checked by a command although the story asks for a test, stop and say so on the story
+  - passed false opens nothing. Fix what failed, push, and run it again
+  - the tests get no run token and no other secret
+errors: [input_invalid, secret_rejected, checkout_unusable, rule_sheet_unusable, story_without_criteria, pull_request_not_opened, github_not_configured, github_unreachable, github_failed, incomplete_diff, incomplete_read]
+side_effects: [runs the repo's tests in the checkout; opens the draft pull request, or replaces the self-check part of the text of the open one]
+idempotency: a branch with an open pull request gets no second one
