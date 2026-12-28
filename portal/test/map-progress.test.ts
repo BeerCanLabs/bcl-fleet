@@ -553,3 +553,25 @@ test('a story that stopped before its demo was changed waits on the new demo for
     assert.deepEqual([next.start, next.waiting.map((w: Body) => w.reason)], [[], ['waits for the demo "Sign and deliver an event", which is not green yet']]);
   } finally { p.close(); }
 });
+
+test('a story whose text names the new demo while it still runs on the old one ends its round there first', async () => {
+  for (const [ready, end] of [[false, 'next-round'], [true, 'next-round'], [false, 'lost'], [true, 'done']] as const) {
+    const p = await portal();
+    try {
+      await p.next([{ story: 11, ...at('d1') }, { story: 13, ...at('d3') }]);
+      await p.change(105, (m) => { m.demos[2].name = 'Replay twice'; m.edges.push({ from: 'd1', to: 'd3', label: 'delivers', intent: 'A replay needs a delivery that works' }); });
+      const named = { story: 13, ready, map: NEW, demo: 'd3' };
+      await p.next([named]);
+      if (end === 'done') {
+        await p.done(13);
+        await p.next([{ ...named, done: true }]);
+        assert.deepEqual((await demoNow(p, 'd3')).stories, [{ story: '13', state: 'done' }], 'done, and written for the new demo: it counts there');
+        continue;
+      }
+      const answer = (end === 'lost' ? await p.flow('finish', { story: 13, outcome: 'lost' }) : await p.flow('next-round', { story: 13, head_sha: COMMIT })).body;
+      assert.equal(end === 'lost' ? answer.retry : answer.go, false, `${ready} ${end}`);
+      const next = await p.next([named]);
+      assert.deepEqual([next.start, next.waiting.map((w: Body) => w.reason)], [[], ready ? ['waits for the demo "Sign and deliver an event", which is not green yet'] : []]);
+    } finally { p.close(); }
+  }
+});

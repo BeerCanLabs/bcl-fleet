@@ -149,7 +149,9 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     // A story that already has this place keeps it, whether it names the map that counts now or an earlier one with the same demo.
     const now = placeNow(approved);
     const has = (p: Place) => store.get(productId).links.some((l) => l.story === p.story && l.demo === p.demo && now(l.map, l.demo).map === now(p.map, p.demo).map);
-    store.link(productId, read.places.filter((p) => onMap(p) && !has(p)));
+    // One that runs on a demo that was changed stays there until its round ends, also when its text names the new demo by now.
+    const ending = new Set(board.list(productId).filter((s) => s.state === 'running' && !read.finished.includes(s.story) && behind(s.story) !== null).map((s) => s.story));
+    store.link(productId, read.places.filter((p) => onMap(p) && !has(p) && !ending.has(p.story)));
     const problems = read.places.filter((p) => !onMap(p)).map((p) => `${storyName(p.story)}: demo ${p.demo.slice(0, 60)} is not on an approved map ${p.map.slice(0, 60)} of this product`);
     // A story that has started goes on. A new one waits until the demos its own demo needs are green.
     const finished = new Set(read.finished);
