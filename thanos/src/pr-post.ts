@@ -136,6 +136,20 @@ export async function pullsForCommit(repo: string, sha: string, env: NodeJS.Proc
   return { prs, detail: prs.length + ' open pull request(s) have commit ' + sha.slice(0, 12) + ' as their head' };
 }
 
+/** Every open pull request with its head commit. Throws when GitHub does not give the whole list. */
+export async function openPulls(repo: string, env: NodeJS.ProcessEnv = process.env): Promise<Array<{ pr: number; sha: string }>> {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error('repository must be owner/repo');
+  const auth = await thanosGitHubToken(repo, env);
+  if (!auth.token) throw new Error('the open pull requests could not be listed: ' + auth.detail);
+  const out: Array<{ pr: number; sha: string }> = [];
+  for (let page = 1; ; page++) {
+    const r = await gh(apiBase(env), auth.token, 'GET', `/repos/${repo}/pulls?state=open&sort=created&direction=asc&per_page=100&page=${page}`);
+    if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`the open pull requests could not be listed (HTTP ${r.status})`);
+    for (const p of r.body as Array<{ number?: number; head?: { sha?: string } }>) if (Number.isInteger(p.number) && /^[0-9a-f]{40}$/.test(p.head?.sha ?? '')) out.push({ pr: p.number!, sha: p.head!.sha! });
+    if (r.body.length < 100) return out;
+  }
+}
+
 /** Why a commit of a pull request is no longer worth deploying, or undefined when it is the head or GitHub does not say. */
 export async function pullMovedOn(repo: string, pr: number, sha: string, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
   try {

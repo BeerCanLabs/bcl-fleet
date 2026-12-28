@@ -19,7 +19,11 @@ export function gcpTerraform(env: EnvironmentRecord, opts: { deletable?: boolean
   const protect = env.protectData === true;
   const guarded = protect && !opts.deletable;
   const { prefix: p, runtimeAccount, connector } = namesOf(env);
-  const dbName = `${p}-db`.slice(0, 98);
+  // A preview uses the network parts of the product's main environment, which exists as long as it does. Google keeps the
+  // name of a deleted database for a while, and a pull request can get a preview twice, so its database has a name of its own.
+  const main = env.mainConnector;
+  const dbName = main ? `${p.slice(0, 80)}-db-\${random_id.db.hex}` : `${p}-db`.slice(0, 98);
+  const connectorId = main ? `"projects/${env.account}/locations/${env.region}/connectors/${main}"` : 'google_vpc_access_connector.connector.id';
   const apis = APIS.map((a) => `resource "google_project_service" "${a}" {
   project            = "${env.account}"
   service            = "${a}.googleapis.com"
@@ -51,7 +55,10 @@ data "google_compute_network" "default" {
   name = "default"
 }
 
-# Networking: private services access so Cloud SQL gets a private IP.
+${main ? `# Networking: the private services access and the connector of this product's main environment.
+resource "random_id" "db" {
+  byte_length = 4
+}` : `# Networking: private services access so Cloud SQL gets a private IP.
 resource "google_compute_global_address" "private_services" {
   name          = "${p}-psa"
   purpose       = "VPC_PEERING"
@@ -76,7 +83,7 @@ resource "google_vpc_access_connector" "connector" {
   ip_cidr_range = "${connectorRange(env)}"
   network       = data.google_compute_network.default.name
   depends_on    = [google_project_service.vpcaccess]
-}
+}`}
 
 # Database: Cloud SQL for PostgreSQL, private IP only.
 resource "google_sql_database_instance" "db" {
@@ -84,7 +91,7 @@ resource "google_sql_database_instance" "db" {
   database_version    = "POSTGRES_16"
   region              = "${env.region}"
   deletion_protection = ${guarded}
-  depends_on          = [google_service_networking_connection.private_services, google_project_service.sqladmin]
+  depends_on          = [${main ? '' : 'google_service_networking_connection.private_services, '}google_project_service.sqladmin]
   settings {
     tier = "db-f1-micro"${protect ? `
     deletion_protection_enabled = ${guarded}` : ''}
@@ -174,7 +181,7 @@ resource "google_cloud_run_v2_service" "app" {
   template {
     service_account = google_service_account.app.email
     vpc_access {
-      connector = google_vpc_access_connector.connector.id
+      connector = ${connectorId}
       egress    = "PRIVATE_RANGES_ONLY"
     }
     volumes {
@@ -240,11 +247,12 @@ terraform {
 }
 
 export function gcpPlannedResources(env: EnvironmentRecord): PlannedResource[] {
-  void env;
   return [
-    { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
-    { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
-    { kind: 'google_vpc_access_connector', name: 'connector', purpose: 'networking: Cloud Run to database' },
+    ...(env.mainConnector ? [{ kind: 'random_id', name: 'db', purpose: 'database: name' }] : [
+      { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
+      { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
+      { kind: 'google_vpc_access_connector', name: 'connector', purpose: 'networking: Cloud Run to database' },
+    ]),
     { kind: 'google_sql_database_instance', name: 'db', purpose: 'database: PostgreSQL' },
     { kind: 'google_sql_database', name: 'app', purpose: 'database: app database' },
     { kind: 'random_password', name: 'db', purpose: 'database: generated password' },
