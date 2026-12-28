@@ -674,7 +674,8 @@ build its own, oldest first, while there are places, and posts each on its pull 
 - When GitHub does not give the whole list of open pull requests, it stops and removes nothing, and it asks about each pull
   request before it removes its preview. `preview sweep` still removes by age. A repository other than the CI/CD job's is refused.
 - It exits 1 when a preview could not be made or removed, or its deploy failed.
-- On a machine without the earlier records it applies and deploys what exists once more; on a factory the portal has them.
+- It needs the record of the CI/CD job with its repository, and stops before it removes anything when that is missing. Without the
+  other earlier records it applies and deploys what exists once more. On a factory the portal has all of them.
 - Run one at a time for a product. Creating a preview takes about 10 to 15 minutes.
 
 **What works now, and what remains.** `preview config`, `up`, `down`, `list`, `sweep` and `sync` work on the local fake (not
