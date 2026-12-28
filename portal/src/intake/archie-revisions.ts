@@ -35,6 +35,8 @@ export interface ArchieRevisionRecord {
 export class ArchieRevisionStore {
   private records: ArchieRevisionRecord[] = [];
   private readonly dataDir?: string;
+  /** Something was noted that the file does not have. */
+  private noted = false;
 
   constructor(opts: { dataDir?: string } = {}) {
     this.dataDir = opts.dataDir;
@@ -57,6 +59,7 @@ export class ArchieRevisionStore {
     if (!path || !this.dataDir) return;
     mkdirSync(this.dataDir, { recursive: true });
     writeDataFileSync(path, JSON.stringify({ revisions: this.records }, null, 2));
+    this.noted = false;
   }
 
   newId(): string {
@@ -64,14 +67,28 @@ export class ArchieRevisionStore {
   }
 
   put(record: ArchieRevisionRecord): ArchieRevisionRecord {
+    const { run, changed } = this.set(record);
+    if (changed) this.save();
+    return run;
+  }
+
+  /** What a page view learnt about a run that is still going: kept in memory until the next save. */
+  note(record: ArchieRevisionRecord): ArchieRevisionRecord {
+    const { run, changed } = this.set(record);
+    if (changed) this.noted = true;
+    return run;
+  }
+
+  saveNoted(): void { if (this.noted) this.save(); }
+
+  private set(record: ArchieRevisionRecord): { run: ArchieRevisionRecord; changed: boolean } {
     const stored = this.records.find((r) => r.id === record.id);
-    if (stored && sameRun(record, stored)) return structuredClone(stored);
+    if (stored && sameRun(record, stored)) return { run: structuredClone(stored), changed: false };
     const next = { ...record, updatedAt: new Date().toISOString() };
     const i = this.records.findIndex((r) => r.id === next.id);
     if (i >= 0) this.records[i] = next;
     else this.records.push(next);
-    this.save();
-    return structuredClone(next);
+    return { run: structuredClone(next), changed: true };
   }
 
   get(id: string): ArchieRevisionRecord | null {
