@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.33.0",
-  "bclFleetCommit": "b33c804857b56830fe9c47f33b5aa02c6eb07cb5",
+  "bclFleetCommit": "7f4e3c152c5cdff22005c87224683f46d9f51096",
   "roles": [
     {
       "role": "flow",
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         }
       ],
       "routes": [
@@ -175,7 +175,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         },
         {
           "id": "self-check",
@@ -237,7 +237,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         }
       ],
       "routes": [
@@ -314,7 +314,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         }
       ],
       "routes": [
@@ -397,7 +397,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         }
       ],
       "routes": [
@@ -480,7 +480,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.1"
+          "version": "0.4.2"
         }
       ],
       "routes": [
