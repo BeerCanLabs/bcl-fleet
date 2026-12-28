@@ -341,6 +341,23 @@ test('review: PORTAL_FLEET_COMPANY names agents the factory does not have: could
   });
 });
 
+test('apps from before Rev and Cody needed Issues (write): the check says what they lack and who adds it, not to install them', async () => {
+  await withEnv({}, async () => {
+    const apps = allApps('acme');
+    const { issues: _none, ...rev } = PERMS.rev!;
+    apps['acme-rev'] = { installedRepos: ['acme/web'], permissions: rev };
+    apps['acme-cody'] = { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } };
+    const ff = await fakeFactory({ apps });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const c = await repoCheck(base, await factorySignIn(base)) as unknown as { summary: string; apps: Array<{ identity: string; permissionHelp?: string }> };
+      assert.match(c.summary, /These apps lack a permission, so part of their work has to wait: cody, rev\./);
+      assert.deepEqual(c.apps.filter((a) => a.permissionHelp).map((a) => a.identity).sort(), ['cody', 'rev']);
+      assert.match(c.apps.find((a) => a.identity === 'rev')!.permissionHelp!, /^rev's app is installed and lacks issues:write\. .*under Permissions & events, and an owner of each organization/);
+    } finally { await close(app, ff.server); }
+  });
+});
+
 test('review: an agent on the list whose installations read answers 404 (older factory, no app) is not-installed', async () => {
   await withEnv({}, async () => {
     const ff = await fakeFactory({ apps404: ['acme-cody'] });

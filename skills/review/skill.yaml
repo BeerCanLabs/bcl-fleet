@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; review.py serves it to the agent.
 spec: 1
 id: review
-version: 0.7.1
+version: 0.7.2
 name: Review
 description: "Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md."
 language: python

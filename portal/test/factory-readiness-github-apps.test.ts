@@ -196,6 +196,15 @@ test('an app missing minimum permissions is named, and the item is Not ready', a
   });
 });
 
+test('apps from before Rev and Cody needed Issues (write) are named with who adds it where', async () => {
+  const { issues: _none, ...rev } = PERMS.rev!;
+  await run({ apps: appsWith({ rev: { installedRepos: ['acme/web'], permissions: rev }, cody: { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } } }) }, (item) => {
+    assert.equal(item.state, 'not-ready', item.detail);
+    for (const who of ['Rev \\(acme-rev\\)', 'Cody \\(acme-cody\\)']) assert.match(item.detail, new RegExp(`${who}[^.]*issues:write`));
+    assert.match(item.detail, /accepts the request in the organization's Settings, GitHub Apps/);
+  });
+});
+
 test('write satisfies read: an app with more than its minimum is Ready', async () => {
   await run({ apps: appsWith({ archie: { installedRepos: ['acme/web'], permissions: { metadata: 'read', contents: 'write', issues: 'write', pull_requests: 'write' } } }) }, (item) => {
     assert.equal(item.state, 'ready', item.detail);

@@ -65,6 +65,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 - Product Portal, tools: `PUT /api/products/{}/epic-reviews/{}`
 - Factory, for its own run: `GET /subagents`, `GET /subagents/runs/{}`, `POST /subagents/runs/{}/cancel`, `POST /subagents/spawn`
 - GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
+- Declared beyond the tools: `issues: write`
 
 ## rules
 
@@ -77,6 +78,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 - GitHub writes: `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/pulls`
 - GraphQL mutations: `convertPullRequestToDraft`, `markPullRequestReadyForReview`
 - GitHub permissions the tools need: `contents: write`, `issues: read`, `metadata: read`, `pull_requests: write`
+- Declared beyond the tools: `issues: write`
 
 ## stories
 

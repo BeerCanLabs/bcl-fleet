@@ -1,9 +1,9 @@
 id: review
-version: 0.7.1
+version: 0.7.2
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
-    github: { permissions: { contents: read, pull_requests: read, issues: read, checks: read, statuses: read } }
+    github: { permissions: { contents: read, pull_requests: read, issues: write, checks: read, statuses: read } }
   models: juror_count distinct models at review.juror_model_tier for pass 1, then juror_count new models for pass 2; merge at review.rev_model_tier
   config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds, review.keep_threshold, review.max_retry_loops]
 tools:

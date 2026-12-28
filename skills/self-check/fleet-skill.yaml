@@ -1,10 +1,10 @@
 id: self-check
-version: 0.2.1
+version: 0.2.2
 summary: Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review.
 needs:
   access:
-    # Marking a draft ready is a GraphQL change; GitHub asks an app for contents: write too.
-    github: { permissions: { contents: write, issues: read, pull_requests: write } }
+    # Cody writes the rethink note on the story, so issues: write. Marking a draft ready is a GraphQL change; GitHub asks an app for contents: write too.
+    github: { permissions: { contents: write, issues: write, pull_requests: write } }
   models: none
   runtime: the agent's working copy of the repo, git, and whatever the repo's own tests need, installed outside the home folder (tests get an empty one; browser caches there are not seen). The factory's shared runtime has only Node and Python today
 tools:

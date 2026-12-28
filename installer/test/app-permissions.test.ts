@@ -115,7 +115,7 @@ test('upgrade --plan-only and its --json report missing permissions as an open s
   await withFactory({ realKeymasterShapes: true }, async (f) => {
     const e = env();
     await installed(f, e);
-    setPerms(f, 'cody', { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read' });
+    setPerms(f, 'cody', { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write' });
     const writes = f.writes.length;
     const plan = await run(['upgrade', '--url', f.url, '--plan-only'], e);
     assert.equal(plan.code, 0, plan.out);
