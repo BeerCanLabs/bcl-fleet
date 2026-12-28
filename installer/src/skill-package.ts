@@ -43,7 +43,8 @@ export interface SkillAction { id: string; route: string; method: string; path: 
 
 const ACTION_KEYS = ['id', 'route', 'method', 'path', 'hold'];
 const ACTION_ID = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
-const ACTION_PATH = /^\/$|^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9_]*\}))+$/;
+/** Plain segments or whole {name} segments; ** at the end is the rest of the path. */
+const ACTION_PATH = /^\/$|^(?:\/(?:[A-Za-z0-9._~-]+|\{[A-Za-z][A-Za-z0-9_]*\}))+(?:\/\*\*)?$/;
 
 /** The lines under a top-level key of a manifest, up to the next top-level key. */
 function blockOf(text: string, key: string): string[] {
@@ -74,7 +75,7 @@ export function readActions(manifest: string): { actions: SkillAction[]; issues:
     ids.add(a.id ?? '');
     if (a.route && !routes.includes(a.route)) bad('route', `${a.route} is not in requires.routes`);
     if (a.method && !['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(a.method)) bad('method', 'not a method');
-    if (a.path && !ACTION_PATH.test(a.path)) bad('path', 'a path is plain segments or whole {name} segments');
+    if (a.path && !ACTION_PATH.test(a.path)) bad('path', 'a path is plain segments or whole {name} segments, with ** only at the end');
     if (a.hold && a.hold !== 'true' && a.hold !== 'false') bad('hold', 'true or false');
   });
   const smoke = blockOf(manifest, 'smoke').map((l) => /^ +action: (\S+)$/.exec(l)?.[1]).find(Boolean);

@@ -2,13 +2,13 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; stories.py serves it to the agent.
 spec: 1
 id: stories
-version: 0.3.0
+version: 0.3.1
 name: Stories
 description: "Ask the Product Portal which Ready stories may start now, within the product's limit and budgets, record what each run cost, and give a story's place back."
 language: python
 entry: stories
 requires:
-  routes: ["addon:fleet"]
+  routes: [github, "addon:fleet"]
 actions:
   - id: stories_list
     route: addon:fleet
@@ -40,6 +40,58 @@ actions:
     method: POST
     path: /api/products/{product}/stories/close-phase
     hold: false
+  # GitHub: written by scripts/skill-access.py from the code of the tools and skills/agent-calls.txt. Do not edit by hand.
+  - id: github-delete-issues-labels-one
+    route: github
+    method: DELETE
+    path: /repos/{owner}/{repo}/issues/{id}/labels/**
+    hold: false
+  - id: github-get-commits-check-runs-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/check-runs
+    hold: false
+  - id: github-get-commits-status-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}/status
+    hold: false
+  - id: github-patch-issues-one
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/issues/{id}
+    hold: false
+  - id: github-post-graphql
+    route: github
+    method: POST
+    path: /graphql
+    hold: false
+  - id: github-post-issues
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues
+    hold: false
+  - id: github-post-issues-comments-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/comments
+    hold: false
+  - id: github-post-issues-labels-one
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/issues/{id}/labels
+    hold: false
+  - id: github-post-pulls
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/pulls
+    hold: false
+  - id: github-put-pulls-merge-one
+    route: github
+    method: PUT
+    path: /repos/{owner}/{repo}/pulls/{id}/merge
+    hold: false
+  # End of what scripts/skill-access.py writes.
 smoke:
   action: stories_list
   input: {}

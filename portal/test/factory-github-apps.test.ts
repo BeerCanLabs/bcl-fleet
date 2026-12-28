@@ -30,8 +30,8 @@ interface Opts {
 const PERMS: Record<string, Record<string, string>> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
   archie: { metadata: 'read', contents: 'read', issues: 'write' },
-  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+  cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+  rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
 };
@@ -337,6 +337,23 @@ test('review: PORTAL_FLEET_COMPANY names agents the factory does not have: could
       const c = await repoCheck(base, cookie, 'BeerCanLabs/bcl-fleet');
       assert.equal(c.verdict, 'unknown', JSON.stringify(c));
       assert.ok(c.apps.every((a) => a.state === 'failed' && (a.reason ?? '').startsWith('lookup_error')), JSON.stringify(c));
+    } finally { await close(app, ff.server); }
+  });
+});
+
+test('apps from before Rev and Cody needed Issues (write): the check says what they lack and who adds it, not to install them', async () => {
+  await withEnv({}, async () => {
+    const apps = allApps('acme');
+    const { issues: _none, ...rev } = PERMS.rev!;
+    apps['acme-rev'] = { installedRepos: ['acme/web'], permissions: rev };
+    apps['acme-cody'] = { installedRepos: ['acme/web'], permissions: { ...PERMS.cody!, issues: 'read' } };
+    const ff = await fakeFactory({ apps });
+    const { app, base } = await startPortal(ff.url);
+    try {
+      const c = await repoCheck(base, await factorySignIn(base)) as unknown as { summary: string; apps: Array<{ identity: string; permissionHelp?: string }> };
+      assert.match(c.summary, /These apps lack a permission, so part of their work has to wait: cody, rev\./);
+      assert.deepEqual(c.apps.filter((a) => a.permissionHelp).map((a) => a.identity).sort(), ['cody', 'rev']);
+      assert.match(c.apps.find((a) => a.identity === 'rev')!.permissionHelp!, /^rev's app is installed and lacks issues:write\. .*under Permissions & events, and an owner of each organization/);
     } finally { await close(app, ff.server); }
   });
 });

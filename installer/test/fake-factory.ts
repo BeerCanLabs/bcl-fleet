@@ -169,6 +169,11 @@ interface Agent {
 
 export class FakeFactory {
   readonly agents = new Map<string, Agent>();
+  /** What GET /agents/:id/action-grants answers for an agent; a factory without approved actions has none (404). */
+  actionGrants = new Map<string, unknown>();
+  /** The approved systems; null when this person may not read them. */
+  proposedSystems: string[] = [];
+  systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
   readonly helpers = new Map<string, Record<string, unknown>>();
   readonly runs = new Map<string, Record<string, unknown>>();
   /** The factory's skill catalog: `id@version` -> status. */
@@ -310,8 +315,8 @@ export class FakeFactory {
     const minimum: Record<string, Record<string, string>> = {
       flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
       archie: { metadata: 'read', contents: 'read', issues: 'write' },
-      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
       tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
       thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
     };
@@ -489,6 +494,7 @@ export class FakeFactory {
       this.agents.set(id, { id, name: String(body.name ?? id), state: 'SLEEPING', soul: String(body.soul ?? ''), policy: {}, models: { models: [] }, skills: [], credentials: [] });
       return this.json(res, 201, { id });
     }
+    if (path === '/api/v1/systems' && method === 'GET') return this.systems ? this.json(res, 200, { systems: this.systems.map((id) => ({ id, ...(this.proposedSystems.includes(id) ? { status: 'pending' } : { status: 'approved', approvedVersion: 1 }) })) }) : this.json(res, 403, { error: 'forbidden' });
     if (path === '/api/v1/registry/subagents' && method === 'GET') return this.json(res, 200, { items: [...this.helpers.values()] });
     if (path === '/api/v1/registry/subagents' && method === 'POST') {
       this.writes.push({ method, path });
@@ -549,6 +555,8 @@ export class FakeFactory {
         return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' }, changed: ['soul'] });
       }
     }
+    m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(path);
+    if (m && method === 'GET') return this.actionGrants.has(m[1]!) ? this.json(res, 200, this.actionGrants.get(m[1]!)) : this.json(res, 404, { error: 'not_found' });
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
