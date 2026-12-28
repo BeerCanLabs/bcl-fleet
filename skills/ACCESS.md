@@ -80,7 +80,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## stories
 
-- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/runs/finish`
+- Product Portal, tools: `GET /api/products/{}/stories`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/demo-check`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/products/{}/stories/waiting`, `POST /api/runs/finish`
 
 ## tally
 

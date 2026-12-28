@@ -13,7 +13,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `epic-ready-for-review` | Flo | An epic passes the rest of its readiness check (fields, product lens, valid map). Flo asks Rev for the two-pass epic review |
 | `epic-review-outcome` | Flo, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
 | `epic-map-approved` | Flo | The label `epic-map:approved` is applied. Flo accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
-| `phase-start` / `phase-end` | Flo | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
+| `phase-start` / `phase-end` | Flo | The owner starts a phase, or the phase ends when each of its demos is green (process/phases.md). `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the demos it needs are green, not after the whole previous phase |
 | `pr-opened` / `pr-updated` | Flo, Rev | A fleet PR opens, its head changes, or a draft is marked ready for review. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
 | `qa-requested` | Tessa | Flo asks Tessa to QA a story PR head |
 | `qa-result` | Flo | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flo moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |

@@ -35,6 +35,16 @@ actions:
     method: POST
     path: /api/runs/finish
     hold: false
+  - id: stories_waiting
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/waiting
+    hold: false
+  - id: stories_demo_check
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/stories/demo-check
+    hold: false
   - id: stories_close_phase
     route: addon:fleet
     method: POST

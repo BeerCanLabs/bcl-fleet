@@ -147,7 +147,7 @@ import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
 import { matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
-import { FLEET_AGENTS, AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
+import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
@@ -160,7 +160,7 @@ import { MapLockStore, LockError } from './maps/lock.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
 import { mapProgress, mapTitle } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
-import { answerDemos, mayActForTeam } from './maps/progress-routes.ts';
+import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
 import { resolveProductMap } from './maps/resolve.ts';
 import { holdsDecisionAuthority } from './approval/authority.ts';
@@ -583,7 +583,7 @@ function portalScripts(): string[] {
   if (ownScripts) return ownScripts;
   // Every map page carries the same script, so any map shows it. It is read once.
   const map = listCatalogMaps()[0];
-  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts);
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts);
   return ownScripts;
 }
 
@@ -2235,7 +2235,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const product = await deps.registry.get(parts[2] ?? '');
         const map = product ? approvedMaps(product.productId).find((m) => m.mapId === parts[3]) ?? null : null;
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
-        const answer = await answerDemos(demoRecords, stories, FLEET_AGENTS, {
+        const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
           method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map, who, body: () => body(req),
         });
         if (parts[0] === 'api') return send(res, answer.status, answer.body);

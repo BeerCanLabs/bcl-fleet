@@ -2,6 +2,7 @@
 // The real portal runs here with people of a team, somebody outside it, and Flo and Tessa as agents.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import { MapProgressStore } from '../src/maps/progress-store.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
 
@@ -68,7 +70,7 @@ async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-'))) {
   };
   const flow = (path: string, body: unknown) => as('agent:flow', 'POST', `/api/products/shop/stories/${path}`, body);
   const p = {
-    dir, as, flow, close: () => server.close(),
+    base, dir, as, flow, close: () => server.close(),
     demos: (who: string, action: string, body: unknown) => as(who, 'POST', `/api/demos/shop/${MAP}/${action}`, body),
     see: async (demo: string, who = 'pat.po'): Promise<DemoProgress> => ((await as(who, 'GET', `/api/demos/shop/${MAP}`)).body as unknown as MapProgress).demos.find((d) => d.demo === demo)!,
     next: async (stories: object[]) => { const r = await flow('next', { phase: 7, stories }); assert.equal(r.status, 200, r.text); return r.body; },
@@ -232,7 +234,10 @@ test('it is all there after a restart, looking writes nothing, and the approved 
     const list = await p.as('pat.po', 'GET', '/ui/products/shop/maps');
     assert.match(list.text, /2 of 3 demos done/);
     assert.match((await p.as('pat.po', 'GET', `/ui/products/shop/maps/${MAP}`)).text, /id="map-progress".*2 of 3 demos done/s);
-    await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`);
+    const page = await fetch(p.base + `/ui/demos/shop/${MAP}`, { headers: { cookie: await sessionCookieFor(p.base, 'pat.po') } });
+    const [script] = inlineScripts(await page.text());
+    const hash = createHash('sha256').update(script!, 'utf8').digest('base64');
+    assert.ok(page.headers.get('content-security-policy')!.includes(`'sha256-${hash}'`), 'the browser may run the page\'s script');
     assert.deepEqual(files(), before);
     const stored = JSON.parse(readFileSync(join(first.dir, 'map-revisions', 'shop.json'), 'utf8')) as { revisions: Array<{ data: unknown }> };
     assert.deepEqual(stored.revisions.map((r) => r.data), [map()]);

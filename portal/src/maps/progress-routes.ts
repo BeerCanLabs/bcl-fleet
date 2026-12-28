@@ -9,6 +9,9 @@ import { storyName } from '../stories/plan.ts';
 import { delegationsFor, demosOf, mapProgress, type Delegation, type Signer } from './progress.ts';
 import type { MapProgressStore } from './progress-store.ts';
 
+/** The agents that have a tool to sign a demo off (skills/qa). */
+export const SIGNING_AGENTS = ['flow', 'tessa'] as const;
+
 export interface DemoRequest {
   method: string;
   /** The segments after the map. */

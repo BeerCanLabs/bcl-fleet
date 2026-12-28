@@ -244,7 +244,7 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
    revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
-8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.
+8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
@@ -590,7 +590,7 @@ appended only when fleet setup turns that add-on on.
 
 1. Done follows the Definition of Done, including deploy and a passing smoke check when the product
    deploys.
-2. Each slice ends with a demo the product owner accepts or reopens.
+2. Each slice ends with a demo. One that needs a person is signed off by the team, or by whom it asked to.
 
 ## working-agreement.md: Secrets [owner]
 

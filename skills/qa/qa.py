@@ -1,11 +1,14 @@
 """Factory entry for the fleet's qa skill.
 
 The factory loads a skill's tools from `tools()`. `qa_result_gate` checks one qa-result and says what follows from it.
-`qa_instructions` gives the agent the fleet's description of the skill (fleet-skill.yaml). Nothing here writes to
+`demo_sign_off` signs a demo
+off in the Product Portal when the team asked for it. `qa_instructions` gives the agent the fleet's description of the skill (fleet-skill.yaml). Nothing here writes to
 GitHub or holds a credential.
 """
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import fleet_portal
@@ -28,6 +31,25 @@ def instructions(arguments: dict, context: dict) -> str:
 
 def qa_gate_tool(arguments: dict, context: dict) -> str:
     return answer(qa_gate.run, arguments.get("result"), arguments.get("max_retry_loops"), dry=is_dry(arguments, context))
+
+
+def demo_sign_off(arguments: dict, context: dict) -> str:
+    """The portal decides whether the team asked this agent; the factory says which agent is calling."""
+    if (context or {}).get("dryRun") or arguments.get("dryRun"):
+        return json.dumps({"ok": True, "dryRun": True})
+    product, epic_map = arguments.get("product_id"), arguments.get("map")
+    if not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", v) for v in (product, epic_map)):
+        return json.dumps({"ok": False, "error": "input_invalid", "reason": "product_id and map are their lowercase ids in the portal"})
+    body = {k: arguments[k] for k in ("demo", "seen", "link") if k in arguments}
+    try:
+        status, answer = fleet_portal.call("POST", f"/api/demos/{product}/{epic_map}/sign-offs", body)
+    except fleet_portal.PortalError as err:
+        return json.dumps({"ok": False, "error": err.error, "reason": err.reason})
+    answer = answer if isinstance(answer, dict) else {}
+    if status in (200, 201):
+        return json.dumps({"ok": True, **answer}, ensure_ascii=False)
+    said = [e for e in answer.get("errors") or [] if isinstance(e, str)]
+    return json.dumps({"ok": False, "error": str(answer.get("error") or "portal_failed"), "reason": " ".join(said)[:500] or f"The Product Portal answered {status}."}, ensure_ascii=False)
 
 
 def tools() -> list[dict]:
@@ -53,4 +75,21 @@ def tools() -> list[dict]:
             "handler": qa_gate_tool,
         },
         {**fleet_portal.ENVIRONMENT_TOOL, "handler": fleet_portal.read_environment},
+        {
+            "name": "demo_sign_off",
+            "description": "Signs an interactive demo of an approved map off for the product team, after you took its steps yourself and saw what they promise. Works only when the team asked you to, and only when the demo is ready to try.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_id": {"type": "string", "description": "The product's id in the portal."},
+                    "map": {"type": "string"},
+                    "demo": {"type": "string"},
+                    "seen": {"type": "string", "description": "What you did and what you saw, in plain words. The team reads it."},
+                    "link": {"type": "string", "description": "An https address of a screenshot or recording, when there is one."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["product_id", "map", "demo", "seen"],
+            },
+            "handler": demo_sign_off,
+        },
     ]

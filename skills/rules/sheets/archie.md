@@ -168,12 +168,12 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
 5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the story loses
    Ready until the product team approves the new version.
 6. **Plan.** At phase planning ([phases.md](phases.md)) the product owner has chosen to start the phase. Flo
-   proposes the Ready stories of this phase's slices whose dependencies are already demoed and accepted. Flo
+   proposes the Ready stories of this phase's slices whose needed demos are already [green](phases.md#when-a-demo-is-green). Flo
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
    at start and that value is on the phase issue; otherwise Flo reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
    from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
-   (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
+   (or unset) go on the phase issue. A slice is not held until the whole previous phase is green.
 
 ## workflow.md: Principle: the fleet checks intent, it does not gate runtime environments [owner]
 
@@ -813,12 +813,12 @@ A phase is not a calendar slot and not a time box. It is the ordering the depend
 number of phases for an epic equals the longest chain of dependent slices on its map. An epic may be one
 demonstrable chunk (one phase) or many. Phase count never comes from a calendar or an estimate.
 
-Dependent slices are a chain and must be demonstrated in order: each demo is accepted before the slice that
+Dependent slices are a chain and must be demonstrated in order: each demo is [green](phases.md#when-a-demo-is-green) before the slice that
 depends on it starts. Independent slices can be worked and demonstrated at any time without waiting. A slice does
 not wait for an unrelated slice in an earlier phase. Slices in the same phase have no dependency between them and
 may be worked in parallel, each branch on its own fleet instantiation. Before that fan-out, pin every shared
 cross-slice name in the epic map's `shared_contract` ([epic-map.md](epic-map.md#parallel-build-naming-consistency)).
-The phase stays the grouping and the demo unit: each slice is one demo the product owner accepts.
+The phase stays the grouping and the demo unit: each slice is one demo.
 
 ## phase-breakdown.md: Initiative [agent]
 
@@ -847,7 +847,7 @@ An Initiative Map is informational only and has no approval gate. Only the neste
 5. **Rev reviews the epic, then the product team approves the map.** The review is the same two-pass round as a
    story pull request. Until the review is clean and the team approves, none of the epic's stories can be planned
    into a phase.
-6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flo plans the slices whose dependencies are already accepted, the work runs, and each slice is demoed and accepted. A later slice does not wait for unrelated slices in an earlier phase.
+6. **Each phase runs** ([phases.md](phases.md)): the owner starts it, Flo plans the slices whose needed demos are already green, the work runs, and each slice's demo turns green. A later slice does not wait for unrelated slices in an earlier phase.
 7. **Human checkpoint.** At every phase demo, product leadership sees what is working and decides whether delivery is on track.
 
 Output: the epic map. Each node is one slice and one demo, labelled with something someone can see, not the technical
@@ -860,8 +860,8 @@ not time boxes. They are the ordering the dependency graph forces. A slice with 
 other slice is in phase `1 + the latest phase among its dependencies`. That derivation is the longest chain. An
 epic may be one demonstrable chunk (one phase) or many. The count never comes from a calendar or an estimate.
 
-Dependent slices are demonstrated in order. A slice starts only once every slice it depends on has been demoed and
-accepted. Independent slices can be worked and demonstrated at any time without waiting. A slice does not wait for
+Dependent slices are demonstrated in order. A slice starts only once every demo it needs is
+green. Independent slices can be worked and demonstrated at any time without waiting. A slice does not wait for
 an unrelated slice in an earlier phase. The phase stays the grouping and the demo unit.
 
 ## phase-breakdown.md: Time box is optional [agent]
@@ -869,7 +869,7 @@ an unrelated slice in an earlier phase. The phase stays the grouping and the dem
 `phase.duration_hours` has no default. It is unset unless the product owner sets a time box for that phase at
 phase start, recorded on the phase issue. The range, when a number is set, lives in [tunables.md](tunables.md) and
 `portal/src/config/schema.ts` (that table wins). Code must not hard-code a duration. When the value is unset, the
-phase runs until its slices are demoed and accepted. Story estimates may be summed for the owner, and work is not
+phase runs until its demos are green. Story estimates may be summed for the owner, and work is not
 refused, trimmed, or split to fit a clock. When the owner sets a time box, planning accepts only stories expected
 to finish inside it. Spend caps use `phase.budget_usd` and `phase.budget_warn_pct` the same way as before (a cap
 only when the product sets one).
@@ -884,10 +884,10 @@ number of phases in an epic equals the longest chain of dependent slices on that
 the chain (`phase = 1 + the latest phase among a slice's dependencies`; a slice with none is phase 1), never from
 a calendar or an estimate. An epic may be one demonstrable chunk (one phase) or many.
 
-Each slice ends with a live demo the product owner accepts. A slice may start once every slice it depends on has
-been demoed and accepted. It does not wait for unrelated slices, including other slices in an earlier phase.
-Independent slices can be worked and demonstrated at any time without waiting. Dependent slices are a chain and
-are demonstrated in order: each demo is accepted before the slice that depends on it starts.
+Each slice ends with a live demo. A slice may start once every demo it needs is [green](#when-a-demo-is-green). It does
+not wait for unrelated slices, including other slices in an earlier phase. Independent slices can be worked and
+demonstrated at any time without waiting. Dependent slices are a chain: the demos a slice needs are green before it
+starts.
 
 How a PRD becomes epics and maps is in [phase-breakdown.md](phase-breakdown.md). An optional time box, set only
 when the product owner wants one for this phase, is `phase.duration_hours` ([tunables.md](tunables.md)).
@@ -896,9 +896,9 @@ when the product owner wants one for this phase, is `phase.duration_hours` ([tun
 flowchart LR
   A[Epic map<br/>approved by the product team] --> B[Phase planning]
   B --> C[The phase<br/>Flo runs the delivery loop]
-  C --> D[Slice demos<br/>owner accepts each one]
+  C --> D[Slice demos<br/>each one turns green]
   D --> E[Retro]
-  E -- next slices whose<br/>dependencies are accepted --> B
+  E -- next slices whose<br/>demos are green --> B
 ```
 
 ## phases.md: On demand, not on a calendar [agent]
@@ -906,10 +906,24 @@ flowchart LR
 There is no phase until the product owner starts one. The owner chooses when. Two phases can be a day apart or a
 month apart. Nothing on a clock opens the next phase.
 
-A slice may be assigned only after every slice in its `depends_on` list has been demoed and accepted. Slices with
+A slice may be assigned only after the demos of every slice in its `depends_on` list are green. Slices with
 no dependency between them do not wait for each other. The phase stays the grouping the map computed and the unit
-the phase issue tracks. It is not a gate that holds every later slice until every slice in the previous phase is
-accepted.
+the phase issue tracks. It is not a gate that holds every later slice until every demo in the previous phase is
+green.
+
+## phases.md: When a demo is green [owner]
+
+Decided by Dale Sackrider, December 28, 2026.
+
+- **A demo that needs no person** (DETERMINISTIC on the map) is green when its stories are Done and its own checks have
+  passed. Nobody has to accept it.
+- **A demo that needs a person** (INTERACTIVE) is green only when that interaction has taken place and was signed off,
+  after its stories are Done and its checks have passed. The product team says what the interaction is. Anyone on the
+  product team may sign off, or let someone else do it for the team, including an agent. That sign-off counts fully.
+- **Work that needs a demo may start as soon as that demo is green.**
+
+The Product Portal keeps the record and shows it on the map's page ([map-progress.md](../docs/map-progress.md)). A demo
+stops being green when one of its stories is reopened or added, its checks fail, or the team takes the sign-off back.
 
 ## phases.md: What goes in a phase [agent]
 
@@ -926,13 +940,13 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 - `phase.duration_hours` has no default. It stays unset unless the product owner sets a time box for this phase
   at phase start. Flo records the value, or that it is unset, on the phase issue. Code reads that record and
   never fills in a duration.
-- When it is unset, the phase runs until each of its slices has been demoed and the owner has accepted the demo.
+- When it is unset, the phase runs until each of its demos is green.
   Flo may add up the stories' size estimates and tell the owner roughly how long those slices should take. It
   does not refuse, trim, or split work to fit a time box that was not set.
 - When the owner sets one, Flo only plans stories it expects to finish (reach Done: merged, and deployed to the
   configured environment when the product deploys) inside that box, using each story's size estimate. A story too
   big for that box is not Ready: it is split first (Archie or the author), and the epic map is updated to match.
-- The demo is live either way. The owner's availability is when the demo happens. A time box, if set, limits what
+- The demo is live either way. A demo that needs a person happens when that person has time. A time box, if set, limits what
   planning accepts. It does not replace the demo, and it does not make the next slice wait for unrelated work.
 
 ## phases.md: One phase, one phase issue [agent]
@@ -961,11 +975,11 @@ the epic issue are named on the phase issue.
    or split stories to fit a clock. The confirmed list, the estimate, the time box or "unset", and the budget go
    on the phase issue.
 2. **The work.** Flo runs the delivery loop ([workflow.md](workflow.md)). A slice is assigned only once the
-   slices it depends on are demoed and accepted.
+   demos it needs are green.
 3. **Demos.** Flo shows each slice's demo: what the map's "Working at end of phase" line promised for this layer,
    running. Each story that is Done is shown (merged, and deployed with a passing smoke check when the product
-   deploys). The owner accepts or reopens each slice. With no time box, the phase runs until those demos are
-   accepted. With a time box, the demos are still live; planning had already kept the stories inside the box.
+   deploys). A demo that needs a person is signed off or its work is reopened. With no time box, the phase runs until
+   those demos are green. With a time box, the demos are still live; planning had already kept the stories inside the box.
 4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
    this repo or the product's configuration, never silently.
 
@@ -1195,7 +1209,7 @@ appended only when fleet setup turns that add-on on.
 
 1. Done follows the Definition of Done, including deploy and a passing smoke check when the product
    deploys.
-2. Each slice ends with a demo the product owner accepts or reopens.
+2. Each slice ends with a demo. One that needs a person is signed off by the team, or by whom it asked to.
 
 ## working-agreement.md: Secrets [owner]
 

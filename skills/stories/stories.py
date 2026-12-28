@@ -60,6 +60,14 @@ def finish_story(arguments: dict, context: dict) -> str:
     return _ask(arguments, context, "POST", f"{STORIES}/finish", _pick(arguments, "story", "outcome"))
 
 
+def story_waiting(arguments: dict, context: dict) -> str:
+    return _ask(arguments, context, "POST", f"{STORIES}/waiting", {"story": arguments.get("story"), "on": arguments.get("on"), **_pick(arguments, "reason")})
+
+
+def demo_check(arguments: dict, context: dict) -> str:
+    return _ask(arguments, context, "POST", f"{STORIES}/demo-check", _pick(arguments, "map", "demo", "passed", "commit", "evidence"))
+
+
 def close_phase(arguments: dict, context: dict) -> str:
     return _ask(arguments, context, "POST", f"{STORIES}/close-phase", _pick(arguments, "phase"))
 
@@ -92,18 +100,27 @@ def tools() -> list[dict]:
             "stories": {"type": "array", "description": "Every Ready story of the phase, most important first, and every Done story that one of them needs. Never one that is neither Ready nor Done.", "items": {
                 "type": "object", "required": ["story"], "properties": {
                     "story": STORY, "depends_on": {"type": "array", "items": STORY, "description": "Stories that must be done first."},
-                    "done": {"type": "boolean", "description": "true when the story is already Done."}}}},
+                    "done": {"type": "boolean", "description": "true when the story is already Done."},
+                    "map": {"type": "string", "description": "The approved map the story is on, from its header."},
+                    "demo": {"type": "string", "description": "The demo on that map the story is for, from its header. Always together with map."}}}},
             "ended": {"type": "object", "description": "Only when a run of Cody ended: its story and run id.", "required": ["story", "run"], "properties": {"story": STORY, "run": {"type": "string"}}}}, ["phase", "stories"]),
         _tool("stories_next_round", "Before a story goes back to Cody: asks whether it may go on to another review round. `go` false means a budget is spent and the story stops, with the reason.", next_round, {
             "story": STORY, "head_sha": {"type": "string", "description": "The pull request head that was sent back, 40 characters."},
             "small_work": {"type": "boolean", "description": "true for small work, which stories_next never offers."}}, ["story", "head_sha"]),
-        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more).", finish_story, {
-            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost"]}}, ["story", "outcome"]),
+        _tool("stories_finish", "Gives a story's place back: done when the story is Done, released when it stops without being done and may start again, lost when its run of Cody ended with nothing to show and nothing to wait for (`retry` says whether to wake Cody once more), reopened when a Done story is open again. `demos_to_check` names the demos whose stories are now all done.", finish_story, {
+            "story": STORY, "outcome": {"type": "string", "enum": ["done", "released", "lost", "reopened"]}}, ["story", "outcome"]),
         _tool("stories_record_cost", "Says what one finished run was for, so its cost counts toward the right story and round. The portal reads the cost itself from the factory where it can. A run counts once. The answer has the phase budget when one is set.", record_cost, {
             "run": {"type": "string", "description": "The factory's run id."}, "cost_usd": {"type": "number", "description": "US dollars, only when you know it."},
             "agent": {"type": "string", "enum": ["flow", "archie", "cody", "rev", "juror", "tessa", "thanos", "finley"]},
             "story": STORY, "phase": {"type": "integer", "description": "The phase issue's number. Always for a run that was for no story."},
             "round": {"type": "integer", "description": "The review round the run was for, when the story has gone on since."}}, ["run", "agent"]),
+        _tool("stories_waiting", "Says that a story waits for somebody, so the map shows the team whom and why. Leave `on` out when it no longer waits.", story_waiting, {
+            "story": STORY, "on": {"type": "string", "description": "Whom it waits for, for example: the product owner."},
+            "reason": {"type": "string", "description": "What is needed from them, in one plain sentence."}}, ["story"]),
+        _tool("stories_demo_check", "Says whether a demo's own checks passed, once all its stories are done. A demo that needs no person is then green; one that does is ready for the team to try.", demo_check, {
+            "map": {"type": "string"}, "demo": {"type": "string"}, "passed": {"type": "boolean"},
+            "commit": {"type": "string", "description": "The commit the checks ran on, 40 characters."},
+            "evidence": {"type": "string", "description": "Where the result can be seen: a link, or one plain sentence."}}, ["map", "demo", "passed", "commit", "evidence"]),
         _tool("stories_close_phase", "Says that a phase is over, when you close its phase issue after the retro. Its budget then holds no more small work. Refused while one of its stories is in progress.", close_phase, {
             "phase": {"type": "integer", "description": "The phase issue's number."}}, ["phase"]),
     ]

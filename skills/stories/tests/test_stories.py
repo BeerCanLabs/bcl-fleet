@@ -38,6 +38,9 @@ class StoriesSkillTest(unittest.TestCase):
             ("stories_record_cost", {"run": "run-1", "cost_usd": 1.5, "agent": "rev", "story": 11}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "costUsd": 1.5, "agent": "rev", "story": 11})),
             ("stories_record_cost", {"run": "run-1", "agent": "rev"}, ("POST", "/api/runs/finish", {"productId": "shop", "runId": "run-1", "agent": "rev"})),
             ("stories_close_phase", {"phase": 7, "other": 1}, ("POST", "/api/products/shop/stories/close-phase", {"phase": 7})),
+            ("stories_waiting", {"story": 11, "on": "the product owner", "reason": "Which regions?"}, ("POST", "/api/products/shop/stories/waiting", {"story": 11, "on": "the product owner", "reason": "Which regions?"})),
+            ("stories_waiting", {"story": 11}, ("POST", "/api/products/shop/stories/waiting", {"story": 11, "on": None})),
+            ("stories_demo_check", {"map": "epic-3", "demo": "d1", "passed": True, "commit": "a" * 40, "evidence": "e", "other": 1}, ("POST", "/api/products/shop/stories/demo-check", {"map": "epic-3", "demo": "d1", "passed": True, "commit": "a" * 40, "evidence": "e"})),
             ("stories_finish", {"story": 11, "outcome": "done"}, ("POST", "/api/products/shop/stories/finish", {"story": 11, "outcome": "done"})),
         ):
             out, calls = self.ask(tool, (200, {"start": ["11"]}), product_id="shop", **arguments)
