@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, archie -->
 # Ad hoc small work
 
 A single-story request against one repo can enter the fleet without a planned batch of work. It goes through
@@ -48,6 +49,7 @@ After the product is recorded, Archie checks whether the request fits one story.
 The size check does not start the work.
 
 ## Start check
+<!-- rule-for: flow -->
 
 Flo runs the start check **before** small work starts. The check can only refuse or wait. It never grants a
 start that triage or the size check would not allow.

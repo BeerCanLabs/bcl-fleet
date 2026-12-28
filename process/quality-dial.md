@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, rev -->
 # Quality dial
 
 The **written spec is the source of truth**: the story's acceptance criteria plus this file. Any harness, including
@@ -20,13 +21,14 @@ jurors, and a pin pull request with any extra change takes this jury path. See
 
 ## Rev quality gate (see docs/rev-flip.md)
 <!-- rule-owner: dale -->
+<!-- rule-for: rev -->
 
 A story pull request is reviewed in two passes. Jurors raise findings; Rev merges and tallies. No jury reviews
 Rev's own review, because Rev does not review.
 
 1. **Pass 1, review.** `review.juror_count` jurors each review the pull request **directly** and independently
    against the story and [severity-rubric.md](severity-rubric.md), each producing its own findings. No juror sees
-   another juror's findings. When the count is 0, Rev reviews alone. Jurors use `review.juror_model_tier`; Rev uses
+   another juror's findings. No juror is started before the required checks are green. When the count is 0, Rev reviews alone. Jurors use `review.juror_model_tier`; Rev uses
    `review.rev_model_tier`.
 2. **All jurors found nothing.** The round is clean. No merge vote runs. Rev approves the reviewed head when
    required checks are green.
@@ -34,7 +36,8 @@ Rev's own review, because Rev does not review.
    finding. Rev adds nothing and drops nothing. The list handed to voters does not name which juror raised a
    finding. When jurors disagree on the severity, the highest one wins.
 4. **Pass 2, vote.** The same number of **new** jurors, not the pass 1 jurors, each vote keep or drop on every
-   finding in the merged list, without seeing the other votes.
+   finding in the merged list, without seeing the other votes. When only nits remain there is no vote: a nit never
+   blocks, so a vote could not change the outcome. The report still lists them (decided by Dale Sackrider, December 28, 2026).
 5. **Tally.** A blocker or bug is kept when keep votes meet `review.keep_threshold` for that severity. Nits are
    notes only and never block. An `owner-decision` finding is not a bug:
     it never sends the pull request back and never blocks merge ([review-loop.md](review-loop.md)).
@@ -58,6 +61,7 @@ The round report names, for each finding, who raised it, each vote, and who kept
 
 ## Epic review
 <!-- rule-owner: dale -->
+<!-- rule-for: flow, rev, archie -->
 
 An epic that passes the rest of its readiness check is reviewed in the same two passes before the product team is
 asked to approve it. Jurors review the epic text. Each finding names a section of the epic. Rev merges, new jurors

@@ -52,7 +52,9 @@ before(async () => {
   ].join('\n'));
   stub = spawn(process.execPath, [src], { env: { ...process.env, TOKLOG: stubLog, PORTFILE: portFile, MODEFILE: modeFile }, stdio: 'ignore' });
   for (let i = 0; i < 100 && !stubPort; i++) {
-    try { stubPort = Number(readFileSync(portFile, 'utf8')); } catch { await new Promise((r) => setTimeout(r, 50)); }
+    try { stubPort = Number(readFileSync(portFile, 'utf8')); } catch { /* not there yet */ }
+    // The file is empty for a moment before the port is in it, so wait then too.
+    if (!stubPort) await new Promise((r) => setTimeout(r, 50));
   }
   assert.ok(stubPort, 'token stub started');
 });

@@ -14,7 +14,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `epic-review-outcome` | Flo, Archie | Rev posts the epic round report. A send-back goes to Archie with the surviving findings; a clean round passes the epic to the team for approval |
 | `epic-map-approved` | Flo | The label `epic-map:approved` is applied. Flo accepts it only from a human whose role signs the product lens; otherwise it reverts the label |
 | `phase-start` / `phase-end` | Flo | The owner starts a phase, or the phase ends when each of its slices has been demoed and accepted. `phase.duration_hours` is unset unless the owner set a time box for this phase at start. A slice starts only after the slices it depends on are accepted, not after the whole previous phase |
-| `pr-opened` / `pr-updated` | Flo, Rev | A fleet PR opens or its head changes. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
+| `pr-opened` / `pr-updated` | Flo, Rev | A fleet PR opens, its head changes, or a draft is marked ready for review. A pull request in the product's deploy repo goes to Rev's pin check first (`process/pin-pull-requests.md`) |
 | `qa-requested` | Tessa | Flo asks Tessa to QA a story PR head |
 | `qa-result` | Flo | Tessa reports a `qa-result` (`schemas/qa-result.schema.json`). Flo moves the story to review on pass, or sends it back to Cody with the failing criteria on fail |
 | `review-requested` | Rev | Flo hands a PR to review, or to the pin check when the pull request is in the deploy repo |
@@ -41,7 +41,8 @@ as `done`.
 
 A harness that supports helpers (subagents) lets Rev start `review.juror_count` juror runs on distinct models of
 `review.juror_model_tier` and wakes Rev with `helper-ended` for each. A harness without helpers runs the juror reviews
-as separate skill calls.
+as separate skill calls. The packaged tool `review_run_jurors` does this on a factory
+([docs/rev-flip.md](../docs/rev-flip.md#6-helper-wakes)).
 
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and `helper_run`. Rev reads that one pull request's round
 record and confirms the pointer before acting. It does not list pull requests in every configured repo to find the

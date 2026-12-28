@@ -18,6 +18,7 @@ are today ([ux-designer-optional.md](ux-designer-optional.md)). Tessa (QA engine
 See [roles.md](roles.md). The product owner (PO) and the product's DoR signers are people.
 
 ## The loop
+<!-- rule-for: flow -->
 
 ```mermaid
 flowchart TD
@@ -56,6 +57,9 @@ flowchart TD
 
 ## Steps in prose
 
+### Planning and readiness
+<!-- rule-for: flow, archie, ux-designer -->
+
 0. **Epic map and epic review.** Before any story of an epic can be Ready, the epic has an epic map
    ([epic-map.md](epic-map.md)): Archie writes the data file, and the validator and renderer produce the picture.
    When the epic passes the rest of its readiness check, Flo asks Rev for a two-pass review of the epic text.
@@ -83,6 +87,10 @@ flowchart TD
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
    from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
+
+### Building
+<!-- rule-for: flow, cody -->
+
 7. **Assign.** Flo asks the Product Portal which Ready stories may start (`stories_next`,
    [skills/stories](../skills/stories/)) and wakes Cody once for each, one story in each run. Independent stories
    start side by side, up to `stories.max_parallel` (default 2, [tunables.md](tunables.md)); a story that needs another
@@ -100,9 +108,14 @@ flowchart TD
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
    where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
    Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
-   (`Preview: https://…`), and a visual or browser check.
+   (`Preview: https://…`), and a visual or browser check. When the work is done, Cody's self-check marks the draft ready for
+   review, or keeps it a draft and says why ([self-check.md](self-check.md)).
 9. **CI.** The repo's required checks run on every push. Flo moves the card to In Review when the PR is open
-   for review. A send-back keeps the card In Review.
+   and ready for review. Nobody reviews a draft. A send-back keeps the card In Review.
+
+### QA and review
+<!-- rule-for: flow, cody, rev, tessa, ux-designer -->
+
 10. **QA.** Flo asks Tessa to QA the story PR (`qa-requested`). Tessa reports one `qa-result`
    ([qa-contract.md](qa-contract.md)): pass or fail per acceptance criterion, with evidence. Flo gates on that
    result: a **pass** moves the story to review; a **fail** sends the story back to Cody with the failing criteria
@@ -121,6 +134,10 @@ flowchart TD
     with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
     not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
     merge gate. When `fleet.uxDesigner` is unset, this step is skipped.
+
+### Send-backs
+<!-- rule-for: flow, cody, rev -->
+
 12. **Send-back loop.** Before each send-back Flo asks whether the story may go on to another round
     (`stories_next_round`). When the phase budget is spent, or the round that just ended reached
     `review.round_budget_usd`, the story stops there with its reason, and goes on when the product owner raises the
@@ -133,6 +150,10 @@ flowchart TD
     ([review-loop.md](review-loop.md#when-a-story-stops)). Before a story is blocked, the gate retries a truncated or failed coder reply once and
     checks for an open pull request. A QA failure sends the story back to Cody with the failing
     criteria listed. A UX verdict is not a Rev send-back.
+
+### Merge to demo
+<!-- rule-for: flow, cody, rev, thanos -->
+
 13. **Merge.** On a clean verdict and green required checks on the same head SHA, Flo merges at that SHA. Open
     owner questions do not block the merge; they wait on the digest for a person. A
     pin-only pull request merges on Rev's pin-check approval of that head. Nobody merges an unreviewed head. A
@@ -155,6 +176,7 @@ Promotion beyond it belongs to the adopting company's CD pipeline; see
 [Principle: the fleet checks intent, it does not gate runtime environments](#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments).
 
 ## Principle: the fleet checks intent, it does not gate runtime environments
+<!-- rule-owner: dale -->
 
 The aim of the fleet is to make sure that what gets built matches the intent. The fleet does not gate work from
 being realized in a runtime environment. (Dale Sackrider, December 27, 2026.)
@@ -201,6 +223,7 @@ GitHub calls only for that repo. Recovery after an un-pause is per product, or b
 [scale.md](scale.md).
 
 ## Work outside the loop
+<!-- rule-for: flow, cody, archie -->
 
 Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
 quality gate. They follow the same work-online rules: push as you go, keep the handoff note current, and stop

@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import fleet_attempts
+import jurors
 import pin_check
 import portal_record
 from fleet_epic import changed_sections, sections
@@ -81,6 +82,12 @@ def attempts_tool(arguments: dict, context: dict) -> str:
     return answer(fleet_attempts.run, repo, pr, arguments.get("max_retry_loops"), dry=is_dry(arguments, context), plan={"repo": repo, "pr": pr})
 
 
+def run_jurors(arguments: dict, context: dict) -> str:
+    keys = ("repo", "pr", "stage", "previous_kept", "voter_list", "head_sha", "config")
+    given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
+    return answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
+
+
 def tools() -> list[dict]:
     return [
         {
@@ -88,6 +95,25 @@ def tools() -> list[dict]:
             "description": "Returns the instructions of the fleet's review skill: its needs, actions, rules and errors. Call this before using the skill.",
             "parameters": {"type": "object", "properties": {}},
             "handler": instructions,
+        },
+        {
+            "name": "review_run_jurors",
+            "description": "Runs one pass of a round on a pull request: starts every juror at the same time, each on its own model, stops waiting for one at review.juror_timeout_seconds, asks it once more, then replaces it. A long diff goes to every juror in parts, each a paid run; started counts them. Reads the diff, the story, the required checks, the last reviewed head and the lines changed since then from GitHub. Starts nobody when the checks are not green, the story has stopped, the change has to be split, or only nits are left to vote on; outcome says which. Pass 1 returns reviews for tally_merge_reviews and tally_votes, pass 2 (stage vote) returns ballots for tally_votes. Give the tally the reviews or ballots of every other outcome that has them too (panel_incomplete, answers_too_large, head_unknown, needs_split on a vote), and post its report: it is one of the story's failed attempts.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name"},
+                    "pr": {"type": "integer", "minimum": 1},
+                    "stage": {"type": "string", "enum": ["review", "vote"], "description": "review (pass 1, the default) or vote (pass 2)."},
+                    "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "Pass 1, required from round 2 on: the kept list of the last round."},
+                    "voter_list": {"type": "array", "items": {"type": "object"}, "description": "Pass 2: voter_list from tally_merge_reviews, unchanged."},
+                    "head_sha": {"type": "string", "description": "Pass 2: the head_sha pass 1 returned."},
+                    "config": {"type": "object", "description": "The product's resolved review settings: juror_count, juror_timeout_seconds, diff_split_limit_bytes, require_distinct_juror_models, max_retry_loops."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "pr"],
+            },
+            "handler": run_jurors,
         },
         {
             "name": "review_check_findings",

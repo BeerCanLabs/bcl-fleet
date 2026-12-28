@@ -3,7 +3,7 @@
 // environment, the image store is a builds directory, and hosting is a Node process running the deployed build.
 
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod, symlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -38,16 +38,25 @@ async function exists(p: string): Promise<boolean> {
   try { await access(p); return true; } catch { return false; }
 }
 
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.on('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
+const FIRST_PORT = 20_000;
+const PORTS = 10_000;
+
+/**
+ * A port for a local app or database, which keeps it for as long as the environment is there. From a range that systems
+ * with their usual settings never give out by themselves: a port the system chose could be taken by any program's next
+ * connection before the server starts, or while the server is stopped for the next deploy.
+ */
+export async function freePort(pick: () => number = () => FIRST_PORT + randomInt(PORTS)): Promise<number> {
+  for (let tries = 0; tries < 200; tries++) {
+    const port = pick();
+    const free = await new Promise<boolean>((done, fail) => {
+      const s = createServer();
+      s.once('error', (err: NodeJS.ErrnoException) => (err.code === 'EADDRINUSE' || err.code === 'EACCES' ? done(false) : fail(err)));
+      s.listen(port, '127.0.0.1', () => s.close(() => done(true)));
     });
-  });
+    if (free) return port;
+  }
+  throw new Error(`no free port from ${FIRST_PORT} to ${FIRST_PORT + PORTS - 1} on this machine`);
 }
 
 /** Directory holding the PostgreSQL server programs (initdb, pg_ctl, postgres), or undefined when not installed. */

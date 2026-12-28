@@ -5,20 +5,22 @@ id, version, inputs (JSON Schema), outputs (JSON Schema), errors, side effects, 
 A skill never names a harness and never holds a credential.
 
 See [SKILL_SPEC.md](SKILL_SPEC.md) for the format. The skills the fleet agents adopt (`board-ops`, `epic-map`,
-`onboard-product`, `review`, `stories`, `tally`, `triage`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
+`onboard-product`, `review`, `rules`, `self-check`, `stories`, `tally`, `triage`, `qa`, `qa-browser`, `qa-load`, `aws-deploy`, `cloud-deploy`) are also factory skill packages: their
 `skill.yaml` is the factory manifest and their contract is in `fleet-skill.yaml`.
 
 | Skill | Purpose | Status |
 |---|---|---|
 | [qa/](qa/) | Tessa's independent acceptance-criteria run; returns one `qa-result` | gate tool `qa_result_gate`; the run is a contract draft |
+| [rules/](rules/) | Every agent's rule sheet, made from `process/`, and the check of who may change a rule | tools `rules_sheet`, `rules_check_change` |
+| [self-check/](self-check/) | Cody checks the tests and every acceptance criterion before a story's pull request is ready for review | tool `self_check_ready_for_review` |
 | [triage/](triage/) | Ad hoc small-work intake: record the product that owns the request's repo, Archie's size check, and Flo's start check before the work starts; a refusal is recorded on the request. Flo and Archie call the Product Portal with it, through the factory | skill package |
 | [pin-check/](pin-check/) | Rev's mechanical check of a pin-only deploy pull request; no jurors | contract; the tool is `review_pin_check` in `review` |
 | [ux-verdict/](ux-verdict/) | UX verdict on a pull request that changes a screen (checklist, evidence, approve or changes requested) | contract draft |
 
-| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_check_findings`, `review_pin_check`, `review_record_epic` |
+| [review/](review/) | Two-pass round on a story PR or an epic: juror reviews, Rev merge, new juror votes, round report | reference implementation; tools `review_run_jurors`, `review_attempts`, `review_check_findings`, `review_pin_check`, `review_record_epic` |
 | [tally/](tally/) | Merge findings without adding or dropping one; tally keep/drop votes | implementation; tools `tally_merge_reviews`, `tally_votes`, `tally_epic_votes` |
 | [open-questions/](open-questions/) | Owner questions, safe placeholders, PR listing, and the owner digest | contract draft |
-| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`; the board moves are a contract draft |
+| [board-ops/](board-ops/) | Phase issue lifecycle, card moves, field updates on the product board | gate tools `board_ops_merge_gate`, `board_ops_qa_gate`, `board_ops_attempts`; the board moves are a contract draft |
 | [onboard-product/](onboard-product/) | Flo, on a factory: create a brand-new product's repo, its linked board, and commit the portal's `sdlc.yaml` | implementation |
 | [stories/](stories/) | Flo asks the Product Portal which Ready stories may start now, side by side up to `stories.max_parallel`, and gives a story's place back | skill package |
 | [work-online/](work-online/) | Push as you go, handoff notes, resume from GitHub, stop if nowhere to push | contract draft |

@@ -1,3 +1,4 @@
+import { needsVote } from '../../tally/src/merge.ts';
 import { formatMarker, oneLine } from './marker.ts';
 import { redactFindingText } from './secrets.ts';
 import type { Ballot, Finding, JurorReview, LateBlocker, MergedFinding, PriorQuestion, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
@@ -69,6 +70,7 @@ export function renderReport(input: {
     lines.push('', 'All juror reviews found nothing. No vote ran.');
   } else if (input.merged.some(listed)) {
     lines.push('', '### Merged findings', '');
+    if (input.kind === 'tally' && !input.ballots.length && !needsVote(input.merged)) lines.push('Only nits remained. No vote ran.', '');
     for (const m of input.merged.filter(listed)) {
       const votes = input.ballots.flatMap((b) => b.votes.filter((v) => v.finding_id === m.id).map((v) => `${v.voter}=${v.vote}`));
       lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${textOf(m)}`);
