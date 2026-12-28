@@ -18,6 +18,7 @@ import { MemorySessionStore, SESSION_LIMITS, sessionLimitsFromEnv, type FactoryG
 import { isProductMember, memberRole, productMembers } from '../src/intake/access.ts';
 import { inlineScripts, sameOriginWrite } from '../src/security-headers.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
+import { freePort } from './helpers/free-port.ts';
 
 const MIN = 60_000;
 const grant: FactoryGrant = { accessToken: 'a', refreshToken: 'r', clientId: 'c', tokenEndpoint: 'http://f.test/token', resource: 'http://f.test/api' };
@@ -120,7 +121,7 @@ async function fakeFactory(opts: { revocation?: 'yes' | 'no' | 'elsewhere' } = {
 async function rig(factory?: Awaited<ReturnType<typeof fakeFactory>>, extra: Partial<PortalDeps> = {}) {
   const registry = new InMemoryProductRegistry();
   const probe = createServer();
-  const port = await new Promise<number>((r) => probe.listen(0, '127.0.0.1', () => { const p = (probe.address() as AddressInfo).port; probe.close(() => r(p)); }));
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const server = createPortal({
     registry, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'x',
@@ -325,7 +326,7 @@ test('with the development sign-in on, only this machine can reach the portal', 
   try {
     for (const typed of [true, false]) {
       const probe = createServer();
-      const port = await new Promise<number>((r) => probe.listen(0, () => { const x = (probe.address() as AddressInfo).port; probe.close(() => r(x)); }));
+      const port = await freePort();
       const env: NodeJS.ProcessEnv = { ...process.env, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: typed ? '1' : '' };
       for (const k of ['NODE_TEST_CONTEXT', 'PORTAL_FACTORY_URL', 'PORTAL_PUBLIC_URL']) delete env[k];
       const child = spawn(process.execPath, [fileURLToPath(new URL('../src/server.ts', import.meta.url))], { env, stdio: 'ignore' });

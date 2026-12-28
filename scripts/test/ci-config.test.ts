@@ -107,3 +107,28 @@ test('the portal image is built from an allow list', () => {
   const rules = read('portal/Dockerfile.dockerignore').split('\n').filter((l) => l && !l.startsWith('#'));
   assert.equal(rules[0], '*');
 });
+
+test('the end of a build log names each failed test with the first line of its error', async () => {
+  const { failures } = await import('../ci/test.mjs' as string) as { failures(job: { kind: string }, out: string): Array<{ name: string; error: string }> };
+  const dir = mkdtempSync(join(tmpdir(), 'ci-failures-'));
+  try {
+    writeFileSync(join(dir, 'a.test.mjs'), `import { test } from 'node:test'; import assert from 'node:assert/strict';
+test('fine', () => {});
+test('one line', () => { throw new Error('the port is taken'); });
+test('many lines', () => assert.deepEqual([1], [2], undefined));
+test('outer', async (t) => { await t.test('inner', () => { throw new Error('deep'); }); });`);
+    const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
+    const node = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(dir, 'a.test.mjs')], { encoding: 'utf8', env });
+    assert.deepEqual(failures({ kind: 'node' }, node.stdout), [
+      { name: 'one line', error: 'the port is taken' }, { name: 'many lines', error: 'Expected values to be strictly deep-equal:' }, { name: 'inner', error: 'deep' },
+    ]);
+    writeFileSync(join(dir, 'test_a.py'), `import unittest
+class T(unittest.TestCase):
+    def test_no(self): self.assertEqual(1, 2)
+    def test_boom(self): raise ValueError("bad\\nmore")
+`);
+    const python = spawnSync('python3', ['-B', '-m', 'unittest', 'discover', '-s', dir], { encoding: 'utf8' });
+    assert.deepEqual(failures({ kind: 'python' }, python.stdout + python.stderr).map((f) => f.error), ['ValueError: bad', 'AssertionError: 1 != 2']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.deepEqual(failures({ kind: 'typecheck' }, 'src/a.ts(1,1): error TS1\n\n'), [{ name: '(no failed test was reported)', error: 'src/a.ts(1,1): error TS1' }]);
+});

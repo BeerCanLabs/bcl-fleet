@@ -17,7 +17,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)).replace(/\/$/, '');
 const JOB_TIMEOUT_MS = 10 * 60 * 1000;
@@ -175,6 +175,36 @@ function counts(job, out) {
   return { tests: 0, skipped: 0, failed: 0, slow: [], skips: [] };
 }
 
+/** Each failed test of a job with the first line of its error, or the job's last line when no test reported the failure. */
+export function failures(job, out) {
+  const lines = out.split('\n');
+  const found = [];
+  if (job.kind === 'node') {
+    lines.forEach((line, i) => {
+      const name = /^\s*not ok \d+ - (.*)$/.exec(line)?.[1];
+      // "todo" tests may fail; a file or suite that fails only because of a test in it adds nothing.
+      if (!name || / # TODO\b/.test(name)) return;
+      const end = lines.findIndex((l, k) => k > i && /^\s*\.\.\.$/.test(l));
+      const block = lines.slice(i + 1, end < 0 ? i + 40 : end);
+      if (block.some((l) => /failureType: '(subtestsFailed|testCodeFailure)'/.test(l)) && block.some((l) => /error: '\d+ subtests? failed'/.test(l))) return;
+      const at = block.findIndex((l) => /^\s*error: /.test(l));
+      const said = at < 0 ? '' : block[at].replace(/^\s*error: /, '');
+      const error = /^\|-?$/.test(said) ? block.slice(at + 1).find((l) => l.trim()) ?? '' : said.replace(/^'|'$/g, '');
+      found.push({ name, error: error.trim() });
+    });
+  } else if (job.kind === 'python') {
+    lines.forEach((line, i) => {
+      const name = /^(?:FAIL|ERROR): (.*)$/.exec(line)?.[1];
+      if (!name) return;
+      const next = lines.findIndex((l, k) => k > i + 1 && /^(={20,}|-{20,}|Ran \d+ tests?)/.test(l));
+      const last = lines.slice(i + 2, next < 0 ? undefined : next).filter((l) => /^\S/.test(l) && !l.startsWith('Traceback')).at(0);
+      found.push({ name, error: last ?? '' });
+    });
+  }
+  if (!found.length) found.push({ name: '(no failed test was reported)', error: lines.filter((l) => l.trim()).at(-1)?.trim() ?? 'no output' });
+  return found;
+}
+
 async function main(argv) {
   const { jobs: every, orphans } = allJobs();
   if (orphans.length) {
@@ -224,7 +254,9 @@ async function main(argv) {
   if (skips.length) console.log(`\nnot run:\n${skips.map((s) => `  ${s}`).join('\n')}`);
   const bad = results.filter((r) => !r.ok);
   console.log(`\n${bad.length ? `FAILED: ${bad.map((r) => r.job.name).join(', ')}` : 'all jobs passed'} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  // Last, so the end of a build log is enough to see what failed.
+  for (const r of bad) for (const f of failures(r.job, r.out)) console.log(`  ${r.job.name}: ${f.name}\n      ${f.error.slice(0, 300)}`);
   return bad.length ? 1 : 0;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));

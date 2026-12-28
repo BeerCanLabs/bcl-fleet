@@ -2,27 +2,16 @@
 // (docs/guided-setup.md, "The grooming command-line tool's list uses the product's current team").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, cpSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'node:net';
+import { freePort } from './helpers/free-port.ts';
+import { runNode } from './helpers/run-command.ts';
 
 const serverTs = fileURLToPath(new URL('../src/server.ts', import.meta.url));
 const cliTs = fileURLToPath(new URL('../src/grooming/cli.ts', import.meta.url));
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
-}
 
 async function startPortal(dataDir: string): Promise<{ base: string; child: ChildProcess }> {
   const port = await freePort();
@@ -57,8 +46,8 @@ async function call(base: string, method: string, path: string, headers: Record<
   return { status: res.status, text: await res.text() };
 }
 
-function list(dataDir: string, actor: string, product = 'pantry-list') {
-  const r = spawnSync(process.execPath, [cliTs, 'list', '--product', product, '--actor', actor, '--data', dataDir], { encoding: 'utf8', timeout: 30000 });
+async function list(dataDir: string, actor: string, product = 'pantry-list') {
+  const r = await runNode([cliTs, 'list', '--product', product, '--actor', actor, '--data', dataDir]);
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 }
 
@@ -103,21 +92,21 @@ function assertRefused(r: { code: number | null; out: string; err: string }, who
 test("after a team change, the grooming command-line tool's list shows grooming only to the product's current team", async () => {
   const dataDir = await portalData(true);
   const before = readFileSync(join(dataDir, 'products.json'), 'utf8');
-  for (const who of ['tl.lee', 'quinn.qa', 'other.po']) assertRefused(list(dataDir, who), who);
-  for (const who of ['new.ned', 'pat.po', 'dee.sign', 'dev.dan']) assertListed(list(dataDir, who), who);
+  for (const who of ['tl.lee', 'quinn.qa', 'other.po']) assertRefused(await list(dataDir, who), who);
+  for (const who of ['new.ned', 'pat.po', 'dee.sign', 'dev.dan']) assertListed(await list(dataDir, who), who);
   const env = { ...process.env, PORTAL_DATA_DIR: dataDir };
-  const viaEnv = spawnSync(process.execPath, [cliTs, 'list', '--product', 'pantry-list', '--actor', 'tl.lee'], { encoding: 'utf8', env, timeout: 30000 });
+  const viaEnv = await runNode([cliTs, 'list', '--product', 'pantry-list', '--actor', 'tl.lee'], { env });
   assert.equal(viaEnv.status, 1, 'removed member through PORTAL_DATA_DIR');
   assert.equal(readFileSync(join(dataDir, 'products.json'), 'utf8'), before, 'list changes nothing');
-  const unknown = list(dataDir, 'pat.po', 'no-such');
+  const unknown = await list(dataDir, 'pat.po', 'no-such');
   assert.equal(unknown.code, 1);
   assert.match(unknown.err, /^grooming_not_found/);
 });
 
 test('with no team change, the list answers as before', async () => {
   const dataDir = await portalData(false);
-  for (const who of ['pat.po', 'tl.lee', 'dee.sign', 'dev.dan', 'quinn.qa']) assertListed(list(dataDir, who), who);
-  for (const who of ['new.ned', 'other.po', '']) assertRefused(list(dataDir, who), who || 'no actor');
+  for (const who of ['pat.po', 'tl.lee', 'dee.sign', 'dev.dan', 'quinn.qa']) assertListed(await list(dataDir, who), who);
+  for (const who of ['new.ned', 'other.po', '']) assertRefused(await list(dataDir, who), who || 'no actor');
 });
 
 test('with no products.json, or a product not listed in it, the list keeps using the team kept in the grooming record', async () => {
@@ -127,7 +116,7 @@ test('with no products.json, or a product not listed in it, the list keeps using
   writeFileSync(prdFile, prd);
   const teamFile = join(cliDir, 'team.yaml');
   writeFileSync(teamFile, team0.map((m) => `- id: ${m.id}\n  role: ${m.role}\n`).join(''));
-  const proposed = spawnSync(process.execPath, [cliTs, 'propose', prdFile, '--product', 'pantry-list', '--team', teamFile, '--data', cliDir], { encoding: 'utf8', timeout: 30000 });
+  const proposed = await runNode([cliTs, 'propose', prdFile, '--product', 'pantry-list', '--team', teamFile, '--data', cliDir]);
   assert.equal(proposed.status, 0, proposed.stderr);
   assert.ok(!existsSync(join(cliDir, 'products.json')));
 
@@ -142,8 +131,8 @@ test('with no products.json, or a product not listed in it, the list keeps using
   writeFileSync(join(notListed, 'products.json'), JSON.stringify(pj));
 
   for (const dir of [cliDir, noRegistry, notListed]) {
-    for (const who of ['pat.po', 'tl.lee', 'quinn.qa']) assertListed(list(dir, who), who + ' in ' + dir);
-    for (const who of ['new.ned', 'other.po']) assertRefused(list(dir, who), who + ' in ' + dir);
+    for (const who of ['pat.po', 'tl.lee', 'quinn.qa']) assertListed(await list(dir, who), who + ' in ' + dir);
+    for (const who of ['new.ned', 'other.po']) assertRefused(await list(dir, who), who + ' in ' + dir);
   }
 });
 
@@ -154,7 +143,7 @@ test('a products.json that cannot be used makes the list fail closed without pri
     cpSync(portalDir, dir, { recursive: true });
     writeFileSync(join(dir, 'products.json'), content);
     for (const who of ['pat.po', 'tl.lee', 'new.ned']) {
-      const r = list(dir, who);
+      const r = await list(dir, who);
       assert.equal(r.code, 1, who + ' ' + content);
       assert.equal(r.out, '', who + ' sees nothing');
       assert.match(r.err, /^registry_file_unreadable: products\.json/, r.err);
