@@ -67,10 +67,12 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     if (td.code !== 0) return fail(`cannot read task definition ${name}`);
     let def: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string }> } };
+      const parsed = JSON.parse(td.stdout) as { taskDefinition: Record<string, unknown> & { containerDefinitions: Array<{ image: string; environment?: Array<{ name: string; value: string }> }> } };
       def = parsed.taskDefinition;
       for (const k of ['taskDefinitionArn', 'revision', 'status', 'requiresAttributes', 'compatibilities', 'registeredAt', 'registeredBy']) delete def[k];
-      parsed.taskDefinition.containerDefinitions[0]!.image = input.image;
+      const app = parsed.taskDefinition.containerDefinitions[0]!;
+      app.image = input.image;
+      app.environment = [...(app.environment ?? []).filter((v) => v.name !== 'BUILD_SHA'), { name: 'BUILD_SHA', value: sha }];
     } catch { return fail('task definition could not be read'); }
     const reg = await exec('aws', ['ecs', 'register-task-definition', '--cli-input-json', JSON.stringify(def), '--region', env.region, '--output', 'json', ...c.args], { env: childEnv });
     if (reg.code !== 0) return fail('could not register the new task definition');
@@ -94,7 +96,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
     const c = await resolveCredentialAsync('gcp', env.credentialRef);
     if (!c.ok && c.via === 'keymaster') return fail(c.reason ?? 'credential reference could not be resolved');
     const childEnv = credentialChildEnv(c);
-    const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
+    const up = await exec('gcloud', ['run', 'services', 'update', name, '--image', input.image, '--update-env-vars', 'BUILD_SHA=' + sha, '--region', env.region, '--project', env.account, '--format=value(status.url)', ...c.args], { env: childEnv, timeoutMs: 900_000 });
     if (up.code !== 0) return fail('could not update the Cloud Run service');
     url = up.stdout.trim() ? `${up.stdout.trim().replace(/\/$/, '')}/` : null;
   }
