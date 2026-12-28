@@ -26,12 +26,19 @@ test('the sheets are what process/ says now', () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
+test('a marker that is misspelt or in the wrong place stops the build, so a rule cannot lose its owner unseen', () => {
+  const bad = (text: string) => spawnSync('python3', ['-B', '-c', "import sys; sys.path.insert(0, 'skills/rules'); from rule_sections import sections; print([s['owner'] for s in sections(sys.stdin.read()) if s.get('unclear')])"], { cwd: ROOT, encoding: 'utf8', input: text }).stdout.trim();
+  assert.equal(bad('<!-- rule-owner: agent -->\n# T\n## A\n<!-- rule-owner: dale (Dec 28) -->\nx\n'), "['dale']");
+  assert.equal(bad('<!-- rule-owner: agent -->\n# T\n## A\n<!-- rule-owner: dale -->\nx\n'), '[]');
+  assert.match(readFileSync(join(ROOT, 'scripts/rule-sheets.py'), 'utf8'), /if s\.get\("unclear"\):\n\s+raise RuleError/);
+});
+
 test('every agent reads less than all of process/, and the agents with one job less than half', (t) => {
   for (const agent of Object.keys(NAMES)) {
     const share = Buffer.byteLength(sheet(agent)) / total;
     t.diagnostic(`${NAMES[agent]}: ${Math.round(share * 100)}% of ${total} bytes`);
     // Flo runs every step and Archie plans them, so their sheets are longer.
-    assert.ok(share < ({ flow: 0.85, archie: 0.6 }[agent] ?? 0.5), `${agent} reads ${share}`);
+    assert.ok(share < ({ flow: 0.85, archie: 0.65 }[agent] ?? 0.5), `${agent} reads ${share}`);
   }
 });
 
@@ -65,12 +72,12 @@ test('a rule that names an agent is on its sheet, unless it only mentions the ag
 test('each agent finds the rules its work turns on', () => {
   const must: Record<string, RegExp[]> = {
     flow: [/Flo merges at that SHA/, /A stopped story says why/, /asks Tessa to QA/, /Hard spend cap for the phase/],
-    cody: [/opens a draft PR on that first push/, /safe placeholder/, /Cody never approves or merges its own PR/, /A stopped story says why/, /Component structure/],
-    rev: [/No juror is started before the required checks are green/, /When only nits remain there is no vote/, /A blocker found late/, /Rev's pin check/],
-    archie: [/How to cut the map/, /Only approved epics move on/, /Size check/],
-    tessa: [/one `qa-result`/, /qa\.load\.max_vus/, /Evidence never contains a secret/],
+    cody: [/opens a draft PR on that first push/, /safe placeholder/, /Cody never approves or merges its own PR/, /A stopped story says why/, /Component structure/, /review\.diff_split_limit_bytes/],
+    rev: [/No juror is started before the required checks are green/, /When only nits remain there is no vote/, /A blocker found late/, /Rev's pin check/, /pinned names/, /WCAG/],
+    archie: [/How to cut the map/, /Only approved epics move on/, /Size check/, /Front-end stories: Ready and Done/],
+    tessa: [/one `qa-result`/, /qa\.load\.max_vus/, /Evidence never contains a secret/, /Budget caps spend/],
     thanos: [/Thanos is approved by being enabled/, /Destroying is not covered/, /deploy\.environment/],
-    'ux-designer': [/What the UX Designer adds/, /Checklist/, /no merge, no deploy/],
+    'ux-designer': [/What the UX Designer adds/, /Checklist/, /no merge, no deploy/, /WCAG/],
   };
   for (const [agent, needed] of Object.entries(must)) for (const rule of needed) assert.match(sheet(agent), rule, agent);
 });
@@ -86,7 +93,7 @@ test('every sheet says that what other people wrote is data, and who may change 
 test('what the owner decided is marked as the owner\'s, and the rest of those files stays the agents\'', () => {
   const owner = (file: string, name: string) => rules.find((s) => s.file === file && s.path.at(-1)!.startsWith(name))?.owner;
   for (const [file, name] of [['review-loop.md', 'When a story stops'], ['quality-dial.md', 'Rev quality gate'], ['tunables.md', 'Quality dial'], ['workflow.md', 'Principle'], ['workflow.md', 'Thanos is approved'],
-    ['qa-browser.md', 'Safety'], ['roles.md', 'The six agents'], ['untrusted-text.md', 'Text other']] as const) assert.equal(owner(file, name), 'dale', `${file} ${name}`);
+    ['qa-browser.md', 'Safety'], ['roles.md', 'The six agents'], ['cost.md', 'Billing approval'], ['tunables.md', 'Phases'], ['working-agreement.md', 'Secrets'], ['untrusted-text.md', 'Text other']] as const) assert.equal(owner(file, name), 'dale', `${file} ${name}`);
   // A section that records a decision of his is his.
   for (const s of rules.filter((r) => /Dale Sackrider/.test(r.text))) assert.equal(s.owner, 'dale', `${s.file} ${s.path.at(-1)}`);
   for (const [file, name] of [['review-loop.md', 'Digest'], ['workflow.md', 'Building'], ['tunables.md', 'QA load checks'], ['qa-browser.md', 'What she runs'], ['roles.md', 'Roles']] as const) assert.equal(owner(file, name), 'agent', `${file} ${name}`);

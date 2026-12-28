@@ -2,17 +2,20 @@
 
 The markers are HTML comments (docs/RULE_OWNERS.md). Before the first heading they cover the file; on the lines right
 after a heading they cover that section and the ones under it; after the title they cover only the lines up to the next
-heading. Without an owner marker a rule is the owner's. Without a
-rule-for marker it is for every agent.
+heading. Without an owner marker, or with one that is misspelt or in another place, a rule is the owner's. Without a rule-for marker it is for every agent.
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 
 AGENTS = {"flow": "Flo", "cody": "Cody", "rev": "Rev", "archie": "Archie", "tessa": "Tessa", "thanos": "Thanos", "ux-designer": "UX Designer"}
 OWNER, AGENT = "dale", "agent"
 _HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
 _MARKER = re.compile(r"\s*(?:<!--|#)\s*(rule-owner|rule-for):\s*([A-Za-z, -]*?)\s*(?:-->)?\s*$")
+
+
+_LIKE_MARKER = re.compile(r"rule[\s_-]*(?:owner|for)\s*:", re.IGNORECASE)
 
 
 class RuleError(ValueError):
@@ -22,11 +25,13 @@ class RuleError(ValueError):
 def _markers(lines: list[str], where: str) -> dict:
     """The markers on the first lines. An owner marker that says anything but `agent` leaves the rule with the owner."""
     owners, agents = set(), None
+    placed = True
     for line in lines:
-        m = _MARKER.fullmatch(line)
+        m = _MARKER.fullmatch(line) if placed else None
         if not m:
-            if line.strip():
-                break
+            placed = placed and not line.strip()
+            if _LIKE_MARKER.search(line):
+                owners.add("unclear")
             continue
         if m.group(1) == "rule-owner":
             owners.add(m.group(2).strip().lower())
@@ -35,7 +40,29 @@ def _markers(lines: list[str], where: str) -> dict:
             unknown = [a for a in agents if a not in AGENTS and a != "none"]
             if unknown or not agents:
                 raise RuleError(f"{where}: rule-for names {', '.join(unknown) or 'nobody'}")
-    return {**({"owner": AGENT if owners == {AGENT} else OWNER} if owners else {}), **({"for": [] if agents == ["none"] else agents} if agents else {})}
+    return {**({"owner": AGENT if owners == {AGENT} else OWNER} if owners else {}), **({"unclear": True} if owners - {AGENT, OWNER} else {}), **({"for": [] if agents == ["none"] else agents} if agents else {})}
+
+
+def _plain_title(title: str) -> str:
+    """A heading without what does not show: closing #s and characters of no width."""
+    shown = "".join(c for c in title if unicodedata.category(c) != "Cf")
+    return re.sub(r"\s+#+$", "", shown).strip()
+
+
+def _key(path: tuple) -> tuple:
+    return tuple(unicodedata.normalize("NFKC", p).casefold() for p in path)
+
+
+def left_open(text: str) -> str | None:
+    """A comment or code block that is never closed: on GitHub it hides every rule after it."""
+    if re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).count("<!--"):
+        return "a comment is not closed"
+    fence = None
+    for line in text.split("\n"):
+        tick = re.match(r"\s*(```+|~~~+)", line)
+        if tick and (fence is None or tick.group(1).startswith(fence)):
+            fence = None if fence else tick.group(1)
+    return "a code block is not closed" if fence else None
 
 
 def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
@@ -44,7 +71,7 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
     `text` is the section's own lines, markers included, without those of the sections under it. A file that is not
     Markdown is one section.
     """
-    lines = text.splitlines()
+    lines = text.replace("\r\n", "\n").split("\n")
     cuts, fence = [], None
     for i, line in enumerate(lines if markdown else []):
         tick = re.match(r"\s*(```+|~~~+)", line)
@@ -62,40 +89,49 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
         above = stack[-1] if stack else out[0]
         # The title of a file is over everything in it, so its markers cover only its own lines.
         source = above if above["level"] > 1 else out[0]
+        title = _plain_title(title)
         section = {"path": (*above["path"], title), "level": level, "owner": source["owner"], "for": source["for"], **_markers(body[1:], f"{file} {title}"), "text": "\n".join(body)}
-        if any(s["path"] == section["path"] for s in out):
+        if any(_key(s["path"]) == _key(section["path"]) for s in out):
             raise RuleError(f"{file}: two sections are named {' > '.join(section['path'])}")
         stack.append(section)
         out.append(section)
     return out
 
 
-def refused_changes(before: str | None, after: str | None, file: str = "") -> list[dict]:
+def refused_changes(before: str | None, after: str | None, file: str = "", latest: str | None = None) -> list[dict]:
     """The parts of a change to one rule file that an agent may not make: [{file, section, why}]. Empty: all allowed.
 
-    Ownership is read from the text before the change, so a change cannot make a rule the agent's own first.
+    Ownership is read from the text before the change, so a change cannot make a rule the agent's own first, and from
+    `latest`, the file on the target branch now, so an older branch cannot change what has become the owner's since.
     """
     markdown = file.endswith(".md") or not file
-    if before is None:
-        # A new file: the agent may write rules of its own, not rules in the owner's name.
-        return [_no(file, s, "an agent cannot add a rule that is the owner's") for s in sections(after or "", file, markdown) if s["text"].strip() and s["owner"] != AGENT and _says(s)]
-    old = {s["path"]: s for s in sections(before, file, markdown)}
+    whole = {"path": (), "text": ""}
     try:
-        new = {s["path"]: s for s in sections(after or "", file, markdown)}
+        old = {_key(s["path"]): s for s in sections(before, file, markdown)} if before is not None else {}
+        new = {_key(s["path"]): s for s in sections(after, file, markdown)} if after is not None else {}
+        tip = {_key(s["path"]): s for s in sections(latest, file, markdown)} if latest is not None else {}
     except RuleError as err:
-        return [{"file": file, "section": "", "why": str(err)}]
+        return [_no(file, whole, f"it cannot be read: {err}")]
     out = []
+    if after is not None and markdown and left_open(after) and not (before is not None and left_open(before)):
+        out.append(_no(file, whole, f"{left_open(after)}, which hides the rules after it"))
+    owners = lambda path, s: s["owner"] != AGENT or (path in tip and tip[path]["owner"] != AGENT)
     for path, s in old.items():
         now = new.get(path)
-        if s["owner"] != AGENT and s["text"].strip() and (now is None or now["text"].rstrip() != s["text"].rstrip()):
-            out.append(_no(file, s, "the rule is the owner's" + (" and was removed or moved" if now is None else "")))
-        elif s["owner"] == AGENT and now is not None and now["owner"] != AGENT:
+        if owners(path, s) and (s["text"].strip() or path):
+            if now is None:
+                out.append(_no(file, s, "the rule is the owner's and was removed or moved"))
+            elif now["text"] != s["text"]:
+                out.append(_no(file, s, "the rule is the owner's"))
+            elif (now["owner"], now["for"]) != (s["owner"], s["for"]):
+                out.append(_no(file, s, "the rule is the owner's, and a marker above it changes who owns it or who gets it"))
+        elif now is not None and now["owner"] != AGENT and s["text"].strip():
             out.append(_no(file, s, "an agent cannot hand its rule to the owner"))
     for path, s in new.items():
-        if path in old:
+        if path in old or not (path or _says(s)):
             continue
         above = next((old[path[:n]] for n in range(len(path) - 1, -1, -1) if path[:n] in old), None)
-        if s["owner"] != AGENT or (above and above["owner"] != AGENT):
+        if s["owner"] != AGENT or (above and above["owner"] != AGENT) or (path in tip and tip[path]["owner"] != AGENT):
             out.append(_no(file, s, "an agent cannot add a rule that is the owner's"))
     return out
 

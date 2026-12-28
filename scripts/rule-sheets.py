@@ -16,7 +16,7 @@ SKILL = ROOT / "skills" / "rules"
 sys.path.insert(0, str(SKILL))
 sys.dont_write_bytecode = True
 
-from rule_sections import AGENT, AGENTS, sections  # noqa: E402
+from rule_sections import AGENT, AGENTS, RuleError, left_open, sections  # noqa: E402
 
 PROCESS = ROOT / "process"
 #: An index of the files, not a rule.
@@ -34,7 +34,7 @@ Each heading says who owns the rule. **[agent]**: an agent wrote it. When it blo
 the stops, you may adjust it or set it aside, keep going, and record what you changed and why. **[owner]**: only a person changes it. Stop
 that piece of work and ask with a decision brief; other work goes on. The stops, whoever wrote the rule: secrets,
 force-push, branch protection or admin override, anything belonging to the company that adopted the fleet or its parent,
-budgets, and spending money. Before you change a rule file, ask `rules_check_change`.
+budgets, and spending money. Where an [agent] rule and an [owner] rule disagree, the owner's wins. Before you change a rule file, ask `rules_check_change`.
 """
 
 
@@ -56,7 +56,14 @@ def _own_rows(text: str, name: str) -> str:
 def build(agent: str) -> str:
     parts = [INTRO.format(name=AGENTS[agent])]
     for file in rule_files():
-        for s in sections(file.read_text(encoding="utf-8"), file.name):
+        said = file.read_text(encoding="utf-8")
+        if left_open(said):
+            raise RuleError(f"{file.name}: {left_open(said)}")
+        for s in sections(said, file.name):
+            if s.get("unclear"):
+                raise RuleError(f"{file.name}, {' > '.join(s['path']) or 'top'}: a rule-owner or rule-for marker is misspelt or not right after its heading")
+            if not s["path"] and _MARKS.sub("", s["text"]).strip():
+                raise RuleError(f"{file.name}: text before the first heading is on no sheet")
             if agent not in s["for"] or not s["path"]:
                 continue
             _, _, body = s["text"].partition("\n")

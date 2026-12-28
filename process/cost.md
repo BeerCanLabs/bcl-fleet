@@ -22,6 +22,7 @@ Each product bills against a cost center. Finished-run costs are charged to that
 The FinOps agent appears on the fleet. Cost steps appear: estimate, billing approval, and charge.
 
 ### Billing approval
+<!-- rule-owner: dale -->
 
 A product activates and starts work only with **approved billing on its cost center**. Billing approval is for the
 same cost center that later receives the product's charges.

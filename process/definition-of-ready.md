@@ -7,6 +7,7 @@ requires has signed its **current version**. Template: [templates/story.md](temp
 form: [templates/story.schema.json](templates/story.schema.json) (checked by `process/templates/validate.mjs`).
 
 ## Required fields
+<!-- rule-for: flow, archie, ux-designer -->
 
 1. **Product and repo.** The product id, and the repo(s), each claimed by that product in the Product Portal.
 2. **Goal.** One user-facing sentence: who gets what, and why.

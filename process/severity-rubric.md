@@ -1,5 +1,5 @@
 <!-- rule-owner: dale -->
-<!-- rule-for: flow, cody, rev, ux-designer -->
+<!-- rule-for: flow, cody, rev -->
 # Severity rubric
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those

@@ -19,6 +19,8 @@ export const MAP_SKILLS = ['epic-map', 'initiative-map'];
 export const SHARED_FILES = {
   'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'qa', 'rules'] },
   'fleet_attempts.py': { from: 'skills/review/fleet_attempts.py', to: ['board-ops', 'qa'] },
+  'rule_change.py': { from: 'skills/rules/rule_change.py', to: ['board-ops'] },
+  'rule_sections.py': { from: 'skills/rules/rule_sections.py', to: ['board-ops'] },
   'fleet_epic.py': { from: 'skills/review/fleet_epic.py', to: ['tally'] },
   'fleet_findings.py': { from: 'skills/review/fleet_findings.py', to: ['tally'] },
   'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'qa', 'rules'] },

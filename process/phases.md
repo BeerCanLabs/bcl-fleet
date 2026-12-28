@@ -1,7 +1,7 @@
 <!-- rule-owner: agent -->
 <!-- rule-for: flow, archie -->
 # Phases
-<!-- rule-for: flow, archie, thanos -->
+<!-- rule-for: flow, archie -->
 
 A **phase** is one dependency layer of an **approved epic map** ([epic-map.md](epic-map.md)). It is the grouping
 and the demo unit for the slices the map places there. It is not a time box and not a calendar slot. The minimum
@@ -62,7 +62,7 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 
 ## Budget caps spend
 <!-- rule-owner: dale -->
-<!-- rule-for: flow, cody, rev -->
+<!-- rule-for: flow, cody, rev, tessa, thanos -->
 
 - `phase.budget_usd` (default **unset** = no cap; a product that sets it gets a hard cap) is the most the fleet may
   spend on model and compute calls during the phase.

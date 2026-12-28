@@ -9,7 +9,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 
 ## Quality dial (Rev gate)
 <!-- rule-owner: dale -->
-<!-- rule-for: flow, rev -->
+<!-- rule-for: flow, archie, cody, rev -->
 
 | Key | Type / range | Default | Meaning |
 |---|---|---|---|
@@ -29,6 +29,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 Nits have no threshold: they are always notes and never block (hard rule 3).
 
 ## Phases
+<!-- rule-owner: dale -->
 <!-- rule-for: flow, archie -->
 
 A phase is one dependency layer of an approved epic map: the longest chain of dependent slices, not a time box (see [phases.md](phases.md) and [phase-breakdown.md](phase-breakdown.md)). An optional time box and the budget are read from these keys only; they are never hard-coded in process or code. `phase.duration_hours` has no preset. A time box exists only when the product owner sets one for that phase at phase start, and Flo records it on the phase issue. A stored block under the keys' earlier name is rejected with a pointer to `phase.*`.
@@ -65,7 +66,7 @@ Who may approve a grooming item is a per-product rule. The checker is in [approv
 
 ## Deploy
 <!-- rule-owner: dale -->
-<!-- rule-for: flow, thanos -->
+<!-- rule-for: flow, tessa, thanos -->
 
 The Definition of Done asks whether the product has a deploy environment, not whether it skips a step. v1 assumes
 DevSpace as that environment. Promotion from a lower environment to an upper environment is out of v1.
