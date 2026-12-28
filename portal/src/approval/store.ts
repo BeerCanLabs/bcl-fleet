@@ -60,7 +60,7 @@ export class InMemoryApprovalStore {
   private key(productId: string, itemId: string) { return `${productId}\0${itemId}`; }
 
   /** Runs a change once no other process is changing the approvals. In memory there is no other process. */
-  async whenFree<T>(change: () => T, _waitMs: number): Promise<T> { return change(); }
+  async whenFree<T>(change: () => T, _waitMs: number, before?: () => Promise<void>): Promise<T> { await before?.(); return change(); }
 
   /** Forgets every product's items and approvals in memory. */
   protected clearAll(): void {
@@ -405,7 +405,10 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     for (const productId of fresh.allProducts()) super.importProduct(productId, fresh.exportProduct(productId));
     this.lastText = text;
     this.lastStamp = stamp;
-    for (const productId of this.offered.keys()) this.adoptOffered(productId);
+    for (const productId of [...this.offered.keys()]) {
+      // What the new file has already need not be offered again. One product's bad record is not another's problem.
+      try { if (!this.adoptOffered(productId)) this.offered.delete(productId); } catch { this.offered.delete(productId); }
+    }
   }
 
   /**
@@ -415,8 +418,15 @@ export class FileApprovalStore extends InMemoryApprovalStore {
    */
   offer(productId: string, snapshot: ProductApprovals, contents: Array<{ id: string; content: ContentHashes }>): void {
     this.refreshFromDisk();
+    // With an earlier offer still in memory only, "nothing to add" does not mean that the file has it.
+    const unsaved = this.offered.has(productId);
     this.offered.set(productId, { snapshot: structuredClone(snapshot), contents });
-    if (!this.adoptOffered(productId)) this.offered.delete(productId);
+    try {
+      if (!this.adoptOffered(productId) && !unsaved) this.offered.delete(productId);
+    } catch (err) {
+      this.offered.delete(productId);
+      throw err;
+    }
   }
 
   /** Adds what was offered for a product to what is kept in memory. False when all of it was there already. */
@@ -485,11 +495,13 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
   /**
    * Runs a change once the lock is free, and leaves other requests answered while it waits. The lock is taken before the
-   * change starts, so a change that finds it taken has done nothing yet and is tried again.
+   * change starts, so a change that finds it taken has done nothing yet and is tried again. `before` runs ahead of each
+   * try, for what must be true when the change happens and not when the wait began.
    */
-  override async whenFree<T>(change: () => T, waitMs: number): Promise<T> {
+  override async whenFree<T>(change: () => T, waitMs: number, before?: () => Promise<void>): Promise<T> {
     const start = Date.now();
     for (;;) {
+      await before?.();
       let started = false;
       try {
         return this.withLock(() => { started = true; return change(); }, 0);

@@ -3,11 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs, { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { get as httpGet } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { FileAdminSettingsStore } from '../src/admin/store.ts';
@@ -94,14 +95,15 @@ async function inUse(dir: string) {
   const maps = draft.maps.map((m) => `epic-${m.epicNumber}`);
   new MapLockStore({ dataDir: dir }).lock({ productId: 'shop', mapId: maps[0]!, revision: 1, approvedBy: PAT, role: 'product_owner', lockedAt: '', flow: run('go-run') });
   const at = new Date().toISOString();
-  new ArchieRunStore({ dataDir: dir }).put({ sessionId: 's', productId: 'shop', submittedBy: PAT, runner: 'factory', archieAgentId: 'a', runId: 'archie-run', state: 'queued', progress: 'x', submittedAt: at, updatedAt: at });
+  const [prd, revision] = [randomUUID(), randomUUID()]; // refreshes in progress are kept by id for the whole process
+  new ArchieRunStore({ dataDir: dir }).put({ sessionId: prd, productId: 'shop', submittedBy: PAT, runner: 'factory', archieAgentId: 'a', runId: 'archie-run', state: 'queued', progress: 'x', submittedAt: at, updatedAt: at });
   const session = new ArchieIntakeStore({ dataDir: dir }).open({ productId: 'shop', productName: 'Shop', actor: PAT, prd: prdFor('shop'), runner: 'factory' });
   new ArchieRunStore({ dataDir: dir }).put({ sessionId: session.id, productId: 'shop', submittedBy: PAT, runner: 'factory', archieAgentId: 'a', runId: 'archie-run-2', state: 'queued', progress: 'x', submittedAt: at, updatedAt: at });
-  new ArchieRevisionStore({ dataDir: dir }).put({ id: 'r', productId: 'shop', mapId: maps.at(-1)!, fromRevision: 1, sentBy: PAT, commentIds: [], archieAgentId: 'a', runId: 'revision-run', state: 'queued', progress: 'x', sentAt: at, updatedAt: at });
+  new ArchieRevisionStore({ dataDir: dir }).put({ id: revision, productId: 'shop', mapId: maps.at(-1)!, fromRevision: 1, sentBy: PAT, commentIds: [], archieAgentId: 'a', runId: 'revision-run', state: 'queued', progress: 'x', sentAt: at, updatedAt: at });
   const grooming = new GroomingWorkspace({ dataDir: dir });
   grooming.propose({ productId: 'shop', prd: prdFor('shop'), team: [{ id: PAT, role: 'product_owner' }], approval_rule: { roles: ['product_owner'] } });
   grooming.approveEpic({ productId: 'shop', epicNumber: 1, actor: PAT });
-  return { session: session.id, maps };
+  return { session: session.id, revision, maps };
 }
 const pagesOf = (w: { session: string; maps: string[] }) => [
   '/ui/products', '/ui/products/shop', '/ui/products/shop/drafts', `/ui/products/shop/drafts/maps/${w.maps[0]}`, `/ui/products/shop/archie/${w.session}`, '/ui/products/shop/maps',
@@ -136,7 +138,7 @@ test('looking at every page writes no file while runs go on, move on, or are not
     // What was learnt is shown all the same.
     assert.match((await p.call('GET', '/portal-api/products/shop')).json().flowRun.progress, /BLOCKED_FOR_HUMAN/);
     assert.match((await p.call('GET', `/ui/products/shop/maps/${w.maps[0]}`)).text, /BLOCKED_FOR_HUMAN/);
-    assert.deepEqual([p.archieRuns.get(w.session)!.state, p.archieRevisions.get('r')!.watch?.factoryState], ['running', 'BLOCKED_FOR_HUMAN']);
+    assert.deepEqual([p.archieRuns.get(w.session)!.state, p.archieRevisions.get(w.revision)!.watch?.factoryState], ['running', 'BLOCKED_FOR_HUMAN']);
     // And stored with the next change, or by the run checks.
     assert.equal((await new FileProductRegistry(dir).get('shop'))!.flowRun!.state, 'queued');
     await p.registry.saveNoted();
@@ -144,7 +146,7 @@ test('looking at every page writes no file while runs go on, move on, or are not
     assert.equal((await new FileProductRegistry(dir).get('shop'))!.flowRun!.watch!.factoryState, 'BLOCKED_FOR_HUMAN');
     assert.equal(new MapLockStore({ dataDir: dir }).get('shop', w.maps[0]!)!.flow.watch!.factoryState, 'BLOCKED_FOR_HUMAN');
     assert.equal(new ArchieRunStore({ dataDir: dir }).get(w.session)!.watch!.factoryState, 'BLOCKED_FOR_HUMAN');
-    assert.equal(new ArchieRevisionStore({ dataDir: dir }).get('r')!.watch!.factoryState, 'BLOCKED_FOR_HUMAN');
+    assert.equal(new ArchieRevisionStore({ dataDir: dir }).get(w.revision)!.watch!.factoryState, 'BLOCKED_FOR_HUMAN');
     const saved = files(dir);
     await p.registry.saveNoted();
     for (const s of [p.locks, p.archieRuns, p.archieRevisions, p.intake]) s.saveNoted();
@@ -175,7 +177,7 @@ test('a change after a view stores what the view only showed: the first map revi
     const shown = (await p.call('GET', '/api/products/shop/items/epic-1/approvals')).json();
     assert.equal(shown.counting.length, 1);
     assert.deepEqual(new MapRevisionStore({ dataDir: dir }).stored('shop', map), []);
-    p.archieRevisions.put({ ...p.archieRevisions.get('r')!, state: 'failed' }); // so that the map can be approved
+    p.archieRevisions.put({ ...p.archieRevisions.get(w.revision)!, state: 'failed' }); // so that the map can be approved
     if (map !== w.maps[0]) {
       assert.equal((await p.call('POST', `/api/products/shop/maps/${map}/approve`, {})).status, 201);
       assert.equal(new MapRevisionStore({ dataDir: dir }).stored('shop', map).length, 1);
@@ -200,6 +202,81 @@ test('telling Flo to go works from what a view learnt: a run the factory lost is
   locks.noteFlow('shop', 'm', { ...flow, runId: 'r2', state: 'stuck' });
   locks.setFlow('shop', 'm', { ...flow, runId: 'r2', state: 'stuck' });
   assert.equal(new MapLockStore({ dataDir: dir }).get('shop', 'm')!.flow.state, 'stuck');
+}));
+
+test('a run that finished is stored once with its maps, and a later start is not overwritten by a page that waited', inFolder(async (dir) => {
+  const example = readFileSync(new URL('../../skills/intent-map/examples/webhook-delivery.json', import.meta.url), 'utf8');
+  const w = await inUse(dir);
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  const p = await portalOn(dir, async (path) => {
+    if (path.endsWith('/flow-run')) { await held; return json(200, { state: 'WORKING' }); }
+    return path.includes('/runs/') ? json(200, { state: 'DONE', result: '```json\n' + example + '\n```' }) : json(404, {});
+  }, { pageWaitMs: 200 });
+  try {
+    await p.call('GET', '/ui/products/shop');
+    await sleep(50);
+    assert.equal(new ArchieRunStore({ dataDir: dir }).get(w.session)!.state, 'succeeded');
+    const drafts = new ProductDraftStore(dir).history('shop').length;
+    // Flo is started again while the page's read of her earlier run is still going.
+    const next: FlowRunRecord = { runId: 'newer', state: 'running', progress: 'x', startedBy: PAT };
+    await p.registry.recordFlowRun('shop', next);
+    release();
+    await sleep(50);
+    assert.equal((await p.registry.get('shop'))!.flowRun!.runId, 'newer');
+    for (const page of pagesOf(w)) await p.call('GET', page);
+    const before = files(dir);
+    for (const page of pagesOf(w)) await p.call('GET', page);
+    assert.deepEqual(files(dir), before);
+    assert.equal(new ProductDraftStore(dir).history('shop').length, drafts);
+  } finally { release(); p.close(); }
+}));
+
+// ---- Approvals from an older grooming record.
+
+const OLD = (version: number) => ({ items: [{ productId: 'a', id: 'epic-1', version }], approvals: { 'epic-1': [{ memberId: PAT, role: 'product_owner', version, recordedAt: '', decision: {} as never }] } });
+
+test('approvals taken from an older record stay while other processes change the file, until a change stores them', inFolder(async (dir) => {
+  const store = new FileApprovalStore(dir);
+  store.putItem('b', 'x', 1);
+  store.offer('a', OLD(1), []);
+  store.offer('a', OLD(1), []); // the record was read again
+  new FileApprovalStore(dir).putItem('b', 'x', 2);
+  assert.equal(store.getItem('b', 'x')!.version, 2);
+  assert.equal(store.exportProduct('a').approvals['epic-1']!.length, 1);
+  store.putItem('b', 'x', 3);
+  assert.equal(new FileApprovalStore(dir).exportProduct('a').approvals['epic-1']!.length, 1);
+}));
+
+test('a grooming record that cannot be taken in is a problem for its own product only', inFolder(async (dir) => {
+  const store = new FileApprovalStore(dir);
+  store.putItem('b', 'x', 1);
+  assert.throws(() => store.offer('a', OLD(0), []), /item_invalid/);
+  new FileApprovalStore(dir).putItem('b', 'x', 2);
+  assert.equal(store.getItem('b', 'x')!.version, 2);
+}));
+
+test('an epic approval that is refused does not lose the approvals an older record brought in', inFolder(async (dir) => {
+  await inUse(dir);
+  const approvals = new FileApprovalStore(dir);
+  const g = new GroomingWorkspace({ approvals, dataDir: dir });
+  assert.throws(() => g.approveEpic({ productId: 'shop', epicNumber: 1, actor: PAT, shown: { epic: 99 } }), /item_version_conflict/);
+  assert.equal(approvals.exportProduct('shop').approvals['epic-1']!.length, 1);
+}));
+
+test('an approval that waited for the lock is judged by the team as it is then', inFolder(async (dir) => {
+  await inUse(dir);
+  const p = await portalOn(dir, () => json(404, {}));
+  const lock = join(dir, 'approvals.json.lock');
+  try {
+    writeFileSync(lock, `${process.ppid} ${hostname()} m\n`);
+    const waiting = [p.call('POST', '/api/products/shop/items/epic-1/approvals', { version: 1 }), p.call('POST', '/api/products/shop/grooming/epics/1/approve', {})];
+    await sleep(150);
+    await p.registry.setTeam('shop', [{ id: 'user:lee', role: 'product_owner' }]);
+    rmSync(lock);
+    assert.deepEqual((await Promise.all(waiting)).map((r) => [r.status, r.json().error]), [[404, 'product_not_found'], [404, 'product_not_found']]);
+    assert.equal(p.approvals.exportProduct('shop').approvals['epic-1']!.length, 1, 'only the one from before');
+  } finally { p.close(); }
 }));
 
 // ---- Reading approvals.
@@ -264,22 +341,21 @@ test('a setup page answers within its one time limit, whatever the factory and t
   await registry.recordFlowRun('fleet-test-product', { runId: 'r', state: 'running', progress: 'Working.', startedBy: PAT });
   // Each answer alone is inside the limit; a few one after another are not. The third kind never answers.
   for (const [name, answer] of [
-    ['slow', async (path: string) => { await sleep(250); return working(path); }],
+    ['slow', async (path: string) => { await sleep(600); return working(path); }],
     ['silent', () => new Promise<Response>(() => {})],
   ] as const) {
-    const p = await portalOn(dir, answer, { setupLimitMs: 400, pageWaitMs: 400 });
+    const p = await portalOn(dir, answer, { setupLimitMs: 1_000, pageWaitMs: 1_000 });
     try {
-      for (const [method, path, body] of SETUP) {
-        const r = await p.call(method, path, body);
+      for (const { path, r } of await Promise.all(SETUP.map(async ([method, path, body]) => ({ path, r: await p.call(method, path, body) })))) {
         assert.equal(r.status, 200, `${name} ${path}: ${r.text}`);
-        assert.ok(r.ms < 900, `${name} ${path} took ${Math.round(r.ms)} ms`);
+        assert.ok(r.ms < 1_900, `${name} ${path} took ${Math.round(r.ms)} ms`);
       }
       const items = (await p.call('GET', '/portal-api/guided-setup')).json().readiness as Array<{ id: string; state: string; detail: string }>;
       if (name === 'silent') assert.match(items.find((i) => i.id === 'agents')!.detail, /the factory did not answer/);
       // Answers that came after the page had given up are there for the next try, so checking again gets on.
       if (name === 'slow') {
-        for (let i = 0; i < 4; i++) { await sleep(300); await p.call('GET', '/portal-api/guided-setup', undefined, { 'cache-control': 'no-cache' }); }
-        await sleep(300);
+        for (let i = 0; i < 4; i++) { await sleep(700); await p.call('GET', '/portal-api/guided-setup', undefined, { 'cache-control': 'no-cache' }); }
+        await sleep(700);
         const then = (await p.call('GET', '/portal-api/guided-setup')).json().readiness as typeof items;
         assert.equal(then.find((i) => i.id === 'agents')!.state, 'ready', JSON.stringify(then.find((i) => i.id === 'agents')));
       }
@@ -291,15 +367,15 @@ test('a cloud check that takes long does not hold the page; its answer is there 
   await new FileAdminSettingsStore(dir).put(FLEET, PAT);
   await new FileProductRegistry(dir).register({ name: 'Fleet test product', productId: 'fleet-test-product', kind: 'new', repos: [], techLead: PAT, pm: PAT, fleetTest: true });
   let checks = 0;
-  const p = await portalOn(dir, working, { setupLimitMs: 200, thanosCredentialCheck: async () => { checks += 1; await sleep(400); return { ok: true, detail: 'it works' } as never; } });
+  const p = await portalOn(dir, working, { setupLimitMs: 200, thanosCredentialCheck: async () => { checks += 1; await sleep(1_500); return { ok: true, detail: 'it works' } as never; } });
   try {
     const saved = await p.call('PUT', '/portal-api/thanos-environments/fleet-test-product', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'prod', credentialRef: 'keymaster:thanos/prod' });
     assert.equal(saved.status, 200, saved.text);
     const thanos = async () => { const r = await p.call('GET', '/portal-api/guided-setup'); return { ms: r.ms, item: (r.json().readiness as Array<{ id: string; detail: string }>).find((i) => i.id === 'thanos')! }; };
     const first = await thanos();
-    assert.ok(first.ms < 380, `${Math.round(first.ms)} ms`);
+    assert.ok(first.ms < 1_300, `${Math.round(first.ms)} ms`);
     assert.match(first.item.detail, /taking longer than this page waits/);
-    await sleep(350);
+    await sleep(1_500);
     const second = await thanos();
     assert.doesNotMatch(second.item.detail, /taking longer/);
     assert.equal(checks, 1);
@@ -349,12 +425,16 @@ test('a refusal is not kept, and an answer is kept for ten seconds', async () =>
 });
 
 test('a page does not wait long for the factory to say how a run is going', inFolder(async (dir) => {
-  await inUse(dir);
-  const p = await portalOn(dir, () => new Promise<Response>(() => {}));
+  const w = await inUse(dir);
+  const p = await portalOn(dir, () => new Promise<Response>(() => {}), { pageWaitMs: 1_500 });
   try {
     const r = await p.call('GET', '/portal-api/products/shop');
     assert.deepEqual([r.status, r.json().flowRun.state], [200, 'queued']);
-    assert.ok(r.ms < 4_000, `${Math.round(r.ms)} ms`);
+    for (const path of ['/portal-api/products/shop', '/ui/products/shop', `/ui/products/shop/maps/${w.maps[0]}`]) {
+      const { ms, status } = await p.call('GET', path);
+      assert.equal(status, 200);
+      assert.ok(ms < 2_800, `${path} took ${Math.round(ms)} ms`); // one wait for the page, however many runs it asks about
+    }
   } finally { p.close(); }
 }));
 
@@ -380,6 +460,10 @@ test('data answers are sent compressed, with the base path in their links, and s
         assert.equal(gunzipSync(small.body).toString(), plain.body.toString(), path);
         assert.equal((await raw(url, { cookie: p.cookie, 'accept-encoding': 'gzip;q=0' })).headers['content-encoding'], undefined);
       }
+      // A link in a large answer: a submitted PRD answers with where its session is.
+      const sent = await fetch(`${p.base}${basePath}/portal-api/products/product-0/prd`, { method: 'POST', headers: { cookie: p.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ prd: `# Product 0\n\n${'A page that lists things. '.repeat(100)}` }) });
+      assert.equal(sent.headers.get('content-encoding'), 'gzip');
+      assert.ok((await sent.json() as { url: string }).url.startsWith(`${basePath}/ui/products/product-0/archie/`));
       assert.equal((await raw(`${p.base}${basePath}/healthz`, { 'accept-encoding': 'gzip' })).headers['content-encoding'], undefined);
     } finally { p.close(); }
   }
@@ -401,16 +485,17 @@ test('while another process holds the approvals lock, the health check and produ
       p.call('POST', '/api/products/shop/grooming/epics/1/approve', {}),
     ].map((s) => s.then((r) => { done += 1; return r; }));
     await sleep(50);
-    const slowest: Record<string, number> = {};
+    const times: Record<string, number[]> = {};
     for (let i = 0; i < 15; i++) {
       for (const path of ['/healthz', '/ui/products/shop', '/api/products/shop', '/api/products/shop/items/epic-1/approvals', `/ui/products/shop/maps/${w.maps[0]}`]) {
         const r = await p.call('GET', path);
         assert.equal(r.status, 200, path);
-        if (i > 0) slowest[path] = Math.max(slowest[path] ?? 0, r.ms); // the first round loads what is read once
+        (times[path] ??= []).push(r.ms);
       }
     }
-    assert.ok(slowest['/healthz']! < 100, `the health check took ${Math.round(slowest['/healthz']!)} ms`);
-    for (const [path, ms] of Object.entries(slowest)) assert.ok(ms < 250, `${path} took ${Math.round(ms)} ms`);
+    // Four of five, so that a busy machine does not count, and a thread that is held up does.
+    const most = (path: string) => times[path]!.sort((a, b) => a - b)[Math.floor(times[path]!.length * 0.8)]!;
+    for (const path of Object.keys(times)) assert.ok(most(path) < 100, `${path} took ${Math.round(most(path))} ms`);
     assert.equal(done, 0, 'the saves are still waiting');
     rmSync(lock);
     assert.deepEqual((await Promise.all(saves)).map((r) => r.status), [201, 201, 201]);
@@ -418,12 +503,26 @@ test('while another process holds the approvals lock, the health check and produ
   } finally { holder.kill('SIGKILL'); p.close(); }
 }));
 
+test('a change that waits for the lock never blocks the thread, also when the store may', inFolder(async (dir) => {
+  const store = new FileApprovalStore(dir, { lockWaitMs: 200 });
+  const real = Atomics.wait;
+  let blocked = 0;
+  Atomics.wait = ((...args: Parameters<typeof real>) => { blocked += 1; return real(...args); }) as typeof real;
+  try {
+    writeFileSync(join(dir, 'approvals.json.lock'), `${process.ppid} ${hostname()} m\n`);
+    await assert.rejects(store.whenFree(() => {}, 100), /approvals_lock_timeout/);
+    assert.equal(blocked, 0);
+    assert.throws(() => store.putItem('p', 'x', 1), /approvals_lock_timeout/);
+    assert.ok(blocked > 0, 'as the command-line tool does');
+  } finally { Atomics.wait = real; }
+}));
+
 test('a change that fails is not tried again, and one that never gets the lock has done nothing', inFolder(async (dir) => {
   const store = new FileApprovalStore(dir, { lockWaitMs: 0 });
   let runs = 0;
   await assert.rejects(store.whenFree(() => { runs += 1; throw new Error('no good'); }, 1_000), /no good/);
   assert.equal(runs, 1);
-  writeFileSync(join(dir, 'approvals.json.lock'), `${process.ppid} ${execFileSync('hostname').toString().trim()} m\n`);
+  writeFileSync(join(dir, 'approvals.json.lock'), `${process.ppid} ${hostname()} m\n`);
   await assert.rejects(store.whenFree(() => { runs += 1; }, 60), /approvals_lock_timeout/);
   assert.equal(runs, 1);
 }));

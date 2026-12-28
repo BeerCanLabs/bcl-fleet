@@ -132,7 +132,11 @@ export class RunReconciler {
         }
       }
     }));
-    await this.o.saveNoted?.();
+    try {
+      await this.o.saveNoted?.();
+    } catch (e) {
+      this.log(`Run checks: what pages learnt about runs could not be stored (${e instanceof Error ? e.message : String(e)})`);
+    }
   }
 
   private async checkOne(t: TrackedRun): Promise<void> {
