@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; board_ops.py serves it to the agent.
 spec: 1
 id: board-ops
-version: 0.7.1
+version: 0.7.2
 name: Board Ops
 description: "Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views."
 language: python

@@ -35,6 +35,7 @@ export const SHARED_FILES = {
   'tests/fixtures/qa_gate.json': { from: 'skills/qa/tests/fixtures/qa_gate.json', to: ['flow-ops'] },
   'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'flow-ops', 'qa', 'rules', 'plan-ops'] },
   'tests/fake_hub.py': { from: 'skills/flow-ops/tests/fake_hub.py', to: ['plan-ops'] },
+  'fleet_retry.py': { from: 'skills/review/fleet_retry.py', to: ['board-ops', 'flow-ops', 'qa', 'rules', 'self-check', 'plan-ops', 'cloud-deploy', 'aws-deploy', 'stories', 'triage', 'onboard-product'] },
   'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'flow-ops', 'qa', 'rules', 'self-check', 'plan-ops'] },
   'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage', 'flow-ops', 'plan-ops'] },
   'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage', 'flow-ops', 'plan-ops'] },

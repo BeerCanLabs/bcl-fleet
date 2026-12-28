@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; aws_deploy.py serves it to the agent.
 spec: 1
 id: aws-deploy
-version: 0.0.7
+version: 0.0.8
 name: AWS Deploy
 description: "Deploy a merged head SHA to an AWS target the adopter declares, then report health."
 language: python

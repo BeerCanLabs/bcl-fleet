@@ -13,9 +13,12 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
+import fleet_retry
 from fleet_workflows import JOB_FILES
 
 TOKEN = "run-token-for-this-test"
+#: A stand-in that fails is asked again at once.
+fleet_retry.WAITS = (0, 0)
 REPO = "example-org/notes"
 
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -35,6 +36,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from fleet_retry import read_again
 from fleet_workflows import JOB_FILES
 
 HERE = Path(__file__).resolve().parent
@@ -127,19 +129,22 @@ def _request(method: str, path: str, body: object | None = None, org: str | None
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:
-            raw = resp.read()
-            status = getattr(resp, "status", 200)
-    except urllib.error.HTTPError as err:
+
+    def once(timeout: float) -> tuple[int, bytes]:
         try:
-            raw = err.read()
-        except OSError:
-            raw = b""
-        finally:
-            err.close()
-        status = err.code
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return getattr(resp, "status", 200), resp.read()
+        except urllib.error.HTTPError as err:
+            try:
+                return err.code, err.read()
+            except (OSError, http.client.HTTPException):
+                return err.code, b""
+            finally:
+                err.close()
+
+    try:
+        status, raw = read_again(once, TIMEOUT_SECONDS) if method == "GET" else once(TIMEOUT_SECONDS)
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as err:
         reason = getattr(err, "reason", err)
         raise GitHubError("github_unreachable", 0, f"GitHub could not be reached through the factory ({reason}). Try again in a moment.")
     try:

@@ -10,10 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+import fleet_retry
 import onboard_product
 
 HERE = Path(onboard_product.__file__).resolve().parent
 RUN_TOKEN = "fake-run-token-for-tests"
+#: A stand-in that fails is asked again at once.
+fleet_retry.WAITS = (0, 0)
 #: What the portal sends for one product. A repo without its topic is someone else's.
 MARK = "0123456789abcdef01234567"
 CODE = "fleet-owner-acme-widgets-" + "ab" * 16
@@ -55,6 +58,7 @@ class FakeGitHub:
         self.issues = {}  # full name -> issues, newest first
         self.permissions = {}  # (full name, login) -> permission
         self.refuse_topics = None  # status to answer a topics PUT with
+        self.fail_next = []  # statuses the next calls are answered with
         self.fail_links = 0  # how many linkProjectV2ToRepository calls fail
         fake = self
 
@@ -74,6 +78,8 @@ class FakeGitHub:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
                 fake.calls.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body})
+                if fake.fail_next:
+                    return self._send(fake.fail_next.pop(0), {"message": "Server Error"})
                 status, out = fake.route(self.command, self.path, body, self.headers)
                 self._send(status, out)
 
@@ -407,6 +413,15 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertTrue(out["dryRun"])
         self.assertEqual(out["request"]["path"], "/orgs/acme/repos")
         self.assertEqual(self.gh.calls, [])
+
+    def test_a_read_is_tried_again_after_a_temporary_error_and_a_write_is_not(self):
+        self.gh.add_repo("acme/acme-widgets", made=True)
+        for failed, method, want in (([502, 503], "GET", (200, 3)), ([502, 503, 504, 500], "GET", (504, 3)), ([403], "GET", (403, 1)), ([502], "PUT", (502, 1)), ([502], "POST", (502, 1))):
+            self.gh.calls.clear()
+            self.gh.fail_next = list(failed)
+            status, _ = onboard_product._request(method, "/repos/acme/acme-widgets", None if method == "GET" else {})
+            self.assertEqual((status, len(self.gh.calls)), want, (failed, method))
+        self.gh.fail_next = []
 
     def test_unconfigured_and_unreachable(self):
         os.environ.pop("GITHUB_BASE_URL")

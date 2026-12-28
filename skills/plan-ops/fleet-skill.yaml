@@ -1,5 +1,5 @@
 id: plan-ops
-version: 0.2.2
+version: 0.2.3
 summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
 needs:
   access:
@@ -20,7 +20,7 @@ rules:
   - texts follow the templates of epics and stories (process/templates), front matter first. Write {{number}} where the issue names itself, as in "#{{number}}"
   - 'for a map in the old .yaml format, make all stories of an epic first. Then add them to the epic''s stories list and to their slices on the map in one change, or they can never be Ready (process/definition-of-ready.md). That is a new version of both: Rev reviews the epic again and the product team approves the map a second time. Changing the map after each story would stop you at the second one'
   - a new-format map (epic-map-v3) stays as the team approved it in the Product Portal. Its stories do not go on the map, only into the epic's stories list, because any change of the map needs a new approval there. For such a map set map, demo and slice in each story's header to that map's id, which stands on the epic in the comment with the map, and to the demo's id and lane on the map
-  - stories come only after the product team approved the current map (process/grooming.md). For an epic-map-v3 only the approval in the Product Portal counts, and the same map must be merged in the repo. plan_ops_save_story checks both. It finds the map's ids on the epic, so leave product_id and map out. For a map in the old .yaml format a person puts the label epic-map:approved on the epic, after Flo showed it. epic_unapproved means wait, or tell Flo when the reason names something she has to do; never ask for the label yourself and never put it on
+  - stories come only after the product team approved the map (process/grooming.md), and are for the last approved map, also while a changed one waits for approval. For an epic-map-v3 only the approval in the Product Portal counts, and the same map must be merged in the repo. plan_ops_save_story checks both. It finds the map's ids on the epic, so leave product_id and map out. For a map in the old .yaml format a person puts the label epic-map:approved on the epic, after Flo showed it. epic_unapproved means wait, or tell Flo when the reason names something she has to do; never ask for the label yourself and never put it on
   - to change a text, read it first, keep what others wrote, and give its text_sha256 as replaces_sha256. text_changed means someone changed it since; read it again
   - a changed map in the old format gets a higher version and is handed over again, on the same epic
   - when Flo says that someone changed the map on its branch, read the file there, take the change over, and hand the map over with a higher version and the file's text_sha256 as replaces_sha256

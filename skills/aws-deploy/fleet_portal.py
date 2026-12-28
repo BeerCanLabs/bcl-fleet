@@ -6,12 +6,15 @@ the portal gets the factory's signed statement of which agent is calling. The to
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from fleet_retry import read_again
 
 ADDRESS_VARIABLE = "FACTORY_ADDON_FLEET_URL"
 TIMEOUT_SECONDS = 20
@@ -79,13 +82,18 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict | 
     if body is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode("utf-8"), method=method, headers=headers)
+
+    def once(timeout: float) -> tuple[int, bytes]:
+        try:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, err.read()
+
     try:
-        with urllib.request.build_opener(_NoRedirect).open(req, timeout=TIMEOUT_SECONDS) as resp:
-            status, raw = resp.status, resp.read()
-    except urllib.error.HTTPError as err:
-        with err:
-            status, raw = err.code, err.read()
-    except (urllib.error.URLError, OSError):
+        status, raw = read_again(once, TIMEOUT_SECONDS) if method == "GET" else once(TIMEOUT_SECONDS)
+    except (urllib.error.URLError, http.client.HTTPException, OSError):
         raise PortalError("portal_unreachable", "The Product Portal could not be reached through the factory. Try again in a moment.") from None
     try:
         answer = json.loads(raw.decode("utf-8"))

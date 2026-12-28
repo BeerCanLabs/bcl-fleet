@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { validateEnvironment, type EnvironmentRecord } from '../src/record.ts';
 import { createCicdJob, cicdStatus, codebuildPolicy } from '../src/cicd-job.ts';
-import { postDeployRecord } from '../src/pr-post.ts';
+import { LIMITS, postDeployRecord } from '../src/pr-post.ts';
 import type { Exec } from '../src/exec.ts';
 import { switchedOn } from './switched-on.ts';
 
@@ -61,6 +61,37 @@ test('review #124: GCP trigger uses the local generated file (--inline-config); 
   };
   const w = await createCicdJob(dir, aws, { repo: 'example-org/notes', allowRealCloud: true }, fakeAws);
   assert.equal(w.status, 'failed', w.detail);
+});
+
+LIMITS.waitsMs = [0, 0];
+
+test('a read of the pull request is tried again after a temporary error; a status and a comment are sent once', async () => {
+  const seen: string[] = [];
+  let fails: Array<number | 'cut'> = [];
+  let failing = 'GET';
+  const srv = createServer(async (req, res) => {
+    for await (const _ of req) { /* drain */ }
+    seen.push(req.method!);
+    const failed = req.method === failing ? fails.shift() : undefined;
+    if (failed === 'cut') { res.writeHead(200, { 'content-length': '50' }); res.write('[]'); setTimeout(() => res.destroy(), 5); return; }
+    res.writeHead(failed ?? (req.method === 'GET' ? 200 : 201), { 'content-type': 'application/json' });
+    res.end(req.method === 'GET' ? '[]' : '{}');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const post = async (method: string, failed: typeof fails) => {
+    seen.length = 0; failing = method; fails = [...failed];
+    const r = await postDeployRecord('example-org/notes', 7, d, { THANOS_GITHUB_API_URL: 'http://127.0.0.1:' + (srv.address() as { port: number }).port, THANOS_GITHUB_TOKEN: 'tok' });
+    return [r.posted, seen.filter((m) => m === 'GET').length, seen.filter((m) => m !== 'GET').join(' '), r.detail] as const;
+  };
+  try {
+    const usual = (await post('GET', []))[1];
+    assert.deepEqual((await post('GET', [502, 'cut'])).slice(0, 3), [true, usual + 2, 'POST POST']);
+    assert.deepEqual((await post('GET', [403])).slice(0, 3), [false, 1, 'POST']);
+    const [posted, reads, writes, detail] = await post('GET', ['cut', 'cut', 'cut']);
+    assert.deepEqual([posted, reads, writes], [false, 3, 'POST']);
+    assert.match(detail, /existing comments could not be read \(HTTP 200\)/, 'as before, when it was tried once');
+    assert.deepEqual((await post('POST', [502])).slice(0, 3), [false, usual, 'POST POST'], 'the status is not sent again');
+  } finally { srv.close(); }
 });
 
 test('review #124: when the existing comments cannot be listed, no new comment is posted', async () => {

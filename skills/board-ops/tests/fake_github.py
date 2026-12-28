@@ -4,7 +4,11 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import fleet_retry
+
 RUN_TOKEN = "fake-run-token-for-tests"
+#: A stand-in that fails is asked again at once.
+fleet_retry.WAITS = (0, 0)
 
 
 class FakeGitHub:

@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 from fleet_markers import is_int
+from fleet_retry import read_again
 
 TIMEOUT_SECONDS = 20
 MAX_PAGES = 30
@@ -46,14 +47,21 @@ def _request(path: str) -> tuple[int, object]:
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "fleet-gate",
     })
+
+    def once(timeout: float) -> tuple[int, bytes | None]:
+        try:
+            with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code, None
+
     try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=TIMEOUT_SECONDS) as resp:
-            status, raw = resp.status, resp.read()
-    except urllib.error.HTTPError as err:
-        with err:
-            return err.code, None
+        status, raw = read_again(once, TIMEOUT_SECONDS)
     except (urllib.error.URLError, http.client.HTTPException, OSError):
         raise GateReadError("github_unreachable", "GitHub could not be reached through the factory. Try again in a moment.") from None
+    if raw is None:
+        return status, None
     try:
         return status, json.loads(raw.decode("utf-8"))
     except ValueError:
