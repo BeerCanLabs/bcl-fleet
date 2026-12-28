@@ -92,5 +92,5 @@ test('creating a repo carries on after one temporary error, and creates it once'
   const broker = { tokenForOrg: async () => ({ token: 't' }) } as unknown as TokenBroker;
   const made = await new StandaloneRepoCreator(broker, defaultGitHubFetch, gh.url).createOrgRepo('flow', { org: 'acme', name: 'widgets', visibility: 'private' });
   assert.equal(made.fullName, 'acme/widgets');
-  assert.deepEqual(gh.seen, ['GET /repos/acme/widgets', 'GET /repos/acme/widgets', 'POST /orgs/acme/repos']);
+  assert.deepEqual(gh.seen, ['GET /repos/acme/widgets', 'GET /repos/acme/widgets', 'POST /orgs/acme/repos', 'DELETE /installation/token'], 'the last call gives the token back');
 });
