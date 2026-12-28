@@ -1,4 +1,5 @@
 <!-- rule-owner: agent -->
+<!-- rule-for: flow, ux-designer -->
 # UX Designer agent is live
 
 When `fleet.uxDesigner` is set, Flo can wake the UX Designer. The agent starts, loads
@@ -18,6 +19,7 @@ When `fleet.uxDesigner` is unset, Flo does not wake a UX Designer. A fleet that 
 does today.
 
 ## What the agent does on that wake
+<!-- rule-for: ux-designer -->
 
 1. **Starts** as its own identity (`uxDesigner`).
 2. **Loads its skill** from `skills/ux-designer/` (`SKILL.md` and `skill.yaml`). The loaded skill id is `ux-designer`.
@@ -46,6 +48,7 @@ to merge or deploy is refused (`merge_refused` / `deploy_refused`). The agent ne
 product decisions that belong to the product owner.
 
 ## Model stays unset until chosen
+<!-- rule-for: ux-designer -->
 
 Which model the UX Designer runs on is still an open decision. `fleet.uxDesigner.model` stays `null` until the
 product or instance chooses one. This path does not invent a model. A configured model id is passed through as
@@ -54,6 +57,7 @@ given. The agent still starts, loads its skill, and replies when the model is un
 Whether a UX verdict is required or advisory is also still undecided (`fleet.uxDesigner.verdict` stays unset).
 
 ## Demo
+<!-- rule-for: none -->
 
 On a fleet with `fleet.uxDesigner` set (model left unset):
 
