@@ -1313,6 +1313,90 @@
    }
   },
   {
+   "name": "another run of the same round kept a bug, and its report came before the approval",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[{\"id\":\"m1\",\"severity\":\"bug\",\"file\":\"src/a.py\",\"line\":5}]} -->",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "sent_back_in_the_same_round"
+   }
+  },
+  {
+   "name": "another run of the same round kept a bug, and its report came after the approval",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[{\"id\":\"m1\",\"severity\":\"bug\",\"file\":\"src/a.py\",\"line\":5}]} -->",
+      "updated_at": "2026-01-03T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": false,
+    "reason": "sent_back_in_the_same_round"
+   }
+  },
+  {
+   "name": "an earlier round kept a bug on this head, and a later round approved it",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 0 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"1111111111111111111111111111111111111111\",\"round\":0,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[{\"id\":\"m1\",\"severity\":\"bug\",\"file\":\"src/a.py\",\"line\":5}]} -->",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
+   "name": "a run of the same round kept a bug on another head",
+   "repo": "example/widget",
+   "pr": 7,
+   "github": {
+    "/repos/example/widget/issues/7/comments?per_page=100&page=1": [
+     {
+      "user": {
+       "login": "example-rev[bot]"
+      },
+      "body": "## Round 1 report\n\n<!-- fleet-verdict {\"v\":1,\"pr\":7,\"head_sha\":\"2222222222222222222222222222222222222222\",\"round\":1,\"outcome\":\"send_back\",\"kind\":\"tally\",\"kept\":[{\"id\":\"m1\",\"severity\":\"bug\",\"file\":\"src/a.py\",\"line\":5}]} -->",
+      "updated_at": "2026-01-01T00:00:00Z"
+     }
+    ]
+   },
+   "expect": {
+    "merge": true,
+    "reason": "jury_approval",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "approved_by": "example-rev[bot]"
+   }
+  },
+  {
    "name": "a later send-back for an older head does not hold",
    "repo": "example/widget",
    "pr": 7,

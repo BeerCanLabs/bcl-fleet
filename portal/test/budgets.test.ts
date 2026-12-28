@@ -236,13 +236,66 @@ test('small work waits while the phase budget is spent, and stops at a send-back
     assert.equal((await p.sentBack(90, head('a'))).status, 404, 'an unknown story is not taken for small work');
     await p.next([story(11)]);
     assert.equal((await small('First')).status, 'started');
-    assert.equal((await p.sentBack(90, head('a'), { small_work: true })).body.go, true);
+    assert.equal((await p.sentBack(90, head('c'), { small_work: true })).body.go, true);
     await p.cost('run-1', 10, { agent: 'cody', story: 90 });
     const waits = await small('Second');
     assert.deepEqual([waits.status, waits.startCheck.reason], ['waiting', 'the phase budget is spent ($10.00 of $10.00); only the product owner can raise phase.budget_usd; small work waits']);
     const stopped = (await p.sentBack(90, head('b'), { small_work: true })).body;
     assert.deepEqual([stopped.go, 'round' in stopped], [false, false]);
     assert.match(stopped.reason, /^the phase budget is spent/);
+  } finally { p.close(); }
+});
+
+test('a commit that Rev and Tessa both send back wakes Cody once, also for small work and after a restart', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    await p.next([story(11)]);
+    for (const [n, more] of [[11, {}], [90, { small_work: true }]] as const) {
+      const both = (await Promise.all([p.sentBack(n, head('a'), more), p.sentBack(n, head('a'), more)])).map((a) => a.body);
+      assert.deepEqual(both.map((b) => [b.go, b.again]).sort(), [[false, true], [true, undefined]], `story ${n}`);
+      assert.match(both.find((b) => !b.go).reason, /^this commit was sent back already/);
+      assert.equal((await p.sentBack(n, head('a'), { ...more, no_live_run: true })).body.go, true, 'the first wake came to nothing');
+      const third = (await p.sentBack(n, head('a'), { ...more, no_live_run: true })).body;
+      assert.deepEqual([third.go, third.again, /so a person has to look; a new commit starts it again$/.test(third.reason)], [false, true, true], 'no endless paying for a run that always fails');
+      assert.equal((await p.sentBack(n, head('b'), more)).body.go, true, 'the next commit is a new send-back');
+    }
+    assert.equal((await p.board()).body.stories.find((s: { story: string }) => s.story === '11').round, 3, 'a second send-back of one commit is no round');
+  } finally { p.close(); }
+
+  const dir = mkdtempSync(join(tmpdir(), 'sent-back-'));
+  const small = (h: string, noRun = false) => new FileStoryBoard(dir).smallSendBack('shop', '90', head(h), noRun);
+  assert.equal(await small('a'), null);
+  assert.match((await small('a'))!, /sent back already/);
+  assert.equal(await small('a', true), null);
+  assert.match((await small('a', true))!, /woken twice/);
+  assert.equal(await small('b'), null);
+  writeFileSync(join(dir, 'stories.json'), JSON.stringify({ products: {}, small_sent_back: { shop: ['x', 1] } }));
+  assert.throws(() => new FileStoryBoard(dir), KeptFileError);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('a story that stopped for its budget and goes on is not sent back twice for the same commit', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    await p.next([story(11)]);
+    await p.cost('run-1', 10, { agent: 'cody', story: 11 });
+    assert.equal((await p.sentBack(11, head('a'))).body.go, false, 'the budget is spent');
+    await p.configs.put('shop', { phase: { budget_usd: 50 } }, 'pat.po');
+    assert.deepEqual((await p.next([story(11)])).body.resumed, ['11'], 'Cody is woken for this commit now');
+    const tessa = (await p.sentBack(11, head('a'))).body;
+    assert.deepEqual([tessa.go, tessa.again, tessa.round], [false, true, 2]);
+    assert.equal((await p.sentBack(11, head('b'))).body.go, true);
+  } finally { p.close(); }
+});
+
+test('a small-work send-back held by the budget is not taken as sent back', async () => {
+  const p = await portal({ phase: { budget_usd: 10 } });
+  try {
+    await p.next([story(11)]);
+    await p.cost('run-1', 10, { agent: 'cody', story: 11 });
+    assert.equal((await p.sentBack(90, head('a'), { small_work: true })).body.go, false);
+    await p.configs.put('shop', { phase: { budget_usd: 50 } }, 'pat.po');
+    assert.equal((await p.sentBack(90, head('a'), { small_work: true })).body.go, true, 'asked again once the cap is raised');
   } finally { p.close(); }
 });
 

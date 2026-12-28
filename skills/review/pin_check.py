@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from fleet_github import REPO, GateReadError, assert_same_head, checks_not_green, read, read_all, read_file, read_pull, read_settings, rec, same_login, segment, text
-from fleet_markers import is_sha
+from fleet_markers import format_marker, is_sha
 
 _ASSIGNED = re.compile(r"(?:sha|commit|pin|ref)\s*[:=]\s*([0-9a-f]{40})", re.IGNORECASE)
 
@@ -51,6 +51,11 @@ def check(pull: dict, settings: dict) -> dict:
         return _full_review("pinned_checks_not_green")
     return {"outcome": "approve", "jurors": 0, "record": {
         "v": 1, "pr": pull["number"], "head_sha": pull["head"], "repo": pull["repo"], "pin_path": pin_path, "pinned_sha": pinned, "outcome": "approve"}}
+
+
+def comment(record: dict) -> str:
+    """The text of the approval of a pin pull request."""
+    return "Pin check passed: only the deploy pin changed, and it names a commit with green required checks.\n\n" + format_marker("fleet-pin-check", record)
 
 
 def run(repo, pr) -> dict:
