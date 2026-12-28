@@ -2,11 +2,12 @@
 // Reads the deployment record, refuses to pass when no matching environment exists, then runs Playwright
 // browser checks and an integration check against the database-backed app.
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { onFactory } from '../../access/factory-addon.ts';
 import { checkTarget, bareHost } from './allowlist.ts';
 import { launchGuardedBrowser } from './guard.ts';
+import { deployStatus } from './github.ts';
 import { refreshDeployment, releaseTurn, THANOS_CLI, type TurnRelease } from './thanos.ts';
 import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
 import { readFromPortal, releaseInPortal } from './portal.ts';
@@ -181,6 +182,23 @@ function failAll(input: EnvironmentRunInput, reason: string): QaResult {
   };
 }
 
+/** A version keeps the environment this long for its tests (thanos/src/turns.ts), so an older deploy may be gone. */
+const TURN_MS = 60 * 60_000;
+
+/**
+ * A CI/CD job cannot reach the portal, so the portal may not know its deploy yet. Its commit status says where this
+ * exact commit runs; it is used only while the version still has its turn. The run then checks the running build as usual.
+ */
+async function deployedByJob(input: EnvironmentRunInput, stateDir: string, env: EnvironmentRecord, appId: string, recorded?: DeploymentRecord): Promise<void> {
+  const name = input.environment ?? env.environment;
+  const s = await deployStatus(input.repo, input.pr, input.head_sha, name, appId);
+  if (!s || !(Date.now() - Date.parse(s.at) < TURN_MS)) return;
+  // The portal knows of a later deploy, so this version is not there any more.
+  if (recorded && !(Date.parse(recorded.deployedAt) < Date.parse(s.at))) return;
+  const record: DeploymentRecord = { product: input.product, environment: name, cloud: env.cloud, url: s.url, sha: input.head_sha, pr: input.pr, deployedBy: 'thanos', via: 'commit-status', status: 'deployed', deployedAt: s.at };
+  writeFileSync(join(stateDir, 'environments', input.product, 'deployments', `${name}.json`), JSON.stringify(record));
+}
+
 /** On a factory. The portal is asked every time; when it cannot be, nothing is tested and the result says why. */
 async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRunOutput> {
   let records: Awaited<ReturnType<typeof readFromPortal>>;
@@ -192,7 +210,9 @@ async function runFromPortal(input: EnvironmentRunInput): Promise<EnvironmentRun
     return output;
   }
   const here = { ...input, stateDir: records.stateDir };
-  const env = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment).env;
+  const known = environmentProblem(here.stateDir, input.product, input.head_sha, input.environment);
+  const env = known.env;
+  if (env && known.reason && records.deployApp) await deployedByJob(input, here.stateDir, env, records.deployApp, known.dep);
   let output: EnvironmentRunOutput | undefined;
   try {
     output = await testEnvironment(here, undefined);
