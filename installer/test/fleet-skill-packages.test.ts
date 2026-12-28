@@ -15,6 +15,8 @@ import { requestBody } from '../src/factory.ts';
 import { applyFleet } from '../src/apply.ts';
 import { withFactory } from './helpers.ts';
 
+const BOARD_OPS = readManifest(skillDir('board-ops')).version!;
+
 /** The eleven fleet skills the six agents adopt (Thanos's cloud-deploy on GCP included), without the vendored intent map skill. */
 const FLEET_SKILLS = ['board-ops', 'epic-map', 'onboard-product', 'review', 'tally', 'qa', 'qa-browser', 'qa-load', 'aws-deploy', GCP_THANOS_SKILL, 'triage'];
 
@@ -102,14 +104,14 @@ test('the test factory refuses to adopt a skill that is not in its catalog, and 
     f.agents.set('acme-cody', { id: 'acme-cody', policy: {}, models: { models: [] }, skills: [], credentials: [] });
     const adopt = async () => {
       const res = await fetch(`${f.url}/api/v1/agents/acme-cody/skills`, {
-        method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' }, body: JSON.stringify({ skillId: 'board-ops', version: '0.2.0' }),
+        method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' }, body: JSON.stringify({ skillId: 'board-ops', version: BOARD_OPS }),
       });
       return { status: res.status, body: await res.json() as { error?: string } };
     };
     const unregistered = await adopt();
     assert.equal(unregistered.status, 404);
     assert.equal(unregistered.body.error, 'not_found');
-    const pkg = fleetSkillPackage({ id: 'board-ops', version: '0.2.0' })!;
+    const pkg = fleetSkillPackage({ id: 'board-ops', version: BOARD_OPS })!;
     const reg = await fetch(`${f.url}/api/v1/registry/skills`, { method: 'POST', headers: { authorization: 'Bearer test-token', 'content-type': 'application/gzip' }, body: new Uint8Array(pkg) });
     assert.equal(reg.status, 201);
     const pending = await adopt();
@@ -124,8 +126,8 @@ test('a fleet skill folder that is not a valid package gets no package, and the 
   try {
     cpSync(skillDir('board-ops'), join(work, 'skills', 'board-ops'), { recursive: true });
     rmSync(join(work, 'skills', 'board-ops', 'tests'), { recursive: true });
-    assert.equal(fleetSkillPackage({ id: 'board-ops', version: '0.2.0' }, {}, work), undefined);
-    assert.ok(fleetSkillPackage({ id: 'board-ops', version: '0.2.0' }));
+    assert.equal(fleetSkillPackage({ id: 'board-ops', version: BOARD_OPS }, {}, work), undefined);
+    assert.ok(fleetSkillPackage({ id: 'board-ops', version: BOARD_OPS }));
     assert.equal(fleetSkillPackage({ id: 'board-ops', version: '9.9.9' }), undefined);
     const sent: string[] = [];
     const transport = { request: async (method: string, path: string) => { sent.push(`${method} ${path}`); return { status: 404, body: { error: 'not_found' } }; } };
@@ -133,7 +135,7 @@ test('a fleet skill folder that is not a valid package gets no package, and the 
       plan: {
         version: 1, company: 'acme', factory: 'http://127.0.0.1', definition: { version: '0.1.0', commit: 'abcdef1' }, actor: 'user:admin',
         items: [], checks: [], humanSteps: [], secretRefs: [], approvals: [], nextApplied: { agents: {} },
-        writes: [{ kind: 'skill-register', id: 'board-ops@0.2.0', skill: { id: 'board-ops', version: '0.2.0' } }],
+        writes: [{ kind: 'skill-register', id: `board-ops@${BOARD_OPS}`, skill: { id: 'board-ops', version: BOARD_OPS } }],
         summary: { creates: 0, updates: 0, humanSteps: 0, blocked: false },
       },
       transport,
