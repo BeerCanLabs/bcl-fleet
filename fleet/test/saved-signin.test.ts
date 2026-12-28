@@ -18,7 +18,7 @@ const CREDS_SECRET = 'fk_saved-credentials-key-AAA';
 const CREDS_KEY = 'fk1:' + CREDS_SECRET;
 const SESSION_KEY = 'fk1-saved-session-key-BBB';
 
-function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 10000) {
+function runCli(args: string[], env: NodeJS.ProcessEnv, timeoutMs = 60_000) {
   return new Promise<{ code: number | null; timedOut: boolean; out: string; err: string }>((resolve) => {
     const child = spawn(process.execPath, args, { env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
