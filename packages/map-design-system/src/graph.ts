@@ -8,7 +8,9 @@ export function chainDepths(ids: string[], edges: Array<{ from: string; to: stri
   for (const { from, to } of edges) {
     if (!depth.has(from) || !depth.has(to)) continue;
     waiting.set(to, waiting.get(to)! + 1);
-    next.set(from, [...(next.get(from) ?? []), to]);
+    const list = next.get(from);
+    if (list) list.push(to);
+    else next.set(from, [to]);
   }
   const ready = [...waiting].filter(([, n]) => n === 0).map(([id]) => id);
   let done = 0;

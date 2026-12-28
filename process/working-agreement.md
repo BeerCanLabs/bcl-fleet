@@ -26,7 +26,7 @@ appended only when fleet setup turns that add-on on.
 
 1. Done follows the Definition of Done, including deploy and a passing smoke check when the product
    deploys.
-2. Each slice ends with a demo the product owner accepts or reopens.
+2. Each slice ends with a demo. One that needs a person is signed off by the team, or by whom it asked to.
 
 ## Secrets
 <!-- rule-owner: dale -->

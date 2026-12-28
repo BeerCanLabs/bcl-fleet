@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.26.0",
-  "bclFleetCommit": "932c06753b91009bb0fb3359b9e7ec6d00dea368",
+  "version": "0.31.0",
+  "bclFleetCommit": "6a5e9802a56fcd52f1145f4f0933daebc1380f72",
   "roles": [
     {
       "role": "flow",
@@ -17,7 +17,7 @@
         },
         {
           "id": "flow-ops",
-          "version": "0.2.1",
+          "version": "0.2.2",
           "addon": "fleet"
         },
         {
@@ -30,7 +30,7 @@
         },
         {
           "id": "stories",
-          "version": "0.3.5",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -119,6 +119,16 @@
             },
             {
               "method": "POST",
+              "path": "/api/products/{product}/stories/waiting",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/stories/demo-check",
+              "hold": false
+            },
+            {
+              "method": "POST",
               "path": "/api/products/{product}/stories/close-phase",
               "hold": false
             },
@@ -160,11 +170,11 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         },
         {
           "id": "self-check",
-          "version": "0.3.0"
+          "version": "0.3.1"
         }
       ],
       "routes": [
@@ -213,16 +223,16 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.8.2",
+          "version": "0.9.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.6.1"
+          "version": "0.6.2"
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -289,7 +299,7 @@
         },
         {
           "id": "plan-ops",
-          "version": "0.1.0"
+          "version": "0.1.1"
         },
         {
           "id": "triage",
@@ -298,7 +308,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -363,7 +373,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.2",
+          "version": "0.5.0",
           "addon": "fleet"
         },
         {
@@ -376,7 +386,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         }
       ],
       "routes": [
@@ -431,6 +441,11 @@
               "hold": false
             },
             {
+              "method": "POST",
+              "path": "/api/demos/{product}/{map}/sign-offs",
+              "hold": false
+            },
+            {
               "method": "PUT",
               "path": "/api/agent/tessa-setup",
               "hold": false
@@ -454,7 +469,7 @@
         },
         {
           "id": "rules",
-          "version": "0.3.3"
+          "version": "0.4.1"
         }
       ],
       "routes": [

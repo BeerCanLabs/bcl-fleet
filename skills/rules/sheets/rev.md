@@ -195,9 +195,9 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
 15. **Done.** Flo checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flo reopens it and files a fix-forward or revert story. When the story is Done, Flo
     moves its board card to Done and writes the handoff note on the issue.
-16. **Demo.** Each slice is shown in a live demo; the PO accepts or reopens it. A later slice may start once the
-    slices it depends on are accepted. It does not wait for unrelated slices. With no time box, the phase runs
-    until its slice demos are accepted.
+16. **Demo.** Each slice is shown in a live demo. A later slice may start once the demos it needs are
+    [green](phases.md#when-a-demo-is-green): checked, and signed off where a person is needed. It does not wait for unrelated slices. With no
+    time box, the phase runs until its demos are green.
 
 **Promotion from a lower environment to an upper environment is a future capability, explicitly out of v1.** v1
 deploys only to the product's single configured environment, which is the product's first runtime environment.
@@ -282,7 +282,7 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
    revert story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
-8. **Closed and shown.** The story is closed by the merge and shown at the phase demo, where the PO accepts it.
+8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
@@ -300,6 +300,10 @@ A story is Ready only when **all** of these hold, on top of the fields, lenses a
 4. **The product team approved that map**: the epic issue carries `epic-map:approved`, and the version approved is the
    map's current version.
 5. **The story is assigned to a slice** in that map, and that slice lists the story.
+
+With an intent map (`epic-map-v3`), points 4 and 5 read: the product team approved the map on its page in the Product
+Portal, which locks that revision; and the story names the map, its demo and that demo's slice, and its epic lists the
+story. A map that differs from the approved revision is not approved. (Decided by Dale Sackrider, December 28, 2026.)
 
 A map changed after approval loses Ready for every story of the epic until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
@@ -800,7 +804,7 @@ appended only when fleet setup turns that add-on on.
 
 1. Done follows the Definition of Done, including deploy and a passing smoke check when the product
    deploys.
-2. Each slice ends with a demo the product owner accepts or reopens.
+2. Each slice ends with a demo. One that needs a person is signed off by the team, or by whom it asked to.
 
 ## working-agreement.md: Secrets [owner]
 

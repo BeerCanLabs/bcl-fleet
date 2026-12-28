@@ -1,0 +1,86 @@
+# What an approved map says about its demos
+
+A product team looks at its map in the Product Portal to see what is done, what is in progress, and what waits for whom. It
+does not have to follow the board. The page updates itself every 15 seconds while it is open.
+
+- **All maps:** `/ui/products/<product>/maps` says how many demos of each approved map are done, and how many wait.
+- **One map:** `/ui/demos/<product>/<map>` has each demo with its state, and the forms to sign off and delegate. The
+  approved map's own page links to it.
+
+## The states
+
+The states are worked out by fixed rules from what was recorded, each time somebody looks. The approved map is never
+changed. `portal/src/maps/progress.ts` holds the rules; the first one that fits counts.
+
+| State | When |
+|---|---|
+| Waiting on a person | A story of the demo waits for somebody (Flo says whom and why), or it stopped because a budget is spent. Said also while other stories of the demo go on |
+| In progress | A story of the demo is being worked on |
+| Waiting on other work | A story cannot start yet: it needs another story or demo, or the limit of stories at once is reached |
+| Waiting on Flo | A story is not Ready yet while others are done, or was given back or reopened, and nobody works on it |
+| In progress | Its stories are done, but the demo's own checks have not run on them yet or failed, or somebody tried the demo and it was not right |
+| Done | A demo that needs no person (DETERMINISTIC): its checks passed |
+| Waiting on your team: ready to try | A demo that needs a person (INTERACTIVE): its checks passed |
+| Done | The same demo, once it is signed off |
+
+A demo stops being done when one of its stories is reopened, a story is added to it or taken away, its checks fail, or the team takes the
+sign-off back. After rework, the checks run again and an interactive demo is tried again.
+
+## Which demo a story is for
+
+The story's header names the map and the demo ([flow-handoff.md](flow-handoff.md#stories-of-an-approved-intent-map)), and
+Flo passes both on when she asks what may start. A story without a place, or with one that is not on an approved map, is
+started as before. The team sees it under "Not on a map".
+
+Flo names every story of a demo, also one that is not Ready yet (`ready: false`), so a demo is not called finished while one
+of its stories is still to come. A story that will not be built is `dropped`, and its demo no longer waits for it. A demo
+that only shows what others built has no story. It is checked once the demos it needs are green, and again when one of them
+is checked again. A demo without a story that other work waits for is named in `demos_without_stories`, so that Flo looks
+for its stories.
+
+## Signing off
+
+The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is-green).
+
+- **Who:** anyone on the product team, and whom the team asked. `mayActForTeam` in `portal/src/maps/progress-routes.ts` is
+  the one place that decides who acts for the team.
+- **What is recorded:** the demo, the map's revision, who signed, for the team directly or by which delegation, when, what
+  was seen, the commit the checks ran on, and a link if there is one. Records are only added. Taking a sign-off back is a
+  record too, and so is "it is not right yet": the demo is then in progress until it was checked again,
+  or the team takes that answer back.
+- **What has to be tried:** the interactive steps on the map, unless the team writes its own words.
+- **Delegating:** to a person, by the name they sign in with, or to an agent that has a tool for it (Tessa,
+  `demo_sign_off` in `skills/qa`); for one demo or for every demo of the map. Anyone on the team can end it. What was
+  signed before stays signed.
+- **Not what you tried any more:** when the demo was worked on and checked again after the page was opened, the page says so
+  and the sign-off is refused once, so that it is tried again.
+- **Flo is told at once** when somebody signs off, takes it back, or gives a demo that is ready to an agent (event
+  `demo-changed`, with that person's own factory authorization). Not everybody may start Flo on the factory. When she
+  cannot be told, the record stays, the page says so, and anyone on the team who may can press **Tell Flo**. An agent that signs off tells her itself.
+- **Somebody outside the team** sees the demos of that map and nothing else of the product, as long as the delegation lasts.
+
+## Addresses
+
+| Address | Who | What |
+|---|---|---|
+| `GET /api/demos/:product/:map` | the team, whom it asked | The states, and for the team the delegations |
+| `POST /api/demos/:product/:map/sign-offs` | the team, whom it asked | `demo`, `seen`, `right` (false: it is not right yet), `link`, and `checked` from `try_it` to be sure nothing changed |
+| `POST /api/demos/:product/:map/withdraw` | the team | `demo`, `reason` |
+| `POST /api/demos/:product/:map/tell-flo` | the team | Wakes Flo |
+| `POST /api/demos/:product/:map/interaction` | the team | `demo`, `text`; empty text goes back to the map's steps |
+| `POST /api/demos/:product/:map/delegations` | the team | `to` (`kind`, `id`), and `demo` for one demo |
+| `POST /api/demos/:product/:map/delegations/:id/end` | the team | |
+| `POST /api/products/:product/stories/waiting` | Flo | `story`, `on`, `reason`; `on: null` when it waits for nobody |
+| `POST /api/products/:product/stories/demo-check` | Flo | `map`, `demo`, `passed`, `commit`, `evidence` |
+
+`POST .../stories/next` takes `map`, `demo` and `ready` for each story, and keeps a new story waiting while a demo its own demo needs
+is not done. `GET .../stories` has the states of every approved map in `maps`. `POST .../stories/finish` takes `reopened` and `dropped`.
+
+Records: `<data folder>/map-progress/<product>.json`. Tests: `portal/test/map-progress.test.ts`.
+
+## What it does not know
+
+- It is as current as Flo's last report. It does not read GitHub.
+- Whether a check that Flo reports really ran: it keeps the commit and the evidence, for people to look at.
+- Whether Flo named every story of a demo. She checks GitHub before she has the demo's checks run.
+- Maps approved before this have no linked stories until Flo passes them on.
