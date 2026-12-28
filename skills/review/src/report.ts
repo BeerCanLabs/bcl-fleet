@@ -98,7 +98,7 @@ export function renderReport(input: {
   }
   const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
   if (late.length) {
-    lines.push('', '### Late blockers', '', 'Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.', '', ...late);
+    lines.push('', '### Late blockers', '', 'Found in sections this round did not change. Each sends the epic back to Archie like a kept finding, without a vote. On the last attempt the jury votes on it, and only a kept one holds the epic for a person.', '', ...late);
   }
   return lines.join('\n');
 }

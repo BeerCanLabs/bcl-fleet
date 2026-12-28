@@ -4,8 +4,9 @@
  * Findings name a section of the epic. A clean round passes the epic to the team for approval.
  */
 import { mergeReviews, MergeInvalidError, needsVote, voterList, withUniqueIds } from '../../tally/src/merge.ts';
-import { tallyVotes } from '../../tally/src/tally.ts';
+import { lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
 import { parseTicketFindings, parseBallot, scopeLaterRound } from './parse.ts';
+import { lateAsKept, lateList } from './late.ts';
 import { fillPanel } from './panel.ts';
 import { formatMarker, readMarker, withMarker } from './marker.ts';
 import { artifactOf, EPIC_STOPS, lateBlockers, openQuestions, renderReport } from './report.ts';
@@ -264,8 +265,11 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     return fail(input, record, text_sha256, TEXT_CHANGED);
   }
 
+  // A blocker found late sends the epic back like a kept one, and is voted on only on the last attempt (process/severity-rubric.md).
+  const late = lateAsKept(lateList(record.reviews, record.head_sha));
+  const voteOnLate = lateNeedsVote(input.config, input.prior_send_backs) ? late : [];
   const anyFindings = record.reviews.some((r) => r.findings.length > 0);
-  if (!anyFindings) {
+  if (!anyFindings && !late.length) {
     const review: EpicReviewRecord = {
       v: 1, epic: input.epic, text_sha256, round: input.round, config_version: input.config_version,
       outcome: 'pass_to_approval', kind: 'no_findings', author: 'rev',
@@ -305,8 +309,9 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
   record.merged = merged;
 
   record.stage = 'voting';
-  const voters = needsVote(merged) ? voterList(merged) : [];
-  const mergedIds = merged.map((m) => m.id);
+  const ballot = [...merged, ...voteOnLate];
+  const voters = needsVote(ballot) ? voterList(ballot) : [];
+  const mergedIds = ballot.map((m) => m.id);
   const pass2Models = [...runtime.models].reverse();
   const pass2 = await fillPanel(voters.length ? count : 0, 'voter', {
     models: pass2Models.length ? pass2Models : runtime.models,
@@ -335,7 +340,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     return fail(input, record, text_sha256, TEXT_CHANGED);
   }
 
-  const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
+  const tallied = tallyVotes([...merged, ...late], record.ballots, input.config, input.prior_send_backs);
   let outcome: EpicRoundOutcome = tallied.outcome === 'approve' ? 'pass_to_approval' : tallied.outcome === 'close_rethink' ? 'needs_human' : tallied.outcome === 'send_back' ? 'send_back' : 'review_error';
   const kind: RoundKind = outcome === 'review_error' ? 'error' : 'tally';
   const review: EpicReviewRecord = {

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import fleet_attempts
 import epic_jurors
+import epic_round
 import jurors
 import review_round
 import pin_check
@@ -90,6 +91,11 @@ def run_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: jurors.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
+def run_epic_round(arguments: dict, context: dict) -> str:
+    given = {k: arguments[k] for k in ("repo", "epic", "config", "config_version", "product_id") if arguments.get(k) is not None}
+    return answer(lambda: epic_round.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
+
+
 def run_epic_jurors(arguments: dict, context: dict) -> str:
     keys = ("repo", "epic", "stage", "map_text", "previous_text", "previous_map_text", "previous_kept", "voter_list", "text_sha256", "config")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
@@ -144,6 +150,23 @@ def tools() -> list[dict]:
                 "required": ["repo", "pr"],
             },
             "handler": run_jurors,
+        },
+        {
+            "name": "review_run_epic_round",
+            "description": "Runs a whole review round on an epic in one call: the jurors of both passes, the count of their votes, the report on the epic, and, with product_id, its record in the Product Portal. It reads the epic's text, its map on the default branch and the rounds before from GitHub. A blocker found late goes back to Archie with the kept findings. posted false means that no round was held, and outcome says why (epic_not_open, epic_held, needs_split, no_jurors, text_changed). Calling it again for a text and map that have their verdict starts nobody. Call it only for an epic that is ready for review.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/name of the repo that holds the epic."},
+                    "epic": {"type": "integer", "minimum": 1, "description": "The epic's issue number."},
+                    "product_id": {"type": "string", "description": "The product's id in the portal."},
+                    "config": {"type": "object", "description": "The product's resolved review settings, as for review_run_round."},
+                    "config_version": {"type": "integer", "minimum": 0},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "epic"],
+            },
+            "handler": run_epic_round,
         },
         {
             "name": "review_run_epic_jurors",

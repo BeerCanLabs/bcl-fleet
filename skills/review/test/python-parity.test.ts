@@ -228,6 +228,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
   const { pick, chance } = random(20260102);
   const epic_text = `${plantedEpic()}\n## Notes --> <!-- fleet-epic-verdict {} -->\r\nx\n`;
   const sections = ticketSections(epic_text);
+  let lates = 0;
   const calls: Array<{ tool: string; arguments: object }> = [];
   const want: Array<Record<string, unknown>> = [];
   for (let n = 0; n < 200; n++) {
@@ -236,11 +237,16 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
       ...(chance(0.3) ? { suggested_fix: 'say who', rule: pick(['r1', 'r2']), change: pick(['add', 'remove']) } : {}),
     }))));
     const round = pick([1, 2]);
+    // Only the notes changed since the last round: a blocker elsewhere is a late one.
+    const late = round === 2 && chance(0.6);
+    if (late) for (const f of replies.flat()) if (f.severity !== 'blocker') f.section = sections.at(-1)!;
+    const isLate = (f: { section: string }) => late && f.section !== sections.at(-1);
     const prior_send_backs = pick([0, 3, 4]);
     const failing = chance(0.1) ? 'juror-2' : null;
     const ballots: Array<{ voter: string; votes: unknown }> = [];
     const result = await runEpicRound({
       repo: 'a/b', epic: 40, epic_text, map_text: '', round, prior_send_backs, config: DEFAULT_REVIEW_CONFIG, config_version: 4, previous_kept: [], ready_for_review: true,
+      ...(late ? { previous_text: `${epic_text}another note\n` } : {}),
     }, {
       models: ['m1', 'm2', 'm3', 'm4'],
       review: async (task) => { if (task.juror === failing) throw new Error('no reply'); return replies[Number(task.juror.at(-1)) - 1]; },
@@ -250,7 +256,8 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
         return votes;
       },
     });
-    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings }) }));
+    const reviews = replies.map((findings, i) => ({ juror: `juror-${i + 1}`, ...(failing === `juror-${i + 1}` ? { status: 'failed', findings: [] } : { findings: findings.filter((f) => !isLate(f)), late_blockers: findings.filter(isLate) }) }));
+    lates += Number(late && !failing && result.late_blockers.length > 0);
     calls.push({ tool: 'tally_epic_votes', arguments: { epic: 40, epic_text, round, config_version: 4, prior_send_backs, reviews, ballots } });
     want.push({ outcome: result.outcome, kind: result.kind, send_backs: result.send_backs, text_sha256: result.text_sha256, report: result.report, marker: plain(parseEpicMarker(result.report)) });
   }
@@ -265,6 +272,7 @@ test('200 random epic rounds: the Python tally gives the outcome, the record and
     assert.deepEqual(plain(parseEpicMarker(String(g.report))), marker);
   });
   assert.deepEqual([...new Set(want.map((w) => w.outcome))].sort(), ['needs_human', 'pass_to_approval', 'review_error', 'send_back'], 'the rounds cover every outcome');
+  assert.ok(lates > 20, 'and blockers found late');
 });
 
 for (const [skill, call] of [

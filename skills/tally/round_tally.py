@@ -231,7 +231,7 @@ def late_list(reviews: list[dict], head_sha: str, prior=(), accepted=()) -> list
     dropped = {_prior_id(f) for f in prior if f["head_sha"] == head_sha and f.get("dropped") is True} - set(accepted)
     out: dict[str, dict] = {}
     for f, by, fid in [(f, r["juror"], late_id(f)) for r in reviews for f in r.get("late_blockers") or []] + [(f, "an earlier round", _prior_id(f)) for f in prior if f["head_sha"] == head_sha]:
-        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder") if f.get(k) is not None}
+        said = {k: f[k] for k in ("suggested_fix", "rule", "change", "safe_placeholder", "section") if f.get(k) is not None}
         out.setdefault(fid, {"id": fid, "file": f["file"], "line": int(f["line"]), "finding": f["finding"], **said, "head_sha": head_sha, "raised_by": by, "open": fid not in accepted and fid not in dropped, **({"dropped": True} if fid in dropped else {})})
     return list(out.values())
 
@@ -302,7 +302,7 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         return "\n".join(lines)
     late = [f"- {r['juror']}: {_line(f)}" for r in reviews for f in r.get("late_blockers") or []]
     if late:
-        lines += ["", "### Late blockers", "", "Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.", "", *late]
+        lines += ["", "### Late blockers", "", "Found in sections this round did not change. Each sends the epic back to Archie like a kept finding, without a vote. On the last attempt the jury votes on it, and only a kept one holds the epic for a person.", "", *late]
     return "\n".join(lines)
 
 
@@ -314,7 +314,7 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if not m.get("late") and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if (epic or not m.get("late")) and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
            {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all if not f.get("dropped")],

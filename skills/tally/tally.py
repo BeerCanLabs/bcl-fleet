@@ -113,10 +113,11 @@ def _merge_reviews(arguments: dict) -> dict:
     late = []
     if late_needs_vote(_config(arguments.get("config")), _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)):
         # On the last attempt the late blockers are on the same ballot, so only the jury can close the pull request.
-        # Without a head it is an epic round, where late blockers are never voted on.
         prior, accepted = _late(arguments, 1)
         if is_sha(arguments.get("head_sha")):
             late = late_as_kept(late_list(reviews, arguments["head_sha"], prior, accepted))
+        elif isinstance(arguments.get("text_sha256"), str):  # an epic
+            late = late_as_kept(late_list(reviews, arguments["text_sha256"]))
     ballot = [*merged, *late]
     return {
         "voter_list": voter_list(ballot) if needs_vote(ballot) else [],
@@ -190,7 +191,8 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     head = {**head, "config_version": _int(arguments.get("config_version", 0), "config_version", 0)}
     ballots_in = _panel(arguments.get("ballots") or [], "voter", VOTER, head_sha)
 
-    every_late = late_list(reviews, head_sha, *late) if late is not None else []
+    # An epic round has no list from before: what was found late went back to Archie with the kept findings.
+    every_late = late_list(reviews, head_sha, *late) if late is not None else late_list(reviews, head["text_sha256"])
 
     def answer(outcome: str, kind: str, send_backs: int, *rest, reason=None) -> dict:
         """The result, always with a report that can be posted: the jurors were paid, so the round has to leave a record."""
@@ -322,9 +324,9 @@ def tools() -> list[dict]:
         },
         {
             "name": "tally_merge_reviews",
-            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For a pull request also give head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
+            "description": "Merges the pass 1 juror reviews into one list without adding or dropping a finding. Give the returned voter_list to the pass 2 voters: it names no juror. An empty voter_list means no vote: nothing was found, or only nits. For an epic also give text_sha256, prior_send_backs and config; for a pull request head_sha, prior_send_backs, prior_late_blockers, accepted_late_blockers and config: on the last attempt the list also holds the late blockers, and it can then hold some when no juror found anything else.",
             "parameters": {"type": "object", "properties": {"reviews": REVIEWS, "groups": GROUPS, "changed_files": {"type": "array", "items": {"type": "string"}},
-                                                                 "head_sha": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
+                                                                 "head_sha": {"type": "string"}, "text_sha256": {"type": "string"}, "prior_send_backs": PRIOR, "prior_late_blockers": {"type": "array", "items": {"type": "object"}},
                                                                  "accepted_late_blockers": {"type": "array", "items": {"type": "string"}}, "config": CONFIG}, "required": ["reviews"]},
             "handler": lambda a, c: _answer(_merge_reviews, a),
         },
