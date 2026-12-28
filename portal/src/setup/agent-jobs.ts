@@ -72,6 +72,6 @@ export async function agentJobsItem(read: FactoryRead, agents: JobAgents, produc
     'Not ready.',
     ...(missing.length ? [`The factory does not let them start: ${short(missing)}. Someone who may set policy on the factory allows all of these at once here.`] : []),
     ...(files.length ? [`Workflow files: ${short(files)}. Flo looks again each time she is started for the product.`] : []),
-    'Until then Tessa and Thanos cannot run their checks and deploys for these products on the factory. Only GitHub Actions is supported, and AWS for deploys.',
+    'Until then Tessa and Thanos cannot run their checks and deploys for these products on the factory. Only GitHub Actions is supported.',
   ].join(' '), missing.length ? { canAllow: true } : {});
 }

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.35.0",
-  "bclFleetCommit": "86f75961863f53c6782e9a4c92b930bc12a7fc89",
+  "bclFleetCommit": "2bf2e83ef8411efd113ab37f1a822d8b5e2dfca6",
   "roles": [
     {
       "role": "flow",
@@ -384,7 +384,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.5.1",
+          "version": "0.5.2",
           "addon": "fleet"
         },
         {
@@ -476,7 +476,7 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.6",
+          "version": "0.0.7",
           "addon": "fleet"
         },
         {

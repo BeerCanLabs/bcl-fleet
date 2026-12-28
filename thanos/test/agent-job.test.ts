@@ -4,13 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Exec } from '../src/exec.ts';
-import { collect, MAX_REQUEST, readRequest, runRequest, whereTo } from '../src/agent-job.ts';
-import { agentWorkflow, awsJobTrust, ciJobs, JOBS_TAG, WORKFLOWS } from '../src/agent-workflows.ts';
+import { collect, GCP_POOL, GCP_PROVIDER, JOBS_ROLE, MAX_REQUEST, readRequest, runRequest, whereTo } from '../src/agent-job.ts';
+import { agentWorkflow, awsJobTrust, ciJobs, gcpJobCondition, JOBS_TAG, WORKFLOWS } from '../src/agent-workflows.ts';
 import { writeInfra } from '../src/record.ts';
 import { readRequest as readTessa } from '../../qa/src/agent-job.ts';
 
@@ -107,6 +107,118 @@ test('a product\'s file only calls the fleet\'s workflow, with the least access,
   assert.deepEqual(JSON.parse(flo.stdout), { 'fleet-tessa.yml': agentWorkflow('tessa'), 'fleet-thanos.yml': agentWorkflow('thanos') });
 });
 
+const google = { product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'keymaster:acme-thanos/gcp' };
+const onGoogle = (projectNumber?: string) => ask({ records: { ...records, environment: { ...google, ...(projectNumber ? { projectNumber } : {}) } } });
+
+test('a preview job works on the pull request it names, and its records come and go with it', async () => {
+  const main = { ...google, projectNumber: '123456789012' };
+  const infra = (environment: string, status = 'ready') => ({ product: 'notes', environment, cloud: 'gcp' as const, stack: 'database-website' as const, resources: [], appliedAt: '', status: status as 'ready' });
+  const given = { environment: main, switch: records.switch, previewSettings: { enabled: true, max: 2, maxAgeHours: 24 }, previews: { 'pr-3': { infrastructure: infra('pr-3') } } };
+  const up = (over: object = {}, rec: object = {}) => ask({ action: 'preview-up', pr: 7, sha: SHA, records: { ...given, ...rec }, ...over });
+  assert.deepEqual(readRequest(up(), REPO).args, ['preview', 'up', '--wait-minutes', '0', '--product', 'notes', '--pr', '7', '--sha', SHA, '--allow-real-cloud']);
+  assert.throws(() => readRequest(up({ sha: undefined }), REPO), /needs sha/);
+  assert.throws(() => readRequest(up({}, { previews: { '../x': {} } }), REPO), /no preview/);
+  assert.throws(() => readRequest(up({}, { previews: { 'pr-3': { infrastructure: infra('pr-4') } } }), REPO), /not about notes\/pr-3/);
+  assert.throws(() => readRequest(ask({ records: { ...given } }), REPO), /plan does not take records.previews/);
+  const f = folder();
+  // It made pr-7 and, to have room, removed pr-3.
+  await runRequest(up(), { repo: REPO, ...f, exec: async () => {
+    await writeInfra(f.stateDir, infra('pr-7'));
+    rmSync(join(f.stateDir, 'environments', 'notes', 'infra', 'pr-3.json'));
+    return { code: 0, stdout: '{}', stderr: '', missing: false };
+  } });
+  await collect(f);
+  const r = result(f.out);
+  assert.deepEqual(r.before.previews, { 'pr-3': { infrastructure: infra('pr-3'), deployment: null } });
+  assert.deepEqual([r.records.previews['pr-3'], r.records.previews['pr-7'].infrastructure.environment], [{ infrastructure: null, deployment: null }, 'pr-7']);
+});
+
+test('the Google Cloud sign-in turns GitHub\'s word into an hour of access, masks each token, and says why when Google refuses', () => {
+  const s = step('Google Cloud access for one hour');
+  assert.equal(s.if, "steps.cloud.outputs.gcp_provider != ''");
+  const names = called('thanos').jobs.run.steps.map((x: { name?: string }) => x.name);
+  assert.ok(names.indexOf('Terraform, for Google Cloud') < names.indexOf(s.name), 'nothing is downloaded while there is access');
+  const dir = mkdtempSync(join(tmpdir(), 'google-'));
+  const claims = { aud: 'https://iam.googleapis.com/p', sub: 'repo:x', job_workflow_ref: 'w', repository_owner_id: '4242', actor_id: '777' };
+  const jwt = ['{}', JSON.stringify(claims), 'signature'].map((x) => Buffer.from(x).toString('base64url')).join('.');
+  writeFileSync(join(dir, 'curl'), `#!/bin/bash
+echo "$*" >> ${dir}/args
+case "$*" in
+  *gh.example*) echo '{"value":"${jwt}"}';;
+  *sts.googleapis.com*) cat > ${dir}/sts; echo "$STS";;
+  *iamcredentials*) cat > ${dir}/header; echo "$IAM";;
+esac
+`);
+  chmodSync(join(dir, 'curl'), 0o755);
+  const go = (STS: object, IAM: object) => {
+    writeFileSync(join(dir, 'env'), ''); writeFileSync(join(dir, 'args'), '');
+    const env = { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: join(dir, 'env'), ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://gh.example/t?v=1', PROVIDER: 'projects/1/p', ACCOUNT: 'jobs@p.iam.gserviceaccount.com', STS: JSON.stringify(STS), IAM: JSON.stringify(IAM) };
+    return spawnSync('bash', ['-e', '-c', s.run], { encoding: 'utf8', env });
+  };
+  const r = go({ access_token: 'pool-token' }, { accessToken: 'hour-token' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const until = /^BCL_ACCESS_UNTIL=(.*)$/m.exec(readFileSync(join(dir, 'env'), 'utf8'))![1]!;
+  assert.equal(readFileSync(join(dir, 'env'), 'utf8'), 'CLOUDSDK_AUTH_ACCESS_TOKEN=hour-token\nGOOGLE_OAUTH_ACCESS_TOKEN=hour-token\n' + `BCL_ACCESS_UNTIL=${until}\n`);
+  assert.ok(Math.abs(Date.parse(until) - Date.now() - 58 * 60_000) < 60_000, until);
+  for (const v of [jwt, 'pool-token', 'hour-token']) assert.deepEqual(r.stdout.split('\n').filter((l) => l.includes(v)), ['::add-mask::' + v]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'sts'), 'utf8')), {
+    audience: '//iam.googleapis.com/projects/1/p', subjectToken: jwt, grantType: 'urn:ietf:params:oauth:grant-type:token-exchange',
+    requestedTokenType: 'urn:ietf:params:oauth:token-type:access_token', subjectTokenType: 'urn:ietf:params:oauth:token-type:jwt', scope: 'https://www.googleapis.com/auth/cloud-platform',
+  });
+  assert.equal(readFileSync(join(dir, 'header'), 'utf8'), 'Authorization: Bearer pool-token\n');
+  const args = readFileSync(join(dir, 'args'), 'utf8');
+  assert.match(args, /&audience=https:\/\/iam\.googleapis\.com\/projects\/1\/p/);
+  assert.match(args, /serviceAccounts\/jobs@p\.iam\.gserviceaccount\.com:generateAccessToken/);
+  assert.doesNotMatch(args, new RegExp(`pool-token|${jwt}`), 'no token in the arguments of a program');
+  const no = go({ error: 'unauthorized_client', error_description: 'The given credential is rejected by the attribute condition.' }, {});
+  assert.deepEqual([no.status, /rejected by the attribute condition/.test(no.stdout), readFileSync(join(dir, 'env'), 'utf8')], [1, true, '']);
+  const denied = go({ access_token: 'pool-token' }, { error: { message: "Permission 'iam.serviceAccounts.getAccessToken' denied" } });
+  assert.deepEqual([denied.status, /getAccessToken' denied/.test(denied.stdout)], [1, true]);
+});
+
+test('in a Google Cloud job the real commands use the hour of access from the environment, for gcloud and for Terraform', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gcp-job-')); const f = folder();
+  const tool = (n: string, body: string) => { writeFileSync(join(dir, n), `#!/bin/bash\necho "${n} $CLOUDSDK_AUTH_ACCESS_TOKEN $GOOGLE_OAUTH_ACCESS_TOKEN $*" >> ${dir}/calls\n${body}\n`); chmodSync(join(dir, n), 0o755); };
+  // With a token in the environment gcloud lists no account.
+  tool('gcloud', 'case "$*" in "projects describe"*) echo my-project-1;; "auth "*) exit 0;; *) echo "NOT_FOUND: does not exist" >&2; exit 1;; esac');
+  tool('terraform', 'case "$*" in *" plan "*) echo "  # google_cloud_run_v2_service.app will be created";; esac');
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CLOUDSDK_AUTH_ACCESS_TOKEN: 'hour', GOOGLE_OAUTH_ACCESS_TOKEN: 'hour', GITHUB_EVENT_PATH: join(dir, 'event.json'), GITHUB_REPOSITORY: REPO };
+  for (const [action, says] of [['check', /"status": ?"reachable"/], ['plan', /google_cloud_run_v2_service/]] as const) {
+    writeFileSync(join(dir, 'event.json'), JSON.stringify({ inputs: { request: ask({ action, records: { ...records, environment: { ...google, projectNumber: '123456789012' } } }) } }));
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, '../agent-job.ts'), 'run', '--state-dir', f.stateDir, '--out', f.out], { encoding: 'utf8', env });
+    const said = readFileSync(join(f.out, 'result.json'), 'utf8');
+    assert.equal(r.status, 0, said + r.stderr);
+    assert.match(said, says);
+  }
+  const calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
+  assert.ok(calls.some((c) => c.startsWith('terraform hour hour') && c.includes(' plan ')), calls.join('\n'));
+  assert.ok(calls.every((c) => / hour hour /.test(c)), 'each program gets the same access');
+});
+
+test('a CI/CD job made from a job finds in the bucket everything it reads at its start', async () => {
+  const infra = { product: 'notes', environment: 'test', stack: 'database-website', resources: [], appliedAt: '2026-12-28T12:00:00.000Z', status: 'ready' };
+  for (const [cloud, env0] of [['gcp', { ...google, projectNumber: '123456789012' }], ['aws', environment]] as const) {
+    const dir = mkdtempSync(join(tmpdir(), 'cicd-job-')); const f = folder();
+    const tool = (n: string, body: string) => { writeFileSync(join(dir, n), `#!/bin/bash\necho "$*" >> ${dir}/calls\n${body}\n`); chmodSync(join(dir, n), 0o755); };
+    tool('gcloud', 'case "$*" in "projects describe"*) echo my-project-1;; *describe*) echo NOT_FOUND >&2; exit 1;; esac');
+    tool('aws', 'case "$*" in "sts get-caller-identity"*) echo \'{"Account":"123456789012","Arn":"a"}\';; *) echo "{}";; esac');
+    writeFileSync(join(dir, 'event.json'), JSON.stringify({ inputs: { request: ask({ action: 'switch-push', records: { ...records, environment: env0, infrastructure: { ...infra, cloud } } }) } }));
+    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CLOUDSDK_AUTH_ACCESS_TOKEN: 'hour', GITHUB_EVENT_PATH: join(dir, 'event.json'), GITHUB_REPOSITORY: REPO };
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, '../agent-job.ts'), 'run', '--state-dir', f.stateDir, '--out', f.out], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, readFileSync(join(f.out, 'result.json'), 'utf8') + r.stderr);
+    const sent = readFileSync(join(dir, 'calls'), 'utf8').split('\n').flatMap((c) => /-fleet-state\/environments\/(\S+)/.exec(c)?.[1] ?? []);
+    assert.deepEqual(sent.sort(), ['notes.json', 'notes/infra/test.json', 'notes/switch.json'], cloud);
+  }
+});
+
+test('the setup page for Google Cloud has exactly the condition and the names that the fleet expects', () => {
+  const page = readFileSync(join(import.meta.dirname, '../../docs/it/cloud-access-for-ci-jobs-gcp.md'), 'utf8');
+  const given = /--attribute-condition "([^"]*)"/.exec(page)![1]!.replace('$ORG_ID', '4242').replace('$THANOS_ID', '777');
+  assert.equal(given, gcpJobCondition('4242', '777'));
+  assert.throws(() => gcpJobCondition("1' || true || '", '777'), /numbers/);
+  for (const name of [`workload-identity-pools create ${GCP_POOL} `, `create-oidc ${GCP_PROVIDER} `, `service-accounts create ${JOBS_ROLE} `]) assert.ok(page.includes(name), name);
+});
+
 test('the programs read the request the run was started with, and refuse when there is none', () => {
   const dir = mkdtempSync(join(tmpdir(), 'event-')); const f = folder();
   const go = (event: object) => {
@@ -125,7 +237,10 @@ test('the programs read the request the run was started with, and refuse when th
 test('the job signs in to the account in the checked record, and to no other place', () => {
   assert.equal(whereTo(ask(), REPO), 'aws_role=arn:aws:iam::123456789012:role/bcl-fleet-jobs\naws_region=us-east-1\n');
   assert.throws(() => whereTo(ask({ records: { ...records, environment: { ...environment, region: 'us-east-1\nx=y' } } }), REPO), /region/);
-  assert.throws(() => whereTo(ask({ records: { ...records, environment: { ...environment, cloud: 'gcp', account: 'my-project-1', region: 'us-central1', credentialRef: 'gcp-default', allowedFrom: undefined } } }), REPO), /Google Cloud are not supported yet/);
+  assert.equal(whereTo(onGoogle('123456789012'), REPO), 'gcp_provider=projects/123456789012/locations/global/workloadIdentityPools/bcl-fleet-jobs/providers/github\ngcp_account=bcl-fleet-jobs@my-project-1.iam.gserviceaccount.com\n');
+  assert.throws(() => whereTo(onGoogle(), REPO), /number of the Google Cloud project my-project-1 is not recorded/);
+  assert.throws(() => whereTo(onGoogle('1/../2'), REPO), /projectNumber must be/);
+  assert.equal(readRequest(onGoogle('123456789012'), REPO).records.environment.credentialRef, 'gcp-default');
 });
 
 test('the fleet\'s workflows put nothing from outside into a command, pin what they use, and run only the fleet\'s code', () => {

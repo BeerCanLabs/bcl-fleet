@@ -60,7 +60,7 @@ data "google_compute_network" "default" {
 ${main ? `# Networking: the private services access and the connector of this product's main environment.
 resource "random_id" "db" {
   byte_length = 4
-}` : `# Networking: private services access so Cloud SQL gets a private IP.
+}` : `${env.sharedPeering ? '# Networking: Cloud SQL gets a private IP from the private services access that the project has already.' : `# Networking: private services access so Cloud SQL gets a private IP.
 resource "google_compute_global_address" "private_services" {
   name          = "${p}-psa"
   purpose       = "VPC_PEERING"
@@ -76,7 +76,7 @@ resource "google_service_networking_connection" "private_services" {
   network                 = data.google_compute_network.default.id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.private_services.name]
-}
+}`}
 
 # Networking: Serverless VPC Access connector so Cloud Run reaches the private database.
 resource "google_vpc_access_connector" "connector" {
@@ -93,7 +93,7 @@ resource "google_sql_database_instance" "db" {
   database_version    = "POSTGRES_16"
   region              = "${env.region}"
   deletion_protection = ${guarded}
-  depends_on          = [${main ? '' : 'google_service_networking_connection.private_services, '}google_project_service.sqladmin]
+  depends_on          = [${main || env.sharedPeering ? '' : 'google_service_networking_connection.private_services, '}google_project_service.sqladmin]
   settings {
     # Said, because PostgreSQL 16 otherwise gets Enterprise Plus, which costs more and does not have this small machine.
     edition = "ENTERPRISE"
@@ -258,8 +258,10 @@ terraform {
 export function gcpPlannedResources(env: EnvironmentRecord): PlannedResource[] {
   return [
     ...(env.mainConnector ? [{ kind: 'random_id', name: 'db', purpose: 'database: name' }] : [
-      { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
-      { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
+      ...(env.sharedPeering ? [] : [
+        { kind: 'google_compute_global_address', name: 'private_services', purpose: 'networking: private services access' },
+        { kind: 'google_service_networking_connection', name: 'private_services', purpose: 'networking: private services access' },
+      ]),
       { kind: 'google_vpc_access_connector', name: 'connector', purpose: 'networking: Cloud Run to database' },
     ]),
     { kind: 'google_sql_database_instance', name: 'db', purpose: 'database: PostgreSQL' },
