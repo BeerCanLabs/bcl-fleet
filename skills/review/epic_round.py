@@ -83,7 +83,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     if not is_open:
         return {**none, "outcome": "epic_not_open"}
     held = _held(repo, epic, reviewer)
-    last = held[-1] if held else {}
+    last = portal_record.the_verdict(held)
     before = rec(last.get("carry"))
     same_map = before.get("map_sha256") == map_sha
     if last.get("text_sha256") == sha and last["outcome"] in ("pass_to_approval", "send_back") and (same_map or not before):

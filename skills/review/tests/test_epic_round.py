@@ -147,6 +147,15 @@ class EpicRoundTest(unittest.TestCase):
                 got, _ = self.round(juror(mine))
             self.assertEqual((got["outcome"], self.posts), (said, posts), (mine, other))
 
+    def test_a_pass_that_came_a_moment_later_does_not_hide_a_send_back(self):
+        self.answers = github([(REV, record("send_back")), (REV, record("pass_to_approval"))])
+        got, factory = self.round(juror())
+        self.assertEqual((got["outcome"], got["already_reviewed"], factory.started), ("send_back", True, []))
+        with FakeGitHub(self.answers, {"FLEET_REVIEWER_LOGIN": REV["login"]}):
+            self.assertEqual(portal_record._posted_record(REPO, EPIC)[0]["outcome"], "send_back", "the portal gets the same")
+        self.answers = github([(REV, record("send_back")), (REV, record("pass_to_approval", n=2))])
+        self.assertEqual(self.round(juror())[0]["outcome"], "pass_to_approval", "a later round is a later round")
+
     def test_a_failed_round_forgets_nothing(self):
         self.round(juror([BUG]))
         self.edit("Only new orders.", "Orders.")
