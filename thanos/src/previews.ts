@@ -208,7 +208,8 @@ export async function previewSync(input: Omit<PreviewInput, 'pr'> & { repo: stri
   const { stateDir, env, allowRealCloud, repo } = input;
   if (env.cloud === 'local') throw new Error('preview sync is for AWS and Google Cloud; nothing builds pull requests for the local fake');
   const job = await readCicdJob(stateDir, env.product);
-  if (job?.repo && job.repo.toLowerCase() !== repo.toLowerCase()) throw new Error(`the CI/CD job of ${env.product} builds ${job.repo}, not ${repo}; nothing was changed`);
+  if (!job?.repo) throw new Error(`no CI/CD job is recorded here for ${env.product}, so it is not known which repository its previews are for; run thanos cicd --create --repo first`);
+  if (job.repo.toLowerCase() !== repo.toLowerCase()) throw new Error(`the CI/CD job of ${env.product} builds ${job.repo}, not ${repo}; nothing was changed`);
   const pulls = await (input.pulls ?? openPulls)(repo);
   const open = new Map(pulls.map((p) => [p.pr, p.sha]));
   // A list read in pages can miss one, so GitHub is asked about each before it is removed.

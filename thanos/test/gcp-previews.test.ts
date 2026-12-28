@@ -284,6 +284,9 @@ test('one missing from the list is kept unless GitHub says that it is closed, an
   assert.deepEqual([r.removed, r.kept], [[], [7]]);
   await assert.rejects(sync(dir, g, [], { repo: 'example-org/other' }), /builds example-org\/notes, not example-org\/other; nothing was changed/);
   assert.ok(g.running.has('bcl-notes-pr-7'));
+  const elsewhere = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-gcp-elsewhere-')));
+  await assert.rejects(sync(elsewhere, g, []), /no CI\/CD job is recorded here for notes/);
+  assert.ok(g.running.has('bcl-notes-pr-7'));
 });
 
 test('a preview that was only half removed is made whole when its pull request is opened again at the same commit', async () => {
