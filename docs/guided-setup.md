@@ -107,8 +107,10 @@ DRAFT answer. The chat now asks only these, one at a time:
 | F2 | Which cloud does the fleet use for new products? | Buttons: **AWS**, **Google Cloud (GCP)**. GA is a factory in AWS or GCP, so no other cloud is offered. When the saved cloud target is not `aws` or `gcp` (for example `azure`, saved before the settings API refused it), it is not offered as **Keep**. | `cloud.target` (`aws`, `gcp`) |
 | F3 | Which region should new products use by default? | Buttons with common regions for the chosen cloud: AWS `us-east-1`, `us-east-2`, `us-west-2`, `eu-west-1`, `eu-central-1`; GCP `us-central1`, `us-east1`, `us-west1`, `europe-west1`. Plus a name field "Another region" for a region not listed (lowercase slug). | `cloud.region` |
 | F4 | In which GitHub organization should new products' repos be created? | List of GitHub owners of repos already registered in the portal and the saved organization, if any. Plus a name field "Another organization" (just the name, like `acme`). Then the organization access check below. | `new_product.github_org` |
+| F4a | Who at your company may create product repos? | Buttons: **Any product team**, **Fleet admins only**. No answer is suggested or marked. | `repo_creation.who` (`any-product-team`, `fleet-admins`) |
 | F5 | Where does a new product's backlog live? | Buttons: **GitHub Projects**, **Jira**. | `new_product.backlog_tool` |
 | F6 | "DRAFT keeps the company's architecture work in a repo called the drafting table. I suggest `<org>/<company-slug>-drafting-table`. If DRAFT is already installed in another repo, name that one instead." | Primary button **Use "`<org>/<company-slug>-drafting-table`"** (the company name made into a slug, so "Acme" gives `acme/acme-drafting-table`), the repos already registered in the portal, and a name field "Repo where DRAFT is already installed". | `draft.drafting_table`, `draft.answer` |
+| F7 | Let Thanos create and deploy? (Yes is the approval to create cloud infrastructure, deploy, and create or recreate the CI/CD job.) | Buttons: **Yes, Thanos may create and deploy**, **No, Thanos creates and deploys nothing**. No answer is suggested or marked. Not answered means no. | `thanos.deploys` (`yes`, `no`); the portal adds who answered and when. See [thanos-environments.md](thanos-environments.md#let-thanos-create-and-deploy) |
 
 DRAFT is required (owner decision, December 23, 2026), so the chat never asks whether the company uses it. Accepting
 the proposal records `want-to-adopt`; naming any other repo records `already-adopted`. The portal cannot see whether
@@ -299,7 +301,7 @@ before any product team registers a product (#197).
    them. The route's answer carries `prefill` (cloud, region and environment from the saved cloud settings) while no
    environment is recorded, and the chat's button **Answer Thanos's questions for the fleet's test product** opens the
    Thanos environment questions (`/ui/setup/product?thanos=1&product=fleet-test-product`) with cloud, region and
-   environment already filled in from the guidelines, asking only the account and the credential reference.
+   environment already filled in from the guidelines, asking only what is not in them (E5 to E8).
 7. **Readiness from the test product.** The Thanos and Tessa readiness items are checked against the fleet's test
    product, not the product teams' products, and name it:
    - no test product: "Not configured: the fleet's test product has not been created yet. Create it from the saved
@@ -330,19 +332,29 @@ never calls GitHub for it.
    is sent), the portal wakes Flo with `product-saved`, the fleet configuration, and an `onboarding` object computed
    from the saved new-product guidelines (`planNewProduct` and `buildSdlcYaml`): `org`, `repoName`, `repo`,
    `visibility`, `template`, `description`, `boardTitle`, `boardColumns`, `boardTemplate`, `baseBranch`,
-   `commitMessage` and `sdlcYaml`, the exact file text. The board is not known before Flo creates it, so `sdlcYaml`
+   `commitMessage`, `mark` and `sdlcYaml`, the exact file text. The board is not known before Flo creates it, so `sdlcYaml`
    has `__board__` where the board goes, and the skill puts the board (`org/projects/N`) there. Flo invents nothing.
    When the guidelines are not complete, Flo is not woken and the run is failed with "Flo was not started, because
    fleet configuration is missing <settings>. Fill it in, then start Flo again."
 2. **What Flo does.** It calls `create_product_repo`, then `create_linked_board`, then `commit_sdlc_yaml`, and ends
-   its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit"}}`, holding only
-   values the tools returned. Each tool is safe to repeat: an existing repo (with a note that Flo did not create it),
+   its final answer with one json block: `{"onboarding": {"repo", "board", "boardUrl", "sdlcCommit", "branchProtected", "ownership"}}`, holding only
+   values the tools returned, or with `stopped` when a tool refused. Each tool is safe to repeat: a repo Flo made for this product in an earlier try,
    a board with that title already linked to the repo, or an identical `sdlc.yaml` is returned as it is. A board that
-   is not linked to the repo is never touched, a different `sdlc.yaml` is never overwritten, and nothing is committed
-   to a branch that does not exist.
+   is not linked to the repo is never touched (except that a template board copied but left unlinked, with that title
+   and no item, is linked rather than copied again), a different `sdlc.yaml` is never overwritten, and nothing is
+   committed to a branch that does not exist. A repo that more people can see than the configuration asks for, such as
+   a public one when private is asked, is refused.
+
+   In a repo Flo created, the skill then adds a starter workflow that reports a check named `test`, so pull requests
+   can merge from the start, and protects the default branch with a ruleset (pull request with one approval, approvals
+   dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
+   or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
+   is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
+   product, and the product page and the run's progress say whether the default branch is protected.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write) and Organization
    projects (write) on the organization, so readiness ("GitHub Apps with the permissions correct for that agent") and
-   the GitHub App guided setup creates both ask for them. Without Administration (write), the skill answers "Flo's
+   the GitHub App guided setup creates both ask for them. They ask for Workflows (write) too, for
+   the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
    answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The
@@ -366,6 +378,81 @@ never calls GitHub for it.
 
 Code: `onboardingInput`, `onboardingReport` and `finishOnboarding` in `portal/src/setup/factory-flow.ts`; the skill in
 `skills/onboard-product`. Tests: `portal/test/factory-onboarding.test.ts`, `skills/onboard-product/tests`.
+
+### Branch protection on an existing repo (decision, December 27, 2026)
+
+Flo never adds branch protection to a repo that already existed without an explicit yes.
+
+- When someone enables an existing product, the chat names the repo, says which rules would apply and what could stop
+  merging, and offers **Yes, protect it** and **No, leave it as it is**. No answer counts as no, and the recap shows it.
+- The answer is saved with the product by `POST /portal-api/products` (`protectBranch: true`), which only a signed-in
+  person can use, with the same rights as saving the product. An agent's credential is refused. The portal records who
+  said yes, for which repo and when, from the sign-in and not from the request.
+- Only then does Flo's wake hold `branchProtection`, and she calls `protect_default_branch` of the `onboard-product`
+  skill for that repo. The product page and the run's progress show what she reports.
+- Who may say yes follows the company's answer to who may create product repos, and the yes takes effect only after the
+  repo is proven to be the team's. Both are described below, and both hold for a fleet admin's own product team too:
+  being a fleet admin does not show who owns a repo.
+
+### Who may create product repos (decision, December 27, 2026)
+
+Whether any product team may create a product repo is the adopting company's rule, not the fleet's. Fleet setup asks for
+it, and the fleet recommends no answer and marks none.
+
+- **The question.** "Who at your company may create product repos?" with **Any product team** and **Fleet admins only**.
+  It is saved with the fleet configuration as `repo_creation.who` (`any-product-team` or `fleet-admins`). A fleet admin
+  can change it in the recap at any time. The portal records who answered and when (`answered_by`, `answered_at`) from the
+  sign-in, never from the request; saving the same answer again keeps the record. The fleet installer asks no company
+  settings, so the portal is the only place where this is answered.
+- **Not answered.** An install from before the question has no answer. Until there is one, only a fleet admin may create a
+  product repo. Nothing is assumed: readiness lists the question as missing, and fleet setup asks just the questions that are open.
+- **Where it holds.** The server decides, whatever the chat shows: when a brand-new product is saved, when a yes to
+  protecting an existing repo is saved, and each time Flo is started again for either. A product team that may not is
+  answered 403 `repo_creation_not_allowed`, with a sentence that says the company limits this and that a fleet admin can do
+  it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved as before.
+
+### When a new product's repo already exists (decision, December 27, 2026)
+
+Flo stops before she changes anything in a repo she did not make for this product. The chat, and a link on the product
+page (`/ui/setup/product?repo=<id>`), then offer two ways on:
+
+1. **It's ours.** The team proves that it owns the repo. A typed name or claim is not proof.
+   - The portal gives the signed-in person a one-time code for this product, this repo and this person. It works for
+     24 hours, and a new one replaces it.
+   - Someone with admin permission on the repo opens a new issue there with the code in its description. The code holds
+     the product's id, so they can see which product they vouch for.
+   - The portal wakes Flo with the code's SHA-256 hash, never the code. The tools of the `onboard-product` skill read the
+     repo's new issues through Flo's GitHub App, find the one whose code has that hash, and ask GitHub for its author's
+     permission on the repo. It counts only when the author is a person with admin permission and the issue was opened in
+     time and never edited, because someone who may only write to a repo can edit an admin's issue.
+   - The tool's answer holds the code it read. The portal compares it with what it gave out, uses it up, and records the
+     repo, who asked, which GitHub login posted it, in which issue and when (`repoOwnership` on the product). Flo knew
+     only the hash, so an answer she made up does not match.
+   - Every tool that changes a repo makes the same check first, so leaving a step out changes nothing in the repo.
+   - Anything else, GitHub not answering included, means not proven, and the repo is left alone. The person is told only
+     that, not what is in the repo or who wrote there.
+   - After the proof, Flo goes on with the repo as an existing one: no starter workflow, and its default branch is
+     protected only if the person also said yes to that.
+2. **Use another name.** Only the repo's name changes (`repoName` on the product). The product's name and id stay, and so
+   does the board's title, which comes from the product's name. The new name follows GitHub's rule for repo names, must not
+   belong to another product in the fleet, and is used from then on for the repo, the board's link, `sdlc.yaml`, what Flo is
+   given and every retry. Whether it is free on GitHub is known when Flo creates the repo; if it is taken, she stops again.
+
+A repo that another product in the fleet has claimed is refused before Flo is woken, whatever could be proven about it;
+only another name is offered, and the other product is not named.
+
+**Trying again.** Flo marks a repo when she makes it, with the topic `fleet-made-<mark>`. The mark is a random value the
+portal keeps for each product and never shows. A repo with this product's mark is hers from an earlier try, and she goes
+on with it. A repo with another product's mark, or only the topic `fleet-created`, is not. A product team can start Flo
+again itself after a failed run.
+
+The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `retry` or `leave`. Only
+the product's own team may use it, never an agent, and the factory is asked again who the person is. Marks and code hashes
+are kept in `repo-ownership.json` in the portal data folder. If that file is lost, Flo treats repos from unfinished tries
+as someone else's, and the team proves them or picks another name.
+
+Code: `portal/src/setup/repo-ownership.ts`, `repoCreationRefusal` in `portal/src/admin/schema.ts`, and `_may_change` and
+`_prove` in `skills/onboard-product/onboard_product.py`. Tests: `portal/test/repo-ownership.test.ts`.
 
 ### Guided setup creates each fleet agent's GitHub App (map demo d8, December 23, 2026)
 
@@ -823,7 +910,9 @@ After **Save** on a product (P8), once the chat has shown Flo's status for the r
 | E4 (choose) | What is the environment name for <product>? | Buttons: **devspace**, **dev**, **test**, **staging**, **prod**, plus a name field "Another environment name". | environment `environment` |
 | E5 | Which <AWS account / Google Cloud project> should Thanos create <product>'s infrastructure in? | A name field "AWS account ID" (12 digits) or "Google Cloud project ID", for that one name only. | environment `account` |
 | E6 | Which credential should Thanos use for <cloud>? Only a reference is stored, never the credential itself. | Buttons for the reference forms of that cloud: AWS **Keymaster secret for Thanos**, **Default AWS credentials where Thanos runs**, **A named AWS profile**, **AWS keys in environment variables with a prefix**; GCP **Keymaster secret for Thanos**, **Default Google credentials where Thanos runs**, **A named gcloud account**, **A service account key file named by an environment variable prefix**. A choice that needs a name shows a name field for that one name: "Keymaster secret name", "AWS profile name", "gcloud account", or "Environment variable prefix". | environment `credentialRef` (`keymaster:thanos/<name>`, `aws-default`, `aws-profile:<name>`, `gcp-default`, `gcp-account:<name>`, `env:<PREFIX>`) |
-| E7 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
+| E7 (AWS) | Which addresses may reach <product> on AWS? | A name field "Allowed addresses, separated by commas", or **I'll give them later**. No address is suggested. | environment `allowedFrom` |
+| E8 | Should the database of <product> be protected from loss? With a plain warning: protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. | Buttons: **Yes, protect the data**, **No, it can be removed with its data**. No answer is suggested or marked. | environment `protectData` |
+| E9 | Recap of the environment. | Buttons: **Save environment**, **Change** for each answer, **Set up later**. | writes the environment record |
 
 Rules:
 
@@ -839,6 +928,8 @@ Rules:
 - If Thanos has already created infrastructure for the product, changing its cloud, account or environment name
   is refused until that infrastructure is destroyed, as `env set` refuses it.
 - The local cloud fake (`local`) is for testing Thanos himself and is never offered in the chat.
+- When the fleet has not said yes to **Let Thanos create and deploy** (F7), the chat says after the save that Thanos creates
+  and deploys nothing yet, with a link to fleet setup.
 
 When a product is saved, the chat shows whether an environment is recorded for it, so a fleet admin can see
 that Thanos has somewhere to create infrastructure.
@@ -1227,6 +1318,8 @@ The intended behavior:
    team members.
 4. A request with no sign-in still gets HTTP 401 `unauthorized` ("sign in required"). A product with no grooming still
    answers 404 `grooming_not_found` to a team member, and an unknown product still answers 404 `product_not_found`.
+   (Since December 27, 2026 an unknown product answers `grooming_not_found` too, so the answer does not tell someone
+   outside the team whether a product exists.)
 5. Reading does not change the grooming record or the saved approvals.
 6. This holds the same way on a portal with no factory configured and on a portal pointed at a factory, and after a
    portal restart.
@@ -1770,7 +1863,13 @@ where before it answered exit 1 `approvals_file_unwritable`. After the process h
 lock it left was removed and the next portal write answered 201. The same results were seen in development sign-in
 and in factory sign-in mode, with a local factory fake.
 
+Since December 27, 2026 the running portal waits up to 3 seconds for the lock instead of 15, and answers other requests
+meanwhile. The grooming command-line tool still waits up to 15 seconds.
+
 ## A portal error when the data folder cannot be written or read leaves out the file path
+
+Since December 27, 2026 every one of these files is replaced through a temporary file, so none is written directly any
+more, and each product's drafts are in `drafts/<product>/drafts.json`. The answers below are the same.
 
 Earlier fixes made portal errors leave out file paths on disk: an `approvals.json` that cannot be read is answered
 with 500 `approvals_file_unreadable` without the path, and a write that cannot get `approvals.json.lock` within the

@@ -11,6 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
+import { sessionCookieFor } from './helpers/signed-in.ts';
 
 async function fakeFactory(state: { actor: string }) {
   const codes = new Map<string, string>();
@@ -161,15 +162,18 @@ test('on a portal pointed at a factory, POST /api/products is unchanged', async 
   } finally { r.close(); }
 });
 
-test('with no factory configured, / still serves the old registration form and its links', async () => {
+test('with no factory configured, / still serves a signed-in person the old registration form and its links', async () => {
   const r = await rig(false);
   try {
-    const res = await get(r.base, '/');
+    assert.equal((await get(r.base, '/')).status, 401);
+    assert.equal((await get(r.base, '/settings')).status, 401);
+    const cookie = await sessionCookieFor(r.base, 'pat.po');
+    const res = await get(r.base, '/', cookie);
     assert.equal(res.status, 200);
     const page = await res.text();
     assert.match(page, /<h1>Register a product<\/h1>/);
     for (const f of ['name', 'repos', 'techLead', 'pm']) assert.match(page, new RegExp(`<input name="${f}"`));
     assert.ok(links(page).includes('Register -> /'));
-    assert.deepEqual(links(await (await get(r.base, '/settings')).text()), ['Register a product -> /']);
+    assert.deepEqual(links(await (await get(r.base, '/settings', cookie)).text()), ['Register a product -> /']);
   } finally { r.close(); }
 });

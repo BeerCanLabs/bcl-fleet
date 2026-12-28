@@ -1,6 +1,10 @@
 // Packs a fleet map skill with the sdlc-map CLI and the map design system.
 // Usage: node scripts/pack-skill.mjs <epic-map|initiative-map> [outDir=dist/packages]
 //   ->  <outDir>/<skill>-<version>.tar.gz
+//
+// It also keeps the modules that several gate skills share alike. A factory skill package is one folder and can import
+// nothing outside it, so each skill holds its own copy of them.
+// Usage: node scripts/pack-skill.mjs --sync-shared    copies each shared file from the skill that owns it
 
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,10 +15,39 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
 export const MAP_SKILLS = ['epic-map', 'initiative-map'];
 
+/** Shared file -> the copy to edit, and the skills that hold a copy of it. */
+export const SHARED_FILES = {
+  'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'qa'] },
+  'fleet_epic.py': { from: 'skills/review/fleet_epic.py', to: ['tally'] },
+  'fleet_findings.py': { from: 'skills/review/fleet_findings.py', to: ['tally'] },
+  'tests/fake_github.py': { from: 'skills/review/tests/fake_github.py', to: ['board-ops', 'qa'] },
+  'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'qa'] },
+  'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'triage'] },
+  'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'triage'] },
+  'pin_check.py': { from: 'skills/review/pin_check.py', to: ['board-ops'] },
+  'qa_gate.py': { from: 'skills/qa/qa_gate.py', to: ['board-ops'] },
+  'qa-result.schema.json': { from: 'harness/schemas/qa-result.schema.json', to: ['qa', 'board-ops'] },
+};
+
+/** Paths of the copies that differ from their source, or are missing. With `write`, each is replaced by its source. */
+export function staleShared(root = ROOT, write = false) {
+  const stale = [];
+  for (const [file, { from, to }] of Object.entries(SHARED_FILES)) {
+    const source = readFileSync(join(root, from));
+    for (const copy of to.map((skill) => `skills/${skill}/${file}`)) {
+      if (existsSync(join(root, copy)) && readFileSync(join(root, copy)).equals(source)) continue;
+      stale.push(copy);
+      if (write) cpSync(join(root, from), join(root, copy));
+    }
+  }
+  return stale;
+}
+
 const DESIGN_SYSTEM_FILES = [
   'packages/map-design-system/package.json',
   'packages/map-design-system/src',
   'packages/map-design-system/themes',
+  'skills/intent-map/schemas',
 ];
 
 function skip(src) {
@@ -75,6 +108,10 @@ export function pack(skill, outDir = join(ROOT, 'dist', 'packages'), root = ROOT
 
 if (process.argv[1] && basename(process.argv[1]) === 'pack-skill.mjs') {
   const [skill, outDir] = process.argv.slice(2);
+  if (skill === '--sync-shared') {
+    console.log(staleShared(ROOT, true).join('\n') || 'every copy is current');
+    process.exit(0);
+  }
   if (!skill) {
     console.error(`usage: node scripts/pack-skill.mjs <${MAP_SKILLS.join('|')}> [outDir=dist/packages]`);
     process.exit(2);

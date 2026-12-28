@@ -6,8 +6,8 @@
   "name": "Tessa",
   "required": false,
   "skills": [
-    { "id": "qa", "version": "0.1.0" },
-    { "id": "qa-browser", "version": "0.1.0" },
+    { "id": "qa", "version": "0.2.0" },
+    { "id": "qa-browser", "version": "0.1.1" },
     { "id": "qa-load", "version": "0.1.0" }
   ],
   "modelTier": null,

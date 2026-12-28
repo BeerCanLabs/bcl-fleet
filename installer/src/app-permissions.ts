@@ -2,7 +2,7 @@
 // minimum permissions (docs/it/install-path.md, "The install and status compare each GitHub App's permissions
 // with the agent's minimum"). Permission levels only; never a key.
 
-import { REQUIRED_PERMISSIONS, missingPermissions } from '../../portal/src/github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../../portal/src/github/identities.ts';
 import type { GitHubPermissions } from '../../access/interface.ts';
 import type { FleetDefinition, LiveState } from './types.ts';
 import { agentId, selectedRoles } from './plan.ts';
@@ -82,7 +82,7 @@ export function renderAppPermissions(checks: AppPermissionCheck[]): string {
   const missing = checks.filter((c) => c.state === 'missing').length;
   const unknown = checks.filter((c) => c.state === 'unconfirmed').length;
   const unread = checks.filter((c) => c.state === 'read-unconfirmed').length;
-  if (missing) lines.push(`${missing} GitHub App(s) missing minimum permissions.`);
+  if (missing) lines.push(`${missing} GitHub App(s) missing minimum permissions. ${HOW_TO_ADD_PERMISSIONS}.`);
   if (unknown) lines.push(`${unknown} GitHub App(s) whose permissions could not be confirmed.`);
   if (unread) lines.push(`${unread} GitHub App(s) that could not be confirmed, because the factory did not report them.`);
   if (!missing && !unknown && checks.every((c) => c.state === 'meets-minimum')) lines.push('All configured GitHub Apps have their minimum permissions.');

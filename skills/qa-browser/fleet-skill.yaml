@@ -1,5 +1,5 @@
 id: qa-browser
-version: 0.1.0
+version: 0.1.1
 summary: Run a story's UI acceptance criteria in a real browser against a preview and report pass or fail per criterion with screenshots and error logs.
 needs:
   access:
@@ -17,7 +17,9 @@ inputs:
     story: { type: string, description: "Story markdown with a YAML header (process/templates/story.md)" }
     target_url: { type: string, description: "Preview or non-production URL. Production hosts are refused." }
     target_kind: { enum: [preview, non-prod] }
-    allowed_hosts: { type: array, items: { type: string }, minItems: 1 }
+    allowed_hosts: { type: array, items: { type: string }, minItems: 1, description: "The only hosts the browser may reach. Every other request is refused before it is sent." }
+    allow_private_network: { type: boolean, description: "Allow loopback and private addresses, for testing locally. Link-local and metadata addresses stay refused." }
+    production: { type: boolean, description: "true refuses the target. false states that a production-looking host name is not production; unset, it is refused." }
     post: { type: boolean, description: "When true, post or update the evidence comment on the pull request." }
 outputs:
   type: object
@@ -48,7 +50,7 @@ outputs:
               log: { type: string }
               reason: { type: string }
 errors:
-  - blocked: the target URL is missing, not on the allow-list, or looks like production
+  - blocked: the target URL is missing, not on the allow-list, a refused address, or production (declared, or by name without production false)
   - timeout: a check or the whole run exceeded its timeout
   - secret_rejected: evidence or the PR comment contained a secret-shaped value
   - preview_unreachable: the preview never loaded

@@ -13,6 +13,9 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { confirmNewProduct, planNewProduct } from '../src/setup/new-product.ts';
 import { buildSdlcYaml } from '../src/setup/sdlc-yaml.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const defaults = {
   github_org: 'example-org',

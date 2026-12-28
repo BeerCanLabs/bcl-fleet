@@ -3,7 +3,9 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { parseLimitedYaml, type YamlBudget } from '../limited-yaml.ts';
+import { chainDepths } from '../../../packages/map-design-system/src/graph.ts';
+import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { type Schema, validateSchema } from '../dor/jsonschema.ts';
 
 const TEMPLATES = new URL('../../../process/templates/', import.meta.url);
@@ -24,8 +26,8 @@ export interface EpicMap {
 }
 export interface MapResult { ok: boolean; errors: string[]; warnings: string[] }
 
-export function parseEpicMap(yamlText: string): EpicMap {
-  const data = parse(yamlText) as unknown;
+export function parseEpicMap(yamlText: string, budget?: YamlBudget): EpicMap {
+  const data = parseLimitedYaml(yamlText, budget);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('epic map file is not a YAML mapping');
   return data as EpicMap;
 }
@@ -46,26 +48,11 @@ export function longestChain(slices: Array<Pick<Slice, 'id' | 'depends_on'>>): n
   return Math.max(...walked.depth.values());
 }
 
+/** Each slice's depth, by the same walk every map check uses. Unknown and self dependencies are reported on their own. */
 function walkDependencies(slices: Array<Pick<Slice, 'id' | 'depends_on'>>): { cyclic: boolean; depth: Map<string, number> } {
-  const byId = new Map(slices.map((s) => [s.id, s]));
-  const state = new Map<string, 'visiting' | 'done'>();
-  const depth = new Map<string, number>();
-  let cyclic = false;
-  const visit = (id: string): number => {
-    const known = depth.get(id);
-    if (known !== undefined) return known;
-    if (state.get(id) === 'visiting') { cyclic = true; return 1; }
-    state.set(id, 'visiting');
-    let d = 1;
-    for (const dep of byId.get(id)?.depends_on ?? []) {
-      if (byId.has(dep) && dep !== id) d = Math.max(d, visit(dep) + 1);
-    }
-    state.set(id, 'done');
-    depth.set(id, d);
-    return d;
-  };
-  for (const s of slices) visit(s.id);
-  return { cyclic, depth };
+  const edges = slices.flatMap((s) => s.depends_on.filter((d) => d !== s.id).map((from) => ({ from, to: s.id })));
+  const depth = chainDepths(slices.map((s) => s.id), edges);
+  return { cyclic: !depth, depth: depth ?? new Map() };
 }
 
 export function checkEpicMap(map: EpicMap, epicStories?: string[]): MapResult {
@@ -158,6 +145,8 @@ export function checkEpicMap(map: EpicMap, epicStories?: string[]): MapResult {
       sliceSeen.add(id);
     }
   }
+  // The rules every fleet map meets, in case one is not covered above (docs/archie-intent-map.md, section 9).
+  if (!errors.length) errors.push(...checkMap(map).errors);
   return { ok: errors.length === 0, errors, warnings };
 }
 

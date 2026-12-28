@@ -70,7 +70,15 @@ export function expandBoardTitle(rule: string, vars: { scope_id: string; name: s
     .slice(0, 120);
 }
 
-export function planNewProduct(defaults: NewProductDefaults, input: { name: string; scope_id: string }): NewProductPlan {
+/** Why a repo name the product team typed cannot be used; '' when it can. GitHub's own rule for a repo name. */
+export function repoNameProblem(name: string): string {
+  if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name) || /^\.+$/.test(name) || /\.git$/i.test(name))
+    return 'A repo name is up to 100 letters, digits, dots, dashes and underscores, like widget-shop-app.';
+  return '';
+}
+
+/** `repo_name`: the name the product team chose instead of the one the naming rule gives. */
+export function planNewProduct(defaults: NewProductDefaults, input: { name: string; scope_id: string; repo_name?: string }): NewProductPlan {
   if ((defaults.backlog_tool ?? '').trim() === 'jira') {
     return { configured: false, missing: ['jira'], jiraNotBuilt: true };
   }
@@ -86,7 +94,7 @@ export function planNewProduct(defaults: NewProductDefaults, input: { name: stri
   if (!boardRule && !boardTemplate) missing.push('board_title_rule');
   else if (boardRule && !/\{scope_id\}|\{name\}/.test(boardRule)) missing.push('board_title_rule');
   if (missing.length) return { configured: false, missing };
-  const repoName = expandRepoName(rule, input);
+  const repoName = input.repo_name && !repoNameProblem(input.repo_name) ? input.repo_name : expandRepoName(rule, input);
   if (!repoName) return { configured: false, missing: ['repo_name_rule'] };
   const boardTitle = expandBoardTitle(boardRule || '{name}', input);
   if (!boardTitle) return { configured: false, missing: ['board_title_rule'] };
@@ -227,6 +235,10 @@ export async function confirmNewProduct(opts: {
   };
 }
 
+export function repoClaimedText(repo: string): string {
+  return `The repo ${repo} already belongs to another product in this fleet, so it cannot be used here. Use another repo name.`;
+}
+
 /** Flo's onboarding for a product that Save already stored. Creates the repo and board; the portal does not. */
 export async function onboardSavedNewProduct(opts: {
   registry: InMemoryProductRegistry;
@@ -246,7 +258,7 @@ export async function onboardSavedNewProduct(opts: {
 }> {
   const product = await opts.registry.get(opts.productId);
   if (!product) throw new AccessLayerError('product_not_found', `product id ${opts.productId} does not exist`, 404);
-  const plan = planNewProduct(opts.defaults, { name: product.name, scope_id: product.productId });
+  const plan = planNewProduct(opts.defaults, { name: product.name, scope_id: product.productId, repo_name: product.repoName });
   if (!plan.configured && plan.jiraNotBuilt)
     throw new AccessLayerError('new_product_not_configured', 'Jira is saved as the backlog tool, but creating a Jira project for a brand-new product is not built yet. Change the backlog tool to GitHub Projects in fleet configuration, or use an existing repo.', 409);
   if (!plan.configured)
@@ -254,7 +266,7 @@ export async function onboardSavedNewProduct(opts: {
   if (plan.repo && await opts.registry.productForRepo(plan.repo)) {
     const owner = await opts.registry.productForRepo(plan.repo);
     if (owner && owner.productId !== product.productId)
-      throw new AccessLayerError('repo_exists', `repo ${plan.repo} is already claimed`, 409);
+      throw new AccessLayerError('repo_claimed', repoClaimedText(plan.repo), 409);
   }
 
   const identity = opts.identity ?? 'flow';

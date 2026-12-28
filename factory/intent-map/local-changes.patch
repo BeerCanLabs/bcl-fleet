@@ -1,0 +1,252 @@
+diff --git a/core/schema_check.py b/core/schema_check.py
+new file mode 100644
+index 0000000..22576c4
+--- /dev/null
++++ b/core/schema_check.py
+@@ -0,0 +1,64 @@
++"""Check a map against this skill's own JSON Schema files, including every length limit. Stdlib only."""
++from __future__ import annotations
++
++import json
++import re
++from pathlib import Path
++
++_DIR = Path(__file__).resolve().parent.parent / "schemas"
++_LOADED: dict[str, dict] = {}
++_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
++
++
++def _has_type(value: object, kind: str) -> bool:
++    if kind == "integer":
++        return isinstance(value, int) and not isinstance(value, bool)
++    return isinstance(value, _TYPES[kind])
++
++
++def _walk(value: object, node: dict, root: dict, path: str) -> list[str]:
++    if "$ref" in node:
++        target = root
++        for key in node["$ref"][2:].split("/"):
++            target = target[key]
++        return _walk(value, target, root, path)
++    if "oneOf" in node:
++        fits = sum(not _walk(value, option, root, path) for option in node["oneOf"])
++        return [] if fits == 1 else [f"{path} is not one of the allowed forms"]
++    if "type" in node and not _has_type(value, node["type"]):
++        return [f"{path} must be of type {node['type']}"]
++    if "const" in node and (value != node["const"] or type(value) is not type(node["const"])):
++        return [f"{path} must be {json.dumps(node['const'])}"]
++    if "enum" in node and value not in node["enum"]:
++        return [f"{path} must be one of {', '.join(node['enum'])}"]
++    errors: list[str] = []
++    if isinstance(value, str):
++        if len(value) < node.get("minLength", 0):
++            errors.append(f"{path} must be at least {node['minLength']} characters, got {len(value)}")
++        if len(value) > node.get("maxLength", len(value)):
++            errors.append(f"{path} must be at most {node['maxLength']} characters, got {len(value)}")
++        if "pattern" in node and not re.search(node["pattern"].replace("$", r"\Z"), value):
++            errors.append(f"{path} must match {node['pattern']}")
++    elif isinstance(value, dict):
++        props = node.get("properties", {})
++        errors += [f"{path} needs {key}" for key in node.get("required", []) if key not in value]
++        for key, item in value.items():
++            if key in props:
++                errors += _walk(item, props[key], root, f"{path}.{key}")
++            elif node.get("additionalProperties") is False:
++                errors.append(f"{path} has an unknown field {key}")
++    elif isinstance(value, list):
++        if not node.get("minItems", 0) <= len(value) <= node.get("maxItems", len(value)):
++            errors.append(f"{path} has the wrong number of items ({len(value)})")
++        for i, item in enumerate(value):
++            errors += _walk(item, node.get("items", {}), root, f"{path}[{i}]")
++    elif _has_type(value, "integer") and value < node.get("minimum", value):
++        errors.append(f"{path} must be {node['minimum']} or more")
++    return errors
++
++
++def schema_errors(data: dict, name: str) -> list[str]:
++    """Problems with a map under schemas/<name>.schema.json."""
++    if name not in _LOADED:
++        _LOADED[name] = json.loads((_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
++    return _walk(data, _LOADED[name], _LOADED[name], "map")
+diff --git a/core/validate.py b/core/validate.py
+index 1b8fe5c..e1f49a9 100644
+--- a/core/validate.py
++++ b/core/validate.py
+@@ -7,6 +7,7 @@ import re
+ from .classify import HARNESS_RULE, classify_action, demo_execution
+ from .convert import v1_to_v3, v2_to_v3
+ from .derive import longest_chain_depths
++from .schema_check import schema_errors
+ 
+ _SLUG = re.compile(r"\A[a-z][a-z0-9-]{0,48}\Z")
+ _STORY = re.compile(r"\A(#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+|[A-Z][A-Z0-9]*[0-9]+(?:\.[0-9]+)*)\Z")
+@@ -473,6 +474,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
+                 "Consider consolidating related sequential demos into 2-5 cohesive parallel slices."
+             )
+ 
++    errors.extend(schema_errors(data, "epic-map-v3"))
+     return {"ok": not errors, "errors": errors, "warnings": warnings, "view": view}
+ 
+ 
+@@ -706,6 +708,7 @@ def check_initiative_map(data: dict) -> dict:
+                 "Consider splitting each independent track/program into its own Initiative Map."
+             )
+ 
++    errors.extend(schema_errors(data, "initiative-map-v1"))
+     return {"ok": not errors, "errors": errors, "warnings": warnings, "view": json.loads(json.dumps(data))}
+ 
+ 
+diff --git a/render/html.py b/render/html.py
+index f338c24..e602c69 100644
+--- a/render/html.py
++++ b/render/html.py
+@@ -2,6 +2,7 @@
+ from __future__ import annotations
+ 
+ import json
++import re
+ from html import escape
+ from core.classify import demo_execution
+ from render.svg import render_svg
+@@ -160,9 +161,11 @@ _INTERACTIVE_JS = r"""
+       : "";
+     var mapRef = "";
+     if (typeof epic.epic_map === "string" && epic.epic_map) {
+-      mapRef = '<p><a href="' + esc(epic.epic_map) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>';
+-    } else if (epic.epic_map && epic.epic_map.url) {
+-      mapRef = '<p><a href="' + esc(epic.epic_map.url) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
++      mapRef = epic.epic_map_href
++        ? '<p><a href="' + esc(epic.epic_map_href) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>'
++        : '<p>Epic Map: ' + esc(epic.epic_map) + '</p>';
++    } else if (epic.epic_map_href) {
++      mapRef = '<p><a href="' + esc(epic.epic_map_href) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
+     }
+ 
+     var edgeItems = [];
+@@ -285,8 +288,23 @@ _INTERACTIVE_JS = r"""
+ """
+ 
+ 
++_HTTPS = re.compile(r"https://[^/\\]", re.IGNORECASE)
++_SCHEME = re.compile(r"[^/?#]*:")
++
++
++def _link_address(ref: object) -> str | None:
++    """The address to link an epic map to: a relative or https one, else None (shown as text)."""
++    if isinstance(ref, dict):
++        ref = ref.get("url")
++    if not isinstance(ref, str) or not ref or ref != ref.strip() or "\\" in ref or any(ord(c) < 32 for c in ref):
++        return None
++    if _HTTPS.match(ref):
++        return ref
++    return None if ref.startswith("//") or _SCHEME.match(ref) else ref
++
++
+ def _enrich_doc(doc: dict) -> dict:
+-    """Ensure every epic-map demo carries computed execution & execution_reasons."""
++    """Ensure every epic-map demo carries computed execution & execution_reasons, and each epic its map link."""
+     out = json.loads(json.dumps(doc))
+     if out.get("kind", "epic-map") == "epic-map":
+         for d in out.get("demos") or []:
+@@ -294,6 +312,11 @@ def _enrich_doc(doc: dict) -> dict:
+                 ex, reasons = demo_execution(d.get("actions"))
+                 d["execution"] = ex
+                 d["execution_reasons"] = reasons
++    for ep in out.get("epics") or []:
++        ep.pop("epic_map_href", None)
++        href = _link_address(ep.get("epic_map"))
++        if href:
++            ep["epic_map_href"] = href
+     return out
+ 
+ 
+@@ -338,7 +361,7 @@ def render_html(
+             '</ul>'
+         )
+ 
+-    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("</", "<\\/")
++    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("<", "\\u003c")
+ 
+     banner_html = ""
+     if kind == "initiative-map":
+diff --git a/render/layout.py b/render/layout.py
+index 9beb31b..ae7ebab 100644
+--- a/render/layout.py
++++ b/render/layout.py
+@@ -33,12 +33,12 @@ TITLE_FONT_SIZE = 12.5
+ PILL_H = 18
+ 
+ 
+-def approx_text_w(text: str, font_size: float = 12.5, bold: bool = False) -> float:
+-    """Deterministic character-width heuristic for sans-serif UI text."""
++def approx_text_w(text: str, font_size: float = 12.5, bold: bool = False, start: float = 0.0) -> float:
++    """Deterministic character-width heuristic for sans-serif UI text, added to the width before it (start)."""
+     scale = 0.56 if not bold else 0.60
+     wide = set("MWQG@%")
+     narrow = set("ilI1jtfr.,:;!|()[]' ")
+-    total = 0.0
++    total = start
+     for ch in text:
+         if ch in wide:
+             total += font_size * (scale + 0.22)
+@@ -55,13 +55,14 @@ def _split_long_words(words: list[str], max_w: float, font_size: float, bold: bo
+     """Break any single word wider than max_w into pieces that fit."""
+     out: list[str] = []
+     for w in words:
+-        while len(w) > 1 and approx_text_w(w, font_size, bold) > max_w:
+-            k = len(w) - 1
+-            while k > 1 and approx_text_w(w[:k], font_size, bold) > max_w:
+-                k -= 1
+-            out.append(w[:k])
+-            w = w[k:]
+-        out.append(w)
++        start, width = 0, 0.0
++        for k, ch in enumerate(w):
++            after = approx_text_w(ch, font_size, bold, width)
++            if after > max_w and k > start:
++                out.append(w[start:k])
++                start, after = k, approx_text_w(ch, font_size, bold)
++            width = after
++        out.append(w[start:])
+     return out
+ 
+ 
+@@ -73,23 +74,26 @@ def wrap_text(text: str, max_w: float, font_size: float = 12.5, bold: bool = Fal
+     if not words:
+         return [""]
+     lines: list[str] = []
+-    cur = words[0]
+-    for word in words[1:]:
+-        candidate = f"{cur} {word}"
+-        if approx_text_w(candidate, font_size, bold) <= max_w:
+-            cur = candidate
++    first, cur_w = 0, approx_text_w(words[0], font_size, bold)
++    for idx, word in enumerate(words[1:], start=1):
++        candidate_w = approx_text_w(f" {word}", font_size, bold, cur_w)
++        if candidate_w <= max_w:
++            cur_w = candidate_w
+         else:
+-            lines.append(cur)
+-            cur = word
++            lines.append(" ".join(words[first:idx]))
++            first, cur_w = idx, approx_text_w(word, font_size, bold)
+             if len(lines) == max_lines - 1:
+                 break
+-    remaining_idx = sum(len(l.split()) for l in lines)
+-    rest = " ".join(words[remaining_idx:])
++    rest = " ".join(words[first:])
+     if rest:
+         if approx_text_w(rest, font_size, bold) > max_w and len(lines) == max_lines - 1:
+-            while len(rest) > 4 and approx_text_w(rest + "…", font_size, bold) > max_w:
+-                rest = rest[:-1].rstrip()
+-            rest = rest + "…"
++            widths = [0.0]
++            for ch in rest:
++                widths.append(approx_text_w(ch, font_size, bold, widths[-1]))
++            k = len(rest)
++            while k > 4 and approx_text_w("…", font_size, bold, widths[k]) > max_w:
++                k = len(rest[k - 5:k - 1].rstrip()) + k - 5
++            rest = rest[:k] + "…"
+         lines.append(rest)
+     return lines[:max_lines]
+ 

@@ -16,4 +16,28 @@ in the review scope. On an epic it names one section that exists on the epic.
 
 On a later round, jurors check that the previous round's kept findings are fixed and review only the lines changed
 since the previously reviewed head. A new finding on an unchanged line is refused unless it is one of those kept
-findings still not fixed.
+findings still not fixed, or a **blocker**.
+
+## A blocker found late
+
+A blocker that a later round finds on an unchanged line is not voted on. It **sends the pull request back to Cody like
+any kept blocker**: it counts as a send-back, Cody fixes it, and Rev reviews the new head. No person is asked, and nothing
+waits for one ([workflow.md](workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments)).
+
+The merge gate does not merge the head it was found on. A new head that Rev approves clears it. It is one
+juror's finding, so on its own it never closes a pull request (decided by Dale Sackrider, December 28, 2026). At the round
+limit (`max_retry_loops`, [workflow.md](workflow.md) step 12) it goes on the round's ballot with everything else, under the
+usual `review.keep_threshold.blocker`. Kept, it closes the pull request for a rethink. Not kept, it is dropped and the
+round ends as it would without it. Rev's record names a dropped one, so it is not voted on again on the same head. A vote
+that fails is `review-error`, as for any finding: nothing is closed and nothing approved. When it names a file and rule whose question is already open, or asks for the
+opposite of the last round's change, it becomes an open question instead ([review-loop.md](review-loop.md)).
+
+**A shortcut, never needed.** A person can accept the blocker as it is, with a comment on the pull request whose first line
+is `late blocker: accept`. Say why below that line. It covers every late blocker reported before it, and counts only from a
+person who may write to the repo and is neither the author nor the reviewer. A comment from an agent never counts. The
+merge gate reads all of this from GitHub. The fleet then goes on by itself: the comment wakes Flo (`pr-comment`), the gate
+answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
+by then, Rev reviews that head as usual.
+
+An epic with a late blocker still goes to the team for approval, because a person decides there anyway. The report lists
+it.

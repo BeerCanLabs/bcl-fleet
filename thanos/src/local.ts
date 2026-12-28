@@ -7,7 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile, access, readdir, chmod } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { localDir, readInfra, resourcePrefix, writeInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { infraUsable, localDir, namesOf, readInfra, type EnvironmentRecord, type InfraRecord } from './record.ts';
+import { assertOwner, type Owner } from './ownership.ts';
 import { run } from './exec.ts';
 
 export const LOCAL_RESOURCES = [
@@ -16,6 +17,18 @@ export const LOCAL_RESOURCES = [
   { kind: 'local:image-store', name: 'builds', purpose: 'image store: builds directory' },
   { kind: 'local:hosting', name: 'node-process', purpose: 'hosting: Node process' },
 ];
+
+/**
+ * Product code runs with these variables only, plus the ones the environment gives it. An allow-list, so a
+ * credential Thanos holds under any name is never passed on.
+ */
+const APP_VARIABLES = ['PATH', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR'];
+/** Installing a build's dependencies also runs product code (package scripts); npm needs its cache and the network settings too. */
+const INSTALL_VARIABLES = [...APP_VARIABLES, 'HOME', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_cafile', 'npm_config_https_proxy', 'npm_config_noproxy', 'npm_config_registry', 'npm_config_cache'];
+
+function only(names: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(names.filter((n) => env[n] !== undefined).map((n) => [n, env[n]]));
+}
 
 async function exists(p: string): Promise<boolean> {
   try { await access(p); return true; } catch { return false; }
@@ -76,7 +89,15 @@ async function stopPg(dir: string): Promise<void> {
 
 export async function localPlan(stateDir: string, env: EnvironmentRecord) {
   const infra = await readInfra(stateDir, env.product, env.environment);
-  return LOCAL_RESOURCES.map((r) => ({ ...r, action: infra ? 'no change' : 'create' }));
+  return LOCAL_RESOURCES.map((r) => ({ ...r, action: infraUsable(infra) ? 'no change' : 'create' }));
+}
+
+/** The directory is named product-environment, so two pairs can meet (shop + eu-test, shop-eu + test). It says whose it is. */
+export async function localAssertOwner(stateDir: string, env: EnvironmentRecord): Promise<void> {
+  const dir = localDir(stateDir, env.product, env.environment);
+  let owner: Owner | undefined;
+  try { owner = JSON.parse(await readFile(join(dir, 'owner.json'), 'utf8')) as Owner; } catch { /* not there, or made before this file existed */ }
+  if (owner) assertOwner('the local environment ' + dir, owner, env);
 }
 
 export async function localApply(stateDir: string, env: EnvironmentRecord): Promise<InfraRecord> {
@@ -84,6 +105,7 @@ export async function localApply(stateDir: string, env: EnvironmentRecord): Prom
   if (!bin) throw new Error(PG_MISSING);
   const dir = localDir(stateDir, env.product, env.environment);
   await mkdir(join(dir, 'builds'), { recursive: true });
+  await writeFile(join(dir, 'owner.json'), JSON.stringify({ product: env.product, environment: env.environment }) + '\n');
   const existing = await readInfra(stateDir, env.product, env.environment);
 
   // Database: a PostgreSQL cluster for this product environment.
@@ -109,13 +131,12 @@ export async function localApply(stateDir: string, env: EnvironmentRecord): Prom
   }
 
   const port = existing?.port ?? await freePort();
-  const p = resourcePrefix(env.product, env.environment);
+  const p = namesOf(env).prefix;
   const record: InfraRecord = {
     product: env.product, environment: env.environment, cloud: 'local', stack: env.stack, port,
     resources: LOCAL_RESOURCES.map((r) => ({ kind: r.kind, name: p + '-' + r.name, id: r.name === 'loopback-port' ? '127.0.0.1:' + port : r.name === 'postgresql' ? '127.0.0.1:' + pg!.port : join(dir, r.name === 'builds' ? 'builds' : 'server.pid') })),
     appliedAt: new Date().toISOString(),
   };
-  await writeInfra(stateDir, record);
   return record;
 }
 
@@ -143,7 +164,6 @@ export async function localDestroy(stateDir: string, env: EnvironmentRecord): Pr
   await localStopHosting(stateDir, env);
   await stopPg(dir);
   await rm(dir, { recursive: true, force: true });
-  await rm(join(stateDir, 'environments', env.product, 'infra', env.environment + '.json'), { force: true });
 }
 
 export interface HealthResult { ok: boolean; status?: number; body?: Record<string, unknown>; reason?: string }
@@ -176,7 +196,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(buildDir, stored, { recursive: true });
   // Dependencies: a build that names packages but has none installed gets them installed, as a Docker build does.
   if (await exists(join(stored, 'package.json')) && !(await exists(join(stored, 'node_modules')))) {
-    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, timeoutMs: 300_000 });
+    const npm = await run('npm', [(await exists(join(stored, 'package-lock.json'))) ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: stored, env: only(INSTALL_VARIABLES), timeoutMs: 300_000 });
     if (npm.code !== 0) throw new Error('could not install the build dependencies: ' + (npm.stderr || npm.stdout).trim().split('\n').slice(-2).join(' '));
   }
   await localStopHosting(stateDir, env);
@@ -186,7 +206,7 @@ export async function localDeploy(stateDir: string, env: EnvironmentRecord, buil
   await cp(stored, runDir, { recursive: true });
   const child = spawn(process.execPath, ['server.ts'], {
     cwd: runDir, detached: true, stdio: 'ignore',
-    env: { ...process.env, PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
+    env: { ...only(APP_VARIABLES), PORT: String(infra.port), BUILD_SHA: sha, DB_HOST: '127.0.0.1', DB_PORT: String(pg.port), DB_NAME: 'app', DB_USER: 'app', DB_PASSWORD: pg.password, HOST: '127.0.0.1' },
   });
   child.unref();
   await writeFile(join(dir, 'server.pid'), String(child.pid));

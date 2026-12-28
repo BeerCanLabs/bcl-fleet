@@ -1,0 +1,67 @@
+"""The gate tools as an agent calls them, against a local stand-in for GitHub."""
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import board_ops
+from tests.fake_github import RUN_TOKEN, FakeGitHub
+
+HERE = Path(__file__).resolve().parent
+
+
+def call(module, name, arguments, context=None):
+    return next(t for t in module.tools() if t["name"] == name)["handler"](arguments, context or {})
+
+
+class GateToolTest(unittest.TestCase):
+    def test_shared_cases(self):
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(shared["cases"]), 10)
+        for case in shared["cases"]:
+            env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+            with self.subTest(case["name"]), FakeGitHub({**shared["github"], **case["github"]}, env) as github:
+                got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": case["pr"]}))
+                self.assertEqual(got["ok"], "error" not in case["expect"], got)
+                self.assertEqual(got, {**got, **case["expect"]})
+                self.assertEqual({method for method, _ in github.calls}, {"GET"}, "a gate only reads")
+                self.assertEqual(github.auth, {f"Bearer {RUN_TOKEN}"})
+
+    def test_the_caller_cannot_state_the_facts(self):
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        case = next(c for c in shared["cases"] if c["name"] == "a required check failed")
+        claims = {"author": "somebody", "reviewer": "example-cody[bot]", "reviewer_login": "example-cody[bot]", "checks_green": True, "ci_green": True, "head_sha": "9" * 40, "merge": True}
+        with FakeGitHub({**shared["github"], **case["github"]}):
+            got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7, **claims}))
+        self.assertEqual((got["merge"], got["reason"], got["head_sha"]), (False, "checks_not_green", "1" * 40))
+
+    def test_no_route_a_bad_name_and_a_redirect_never_merge(self):
+        with mock.patch.dict(os.environ, {"GITHUB_BASE_URL": "", "FACTORY_RUN_TOKEN": ""}):
+            got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": "example/widget", "pr": 7}))
+        self.assertEqual((got["ok"], got["error"]), (False, "github_not_configured"))
+        with FakeGitHub({"/repos/example/widget/pulls/7": {"$status": 301, "$location": "/elsewhere"}}) as github:
+            for repo, pr in (("example/..", 7), ("example", 7), (None, 7), ("example/widget", 0), ("example/widget", True), ("example/widget", "7")):
+                got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": repo, "pr": pr}))
+                self.assertEqual((got["ok"], got["error"]), (False, "input_invalid"), (repo, pr))
+            self.assertEqual(github.calls, [])
+            self.assertEqual(json.loads(call(board_ops, "board_ops_merge_gate", {"repo": "example/widget", "pr": 7}))["error"], "github_failed")
+            self.assertEqual(len(github.calls), 1, "the redirect is not followed")
+
+    def test_settings_in_an_unknown_form_hold(self):
+        shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
+        import base64
+        path = "/repos/example/widget/contents/sdlc.yaml?ref=main"
+        for text in ("review: {reviewer_login: x}\n", "review:\n  reviewer_login: &a x\n", "required_checks: [a, 'b\n", "review:\n  reviewer_login: x\nreview:\n  reviewer_login: y\n"):
+            with self.subTest(text), FakeGitHub({**shared["github"], path: {"content": base64.b64encode(text.encode()).decode()}}):
+                self.assertEqual(json.loads(call(board_ops, "board_ops_merge_gate", {"repo": "example/widget", "pr": 7}))["error"], "settings_unreadable")
+
+    def test_dry_run_calls_nothing(self):
+        with FakeGitHub({}) as github:
+            for name, arguments in (("board_ops_merge_gate", {"repo": "example/widget", "pr": 7}), ("board_ops_qa_gate", {"result": {}})):
+                self.assertTrue(json.loads(call(board_ops, name, arguments, {"dryRun": True}))["dryRun"])
+            self.assertEqual(github.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

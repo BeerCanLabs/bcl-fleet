@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
+import { sameRun } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord } from './factory-archie.ts';
 
 export class ArchieRunStore {
@@ -33,7 +34,10 @@ export class ArchieRunStore {
     writeDataFileSync(path, JSON.stringify({ runs: [...this.runs.values()] }, null, 2));
   }
 
+  /** Stores a record. An unchanged one is not written again, so `updatedAt` is the time of the last real change. */
   put(record: ArchieRunRecord): ArchieRunRecord {
+    const stored = this.runs.get(record.sessionId);
+    if (stored && sameRun(record, stored)) return structuredClone(stored);
     const next = { ...record, updatedAt: new Date().toISOString() };
     this.runs.set(next.sessionId, next);
     this.save();
@@ -55,6 +59,14 @@ export class ArchieRunStore {
   latestForProduct(productId: string): ArchieRunRecord | null {
     return this.listForProduct(productId).at(-1) ?? null;
   }
+}
+
+/** Which intent map a run was given, so a map can be traced to its version, and whether it was the latest. */
+export function intentMapLine(info: ArchieRunRecord['intentMap']): string {
+  if (!info) return '';
+  return `Intent map ${info.version}, commit ${info.commit}${info.upToDate
+    ? ' (the latest when the run started).'
+    : '. This may be an older copy: the latest could not be confirmed when the run started.'}`;
 }
 
 export function publicArchieRun(run: ArchieRunRecord) {

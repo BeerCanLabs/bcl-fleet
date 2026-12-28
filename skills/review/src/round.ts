@@ -1,8 +1,10 @@
-import { mergeReviews, MergeInvalidError, voterList } from '../../tally/src/merge.ts';
-import { tallyVotes } from '../../tally/src/tally.ts';
-import { parseFindings, refuseOutOfScope } from './parse.ts';
+import { mergeReviews, MergeInvalidError, voterList, withUniqueIds } from '../../tally/src/merge.ts';
+import { effectiveThreshold, lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
+import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { fillPanel } from './panel.ts';
-import { artifactOf, renderMarker, renderReport } from './report.ts';
+import { withMarker } from './marker.ts';
+import { artifactOf, carriedQuestions, renderMarker, renderReport } from './report.ts';
+import { lateAsKept, lateList } from './late.ts';
 import { buildReviewTask, buildVoteTask } from './task.ts';
 import type {
   Ballot,
@@ -11,6 +13,7 @@ import type {
   MergedFinding,
   ReviewTask,
   RoundInput,
+  RoundArtifact,
   RoundRecord,
   RoundResult,
   VoteTask,
@@ -18,26 +21,13 @@ import type {
 
 export interface JurorRuntime {
   models: string[];
-  review(task: ReviewTask, model: string): Promise<unknown>;
-  vote(task: VoteTask, model: string): Promise<unknown>;
+  /** `signal` aborts when review.juror_timeout_seconds runs out; stop the call then. */
+  review(task: ReviewTask, model: string, signal?: AbortSignal): Promise<unknown>;
+  vote(task: VoteTask, model: string, signal?: AbortSignal): Promise<unknown>;
   mergeGroups?(reviews: JurorReview[]): Promise<string[][] | undefined>;
 }
 
-function parseBallot(reply: unknown, voter: string, mergedIds: string[]): Ballot['votes'] {
-  const list = Array.isArray(reply) ? reply : (reply && typeof reply === 'object' && Array.isArray((reply as { votes?: unknown }).votes) ? (reply as { votes: unknown[] }).votes : null);
-  if (!list) throw new Error('vote reply is not a list');
-  const votes = list.map((raw) => {
-    if (!raw || typeof raw !== 'object') throw new Error('vote is not an object');
-    const o = raw as Record<string, unknown>;
-    if (typeof o.finding_id !== 'string' || (o.vote !== 'keep' && o.vote !== 'drop')) throw new Error('vote missing finding_id or vote');
-    if (!mergedIds.includes(o.finding_id)) throw new Error(`vote names unknown finding ${o.finding_id}`);
-    return { voter, finding_id: o.finding_id, vote: o.vote as 'keep' | 'drop' };
-  });
-  for (const id of mergedIds) {
-    if (!votes.some((v) => v.finding_id === id)) throw new Error(`ballot missing vote for ${id}`);
-  }
-  return votes;
-}
+const CHECKS_NOT_GREEN = 'required checks are not green';
 
 async function mergeWithRetry(reviews: JurorReview[], runtime: JurorRuntime): Promise<MergedFinding[]> {
   const attempt = async () => {
@@ -56,6 +46,45 @@ async function mergeWithRetry(reviews: JurorReview[], runtime: JurorRuntime): Pr
   }
 }
 
+function lateOf(input: RoundInput, record: RoundRecord) {
+  return lateList(record.reviews, input.head_sha, input.prior_late_blockers, input.accepted_late_blockers);
+}
+
+/** Counts the votes. An open late blocker is kept without one, unless the round is at its limit. */
+function count(input: RoundInput, record: RoundRecord): RoundResult {
+  const tallied = tallyVotes([...record.merged.filter((m) => !m.late), ...lateAsKept(lateOf(input, record))], record.ballots, input.config, input.prior_send_backs, {
+    previous_kept: input.previous_kept, prior_open_questions: input.prior_open_questions,
+  });
+  const kind = 'tally';
+  const artifact = artifactOf({
+    pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
+    outcome: tallied.outcome, kind, reviews: record.reviews, merged: tallied.merged, votes: tallied.votes, send_backs: tallied.send_backs,
+  });
+  return {
+    kind,
+    record: { ...record, merged: tallied.merged, stage: 'done' },
+    ...write(input, record, artifact, record.ballots),
+    send_backs: tallied.send_backs,
+    kept: tallied.kept,
+    open_questions: tallied.open_questions,
+  };
+}
+
+/** The report and its record, with what earlier rounds left open. */
+function write(input: RoundInput, record: RoundRecord, artifact: RoundArtifact, ballots: Ballot[], reason?: string) {
+  // One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
+  const asked = new Set(artifact.merged.filter((m) => m.late && m.open_question !== undefined).map((m) => m.id));
+  // Voted on and not kept: only a full vote at the round limit can do that.
+  const voted = artifact.outcome !== 'review_error' && lateNeedsVote(input.config, input.prior_send_backs);
+  const need = effectiveThreshold(input.config, 'blocker', ballots.length);
+  const lost = new Set(voted ? artifact.merged.filter((m) => m.late && (m.kept_by ?? []).length < need).map((m) => m.id) : []);
+  const late_blockers = lateOf(input, record).filter((f) => !asked.has(f.id)).map((f) => (lost.has(f.id) ? { ...f, open: false, dropped: true as const } : f));
+  const carried = carriedQuestions(input.prior_open_questions ?? [], artifact.merged);
+  const marker = renderMarker(artifact, record.reviews, ballots, late_blockers, carried);
+  const report = renderReport({ ...artifact, reviews: record.reviews, ballots, reason, late: late_blockers, carried });
+  return { outcome: artifact.outcome, artifact, marker, report: withMarker(report, marker), late_blockers };
+}
+
 function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResult {
   const artifact = artifactOf({
     pr: input.pr,
@@ -69,16 +98,13 @@ function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResu
     votes: record.ballots.flatMap((b) => b.votes),
     send_backs: input.prior_send_backs,
   });
-  const report = renderReport({ ...artifact, reviews: record.reviews, ballots: record.ballots, reason });
   return {
-    outcome: 'review_error',
     kind: 'error',
     record: { ...record, stage: 'done' },
-    report: `${report}\n\n${renderMarker(artifact, record.reviews, record.ballots)}`,
-    marker: renderMarker(artifact, record.reviews, record.ballots),
-    artifact,
+    ...write(input, record, artifact, record.ballots, reason),
     send_backs: input.prior_send_backs,
     kept: [],
+    open_questions: [],
     reason,
   };
 }
@@ -102,120 +128,94 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
     return { ...fail(input, record, 'needs-split'), outcome: 'needs_split', reason: 'needs-split' };
   }
 
-  const count = input.config.juror_count;
-  if (count < 1) {
+  const jurors = input.config.juror_count;
+  if (jurors < 1) {
     return fail(input, record, 'this slice runs the jury path; juror_count 0 is Rev alone and is not started here');
   }
 
-  const pass1 = await fillPanel(count, 'juror', {
+  // Checked before any juror is paid for. The merge gate reads the checks again on the head it merges.
+  if (!input.ci_green) return fail(input, record, CHECKS_NOT_GREEN);
+
+  const pass1 = await fillPanel(jurors, 'juror', {
     models: runtime.models,
-    run: async (id, model) => {
+    timeout_seconds: input.config.juror_timeout_seconds,
+    run: async (id, model, signal) => {
       const task = buildReviewTask({ ...input, juror: id });
-      const reply = await runtime.review(task, model);
+      const reply = await runtime.review(task, model, signal);
       const parsed = parseFindings(reply, id, input.changed_files);
-      const scoped = refuseOutOfScope(parsed, input.round, input.changed_lines, input.previous_kept);
-      const review: JurorReview = { juror: id, model, head_sha: input.head_sha, findings: scoped, status: 'ok', pass: 1 };
+      const scoped = scopeLaterRound(parsed, input.round, input.changed_lines, input.previous_kept);
+      const review: JurorReview = { juror: id, model, head_sha: input.head_sha, ...scoped, status: 'ok', pass: 1 };
       return review;
     },
   }, (review) => review.status === 'ok');
 
-  record.reviews = pass1.members.map((m) => m.value ?? {
+  record.reviews = withUniqueIds(pass1.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     juror: m.id, model: m.model, head_sha: input.head_sha, findings: [], status: m.status, pass: 1 as const,
-  });
+  })));
   record.pass1_runs = pass1.members.map((m) => `${input.repo}#${input.pr}:r${input.round}:${m.id}`);
 
-  if (!pass1.complete || record.reviews.length !== count) {
+  if (!pass1.complete || record.reviews.length !== jurors) {
     return fail(input, record, pass1.reason ?? 'panel incomplete');
   }
 
   const anyFindings = record.reviews.some((r) => r.findings.length > 0);
-  if (!anyFindings) {
-    const outcome = input.ci_green ? 'approve' : 'review_error';
-    const kind = 'no_findings' as const;
+  // Nothing to vote on, but a late blocker still sends the pull request back.
+  const late = lateAsKept(lateOf(input, record));
+  const voteOnLate = lateNeedsVote(input.config, input.prior_send_backs) ? late : [];
+  if (!anyFindings && late.length && !voteOnLate.length) return count(input, record);
+  if (!anyFindings && !late.length) {
     const artifact = artifactOf({
       pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
-      outcome: input.ci_green ? 'approve' : 'review_error',
-      kind: input.ci_green ? kind : 'error',
-      reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
+      outcome: 'approve', kind: 'no_findings', reviews: record.reviews, merged: [], votes: [], send_backs: input.prior_send_backs,
     });
-    const marker = renderMarker(artifact, record.reviews, []);
-    const report = renderReport({ ...artifact, reviews: record.reviews, ballots: [], reason: input.ci_green ? undefined : 'required checks are not green' });
     return {
-      outcome: artifact.outcome,
-      kind: artifact.kind,
+      kind: 'no_findings',
       record: { ...record, stage: 'done' },
-      report: `${report}\n\n${marker}`,
-      marker,
-      artifact,
+      ...write(input, record, artifact, []),
       send_backs: input.prior_send_backs,
       kept: [],
-      reason: input.ci_green ? undefined : 'required checks are not green',
+      open_questions: [],
     };
   }
 
   record.stage = 'merging';
   let merged: MergedFinding[];
   try {
-    merged = await mergeWithRetry(record.reviews, runtime);
+    merged = anyFindings ? await mergeWithRetry(record.reviews, runtime) : [];
   } catch (err) {
     return fail(input, record, err instanceof Error ? err.message : 'merge failed');
   }
   record.merged = merged;
 
   record.stage = 'voting';
-  const voters = voterList(merged);
-  const mergedIds = merged.map((m) => m.id);
+  // One vote for everything: at the round limit the late blockers are on the same ballot.
+  const voters = voterList([...merged, ...voteOnLate]);
+  const mergedIds = voters.map((m) => m.id);
   const pass2Models = [...runtime.models].reverse();
-  const pass2 = await fillPanel(count, 'voter', {
+  const pass2 = await fillPanel(jurors, 'voter', {
     models: pass2Models.length ? pass2Models : runtime.models,
-    run: async (id, model) => {
+    timeout_seconds: input.config.juror_timeout_seconds,
+    run: async (id, model, signal) => {
       const task = buildVoteTask({
         repo: input.repo, pr: input.pr, head_sha: input.head_sha, round: input.round, voter: id, diff: input.diff, merged: voters,
       });
-      const reply = await runtime.vote(task, model);
+      const reply = await runtime.vote(task, model, signal);
       const votes = parseBallot(reply, id, mergedIds);
       const ballot: Ballot = { voter: id, model, head_sha: input.head_sha, votes, status: 'ok', pass: 2 };
       return ballot;
     },
   }, (ballot) => ballot.status === 'ok');
 
-  record.ballots = pass2.members.map((m) => m.value ?? {
+  record.ballots = pass2.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     voter: m.id, model: m.model, head_sha: input.head_sha, votes: [], status: m.status, pass: 2 as const,
-  });
+  }));
   record.pass2_runs = pass2.members.map((m) => `${input.repo}#${input.pr}:r${input.round}:${m.id}`);
 
-  if (!pass2.complete || record.ballots.length !== count) {
+  if (!pass2.complete || record.ballots.length !== jurors) {
     return fail(input, record, pass2.reason ?? 'vote panel incomplete');
   }
 
-  const tallied = tallyVotes(merged, record.ballots, input.config, input.prior_send_backs);
-  const mergedWithVotes = merged.map((m) => ({
-    ...m,
-    kept_by: record.ballots.filter((b) => b.votes.some((v) => v.finding_id === m.id && v.vote === 'keep')).map((b) => b.voter),
-  }));
-  let outcome = tallied.outcome;
-  if (outcome === 'approve' && !input.ci_green) outcome = 'review_error';
-  const kind = outcome === 'review_error' ? 'error' : 'tally';
-  const artifact = artifactOf({
-    pr: input.pr, head_sha: input.head_sha, round: input.round, config_version: input.config_version,
-    outcome, kind, reviews: record.reviews, merged: mergedWithVotes, votes: tallied.votes, send_backs: tallied.send_backs,
-  });
-  const marker = renderMarker(artifact, record.reviews, record.ballots);
-  const report = renderReport({
-    ...artifact, reviews: record.reviews, ballots: record.ballots,
-    reason: outcome === 'review_error' ? 'required checks are not green' : undefined,
-  });
-  return {
-    outcome,
-    kind,
-    record: { ...record, merged: mergedWithVotes, stage: 'done' },
-    report: `${report}\n\n${marker}`,
-    marker,
-    artifact,
-    send_backs: tallied.send_backs,
-    kept: tallied.kept,
-    reason: outcome === 'review_error' ? 'required checks are not green' : undefined,
-  };
+  return count(input, record);
 }
 
 export function sourceIds(reviews: JurorReview[]): string[] {

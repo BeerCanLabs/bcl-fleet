@@ -26,6 +26,7 @@ const complete = fillSettings({
     board_columns: ['Backlog', 'Done'],
   },
   draft: { answer: 'already-adopted', drafting_table: 'example-org/drafting-table' },
+  thanos: { deploys: 'yes' },
 });
 
 const NOT_CREATED = "Not configured: the fleet's test product has not been created yet. Create it from the saved new-product guidelines.";
@@ -267,11 +268,19 @@ test('Thanos and Tessa readiness are checked against the fleet\'s test product a
     assert.match(r.tessa!.detail, /No environment is recorded for the fleet's test product fleet-test-product\.$/);
     assert.doesNotMatch(r.thanos!.detail + r.tessa!.detail, /widget-shop/);
 
-    const put = await fetch(p.base + '/portal-api/thanos-environments/fleet-test-product', {
+    const save = (more: object) => fetch(p.base + '/portal-api/thanos-environments/fleet-test-product', {
       method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'devspace', credentialRef: 'aws-default' }),
+      body: JSON.stringify({ cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'devspace', credentialRef: 'aws-default', ...more }),
     });
-    assert.equal(put.status, 200);
+    const first = await save({});
+    assert.equal(first.status, 200);
+    assert.match((await first.json() as { saved: { needs: string } }).saved.needs, /no addresses may reach/);
+    r = await readiness(p.base, cookie);
+    assert.equal(r.thanos!.state, 'not-configured');
+    assert.match(r.thanos!.detail, /no addresses may reach fleet-test-product\/devspace yet/);
+
+    assert.equal((await save({ allowedFrom: ['203.0.113.7'] })).status, 200);
+    assert.equal((await save({})).status, 200, 'saving again without the addresses keeps them');
     r = await readiness(p.base, cookie);
     assert.equal(r.thanos!.state, 'ready');
     assert.match(r.thanos!.detail, /^Ready: the fleet's test product fleet-test-product: Ready: aws 123456789012 \/ us-east-1 \/ environment devspace/);

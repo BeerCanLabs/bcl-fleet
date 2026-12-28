@@ -10,9 +10,10 @@ import { gcpCloudBuild } from '../src/cicd.ts';
 import { pullsForCommit } from '../src/pr-post.ts';
 import { createServer } from 'node:http';
 import type { Exec } from '../src/exec.ts';
+import { switchedOn } from './switched-on.ts';
 
 const SHA = 'a'.repeat(40);
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-review127-'));
+const tmp = () => switchedOn(mkdtempSync(join(tmpdir(), 'thanos-review127-')));
 function envOf(input: Record<string, unknown>): EnvironmentRecord {
   const { record, errors } = validateEnvironment(input);
   assert.deepEqual(errors, []);

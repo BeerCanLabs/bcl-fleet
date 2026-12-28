@@ -31,6 +31,7 @@ async function publicReachability(repo: string, fetchFn: typeof fetch): Promise<
     const res = await fetchFn(`${GH_API}/repos/${repo}`, {
       headers: { accept: 'application/vnd.github+json', 'user-agent': 'bcl-fleet-portal' },
       redirect: 'manual',
+      signal: AbortSignal.timeout(5_000), // no answer is reported as unknown
     });
     if (res.status === 200) return 'public';
     if (res.status === 404) return 'not_public';

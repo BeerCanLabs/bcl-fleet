@@ -1,6 +1,7 @@
 // Discover how a factory authenticates, then sign in with a browser (PKCE) or a device code.
 // The installer never asks for a GitHub token, a cloud credential or a model key.
 
+import { READ_TIMEOUT_MS } from './factory.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import http from 'node:http';
@@ -34,6 +35,11 @@ export interface AuthDeps {
 
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 
+/** A sign-in request that is not answered fails instead of waiting for ever. */
+function timed(fetchImpl: typeof fetch): typeof fetch {
+  return (input, init) => fetchImpl(input, { signal: AbortSignal.timeout(READ_TIMEOUT_MS), ...init });
+}
+
 async function getJson(fetchImpl: typeof fetch, url: string): Promise<{ status: number; body: unknown }> {
   try {
     const res = await fetchImpl(url, { method: 'GET', redirect: 'manual', headers: { accept: 'application/json' } });
@@ -57,7 +63,7 @@ function str(v: unknown): string | undefined {
 /** Probe well-known documents and the factory login page. No credential is sent. */
 export async function discoverAuth(factoryUrl: string, deps: AuthDeps = {}): Promise<AuthDiscovery> {
   const url = normalizeFactoryUrl(factoryUrl);
-  const fetchImpl = deps.fetch ?? fetch;
+  const fetchImpl = timed(deps.fetch ?? fetch);
   const methods: AuthDiscovery['methods'] = [];
 
   const protectedResource = await getJson(fetchImpl, `${url}/.well-known/oauth-protected-resource`);
@@ -171,7 +177,7 @@ async function registerClient(discovery: AuthDiscovery, redirectUri: string, gra
 }
 
 async function factoryLoginPkce(discovery: AuthDiscovery, deps: AuthDeps): Promise<SessionRecord> {
-  const fetchImpl = deps.fetch ?? fetch;
+  const fetchImpl = timed(deps.fetch ?? fetch);
   const loop = await startLoopback();
   try {
     const state = b64url(randomBytes(24));
@@ -201,7 +207,7 @@ async function factoryLoginPkce(discovery: AuthDiscovery, deps: AuthDeps): Promi
 }
 
 async function oauthPkce(discovery: AuthDiscovery, deps: AuthDeps): Promise<SessionRecord> {
-  const fetchImpl = deps.fetch ?? fetch;
+  const fetchImpl = timed(deps.fetch ?? fetch);
   const loop = await startLoopback();
   try {
     const clientId = await registerClient(discovery, loop.redirectUri, ['authorization_code', 'refresh_token'], fetchImpl);
@@ -243,7 +249,7 @@ async function oauthPkce(discovery: AuthDiscovery, deps: AuthDeps): Promise<Sess
 }
 
 async function deviceCode(discovery: AuthDiscovery, deps: AuthDeps): Promise<SessionRecord> {
-  const fetchImpl = deps.fetch ?? fetch;
+  const fetchImpl = timed(deps.fetch ?? fetch);
   const clientId = await registerClient(discovery, 'http://127.0.0.1/callback', [DEVICE_GRANT, 'refresh_token'], fetchImpl);
   const start = await fetchImpl(discovery.deviceAuthorizationEndpoint!, {
     method: 'POST',

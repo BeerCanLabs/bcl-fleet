@@ -8,9 +8,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-keymaster-'));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), 'thanos-keymaster-')); switchedOn(join(dir, 'state'), ['pantry-list', 'pantry-gcp']); return dir; };
 
 // Fake values, not real credentials, and not shaped like a known secret format.
 const AWS_ID = 'fakekeyid-for-thanos';
@@ -61,7 +62,7 @@ function thanos(dir: string, bin: string, args: string[], extra: Record<string, 
 }
 
 function recordEnv(dir: string, bin: string, product: string, cloud: 'aws' | 'gcp', ref: string) {
-  const r = thanos(dir, bin, ['env', 'set', '--product', product, '--cloud', cloud, '--account', cloud === 'aws' ? '123456789012' : 'my-project-1', '--region', cloud === 'aws' ? 'us-east-1' : 'us-central1', '--environment', 'test', '--credential-ref', ref]);
+  const r = thanos(dir, bin, ['env', 'set', '--product', product, '--cloud', cloud, '--account', cloud === 'aws' ? '123456789012' : 'my-project-1', '--region', cloud === 'aws' ? 'us-east-1' : 'us-central1', '--environment', 'test', '--credential-ref', ref, ...(cloud === 'aws' ? ['--allow-from', '203.0.113.7'] : [])]);
   assert.equal(r.code, 0, r.err);
 }
 

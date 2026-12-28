@@ -1,11 +1,13 @@
 // Signed-in product pages for pasting a PRD and opening a session with Archie.
 
+import { intentMapLine } from '../intake/archie-runs.ts';
 import { escapeHtml, wordmarkHtml } from './html.ts';
 import type { Product } from '../registry/product.ts';
 import type { ArchieSession } from '../intake/store.ts';
 import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
 import { readablePrdHtml } from './prd.ts';
+import { repoQuestion } from '../setup/repo-ownership.ts';
 
 const PAGE_CSS = `
   *{box-sizing:border-box}
@@ -115,8 +117,22 @@ export function archieRunCard(productId: string, run: ArchieRunRecord | null | u
         <p class="archie-runner">${run.runner === 'factory' ? `Archie in the factory${run.archieAgentId ? ` (${escapeHtml(run.archieAgentId)})` : ''}` : 'Local stand-in (no factory configured)'}</p>
         <p>Status: ${escapeHtml(state)}. ${escapeHtml(run.progress)}</p>
         ${run.failure && !run.progress.includes(run.failure) ? `<div class="alert" role="alert">${escapeHtml(run.failure)}</div>` : ''}
+        ${run.intentMap ? `<p class="archie-intent-map">${escapeHtml(intentMapLine(run.intentMap))}</p>` : ''}
         <p>${link}</p>
       </div>`;
+}
+
+/** What the product team still has to say about the product's repo, or that Flo can be started again, with the way there. */
+function repoNotice(product: Product): string {
+  const q = repoQuestion(product);
+  const stopped = product.kind === 'new' && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
+  if (!q && !stopped) return '';
+  const text = !q ? product.flowRun?.failure || product.flowRun?.progress || 'Flo did not finish setting this product up.'
+    : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo name.`
+      : q.kind === 'protect' ? `Flo protects the default branch of ${q.repo} only after you prove that the repo is yours.`
+        : q.kind === 'not-proven' ? `It is not proven that ${q.repo} is yours, so nothing in it was changed.`
+          : `A repo named ${q.repo} already exists, so Flo stopped before changing anything in it. Prove that it is yours, or use another repo name.`;
+  return `<div class="alert" role="alert">${escapeHtml(text)} <a href="/ui/setup/product?repo=${encodeURIComponent(product.productId)}">Carry on with Flo</a></div>`;
 }
 
 export function productPage(opts: {
@@ -148,6 +164,8 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
+      ${repoNotice(opts.product)}
+      ${opts.product.branchProtected === undefined ? '' : `<p class="branch-protection">${opts.product.branchProtected ? 'The default branch was protected when Flo set the repo up.' : 'The default branch is not protected: Flo could not protect it when setting the repo up, or the repo already existed. A person who owns the repo protects it.'}</p>`}
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
       ${archieRunCard(opts.product.productId, opts.archieRun)}

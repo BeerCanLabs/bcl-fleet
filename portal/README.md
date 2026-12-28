@@ -53,7 +53,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Review loop: owner questions, contradicting rounds, blocked-story wake | `src/review/loop.ts` | Done; matches `process/review-loop.md` |
 | Config store (versioned) + resolver with last-resolved fallback | `src/config/store.ts` | In-memory and JSON-file stores done; a database store is the deployment's job |
 | Review round reads juror count, juror model tier and retry loop count, and records the settings version | `src/config/review-round.ts` | Done |
-| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` |
+| Quality settings UI (per product) | `src/ui/quality-settings.html` | Done; served at `/settings` to a signed-in person |
 | Secret-shape rejection on every write | `src/secrets/detect.ts` | Done (pattern list; extend per adopter) |
 | Product registration model + registry (`ProductRegistry` from `access/interface.ts`) | `src/registry/product.ts` | In-memory and JSON-file registries. The running portal uses the JSON-file registry (`products.json` under `PORTAL_DATA_DIR`), so registered products survive a restart. Cost center and biller appear only when the cost module is listed |
 | Ad hoc small-work triage: record the product that owns the request's repo, Archie's size check, then Flo's start check | `src/triage/` | In-memory; fallback product when the repo is unclaimed; a request too big for one story is sent to grooming; the start check runs before work starts and a refusal is recorded on the request |
@@ -63,7 +63,8 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Work-online checker (board column vs real state, resume from GitHub, stop if nowhere to push) | `src/workonline/` | Done |
 | Archie proposes epics and an epic map from a PRD | `src/grooming/propose.ts` | Done; proposals stay `proposed` and are shown through the role views |
 | Install links per agent identity (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX Designer only if `fleet.uxDesigner` is set) | `src/github/identities.ts` | Done; `state` nonce issuing/verification is stubbed (random UUID, not stored) |
-| Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done |
+| Quality loop Ready check (each story against the product's own DoR; signatures use the approval count) | `src/quality/` | Done; `POST /api/products/:id/ready` reads the map approval, Rev's review and the signatures from the portal's own records |
+| Who may use each address, and agent service credentials | `src/access-policy.ts`, `src/agent-credential.ts` | Done; every address is closed unless the table opens it ([../docs/portal-sign-in.md](../docs/portal-sign-in.md), "Who may use each address") |
 | Only approved epics move on; per-product grooming isolation | `src/grooming/gate.ts`, `src/grooming/workspace.ts` | Done; uses the approval count; other teams cannot see a product's grooming |
 | Green check per identity per repo | `src/github/validate.ts` | Done against the `InstallationInspector` interface |
 | Standalone adapter (app JWT client + `TokenBroker` probe) | `src/github/adapters/standalone.ts` | Wiring done; `AppClient` (JWT signing) is a stub interface for the adopter |
@@ -88,7 +89,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Brand-new product onboarding: create repo, linked board, `sdlc.yaml` first commit, Cody/Rev visibility | `src/setup/new-product.ts` | Flo's run does this after Save. The portal does not create repos or boards |
 | Save hands the product to Flo | `src/setup/flow-run.ts` | Save stores the product and starts a Flo run with the signed-in person's authorization. The product shows progress, result, or a plain failure |
 | Admin settings and new-product plan | `src/ui/html.ts`, `/ui/admin/settings` | Admin saves settings and sees them; a missing setting is named on brand-new product setup. Save uses those saved settings |
-| Approval counting (required role + current version) | `src/approval/` | Done; rule in `process/approval.md` |
+| Approval counting (required role + current version + the exact content approved) | `src/approval/` | Done; rule in `process/approval.md` |
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 | Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
 | Authorized approval hands off to Flo | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on. Then a team member whose role holds decision authority tells Flo to go. Review stays in the portal |
@@ -126,3 +127,74 @@ record (`grooming/<product>.json`), the grooming items and approvals recorded on
 What a restart still loses: sign-in sessions are kept in memory, so everyone is signed out and signs in again. Sessions
 hold the signed-in person's factory authorization, which is never written to disk. Fleet settings saved in guided setup
 are kept in `fleet-settings.json` and survive a restart.
+
+How files are written: every file in the data folder is replaced in one step, through a temporary file next to it that is
+on the disk first, so a portal that is killed in the middle of a write leaves the old content or the new content, never a part of it
+(`src/data-folder-write.ts`; test: `test/kill-during-write.test.ts`). Each product's draft revisions are in
+`drafts/<product id>/drafts.json` (`src/product-drafts.ts`). A `drafts.json` from an earlier portal is still read, for products that have no file of their
+own yet, and is never written again; an earlier portal started on the folder after that does not see newer drafts.
+
+## Speed with many products
+
+`node scripts/bench.ts` seeds 1, 50 and 500 products in use into a temporary data folder, starts the portal on it and
+times the main addresses. Milliseconds, p50 / p95 of 60 requests one after another (1 and 500 products: the average of
+two runs), with 1, 50 and 500 products, on the same machine on
+December 27, 2026, before and after the two slowest costs were fixed:
+
+| Address | 1 before | 1 after | 50 before | 50 after | 500 before | 500 after |
+|---|---|---|---|---|---|---|
+| `GET /healthz` | 0.7 / 1.2 | 0.6 / 1.5 | 0.6 / 1.1 | 0.6 / 1.5 | 0.6 / 1.0 | 0.6 / 0.9 |
+| `GET /ui/products` | 1.0 / 1.6 | 1.0 / 1.5 | 1.3 / 2.5 | 1.3 / 1.9 | 3.2 / 3.9 | 3.1 / 3.8 |
+| `GET /api/products` | 0.9 / 1.3 | 0.9 / 1.5 | 1.2 / 1.7 | 1.3 / 2.1 | 3.6 / 4.3 | 3.5 / 3.9 |
+| `GET /portal-api/guided-setup` | 1.4 / 1.8 | 1.2 / 1.6 | 1.5 / 2.0 | 1.5 / 2.3 | 3.7 / 4.6 | 3.4 / 4.1 |
+| `GET /api/repos/:owner/:repo` | 0.8 / 1.2 | 0.9 / 1.3 | 1.1 / 1.8 | 0.9 / 1.6 | 0.8 / 1.3 | 0.8 / 1.3 |
+| `GET /ui/products/:id` | 1.0 / 1.3 | 0.9 / 1.2 | 0.9 / 1.4 | 0.9 / 1.7 | 0.7 / 1.0 | 0.6 / 0.8 |
+| `GET /ui/products/:id/maps/epic-1` | 1.7 / 2.7 | 1.7 / 2.2 | 1.7 / 2.2 | 1.8 / 2.4 | 1.8 / 2.2 | 1.8 / 2.4 |
+| `GET /api/.../maps/epic-1/comments` | 1.4 / 1.9 | 1.3 / 1.9 | 1.4 / 2.0 | 1.4 / 2.0 | 1.4 / 1.9 | 1.3 / 1.8 |
+| `GET /api/.../items/epic-1/approvals` | 1.0 / 1.4 | 1.0 / 1.5 | 5.4 / 8.7 | 3.8 / 7.2 | 45.3 / 48.8 | 7.6 / 9.4 |
+| `GET /api/small-work` | 0.8 / 1.3 | 0.8 / 1.7 | 1.5 / 1.9 | 1.5 / 2.9 | 5.8 / 8.1 | 5.8 / 7.7 |
+| `POST /api/small-work` | 1.5 / 2.4 | 1.6 / 1.9 | 1.8 / 2.4 | 1.8 / 2.5 | 4.6 / 5.9 | 4.5 / 5.7 |
+| `POST /api/.../items/epic-1/approvals` | 1.8 / 2.4 | 1.9 / 2.2 | 2.8 / 3.5 | 2.2 / 2.7 | 39.5 / 42.5 | 6.3 / 7.9 |
+| `PUT /api/.../team` | 1.8 / 2.4 | 1.9 / 2.5 | 2.7 / 3.4 | 2.7 / 3.5 | 9.5 / 10.8 | 9.1 / 10.5 |
+| `POST /api/.../maps/epic-1/comments` | 1.9 / 2.5 | 2.1 / 3.0 | 1.6 / 2.4 | 1.8 / 2.1 | 1.7 / 2.1 | 1.7 / 2.1 |
+| `POST /portal-api/products/:id/prd` | 10.4 / 13.4 | 11.1 / 13.6 | 16.4 / 18.3 | 11.2 / 12.5 | 74.2 / 86.2 | 24.5 / 26.4 |
+
+- **Recorded approvals.** Reading a product's grooming for the first time wrote the whole `approvals.json` again even when
+  nothing had changed, and each write went over every item once per product. A read now writes nothing, and a write goes
+  over the items once.
+- **Drafts.** Each submitted PRD wrote every product's drafts again (15.7 MB with 500 products), and no other request was
+  answered meanwhile. A product's drafts now have their own file.
+
+Waiting for each write to be on the disk, added after these numbers, costs up to 4 ms more for a change (a submitted PRD
+with 500 products: 28.1 / 29.4).
+
+What still grows with the number of products: changes to `products.json`, `archie-sessions.json` and `small-work.json`
+write the whole file, and the lists read every product. At 500 products each stays under 30 ms.
+
+## Running it
+
+- **Health and readiness.** `/healthz` says the portal is up. `/readyz` answers 503 while the portal is stopping or cannot
+  write its data folder. Neither needs a sign-in.
+- **Stopping.** On SIGTERM the portal refuses new connections, finishes the requests in progress and exits, after ten
+  seconds at the latest.
+- **Logs.** One line of JSON on standard error for each request (address pattern, status, milliseconds) and each server
+  error (name, code and places in the code). A line never holds a request's content, a query, an id, a person or an error's
+  message. The `X-Request-Id` header of an answer is the `id` in the log.
+- **The approvals lock.** `approvals.json.lock` names the process id, host and start of the process that holds it. One left
+  by a stopped process is removed at once on the same host, and after 30 seconds when it is from another host.
+
+## Request limits
+
+The portal answers every request on one thread, so it bounds the work one request can cause:
+
+| Limit | Value |
+|---|---|
+| Request body | 512 KB, nested at most 64 levels |
+| Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
+| One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing; a source that could nest over 200 levels is refused before it is parsed |
+| One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |
+| Waiting for the grooming command-line tool to finish writing approvals | 3 s, while other requests are answered |
+| Asking the factory whether someone is a fleet admin | 2.5 s, then not an admin; asked only where it matters |
+
+A request over a limit gets a 4xx answer that names the limit, or, in a Ready check, a story that is not ready for that
+reason. Code: `src/limited-yaml.ts`, `src/secrets/detect.ts` and `src/server.ts`; test: `test/hostile-input.test.ts`.

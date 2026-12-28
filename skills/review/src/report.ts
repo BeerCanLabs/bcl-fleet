@@ -1,10 +1,29 @@
+import { formatMarker, oneLine } from './marker.ts';
 import { redactFindingText } from './secrets.ts';
-import type { Ballot, JurorReview, MergedFinding, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
+import type { Ballot, Finding, JurorReview, LateBlocker, MergedFinding, PriorQuestion, RoundArtifact, RoundKind, RoundOutcome, Vote } from './types.ts';
 
 function locationOf(finding: { file: string; line: number; section?: string }): string {
-  return finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`;
+  return oneLine(finding.section ? `section ${finding.section}` : `${finding.file}:${finding.line}`);
 }
 
+function textOf(finding: { finding: string; file: string; line: number; section?: string }): string {
+  return oneLine(redactFindingText(finding.finding, finding.file, finding.line, finding.section));
+}
+
+export function lateBlockers(reviews: JurorReview[]): Finding[] {
+  return reviews.flatMap((r) => r.late_blockers ?? []);
+}
+
+/** Earlier questions this round did not raise again, so the pull request still shows them. */
+export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]): PriorQuestion[] {
+  const raised = merged.filter((m) => m.open_question !== undefined);
+  return prior.filter((q) => !raised.some((m) => m.file === q.file && (q.rule ? m.rule === q.rule : m.finding === q.finding)));
+}
+
+/** A late blocker has its own part of the report, unless it became a question for the owner. */
+const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
+
+/** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {
   pr: number;
   head_sha: string;
@@ -17,6 +36,9 @@ export function renderReport(input: {
   send_backs: number;
   reason?: string;
   later_scope?: string;
+  /** Pull request rounds only: late blockers of this head, and the questions earlier rounds left open. */
+  late?: LateBlocker[];
+  carried?: PriorQuestion[];
 }): string {
   const lines = [
     `## Round ${input.round} report`,
@@ -28,30 +50,55 @@ export function renderReport(input: {
   if (input.round > 1) {
     lines.push(input.later_scope ?? 'Scope: previous kept findings and only the lines changed since the last reviewed head.');
   }
-  if (input.reason) lines.push(`Reason: ${input.reason}`);
+  if (input.reason) lines.push(`Reason: ${oneLine(input.reason)}`);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
     lines.push(`- ${review.juror} (${review.status}): ${review.findings.length} finding(s)`);
     for (const f of review.findings) {
-      lines.push(`  - ${f.severity} ${locationOf(f)} — ${redactFindingText(f.finding, f.file, f.line, f.section)}`);
+      lines.push(`  - ${f.severity} ${locationOf(f)} — ${textOf(f)}`);
     }
   }
   if (input.kind === 'no_findings') {
     lines.push('', 'All juror reviews found nothing. No vote ran.');
-  } else if (input.merged.length) {
+  } else if (input.merged.some(listed)) {
     lines.push('', '### Merged findings', '');
-    for (const m of input.merged) {
+    for (const m of input.merged.filter(listed)) {
       const votes = input.ballots.flatMap((b) => b.votes.filter((v) => v.finding_id === m.id).map((v) => `${v.voter}=${v.vote}`));
-      lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${redactFindingText(m.finding, m.file, m.line, m.section)}`);
+      lines.push(`- ${m.id} ${m.severity} ${locationOf(m)} — ${textOf(m)}`);
       lines.push(`  - raised by: ${m.raised_by.join(', ')}`);
       lines.push(`  - votes: ${votes.join(', ') || 'none'}`);
       lines.push(`  - kept by: ${(m.kept_by ?? []).join(', ') || 'nobody'}`);
+      if (m.open_question) lines.push(`  - open question for the owner (${m.open_question}); placeholder: ${oneLine(redactFindingText(m.safe_placeholder ?? 'TBD', m.file, m.line, m.section))}`);
     }
+  }
+  if (input.carried?.length) {
+    lines.push('', '### Open questions from earlier rounds', '', 'The owner has not answered these yet. They never send back and never block merge.', '');
+    for (const q of input.carried) {
+      const at = { file: q.file, line: q.line ?? 1 };
+      const place = oneLine(q.line ? `${q.file}:${q.line}` : q.file);
+      const said = q.finding ? ` — ${textOf({ ...at, finding: q.finding })}` : '';
+      lines.push(`- ${place}${q.rule ? ` (${oneLine(q.rule)})` : ''}${said}; placeholder: ${textOf({ ...at, finding: q.safe_placeholder ?? 'TBD' })}`);
+    }
+  }
+  if (input.late) {
+    if (input.late.length) {
+      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. At the round limit the jury votes on it, and only a kept one closes the pull request.', '');
+      for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : f.dropped ? 'not kept by the vote' : 'accepted'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
+    }
+    return lines.join('\n');
+  }
+  const late = input.reviews.flatMap((r) => (r.late_blockers ?? []).map((f) => `- ${r.juror}: ${locationOf(f)} — ${textOf(f)}`));
+  if (late.length) {
+    lines.push('', '### Late blockers', '', 'Found on lines this round did not change. Recorded for a person; not voted on and not counted as a send-back.', '', ...late);
   }
   return lines.join('\n');
 }
 
-export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[]): string {
+export function openQuestions(merged: MergedFinding[]): number {
+  return merged.filter((m) => m.open_question !== undefined).length;
+}
+
+export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ballots: Ballot[], late: LateBlocker[] = [], carried: PriorQuestion[] = []): string {
   const body = {
     v: 1,
     pr: artifact.pr,
@@ -60,15 +107,19 @@ export function renderMarker(artifact: RoundArtifact, reviews: JurorReview[], ba
     config_version: artifact.config_version,
     outcome: artifact.outcome,
     kind: artifact.kind,
+    open_questions: openQuestions(artifact.merged) + carried.length,
     jurors: reviews.map((r) => ({ id: r.juror, pass: 1, status: r.status })),
     voters: ballots.map((b) => ({ id: b.voter, pass: 2, status: b.status })),
     kept: artifact.merged
-      .filter((m) => (m.kept_by ?? []).length > 0 && m.severity !== 'nit')
+      .filter((m) => !m.late && m.open_question === undefined && (m.kept_by ?? []).length > 0 && (m.severity === 'blocker' || m.severity === 'bug'))
       .map((m) => ({ id: m.id, severity: m.severity, raised_by: m.raised_by, kept_by: m.kept_by ?? [] })),
     notes: artifact.merged.filter((m) => m.severity === 'nit').length,
+    late_blockers: late.filter((f) => f.open).length,
+    late_blocker_ids: late.filter((f) => !f.dropped).map((f) => f.id),
+    dropped_late_blocker_ids: late.filter((f) => f.dropped).map((f) => f.id),
     send_backs: artifact.send_backs,
   };
-  return `<!-- fleet-verdict ${JSON.stringify(body)} -->`;
+  return formatMarker('fleet-verdict', body);
 }
 
 export function artifactOf(input: {

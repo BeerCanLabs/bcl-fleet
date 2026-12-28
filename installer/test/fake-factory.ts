@@ -3,6 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gunzipSync } from 'node:zlib';
+import { readActions } from '../src/skill-package.ts';
 
 /** The files of a ustar archive (a factory skill package), by path. */
 function untar(tar: Buffer): Map<string, Buffer> {
@@ -33,6 +34,8 @@ export interface FakeFactoryOptions {
   refuseSkillStatus?: number;
   refuseSkillError?: string;
   verifyOk?: boolean;
+  /** Agent ids the reach check answers as not reached. */
+  unreachable?: string[];
   /** Registry rows that are not fleet agents, e.g. house staff. */
   registryExtra?: Array<Record<string, unknown>>;
   defaultModel?: string;
@@ -70,6 +73,15 @@ export interface FakeFactoryOptions {
   addonStartingReads?: number;
   /** How many reads after a PUT (and the starting reads) answer `failed`, as while the app boots, before addonState. */
   addonFailedReads?: number;
+  /**
+   * Whether agents may call add-ons (default true). False: like a factory from before the feature, which does not list
+   * it in its API description, refuses a skill that names an add-on and refuses `addons` in a policy.
+   */
+  addonCalls?: boolean;
+  /** How long every request takes, to measure a command against a slow factory. */
+  latencyMs?: number;
+  /** Requests the factory never answers, as on a stalled connection. */
+  stall?: (method: string, path: string) => boolean;
 }
 
 /** A Portal image pinned by digest, as the install needs (map d11). Not a real image. */
@@ -140,6 +152,8 @@ interface Agent {
   /** Secrets the agent's registry record declares (requires), when the test sets them; absent: the record lists no requires. */
   requires?: string[];
   missingCredentials?: string[];
+  /** Goes up with every policy write; a write that names an older one is refused. */
+  policyWrites?: number;
   app?: { installedRepos: string[]; permissions: Record<string, string> };
 }
 
@@ -159,8 +173,16 @@ export class FakeFactory {
   private addonSettled = new Set<string>();
   /** The body of every PUT /api/v1/addons/:name, in order. */
   readonly addonPutBodies: Array<Record<string, unknown>> = [];
+  /** Called before a policy write is judged, for a test to change the policy in between. */
+  beforePolicyWrite?: (id: string) => void;
+  /** Add-on calls each registered skill version declares: `METHOD path`, by add-on. */
+  private readonly declared = new Map<string, Array<{ addon: string; call: string }>>();
   /** Every request the fake received, reads included, so a test can show no wake was made. */
   readonly requests: Array<{ method: string; path: string }> = [];
+  /** Each request with its query, and the most that were open at once. */
+  readonly urls: string[] = [];
+  maxOpen = 0;
+  private open = 0;
   readonly opts: FakeFactoryOptions;
   server: Server;
   url = '';
@@ -190,6 +212,7 @@ export class FakeFactory {
   }
 
   async close(): Promise<void> {
+    this.server.closeAllConnections();
     await new Promise<void>((resolve, reject) => this.server.close((e) => e ? reject(e) : resolve()));
   }
 
@@ -240,6 +263,30 @@ export class FakeFactory {
     a.health = a.state === 'running' ? 'ok' : (this.opts.addonHealth ?? 'not answering yet');
   }
 
+  /** What a factory admin does to remove an add-on: its grants go with it. */
+  removeAddon(name: string) {
+    this.addons.delete(name);
+    for (const a of this.agents.values()) {
+      const { [name]: _gone, ...rest } = (a.policy.addons ?? {}) as Record<string, unknown>;
+      if (a.policy.addons) { a.policy.addons = rest; a.policyWrites = (a.policyWrites ?? 0) + 1; }
+    }
+  }
+
+  /** The factory's rules for `addons` in a policy, or undefined when it takes it. */
+  private addonsRefusal(a: Agent, addons: unknown): { status: number; error: string } | undefined {
+    if (addons === undefined) return undefined;
+    if (this.opts.addonCalls === false) return { status: 400, error: 'unknown policy field addons' };
+    const declared = a.skills.flatMap((s) => this.declared.get(`${s.id}@${s.version}`) ?? []);
+    for (const [name, grant] of Object.entries(addons as Record<string, { actions?: Array<Record<string, unknown>> }>)) {
+      if (!this.addons.has(name)) return { status: 422, error: 'addon_not_installed' };
+      for (const act of grant.actions ?? []) {
+        if (typeof act.hold !== 'boolean' || Object.keys(act).some((k) => !['method', 'path', 'hold'].includes(k)) || String(act.path).includes('?')) return { status: 400, error: 'invalid_policy' };
+        if (!declared.some((d) => d.addon === name && d.call === `${act.method} ${act.path}`)) return { status: 422, error: 'addon_action_not_declared' };
+      }
+    }
+    return undefined;
+  }
+
   /** What guided setup in the Product Portal does for models: gives every agent on the factory a catalog model. */
   chooseModels(model = 'model-standard') {
     for (const a of this.agents.values()) a.models = { currentModel: model, models: [model] };
@@ -251,7 +298,7 @@ export class FakeFactory {
     // Each agent's app gets that agent's minimum permissions (docs/it/install-path.md, "GitHub App for each fleet agent").
     const role = id.slice(id.lastIndexOf('-') + 1);
     const minimum: Record<string, Record<string, string>> = {
-      flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write' },
+      flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
       archie: { metadata: 'read', contents: 'read', issues: 'write' },
       cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
       rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
@@ -288,11 +335,15 @@ export class FakeFactory {
     const version = field('version') ?? '';
     // A skill this factory refuses: the signed-in person may not register it (a factory-side refusal).
     if (this.opts.refuseSkills?.includes(id)) return this.json(res, 403, { error: 'forbidden', message: `registering ${id} is not allowed here` });
+    const { actions, issues } = readActions(manifest);
+    reasons.push(...issues);
+    if (this.opts.addonCalls === false && /addon:/.test(manifest.replace(/#.*$/gm, ''))) reasons.push('manifest.requires.routes.0: "addon:fleet" is not a plain route id');
     if (this.catalogSkills.has(`${id}@${version}`)) reasons.push(`version: ${id}@${version} is already registered; versions are immutable, register a new version`);
     if (reasons.length) return this.json(res, 422, { error: 'skill_refused', reasons });
     this.writes.push({ method: 'POST', path: '/api/v1/registry/skills' });
     const status = this.opts.approveOnRegister === false ? 'pending' : 'approved';
     this.catalogSkills.set(`${id}@${version}`, status);
+    this.declared.set(`${id}@${version}`, actions.filter((x) => x.route.startsWith('addon:')).map((x) => ({ addon: x.route.slice(6), call: `${x.method} ${x.path}` })));
     this.skillUploads.push({ id, version, files: [...files.keys()] });
     return this.json(res, 201, { id, version, status: status === 'approved' ? 'approved' : 'pending', tests: 'pending-build' });
   }
@@ -307,6 +358,11 @@ export class FakeFactory {
     const path = url.pathname;
     const method = req.method ?? 'GET';
     this.requests.push({ method, path });
+    this.urls.push(`${method} ${path}${url.search}`);
+    this.maxOpen = Math.max(this.maxOpen, ++this.open);
+    res.on('close', () => { this.open -= 1; });
+    if (this.opts.stall?.(method, path)) return;
+    if (this.opts.latencyMs) await new Promise((ok) => setTimeout(ok, this.opts.latencyMs));
     const rawBytes = method === 'GET' || method === 'HEAD' ? Buffer.alloc(0) : await this.read(req);
     const forced = this.opts.answer?.(method, path);
     if (forced) {
@@ -406,6 +462,9 @@ export class FakeFactory {
       if (!this.opts.cloudProviders) return this.json(res, 404, { error: 'not_found' });
       return this.json(res, 200, { providers: this.opts.cloudProviders });
     }
+    if (path === '/api/v1/openapi.json') {
+      return this.json(res, 200, { openapi: '3.1.0', paths: { '/api/v1/agents': {}, ...(this.opts.addonCalls === false ? {} : { '/api/v1/gatekeeper-egress/addons/assertion': {} }) } });
+    }
     if (path === '/api/v1/health') return this.json(res, 200, { release: '2026.12.3', version: '2026.12.3' });
     if (path === '/api/v1/registry/agents' && method === 'GET') {
       return this.json(res, 200, [
@@ -477,11 +536,16 @@ export class FakeFactory {
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));
       if (!a) return this.json(res, 404, { error: 'not_found' });
-      if (method === 'GET') return this.json(res, 200, { ...a.policy, revision: 'p1:test' });
+      if (method === 'GET') return this.json(res, 200, { ...a.policy, revision: `p1:${a.policyWrites ?? 0}` });
+      this.beforePolicyWrite?.(a.id);
+      const { revision, ...policy } = body;
+      if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
+      const refused = this.addonsRefusal(a, policy.addons);
+      if (refused) return this.json(res, refused.status, { error: refused.error });
       this.writes.push({ method, path });
-      const { revision: _r, ...policy } = body;
       a.policy = policy;
-      return this.json(res, 200, { ...a.policy, revision: 'p1:test2' });
+      a.policyWrites = (a.policyWrites ?? 0) + 1;
+      return this.json(res, 200, { ...a.policy, revision: `p1:${a.policyWrites}` });
     }
     m = /^\/api\/v1\/agents\/([^/]+)\/models$/.exec(path);
     if (m) {
@@ -550,7 +614,7 @@ export class FakeFactory {
       let result: Record<string, unknown> = { ready: true, skills: this.agents.get(id)?.skills ?? [] };
       if (check === 'reach') {
         const targets = Array.isArray(input.targets) ? input.targets.map(String) : [];
-        result = { reached: targets.map((tid) => ({ id: tid, ok: this.opts.verifyOk !== false })) };
+        result = { reached: targets.map((tid) => ({ id: tid, ok: this.opts.verifyOk !== false && !this.opts.unreachable?.includes(tid) })) };
       }
       if (check === 'smoke-open') result = { pr: 7, number: 7, repo: input.repo };
       if (check === 'smoke-review') result = { reviewed: this.opts.verifyOk !== false, verdict: 'approve' };

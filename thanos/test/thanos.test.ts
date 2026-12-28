@@ -13,7 +13,7 @@ import { destroy as destroyLocal } from '../src/provision.ts';
 import { readiness } from '../src/readiness.ts';
 import { awsTemplate } from '../templates/aws.ts';
 import { gcpTerraform } from '../templates/gcp.ts';
-import { awsBuildspec, gcpCloudBuild } from '../src/cicd.ts';
+import { awsBuildspec, awsImageBuildspec, gcpCloudBuild } from '../src/cicd.ts';
 import type { Exec } from '../src/exec.ts';
 
 const SHA = 'a'.repeat(40);
@@ -75,8 +75,11 @@ test('AWS and GCP templates describe networking, a database, an image store and 
 });
 
 test('CI/CD definitions build the commit, deploy through Thanos and keep the deployment record', () => {
-  const aws = awsBuildspec(envOf({ product: 'shop', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' }));
-  assert.match(aws, /thanos\/cli\.ts deploy --product shop --sha \$CODEBUILD_RESOLVED_SOURCE_VERSION/);
+  const awsEnv = envOf({ product: 'shop', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default' });
+  // AWS: the build job builds the exact commit; the deploy job deploys that finished build through Thanos.
+  assert.match(awsImageBuildspec(awsEnv), /docker build -t bcl-image:\$CODEBUILD_RESOLVED_SOURCE_VERSION \./);
+  const aws = awsBuildspec(awsEnv);
+  assert.match(aws, /thanos\/cli\.ts deploy-build --product shop --build-id "\$BCL_BUILD_ID" --build-project bcl-shop-test-build/);
   assert.match(aws, /deployments\/test\.json/);
   const gcp = gcpCloudBuild(envOf({ product: 'shop', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }));
   assert.match(gcp, /thanos\/cli\.ts deploy --product shop --sha \$COMMIT_SHA/);

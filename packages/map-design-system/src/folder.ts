@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative, resolve } from 'node:path';
 import { renderMapHtml, type PageLinks } from './render.ts';
 import { DESIGN_SYSTEM_VERSION } from './version.ts';
-import { parseMapJson, validateMap, type MapCheck } from './validate.ts';
+import { checkMap, parseMapJson, validateMap, type MapCheck } from './validate.ts';
 
 export interface MapFile {
   abs: string;
@@ -46,6 +46,12 @@ function posixRel(from: string, to: string): string {
   return relative(from, to).split('\\').join('/');
 }
 
+/** What drawing the map needs, then every rule a map must meet. */
+function fullCheck(data: unknown): MapCheck {
+  const drawable = validateMap(data);
+  return drawable.ok ? checkMap(data) : drawable;
+}
+
 export function collectMaps(target: string): MapFile[] {
   const abs = resolve(target);
   const st = statSync(abs);
@@ -72,7 +78,7 @@ export function collectMaps(target: string): MapFile[] {
       abs: file,
       rel: posixRel(root, file) || file,
       data,
-      check: validateMap(data),
+      check: fullCheck(data),
     });
   }
   return maps;

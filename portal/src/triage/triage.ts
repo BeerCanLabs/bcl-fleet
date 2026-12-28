@@ -43,6 +43,10 @@ export interface TriageDeps {
   store: InMemorySmallWorkStore;
   fallbackProductId?: string;
   newId?: () => string;
+  /** The signed-in person submitting it, recorded on the request. */
+  submittedBy?: string;
+  /** Whether the caller may submit work for the product found. Default: yes. */
+  mayUse?: (productId: string, source: 'registered' | 'fallback') => Promise<boolean>;
 }
 
 /** Look up the product for a repo. Throws SmallWorkError lookup_unavailable if the registry cannot be read. */
@@ -62,15 +66,20 @@ export async function resolveProductForRepo(
 }
 
 export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): Promise<SmallWorkRequest> {
-  assertNoSecrets(input);
+  // Lengths first, so only text of an allowed length is scanned for secrets.
   const errors = validateSmallWorkInput(input);
   if (errors.length) throw new SmallWorkError('request_invalid', errors);
+  assertNoSecrets(input);
 
   const repo = (input.repo as string).trim();
   const title = (input.title as string).trim();
   const body = typeof input.body === 'string' ? input.body : undefined;
   const fallbackProductId = deps.fallbackProductId ?? DEFAULT_FALLBACK_PRODUCT_ID;
   const resolved = await resolveProductForRepo(deps.registry, repo, fallbackProductId);
+
+  if (deps.mayUse && !(await deps.mayUse(resolved.productId, resolved.productSource))) {
+    throw new SmallWorkError('repo_not_registered', ['no product you can use claims that repo']);
+  }
 
   const request: SmallWorkRequest = {
     id: (deps.newId ?? randomUUID)(),
@@ -83,6 +92,7 @@ export async function submitSmallWork(deps: TriageDeps, input: SmallWorkInput): 
     createdAt: new Date().toISOString(),
   };
   if (body !== undefined) request.body = body;
+  if (deps.submittedBy) request.submittedBy = deps.submittedBy;
   return deps.store.put(request);
 }
 

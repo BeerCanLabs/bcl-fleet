@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; qa_browser.py serves it to the agent.
 spec: 1
 id: qa-browser
-version: 0.1.0
+version: 0.1.1
 name: QA Browser
 description: "Run a story's UI acceptance criteria in a real browser against a preview and report pass or fail per criterion with screenshots and error logs."
 language: python

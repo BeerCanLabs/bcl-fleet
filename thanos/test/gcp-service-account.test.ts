@@ -10,9 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, spawn, type ChildProcess } from 'node:child_process';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { switchedOn } from './switched-on.ts';
 
 const cli = join(import.meta.dirname, '..', 'cli.ts');
-const tmp = () => mkdtempSync(join(tmpdir(), 'thanos-gcp-sa-'));
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), 'thanos-gcp-sa-')); switchedOn(join(dir, 'state'), ['pantry-list', 'pantry-gcp']); return dir; };
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();

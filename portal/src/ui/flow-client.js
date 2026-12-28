@@ -32,7 +32,7 @@
   var step = null, sub = null, busy = false, changing = false;
 
   function freshProduct() {
-    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '' };
+    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '', protectBranch: '' };
   }
 
   function el(tag, cls, text) {
@@ -265,6 +265,8 @@
     if (!s.cloud) s.cloud = { target: '', region: '', environment: '' };
     if (!s.new_product) s.new_product = {};
     if (!s.draft) s.draft = { answer: '', drafting_table: '' };
+    if (!s.repo_creation) s.repo_creation = { who: '' };
+    if (!s.thanos) s.thanos = { deploys: '' };
     // The answer and the drafting table go together; either one without the other is not answered (as the server reads it).
     if (DRAFT_ANSWERS.indexOf(s.draft.answer) < 0 || !s.draft.drafting_table) s.draft = { answer: '', drafting_table: '' };
     var n = s.new_product;
@@ -292,7 +294,7 @@
 
   // The questions the chat asks: only what the fleet can't decide.
   function fleetQuestions() {
-    return ['company', 'cloud', 'region', 'org', 'boardTool', 'draftingTable'];
+    return ['company', 'cloud', 'region', 'org', 'repoCreators', 'boardTool', 'draftingTable', 'thanos'];
   }
   // The fleet defaults, shown under Advanced options in the recap and never asked unless the admin picks Change.
   function advancedQuestions() {
@@ -502,6 +504,16 @@
       markAsk();
     },
   };
+  // The company's own rule. The fleet suggests no answer (docs/guided-setup.md, "Who may create product repos").
+  var REPO_CREATORS = { 'any-product-team': 'Any product team', 'fleet-admins': 'Fleet admins only' };
+  FLEET.repoCreators = pickQuestion('repoCreators', 'repo_creation.who', 'Who at your company may create product repos? The same answer decides who may have an existing repo\'s default branch protected.', function () {
+    return Object.keys(REPO_CREATORS).map(function (k) { return { label: REPO_CREATORS[k], value: k }; });
+  }, { keepLabel: function (v) { return REPO_CREATORS[v]; } });
+  // The approval for everything Thanos creates and deploys. The fleet suggests no answer (docs/thanos-environments.md section 3).
+  var THANOS_DEPLOYS = { yes: 'Yes, Thanos may create and deploy', no: 'No, Thanos creates and deploys nothing' };
+  FLEET.thanos = pickQuestion('thanos', 'thanos.deploys', 'Let Thanos create and deploy? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI/CD job, in the environment recorded for each product, without asking again. That costs money in your cloud. A product whose own deploys are off is left alone. With no, he can still read, plan, and remove an environment when a person asks.', function () {
+    return Object.keys(THANOS_DEPLOYS).map(function (k) { return { label: THANOS_DEPLOYS[k], value: k }; });
+  }, { keepLabel: function (v) { return THANOS_DEPLOYS[v]; } });
   FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
     return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
   }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
@@ -631,8 +643,8 @@
   }, { keepLabel: jiraKeyText });
 
   var FLEET_LABELS = {
-    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', boardTool: 'Backlog',
-    draftingTable: 'DRAFT drafting table',
+    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', repoCreators: 'Who may create product repos', boardTool: 'Backlog',
+    draftingTable: 'DRAFT drafting table', thanos: 'Let Thanos create and deploy',
     environment: 'Environment', repoRule: 'Repo names', visibility: 'Repo visibility', template: 'New repos', branch: 'Base branch',
     checks: 'Required checks', boardTitle: 'Board names', boardColumns: 'Board columns',
     boardCopy: 'Copy columns and fields from an existing board (optional)', jiraKey: 'Jira project keys',
@@ -644,6 +656,19 @@
       case 'cloud': return cloudName(f.cloud.target) || f.cloud.target || '(not set)';
       case 'region': return f.cloud.region || '(not set)';
       case 'org': return n.github_org || '(not set)';
+      case 'repoCreators': {
+        var rc = f.repo_creation;
+        if (!REPO_CREATORS[rc.who]) return '(not answered: only fleet admins may)';
+        // Who answered belongs to the saved answer, not to one changed since.
+        var was = (ctx.settings && ctx.settings.repo_creation) || {};
+        return REPO_CREATORS[rc.who] + (was.who === rc.who && was.answered_by ? ' (answered by ' + was.answered_by + ' on ' + String(was.answered_at).slice(0, 10) + ')' : '');
+      }
+      case 'thanos': {
+        var th = f.thanos;
+        if (!THANOS_DEPLOYS[th.deploys]) return '(not answered: Thanos creates and deploys nothing)';
+        var before = (ctx.settings && ctx.settings.thanos) || {};
+        return THANOS_DEPLOYS[th.deploys] + (before.deploys === th.deploys && before.answered_by ? ' (answered by ' + before.answered_by + ' on ' + String(before.answered_at).slice(0, 10) + ')' : '');
+      }
       case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
       case 'draftingTable': return f.draft.drafting_table
         ? f.draft.drafting_table + (f.draft.answer === 'already-adopted' ? ' (DRAFT is already installed there)' : ' (new: DRAFT is set up there)')
@@ -669,9 +694,19 @@
     f = applyFleetDefaults(JSON.parse(fBase));
     changing = false;
     openAdvanced = false;
-    if (first === 'draftingTable') {
+    if (first === 'missing' && f.draft.drafting_table) {
+      var open = [];
+      if (!f.repo_creation.who) open.push('repoCreators');
+      if (!f.thanos.deploys) open.push('thanos');
+      say(open.length > 1 ? 'Two questions about the fleet have no answer yet. Everything else is saved.' : 'One question about the fleet has no answer yet. Everything else is saved.');
+      // The recap asks the next one that is open.
+      changing = true;
+      return askFleet(open[0] || 'repoCreators');
+    }
+    if (first === 'missing') {
       // Everything else is saved; only the drafting table is missing (DRAFT is required).
       say('DRAFT is required, and the fleet configuration has no drafting table yet. Everything else is saved.');
+      changing = true;
       return askFleet('draftingTable');
     }
     say('Let\'s set up the fleet configuration. I only ask what the fleet can\'t decide; you can change its defaults at the end.');
@@ -708,8 +743,16 @@
     }
     // DRAFT is required: a recap with no drafting table (such as a session kept from before) asks for it first.
     if (!f.draft.drafting_table) {
-      changing = false;
+      changing = true;
       return askFleet('draftingTable');
+    }
+    if (!f.repo_creation.who) {
+      changing = true;
+      return askFleet('repoCreators');
+    }
+    if (!f.thanos.deploys) {
+      changing = true;
+      return askFleet('thanos');
     }
     step = 'fleet:recap';
     progress('fleet');
@@ -753,6 +796,7 @@
       await refreshContext();
       paintBrand(ctx.company);
       say('Saved the fleet configuration.');
+      (r.body.notices || []).forEach(function (n) { say(n, { cls: 'warn' }); });
       return showReadiness();
     }
     if (btn) { btn.disabled = false; btn.textContent = 'Save fleet configuration'; }
@@ -967,10 +1011,16 @@
   var TEST_PRODUCT_ID = 'fleet-test-product', TEST_PRODUCT_NAME = 'Fleet test product';
   var TEST_PRODUCT_ENV_PAGE = THANOS_PAGE + '&product=' + TEST_PRODUCT_ID;
   function backToReadiness() { return { label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } }; }
+  // The portal starts nothing twice: after an unconfirmed start it looks for that run first (docs/flow-handoff.md, section 6).
+  function mayStartFlowAgain(run) { return Boolean(run) && ['failed', 'unknown', 'lost'].indexOf(run.state) >= 0; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
-    if (run.state === 'succeeded') say(run.result || 'Flo finished setting up the fleet\'s test product.');
-    else if (run.state === 'failed') say(run.failure || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
+    if (run.state === 'succeeded') {
+      say(run.result || 'Flo finished setting up the fleet\'s test product.');
+      var report = (run.onboarding && run.onboarding.report) || {};
+      if (report.branchProtected === true) say('The default branch is protected.');
+      else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
+    } else if (mayStartFlowAgain(run)) say(run.failure || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
   function testProductEnvChip(r) {
@@ -997,7 +1047,8 @@
         say('No environment is recorded yet for Thanos to create the test product\'s infrastructure. Answer its cloud account and credential reference.' + (b.prefill ? ' Cloud, region and environment come from the saved new-product guidelines.' : ''));
       }
       var list = [];
-      if (b.flowRun && b.flowRun.state === 'failed') list.push(startFlowAgainChip());
+      if (b.repoQuestion) list.push({ label: 'Decide about the repo', cls: 'primary', go: function () { goTo(PRODUCT_PAGE + '?repo=' + TEST_PRODUCT_ID); } });
+      if (mayStartFlowAgain(b.flowRun)) list.push(startFlowAgainChip());
       var envChip = testProductEnvChip(b);
       if (envChip) list.push(envChip);
       list.push({ label: 'Check again', go: function () { return showFleetTestProduct(); } });
@@ -1028,7 +1079,7 @@
     ]);
     markAsk();
   }
-  // A failed Flo run is started again by the same POST, with the same defaults.
+  // A failed, unconfirmed or lost Flo run is started again by the same POST, with the same defaults.
   function startFlowAgainChip() {
     return { label: 'Start Flo again', cls: 'primary', go: function () { return createFleetTestProduct(); } };
   }
@@ -1042,7 +1093,7 @@
       var run = (r.body && r.body.flowRun) || {};
       say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flo is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
       sayFlowRun(run);
-      if (run.state === 'failed') {
+      if (mayStartFlowAgain(run)) {
         await refreshContext();
         chips([startFlowAgainChip(), backToReadiness()]);
         return markAsk();
@@ -1241,6 +1292,8 @@
   handlers.code = {
     ask: function () {
       if (a.kind === 'new' && sub !== 'repos') return askNew();
+      if (sub === 'protect' && a.repos.length) return askProtect();
+      a.protectBranch = '';
       say('Where does the code live? Pick the GitHub repo.');
       var repos = (ctx.choices && ctx.choices.repos) || [];
       chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
@@ -1250,7 +1303,15 @@
     },
   };
 
+  // The company's answer to who may create product repos. The server decides again when anything is saved or started.
+  function repoRefusal() { return ctx.repoCreation && ctx.repoCreation.allowed === false ? ctx.repoCreation.message : ''; }
+
   async function askNew() {
+    if (repoRefusal()) {
+      say(repoRefusal() + '\nIf you already have a repo, we can carry on as an existing product.');
+      markAsk();
+      return chips([{ label: 'Use an existing repo instead', go: useExisting }]);
+    }
     busy = true;
     var r = await api('GET', '/portal-api/new-product/plan?' + new URLSearchParams({ name: a.name, scope_id: a.scope_id, purpose: composePurpose() }));
     busy = false;
@@ -1291,8 +1352,7 @@
     var b = r.body || {};
     say(b.summary || ('Checked ' + a.repos[0] + '.'));
     if (b.verdict === 'ok') {
-      tick('code', true);
-      return next('code');
+      return askProtect();
     }
     (b.apps || []).forEach(function (app) {
       if (app.state === 'validated' || !app.installUrl) return;
@@ -1302,8 +1362,28 @@
     chips([
       { label: 'Check again', go: checkRepos },
       { label: 'Change the repo', go: function () { ask('code'); } },
-      { label: 'Continue (Flo checks again at onboarding)', go: function () { tick('code', true); next('code'); } },
+      { label: 'Continue (Flo checks again at onboarding)', go: function () { return askProtect(); } },
     ]);
+  }
+  // An existing repo is changed only after a clear yes (docs/guided-setup.md, "Branch protection on an existing repo").
+  function protectRules(repo) {
+    return 'Should Flo protect the default branch of ' + repo + '? If you say yes, these rules apply to everyone, admins included:\n- Changes go in only through a pull request with one approval, and new commits need a new approval.\n- A check named test must pass. If nothing in the repo reports a check with that name, no pull request can merge.\n- No force push, and the branch cannot be deleted.\nIf you say no, Flo changes no rules on this repo.';
+  }
+  function askProtect() {
+    if (repoRefusal()) {
+      a.protectBranch = 'no';
+      sub = null;
+      say('Flo leaves the branch rules of ' + a.repos[0] + ' as they are. ' + repoRefusal());
+      tick('code', true);
+      return next('code');
+    }
+    sub = 'protect';
+    clearAnswers();
+    saveAnswers();
+    say(protectRules(a.repos[0]) + '\nAfter you save, I ask you to prove that the repo is yours before Flo changes its rules.');
+    markAsk();
+    var done = function (v) { return function () { a.protectBranch = v; sub = null; tick('code', true); next('code'); }; };
+    chips([{ label: 'Yes, protect it', value: 'yes', go: done('yes') }, { label: 'No, leave it as it is', value: 'no', go: done('no') }]);
   }
 
   function offeredPeople() {
@@ -1371,9 +1451,10 @@
       ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
       ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
       ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flo will create the repo'],
+    ].concat(a.kind === 'existing' ? [['protect', 'Protect the default branch', a.protectBranch === 'yes' ? 'Yes' : a.protectBranch === 'no' ? 'No' : 'No (not answered)']] : [], [
       ['people', 'Tech lead', a.techLead],
       ['people', 'Product manager', a.pm],
-    ].forEach(function (row) {
+    ]).forEach(function (row) {
       dl.appendChild(el('dt', '', row[1]));
       var dd = el('dd', '', row[2] + ' ');
       var ch = el('button', 'chip', 'Change');
@@ -1385,6 +1466,7 @@
         if (busy) return;
         changing = true;
         if (row[0] === 'people' && row[1] === 'Product manager') ask('people', 'pm');
+        else if (row[0] === 'protect') ask('code', 'protect');
         else ask(row[0]);
       });
       dd.appendChild(ch);
@@ -1410,6 +1492,7 @@
       purpose: composePurpose(),
       kind: a.kind,
       repos: a.repos,
+      protectBranch: a.kind === 'existing' && a.protectBranch === 'yes',
       techLead: a.techLead,
       pm: a.pm,
     });
@@ -1421,6 +1504,7 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       say('Saved! ' + a.name + ' is registered. Flo is starting.', product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      var question = r.body && r.body.repoQuestion;
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
       if (run.state === 'succeeded') say(run.result || 'Flo finished onboarding.');
       else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
@@ -1430,8 +1514,10 @@
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
         if (later.state === 'succeeded') say(later.result || 'Flo finished onboarding.');
         else if (later.state === 'failed') say(later.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
+        question = (poll.body && poll.body.repoQuestion) || question;
       }
       clearAnswers();
+      if (question) return askRepo({ id: product.productId, name: a.name, kind: a.kind, then: function () { return afterProductSaved(product.productId, a.name); } }, question);
       await afterProductSaved(product.productId, a.name);
       return;
     }
@@ -1440,6 +1526,122 @@
     say(msg, { cls: 'warn' });
   }
 
+
+  // ------------------------------------------- a repo that already exists (docs/guided-setup.md)
+
+  // p: { id, name, then }. The server keeps what was decided, so this can be left and opened again from the product page.
+  function repoApi(p, body) { return api('POST', '/portal-api/products/' + encodeURIComponent(p.id) + '/repo', body); }
+  function repoAnswerProblem(r) { return (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'That didn\'t work. Try again in a moment.'; }
+  function repoDone(p) {
+    clearAnswers();
+    return p.then ? p.then() : undefined;
+  }
+  function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
+  function askRepo(p, q) {
+    clearAnswers();
+    if (q.kind === 'claimed') {
+      say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here. Give this product\'s repo another name. The product\'s own name and ID stay as they are.');
+      return askRepoName(p, q);
+    }
+    if (q.kind === 'protect' || (q.kind === 'not-proven' && p.kind === 'existing')) {
+      say('Before Flo protects the default branch of ' + q.repo + ', show that the repo is yours. I give you a one-time code, and someone with admin permission on the repo posts it there.');
+      chips([
+        { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
+        { label: 'Leave the repo as it is', go: async function () {
+          var r = await repoApi(p, { action: 'leave' });
+          say(r.status === 200 ? 'Okay. Flo leaves the branch rules of ' + q.repo + ' as they are.' : repoAnswerProblem(r), r.status === 200 ? undefined : { cls: 'warn' });
+          return repoDone(p);
+        } },
+      ]);
+      return markAsk();
+    }
+    say((q.kind === 'not-proven' ? 'It is not proven that ' + q.repo + ' is yours.' : 'A repo named ' + q.repo + ' already exists.') + ' Flo changed nothing in it. What would you like to do?\n- If it is yours, prove it, and Flo goes on with it.\n- Or give this product\'s repo another name. The product\'s own name and ID stay as they are.');
+    chips([{ label: 'It\'s ours', go: function () { return getRepoCode(p, q); } }, renameChip(p, q)]);
+    markAsk();
+  }
+  function askRepoName(p, q) {
+    chips(q.kind === 'claimed' || q.kind === 'other' ? [] : [{ label: 'It\'s ours', go: function () { return getRepoCode(p, q); } }]);
+    nameField({ label: 'New repo name', check: function (v) { return /^[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Just the repo name, like widget-shop-app. It stays in ' + q.repo.split('/')[0] + '.'; },
+      go: async function (v) {
+        busy = true;
+        clearAnswers();
+        var r = await repoApi(p, { action: 'rename', repoName: v });
+        busy = false;
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askRepoName(p, q); }
+        return showRepoRun(p, r.body);
+      } });
+    markAsk();
+  }
+  async function getRepoCode(p, q) {
+    busy = true;
+    var r = await repoApi(p, { action: 'code' });
+    busy = false;
+    var proof = r.status === 200 && r.body ? r.body.proof : null;
+    if (!proof) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
+    say('Here is your code for ' + proof.repo + ':\n' + proof.code + '\nSomeone with admin permission on ' + proof.repo + ' opens a new issue there with this code in its description. By posting it they say that ' + (p.name || p.id) + ' may use the repo.\n- The code works once, only for this product, this repo and you, until ' + String(proof.expiresAt).replace('T', ' ').slice(0, 16) + ' UTC.\n- The issue must be new and not edited after it is opened.\n- Flo\'s GitHub App must be installed on the repo, and the repo\'s issues must be turned on.');
+    return repoCodeChips(p, q);
+  }
+  function repoCodeChips(p, q) {
+    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
+      { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
+    if (p.kind !== 'existing') list.push(renameChip(p, q));
+    chips(list);
+    markAsk();
+  }
+  function askProtectProven(p, q) {
+    say('One more question, for when the check shows the repo is yours. ' + protectRules(q.repo));
+    chips([
+      { label: 'Yes, protect it', value: 'yes', go: function () { return checkRepoCode(p, q, true); } },
+      { label: 'No, leave it as it is', value: 'no', go: function () { return checkRepoCode(p, q, false); } },
+    ]);
+    markAsk();
+  }
+  async function checkRepoCode(p, q, protect) {
+    busy = true;
+    clearAnswers();
+    var r = await repoApi(p, { action: 'check', protectBranch: protect });
+    busy = false;
+    if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return repoCodeChips(p, q); }
+    return showRepoRun(p, r.body);
+  }
+  // What Flo's run came to, or the way to look again while she works.
+  function showRepoRun(p, b) {
+    b = b || {};
+    var run = b.flowRun || {};
+    if (b.product) { p.kind = b.product.kind; p.name = b.product.name; }
+    if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
+      say(run.progress || 'Flo is working on it.');
+      var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
+      if (b.repoQuestion && b.repoQuestion.kind === 'protect') list.push({ label: 'Prove that the repo is yours', go: function () { return askRepo(p, b.repoQuestion); } });
+      chips(list);
+      return markAsk();
+    }
+    if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
+    else say(run.failure || run.progress || 'Flo did not finish.', { cls: 'warn' });
+    if (b.repoQuestion) return askRepo(p, b.repoQuestion);
+    if (mayStartFlowAgain(run)) {
+      var planned = run.onboarding && run.onboarding.planned && run.onboarding.planned.repo;
+      chips([{ label: 'Start Flo again', cls: 'primary', go: async function () {
+        busy = true;
+        var r = await repoApi(p, { action: 'retry' });
+        busy = false;
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return; }
+        return showRepoRun(p, r.body);
+      } }].concat(p.kind === 'new' && planned && !(b.product && b.product.repos.length) ? [renameChip(p, { kind: 'other', repo: planned })] : []));
+      return markAsk();
+    }
+    return repoDone(p);
+  }
+  async function openRepo(p) {
+    busy = true;
+    var r = await api('GET', '/portal-api/products/' + encodeURIComponent(p.id));
+    busy = false;
+    if (r.status !== 200) {
+      say('I can\'t open that product. Only the people on its team can.', { cls: 'warn' });
+      return clearAnswers();
+    }
+    return showRepoRun(p, r.body);
+  }
 
   // ------------------------------------------- Thanos environment for a product (fleet admin only, #108)
 
@@ -1459,7 +1661,7 @@
       { label: 'A service account key file named by an environment variable prefix', form: 'env', field: 'Environment variable prefix', prefix: 'env:', check: function (v) { return /^[A-Za-z0-9_./:@-]+$/.test(v) ? '' : 'Just the prefix, like THANOS.'; } },
     ],
   };
-  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference' };
+  var ENV_LABELS = { source: 'Cloud, region and environment', cloud: 'Cloud', region: 'Region', environment: 'Environment name', account: 'Account or project', credential: 'Credential reference', access: 'Who may reach it', data: 'Data protection' };
 
   function fleetDefault() {
     var c = (ctx.settings && ctx.settings.cloud) || {};
@@ -1484,7 +1686,8 @@
   }
   function envNext(after) {
     if (ev.changing) { ev.changing = false; return envAsk('recap'); }
-    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'recap'];
+    var order = ev.source === 'default' ? ['start', 'account', 'credential', 'access', 'data', 'recap'] : ['start', 'cloud', 'region', 'environment', 'account', 'credential', 'access', 'data', 'recap'];
+    if (ev.cloud !== 'aws') order = order.filter(function (q) { return q !== 'access'; });
     var i = order.indexOf(after);
     envAsk(order[i + 1] || 'recap');
   }
@@ -1568,8 +1771,41 @@
     chips([{ label: 'Back to the credential choices', go: function () { sub = null; envAsk('credential'); } }]);
     nameField({ label: c.field, max: 120, check: c.check, go: function (v) { ev.credentialRef = c.prefix + v; ev.credentialCloud = ev.cloud; sub = null; envNext('credential'); } });
   }
+  // The same rule as addressRange in thanos/src/record.ts, which decides when it is saved.
+  function isAddressRange(v) {
+    var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(v);
+    if (!m) return false;
+    var bits = m[5] === undefined ? 32 : Number(m[5]);
+    return m.slice(1, 5).every(function (n) { return Number(n) <= 255; }) && bits >= 8 && bits <= 32;
+  }
+  function addressList(v) { return v.split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+  ENV.access = function () {
+    say('Which addresses may reach ' + ev.name + ' on AWS? Thanos lets in only these and does not create it without any. Include the people who look at it, the factory Tessa tests from, and the job that deploys it.');
+    var list = keepButton((ev.allowedFrom || []).join(', '), '', function () { envNext('access'); });
+    list.push({ label: "I'll give them later", go: function () { envNext('access'); } });
+    chips(list);
+    nameField({ label: 'Allowed addresses, separated by commas', max: 1000,
+      check: function (v) {
+        var all = addressList(v);
+        if (all.length > 50) return 'At most 50 addresses.';
+        return all.length && all.every(isAddressRange) ? '' : 'Each one is an IPv4 address or a range no wider than /8, like 203.0.113.7 or 203.0.113.0/24.';
+      },
+      go: function (v) { ev.allowedFrom = addressList(v); envNext('access'); } });
+  };
+  var DATA_PROTECTION = { yes: 'Yes, protect the data', no: 'No, it can be removed with its data' };
+  function dataAnswer() { return ev.protectData === true ? 'yes' : ev.protectData === false ? 'no' : ''; }
+  ENV.data = function () {
+    say('Should the database of ' + ev.name + ' be protected from loss? Protected means it cannot be deleted until a person asks for that and Thanos turns the protection off first, and its backups are kept for 14 days.');
+    say('Protected or not, pull requests deployed to this environment run against this database, so their code can change or delete what is in it. Keep data you cannot lose somewhere else.', { cls: 'warn' });
+    var cur = dataAnswer();
+    var list = keepButton(cur, DATA_PROTECTION[cur], function () { envNext('data'); });
+    Object.keys(DATA_PROTECTION).forEach(function (k) {
+      if (k !== cur) list.push({ label: DATA_PROTECTION[k], value: k, go: function () { ev.protectData = k === 'yes'; envNext('data'); } });
+    });
+    chips(list);
+  };
   function envQuestions() {
-    return ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential'];
+    return (ev.source === 'default' ? ['source', 'account', 'credential'] : ['source', 'cloud', 'region', 'environment', 'account', 'credential']).concat(ev.cloud === 'aws' ? ['access'] : [], ['data']);
   }
   function envValue(k) {
     switch (k) {
@@ -1579,6 +1815,8 @@
       case 'environment': return ev.environment || '(not set)';
       case 'account': return ev.account || '(not set)';
       case 'credential': return ev.credentialRef || '(not set)';
+      case 'data': return DATA_PROTECTION[dataAnswer()] || '(not answered: not protected)';
+      case 'access': return (ev.allowedFrom || []).join(', ') || '(not set: Thanos will not create it)';
     }
     return '';
   }
@@ -1618,12 +1856,15 @@
     busy = true;
     var btn = e && e.currentTarget;
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product),
-      { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef });
+    var body = { cloud: ev.cloud, account: ev.account, region: ev.region, environment: ev.environment, credentialRef: ev.credentialRef, allowedFrom: ev.cloud === 'aws' ? ev.allowedFrom || [] : [] };
+    if (dataAnswer()) body.protectData = ev.protectData;
+    var r = await api('PUT', '/portal-api/thanos-environments/' + encodeURIComponent(ev.product), body);
     busy = false;
     if (r.status === 200) {
       var s = (r.body && r.body.saved && r.body.saved.environment) || {};
       say('Saved. Thanos will use ' + CLOUD_NAMES[s.cloud] + ' ' + s.account + ' / ' + s.region + ' / environment ' + s.environment + ' for ' + ev.name + ', with credential reference ' + s.credentialRef + '. The readiness list now checks whether that credential reaches the cloud.');
+      if (r.body.saved.needs) say('One thing is left before Thanos can create it: ' + r.body.saved.needs, { cls: 'warn' });
+      if (!ctx.settings || !ctx.settings.thanos || ctx.settings.thanos.deploys !== 'yes') say('Thanos creates and deploys nothing yet: "Let Thanos create and deploy" is not turned on in fleet setup.', { cls: 'warn', links: [{ label: 'Open fleet setup', url: FLEET_PAGE }] });
       endEnv();
       return;
     }
@@ -1640,14 +1881,15 @@
     ev = { product: productId, name: name || productId, q: 'start', source: '', cloud: '', region: '', environment: '', account: '', credentialRef: '', changing: false };
     if (cur && cur.recorded && cur.environment) {
       var c = cur.environment;
-      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.source = 'choose';
+      ev.cloud = c.cloud; ev.region = c.region; ev.environment = c.environment; ev.account = c.account; ev.credentialRef = c.credentialRef; ev.credentialCloud = c.cloud; ev.allowedFrom = c.allowedFrom || []; ev.protectData = c.protectData; ev.source = 'choose';
       say('An environment is already recorded for ' + ev.name + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
+      if (cur.needs) return envAsk('access');
     } else if (prefillFromGuidelines && fleetDefault()) {
       // The fleet's test product: cloud, region and environment come from the saved guidelines; the account and
       // credential reference are not in them, so those are the questions left.
       var d = fleetDefault();
       ev.source = 'default'; ev.cloud = d.target; ev.region = d.region; ev.environment = d.environment;
-      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. Two questions are left: the cloud account and the credential reference.');
+      say('Cloud, region and environment for ' + ev.name + ' come from the saved new-product guidelines: ' + CLOUD_NAMES[d.target] + ' / ' + d.region + ' / ' + d.environment + '. ' + (d.target === 'aws' ? 'Four questions are left: the cloud account, the credential reference, who may reach it and whether its data is protected.' : 'Three questions are left: the cloud account, the credential reference and whether its data is protected.'));
       return envAsk('account');
     }
     envAsk('start');
@@ -1735,7 +1977,7 @@
     var wantsFleet = /[?&]fleet=1/.test(location.search);
     if (wantsFleet || !fleetConfigDone()) {
       say('Hi, I\'m Flo. First, let\'s make sure the fleet is set up.');
-      return startFleetConfig(!wantsFleet && readinessDone('fleet-config') ? 'draftingTable' : undefined);
+      return startFleetConfig(!wantsFleet && ctx.newProductConfigured ? 'missing' : undefined);
     }
     say('Hi, I\'m Flo and I\'ll be your scrum master.');
     return startMenu();
@@ -1762,6 +2004,9 @@
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
     // A link straight to the fleet's test product step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
+    // From a product's page: what the team still has to say about its repo.
+    var about = MODE === 'product' && /[?&]repo=([a-z0-9-]+)(?:&|$)/.exec(location.search);
+    if (about) return openRepo({ id: about[1] });
     var saved = loadAnswers();
     if (saved && saved.step) return resume(saved);
     begin();

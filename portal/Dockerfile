@@ -7,12 +7,14 @@
 # git history, local data and secret files out of the image.
 # No secrets, keys or company names are in the image: the factory supplies everything at run time.
 
-FROM node:22-alpine AS deps
+# The base image is pinned by digest (the multi-architecture index of node:22-alpine). To take a newer base, read the
+# new digest (`docker buildx imagetools inspect node:22-alpine`) and change both FROM lines.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 WORKDIR /app/portal
 COPY portal/package.json portal/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 ENV NODE_ENV=production \
     PORTAL_PORT=8080 \
     ADDON_DATA_DIR=/data \

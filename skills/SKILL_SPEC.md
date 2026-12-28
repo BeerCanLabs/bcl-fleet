@@ -8,8 +8,12 @@ skill is registered first"):
   module, the routes it needs and a smoke check. Only the keys the factory allows.
 - `fleet-skill.yaml` is the fleet's description of the skill, in the format below. Its id and version match
   `skill.yaml`.
-- `<id>.py` (with `-` as `_`) is the entry. Its one tool, `<id>_instructions`, gives the agent `fleet-skill.yaml` and the
-  skill's `SKILL.md` or `README.md`.
+- `<id>.py` (with `-` as `_`) is the entry. Its first tool, `<id>_instructions`, gives the agent `fleet-skill.yaml` and the
+  skill's `SKILL.md` or `README.md`. The tools that do the work follow it and are listed under `tools` in
+  `fleet-skill.yaml`. The factory runs Python with the standard library only: no Node and nothing installed.
+- A package can import only its own folder. Modules that several skills share are copied into each by
+  `node scripts/pack-skill.mjs --sync-shared`, which also lists which copy to edit; a test keeps them the same.
+- Logic that also exists in TypeScript runs the same test cases in both (`skills/review/test/python-parity.test.ts`).
 - `tests/` holds the package's tests (`python -m unittest discover`).
 
 `factory skill pack skills/<id>` packs each of them. The intent map skill (`skills/intent-map`) is the unchanged

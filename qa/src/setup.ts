@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { callPortal, onFactory } from '../../access/factory-addon.ts';
 
 export interface TessaSetupRecord {
   browser: 'chromium';
@@ -63,5 +64,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const stateDir = resolve(i >= 0 ? argv[i + 1]! : defaultStateDir());
   const record = await setupTessa(stateDir, { install: !argv.includes('--no-install'), withDeps: argv.includes('--with-deps') });
   console.log(JSON.stringify(record, null, 2));
-  process.exit(record.launches ? 0 : 1);
+  // On a factory the portal shows whether Tessa is ready, so it is told.
+  const told = !onFactory() || await callPortal('PUT', '/api/agent/tessa-setup', record).then(() => true, (e: Error) => { console.error(`the setup could not be recorded in the Product Portal: ${e.message}`); return false; });
+  process.exit(record.launches && told ? 0 : 1);
 }

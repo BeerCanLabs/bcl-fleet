@@ -23,7 +23,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `check-completed` | Flo | Required CI finishes on a head |
 | `review-outcome` | Flo, Cody | Rev posts a verdict |
 | `ux-verdict` | Flo | The UX Designer posts approve, or changes requested with the failed checklist rows. This is not a `review-outcome` and does not start a Rev round |
-| `pr-comment` | Flo | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)) |
+| `pr-comment` | Flo | A comment lands on a fleet pull request. A person's comment on a blocked story's pull request wakes the story and resets its round count ([process/review-loop.md](../process/review-loop.md)). A comment `late blocker: accept` makes Flo run the merge gate, which says whether Rev counts the round again ([process/severity-rubric.md](../process/severity-rubric.md#a-blocker-found-late)) |
 | `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 | `recovery-scan` | Flo | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |

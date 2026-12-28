@@ -1,9 +1,10 @@
 // Product Portal sign-in through the BCL Agent Factory (docs/portal-sign-in.md, #104).
 // The portal is an OAuth 2.1 public client of the factory: authorization code + PKCE (S256).
 // After the code exchange the portal asks the factory who signed in (GET /api/v1/whoami) and creates a
-// portal session only for the actor the factory returns. Tokens are never logged or stored.
+// portal session only for the actor the factory returns. The person's tokens are kept in memory with the portal session,
+// never written to disk, sent to the browser or logged, and are revoked at the factory when the session ends.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FactoryGrant } from './session.ts';
 
 export interface FactorySignInConfig {
@@ -33,20 +34,25 @@ interface Endpoints {
   tokenEndpoint: string;
   registrationEndpoint: string;
   resource: string;
+  /** Where tokens are revoked (RFC 7009), when the factory says it can. */
+  revocationEndpoint?: string;
   /** The factory's own auth hostname origin, when its discovery names one apart from the factory origins. */
   authOrigin?: string;
 }
 
+/** A sign-in that waits for its callback. The browser holds it, sealed; the portal keeps nothing for it. */
 interface Pending {
+  state: string;
   verifier: string;
   returnTo: string;
-  browser: string;
   expiresAt: number;
 }
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
-/** The most sign-ins kept waiting at once. /auth/factory/start needs no sign-in, so the oldest are dropped past this. */
-export const MAX_PENDING = 1000;
+/** A longer return address goes to the start page instead, so the sign-in cookie stays well under browsers' limit. */
+const MAX_RETURN_TO = 1_000;
+/** Finished sign-ins remembered so that one is not used twice. The factory also takes each code only once. */
+const MAX_FINISHED = 5_000;
 export const LOGIN_COOKIE = 'portal_login';
 
 const b64url = (b: Buffer) => b.toString('base64url');
@@ -108,7 +114,9 @@ export class FactorySignIn {
   private scope?: string;
   private clientId?: string;
   private endpoints?: Promise<Endpoints>;
-  private pending = new Map<string, Pending>();
+  /** Seals waiting sign-ins. Made at start, so a sign-in begun before a restart starts over. */
+  private readonly key = randomBytes(32);
+  private finished = new Map<string, number>();
 
   constructor(config: FactorySignInConfig) {
     this.factoryOrigin = originOf(config.factoryUrl);
@@ -155,6 +163,9 @@ export class FactorySignIn {
         resource: str(pr?.resource) ?? issuer + '/api',
         ...(auth ? { authOrigin: auth } : {}),
       };
+      // An address off the factory is not used: signing out then only ends the portal session.
+      const revoke = str(meta?.revocation_endpoint);
+      if (revoke && this.onFactory(toApi(revoke), auth)) ep.revocationEndpoint = toApi(revoke);
       // The portal sends codes, verifiers and tokens, and the browser, only to the factory itself: an endpoint or
       // resource that discovery names on any other origin is refused. The auth hostname counts as the factory because
       // the factory's own discovery, read from the factory, names it as its authorization server.
@@ -165,9 +176,6 @@ export class FactorySignIn {
     })().catch((err) => { this.endpoints = undefined; throw err; });
     return this.endpoints;
   }
-
-  /** How many sign-ins are waiting for their callback. */
-  get pendingCount(): number { return this.pending.size; }
 
   /** Whether a URL is on the factory's public or internal origin, or the auth hostname its discovery named. */
   private onFactory(raw: string, authOrigin?: string): boolean {
@@ -202,30 +210,52 @@ export class FactorySignIn {
     return id;
   }
 
-  private sweep(): void {
-    const now = this.now();
-    for (const [k, p] of this.pending) if (p.expiresAt <= now) this.pending.delete(k);
+  private seal(p: Pending): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.key, iv);
+    const text = Buffer.concat([cipher.update(JSON.stringify(p), 'utf8'), cipher.final()]);
+    return b64url(Buffer.concat([iv, cipher.getAuthTag(), text]));
   }
 
-  /** Begin a sign-in: returns the factory URL to send the browser to and the browser-binding cookie value. */
+  /** The sign-in a cookie holds, or null when this portal did not make the cookie or it has run out. */
+  private unseal(cookie: string | null): Pending | null {
+    if (!cookie || cookie.length > 8_000) return null;
+    try {
+      const raw = Buffer.from(cookie, 'base64url');
+      const decipher = createDecipheriv('aes-256-gcm', this.key, raw.subarray(0, 12), { authTagLength: 16 });
+      decipher.setAuthTag(raw.subarray(12, 28));
+      const p = JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8')) as Pending;
+      return p.expiresAt > this.now() ? p : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Marks a sign-in finished. False when it already was. */
+  private finishOnce(p: Pending): boolean {
+    const now = this.now();
+    for (const [state, until] of this.finished) {
+      if (until > now && this.finished.size < MAX_FINISHED) break;
+      this.finished.delete(state);
+    }
+    if (this.finished.has(p.state)) return false;
+    this.finished.set(p.state, p.expiresAt);
+    return true;
+  }
+
+  /**
+   * Begin a sign-in: returns the factory URL to send the browser to and the value of the cookie that holds the waiting
+   * sign-in. Nothing is kept here, so starting many sign-ins cannot push out someone else's.
+   */
   async start(returnTo: string): Promise<{ location: string; browser: string }> {
-    this.sweep();
     const ep = await this.discover();
     const clientId = await this.client(ep);
     const state = random();
     const verifier = random(48);
-    const browser = random();
-    // Sweep on every insert, then drop the oldest past the cap (a Map keeps insertion order).
-    this.sweep();
-    while (this.pending.size >= MAX_PENDING) {
-      const oldest = this.pending.keys().next().value;
-      if (oldest === undefined) break;
-      this.pending.delete(oldest);
-    }
-    this.pending.set(state, {
+    const browser = this.seal({
+      state,
       verifier,
-      returnTo,
-      browser,
+      returnTo: returnTo.length > MAX_RETURN_TO ? '/ui/setup' : returnTo,
       expiresAt: this.now() + PENDING_TTL_MS,
     });
     const u = new URL(ep.authorizationEndpoint);
@@ -247,14 +277,13 @@ export class FactorySignIn {
    * is not a sign-in this browser started or the factory does not confirm the person.
    */
   async finish(params: URLSearchParams, browserCookie: string | null): Promise<{ actor: string; returnTo: string; grant?: FactoryGrant } | null> {
-    this.sweep();
-    const state = params.get('state') ?? '';
-    const pending = state ? this.pending.get(state) : undefined;
-    if (!pending) return null;
-    // Only the browser that started this sign-in can use or cancel it. A callback from another
-    // browser leaves the pending sign-in alone, so it cannot cancel the real person's sign-in.
-    if (!browserCookie || browserCookie !== pending.browser) return null;
-    this.pending.delete(state); // one use only
+    // Only the browser that started this sign-in holds its cookie, so a callback from another browser gets nowhere and
+    // changes nothing for the person who started it.
+    const pending = this.unseal(browserCookie);
+    const state = Buffer.from(params.get('state') ?? '');
+    const expected = Buffer.from(pending?.state ?? '');
+    if (!pending || state.length !== expected.length || !timingSafeEqual(state, expected)) return null;
+    if (!this.finishOnce(pending)) return null; // one use only
     if (params.get('error')) return null;
     const code = params.get('code') ?? '';
     if (!code) return null;
@@ -325,6 +354,28 @@ export class FactorySignIn {
       return actor && actor.trim() && !/\[bot\]$/i.test(actor.trim()) ? actor.trim() : null;
     }
     return null;
+  }
+
+  /**
+   * Asks the factory to revoke a person's tokens, when it can. The portal session has ended by then, so a factory that
+   * cannot be reached changes nothing for the portal; the tokens then run out on their own.
+   */
+  async revoke(grant: FactoryGrant): Promise<boolean> {
+    try {
+      const { revocationEndpoint } = await this.discover();
+      if (!revocationEndpoint) return false;
+      const tokens = [...(grant.refreshToken ? [['refresh_token', grant.refreshToken]] : []), ['access_token', grant.accessToken]] as Array<[string, string]>;
+      const answers = await Promise.all(tokens.map(([hint, token]) => this.fetchImpl(revocationEndpoint, {
+        method: 'POST',
+        redirect: 'manual', // never follow a redirect with a token
+        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+        body: new URLSearchParams({ token, token_type_hint: hint, client_id: grant.clientId }).toString(),
+        signal: AbortSignal.timeout(5_000),
+      })));
+      return answers.every((a) => a.status === 200);
+    } catch {
+      return false;
+    }
   }
 
   loginCookie(browser: string): string {

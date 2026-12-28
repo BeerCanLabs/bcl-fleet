@@ -201,8 +201,8 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    The juror helper `<company>-juror` is registered for Rev. It is not a fleet agent.
 3. **Sets each agent's routes.** The fleet supports GitHub, so every agent gets the `github` route, and every agent
    gets the `models` route (and the route of each chat surface chosen). A route needs no answer from the fleet admin.
-4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map` and `onboard-product`; Archie
-   `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
+4. **Registers the fleet's skills and adopts each agent's skills**: Flo `board-ops`, `epic-map`, `onboard-product` and `triage`; Archie
+   `triage` and `intent-map` (the intent map skill from `BeerCanLabs/intent-map`, not the fleet's `epic-map`; see "Archie and the
    intent map skill" below); Cody `board-ops`; Rev `review` and `tally`; Tessa `qa`, `qa-browser` and `qa-load`;
    Thanos `aws-deploy`, or `cloud-deploy` on a factory in GCP (see "Thanos's skill and GCP"). See "Each skill is
    registered first" below. Adopting a skill may need a factory approval; the install reports that as an open step.
@@ -214,6 +214,13 @@ On #145, run on December 21, 2026 at about 1:44 AM MST in the same way: with a s
    setup", the GitHub App steps still open, any earlier Finley fleet agent, and the Finley availability result.
 8. **Puts the Product Portal at `/fleet`** on the factory, as the factory add-on service `fleet`, and prints
    `<factory>/fleet` as the place the fleet admin signs in. See "The install puts the Portal at /fleet" below.
+
+**Who may wake whom.** Flo may wake Cody, Rev, Tessa and Thanos, the agents she builds and deploys with
+([../flow-handoff.md](../flow-handoff.md)), and Archie. When every agent wakes, verification asks Flo to confirm she
+reaches Rev, Cody, Tessa and Thanos, and fails when any of the four is not reached.
+
+**Definition versions.** A change to the fleet definition takes a new version (this list is version `0.2.0`; `0.1.0`
+did not let Flo wake Tessa or Thanos). See "What an upgrade notices" below.
 
 ### The install puts the Portal at /fleet (intent, December 22, 2026)
 
@@ -292,8 +299,9 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
   is the factory manifest: id, version, name, description, `language: python`, its entry module, the routes it
   needs and a smoke check. The fleet's own description of the skill (what it needs, its actions, rules and errors,
   in the format of [skills/SKILL_SPEC.md](../../skills/SKILL_SPEC.md)) moved, unchanged, to
-  `skills/<id>/fleet-skill.yaml`. `skills/<id>/<id>.py` (with `-` as `_`) is the entry: one tool,
-  `<id>_instructions`, that gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`.
+  `skills/<id>/fleet-skill.yaml`. `skills/<id>/<id>.py` (with `-` as `_`) is the entry: its first tool,
+  `<id>_instructions`, gives the agent `fleet-skill.yaml` and the skill's `SKILL.md` or `README.md`; the tools that
+  do the skill's work follow it.
   `skills/<id>/tests/` holds its tests, which `python -m unittest discover` runs, as the factory's skill check does.
   This holds for `board-ops`, `epic-map`, `review`, `tally`, `qa`, `qa-browser`, `qa-load`, `aws-deploy` and
   `cloud-deploy`. The intent map skill stays the unchanged `BeerCanLabs/intent-map` repository in
@@ -332,12 +340,12 @@ Map as a core skill for planning with Archie, and that it should update automati
 
 - The install gives Archie `intent-map`, the intent map skill from `BeerCanLabs/intent-map`, in place of the
   fleet's `epic-map`. Flo keeps `epic-map` for the epic map gate.
-- The fleet ships the whole intent map skill, unchanged, as a core skill, and keeps it at the latest `main` of
+- The fleet ships the whole intent map skill, unchanged except for the patch named in `skills/intent-map/SOURCE.md`, as a core skill, and keeps it at the latest `main` of
   `BeerCanLabs/intent-map` on its own.
 - Archie has the skill even when the factory's skill catalog does not hold `intent-map`.
 
 **Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
-unchanged, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
+unchanged except for that patch, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
 `skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
 latest `main`. The skill's own version, `3.0.0`, is recorded in its `adapters/github-issues/skill.yaml`.
 The factory skill package for `intent-map` is built from this copy by `node scripts/pack-intent-map.mjs`.
@@ -433,6 +441,88 @@ registered, passes the factory's skill check and is approved. No install has run
 - **`--json`** adds `agentsRunning` with each agent's id, name, state, model, whether that model is approved, the result and the reason.
 - **`--verify` is separate.** `factory fleet status --verify` wakes every agent (and asks first, or needs `--yes`). It stays the way to prove that each agent answers with its model. Plain `factory fleet status` never wakes an agent. With `--verify`, the new section is still printed, but its heading does not say that no agent is woken, because `--verify` woke them, and the new check does not change `--verify`'s exit code, which stays what verification and the older checks decide.
 
+### A slow or failing factory
+
+- Within one command each thing is read from the factory once, up to 8 reads at a time, until the command writes
+  something.
+- No request waits for ever: a read is given up after 15 seconds and a write after 60.
+- A read that gets no answer, or HTTP 429, 502, 503 or 504, is tried twice more. A write is sent once and never
+  retried: the message says it may or may not have been applied.
+- A first install that stops part way is recorded as unfinished. `factory fleet upgrade`, or `install` again,
+  finishes it without creating anything twice, and `status` says the install did not finish.
+
+### Each agent's Portal actions
+
+Five agents call the Product Portal, through the factory: Thanos and Tessa for environments and deployments, Rev to record an
+epic's review, and Flo and Archie for small work. This needs a factory that supports agent calls
+to add-ons. No token for agents is asked for, made or stored.
+
+- **Declared once.** Each skill lists what it calls in `skills/<id>/skill.yaml` (`route: addon:fleet`). The fleet definition
+  takes each agent's list from its skills (Flo and Archie share `triage`, and each gets only its own part), and a test checks that the Portal lets exactly that agent use each one.
+- **Checked first.** The install reads the factory's API description before it writes. A factory without the feature keeps the
+  skill versions it has: those skills are not registered or adopted, no actions are granted, everything else is installed,
+  and the open steps say that this fleet version needs a factory that supports agent calls to add-ons. The skills are `review`,
+  `triage`, `qa`, `aws-deploy` and `cloud-deploy`; what is new in those versions is not on such a factory either. When the description
+  cannot be read, nothing is guessed: it is an open step to run the command again.
+- **Granted last,** after the Portal is installed, with `hold: false`. The policy is read with its revision and sent back
+  whole with only `addons.fleet.actions` changed; when someone changed it in between, it is read again.
+- **Safe to run again.** An agent that has exactly its actions is left alone. Removing the Portal removes its grants, and the
+  next install or upgrade puts them back.
+- A refusal is an open step, not a failed install. A skill that nobody has approved yet is one: approve it, then run
+  `factory fleet upgrade`. `factory fleet status` shows what each agent has.
+- A run that started before the grant does not have it. The agent's next run does.
+
+### Wake lists added by hand
+
+The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer
+did not write, the plan has a `warn wake-list` check naming it, and `node fleet/cli.ts` and `--json` runs print the
+warning before they write. Add the entry again on the factory after the upgrade.
+
+### The reviewer's GitHub login
+
+Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
+records an epic review only from a report by it. Each reads `FLEET_REVIEWER_LOGIN` on its own agent, or
+`review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
+login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+
+- Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
+  or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it
+  and never works it out.
+- A login given to a run is set on both agents and replaces what is there. Otherwise what an agent has is left as it
+  is.
+- While either has none, the plan has a `warn reviewer-login` check for that agent, and the install, upgrade, status
+  and verification reports say so. The installer cannot read a repo's `sdlc.yaml`, and this does not change the exit
+  code.
+
+### Regenerating the content lock after a version bump
+
+`installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version. After
+a skill changes:
+
+1. Raise `version` in its `skill.yaml` (and in its `fleet-skill.yaml`).
+2. Raise `DEFINITION_VERSION` in `installer/src/definition.ts`, because the definition lists skill versions.
+3. Run `node installer/src/definition-cli.ts`. It adds the new versions to the lock and writes the new artifact.
+4. Run the installer tests.
+
+A version that has not reached `main` yet is not published, so its content may still change: delete its line from the lock,
+then run the command again. Never do that for a version that is on `main`.
+
+`installer/src/tessa-definition.ts` and `installer/artifacts/tessa-definition.json` list Tessa's skill versions too
+and are edited by hand. The command
+refuses when content changed under a version already recorded.
+
+### What an upgrade notices
+
+- **The definition.** `upgrade` and `status` use the definition published with the installer, also when its version
+  is the one installed before. An install given its own with `--definition` keeps using that one, as does a saved
+  definition newer than the installer's.
+- **Soul text.** An agent whose soul text is what the installer last wrote gets the definition's text. A soul
+  edited on the factory is left as it is and reported as an open step.
+- **Skill content.** The installer records a content hash of each skill version it first registers or adopts. A
+  skill whose content changed under the same version is reported as an open step until it has a new version: the
+  factory's catalog keeps the version it has. A fleet installed before this has no recorded hashes, so its first
+  upgrade records what the installer ships then.
+
 **Re-running is safe.** A second run creates nothing that exists, writes no model, registers no skill version the
 catalog holds, and reports the same state.
 
@@ -507,12 +597,23 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read | Moves work, updates issues and the board, merges when the gate passes |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, administration write, organization projects write, workflows write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues read | Pushes code and opens pull requests |
 | Rev | metadata read, contents read, pull requests write, checks read, statuses read | Reviews and approves; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
+
+**Flo's app and Workflows (write).** Apps created from now on ask for it. An app that already exists does not get it by
+itself, and neither the factory nor the installer can add it:
+
+1. The person who manages Flo's app opens its settings on GitHub, then **Permissions & events**, sets **Workflows** to
+   **Read and write**, and saves.
+2. An owner of each organization that has the app accepts the request GitHub sends (**Settings, GitHub Apps, Review
+   request**).
+
+Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
+gets no starter workflow.
 
 Thanos's app cannot push code, approve, merge or change workflows: it has no contents write, no pull requests
 write, no workflows write and no administration. His cloud credentials are separate from his GitHub App and are

@@ -40,6 +40,7 @@ const outDir = flag(rest, '--out') ?? defaultOut(target);
 if (cmd === 'validate') {
   const result = validateTarget(target);
   for (const file of result.files) {
+    for (const warning of file.check.warnings) console.log(`WARN   ${file.rel}: ${warning}`);
     if (file.check.ok) console.log(`OK     ${file.rel}`);
     else for (const err of file.check.errors) console.log(`ERROR  ${file.rel}: ${err}`);
   }

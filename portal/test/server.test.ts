@@ -9,6 +9,9 @@ import { join } from 'node:path';
 import { FileConfigStore, InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pm');
 
 async function signInForTeam(base: string, principal: string) {
   const res = await fetch(base + '/auth/login', {

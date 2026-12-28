@@ -1,15 +1,25 @@
 id: board-ops
-version: 0.1.0
+version: 0.2.0
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:
-    github: { permissions: { issues: write, organization_projects: write } }
+    # The gates only read: contents, pull_requests, checks and statuses.
+    github: { permissions: { issues: write, organization_projects: write, contents: read, pull_requests: read, checks: read, statuses: read } }
+tools:
+  board_ops_merge_gate: { inputs: { required: [repo, pr], optional: [dryRun] }, outputs: { required: [ok, merge, reason, head_sha], optional: [approved_by, not_green, accepted_late_blockers] } }
+  board_ops_qa_gate:    { inputs: { required: [result], optional: [failure_counts_toward_send_back_limit, dryRun] }, outputs: { required: [ok, action], optional: [story, repo, pr, head_sha, failing_criteria, reason, errors] } }
 actions:
   open-phase:    { inputs: { required: [product, epic, phase, start, stories] }, outputs: { required: [phase_issue] } }
   move-card:     { inputs: { required: [item, status] }, outputs: { required: [item, status] } }
   check-columns: { inputs: { required: [items] }, outputs: { required: [ok, mismatches] } }
   close-phase:   { inputs: { required: [phase_issue] }, outputs: { required: [carried_over] } }
 rules:
+  - merge only when board_ops_merge_gate answers merge true, and only at the head_sha it returns; ok false means nothing was decided, so do not merge
+  - the merge gate reads the author, the approval, the verdict record, the head and the required checks from GitHub; it takes no claim about them
+  - 'reason late_blocker_to_fix means a blocker found late is still in this head: the pull request goes back to Cody like any send-back (process/severity-rubric.md). Never ask a person to decide on it and never wait for one'
+  - 'on a pr-comment whose first line is "late blocker: accept", call board_ops_merge_gate. Reason late_blocker_accepted means every late blocker of this head was accepted: hand the pull request to Rev again at once (review-requested) with accepted_late_blockers unchanged. Never write that comment yourself'
+  - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
+  - gate every qa-result with board_ops_qa_gate before moving a story to review
   - one phase issue per phase; status moves in progress -> In Review -> Done (status option names are the adopter's board; never renamed)
   - every epic and story is a board item; its column is one of Not Ready, Ready, In Progress, In Review, Done, mapped to the adopter's names
   - during a run, every item's board column matches its real state (process/work-online.md)
@@ -17,5 +27,5 @@ rules:
   - record duration_hours on the phase issue only when the owner set a time box for this phase at start; do not invent one, and do not require an end time when none was set
   - a slice may start once every slice it depends on is demoed and accepted; do not wait for unrelated slices in an earlier phase
   - never create, edit or delete board views
-errors: [board_not_found, status_unknown, view_edit_refused, column_mismatch]
-reference_implementation: portal/src/workonline (node portal/src/workonline/cli.ts check <snapshot.json>)
+errors: [board_not_found, status_unknown, view_edit_refused, column_mismatch, github_not_configured, github_unreachable, github_failed, incomplete_read, incomplete_diff, head_moved, settings_unreadable, input_invalid]
+reference_implementation: portal/src/review/merge-gate.ts and portal/src/qa/gate.ts for the gates; portal/src/workonline (node portal/src/workonline/cli.ts check <snapshot.json>)

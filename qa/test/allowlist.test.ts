@@ -13,11 +13,22 @@ test('refuses a host that is not on the allow-list', () => {
   assert.match(r.reason ?? '', /allow-list/);
 });
 
-test('refuses a production-looking host unless marked non-prod', () => {
-  const blocked = checkTarget('https://prod.example.test/', 'preview', ['prod.example.test']);
-  assert.equal(blocked.ok, false);
-  const allowed = checkTarget('https://prod.example.test/', 'non-prod', ['prod.example.test']);
-  assert.equal(allowed.ok, true);
+test('refuses a production-looking host whatever its label, unless production is stated to be false', () => {
+  for (const kind of ['preview', 'non-prod'] as const) {
+    for (const host of ['prod.example.test', 'app-prod.example.test', 'api.production.example.test', 'prod.example.test.']) {
+      const r = checkTarget(`https://${host}/`, kind, [host]);
+      assert.equal(r.ok, false, `${host} ${kind}`);
+      assert.match(r.reason ?? '', /looks like production/);
+    }
+  }
+  assert.equal(checkTarget('https://prod.example.test/', 'preview', ['prod.example.test'], { production: false }).ok, true);
+  assert.equal(checkTarget('https://app.non-prod.example.test/', 'non-prod', ['app.non-prod.example.test']).ok, true);
+});
+
+test('refuses a target declared production whatever its name', () => {
+  const r = checkTarget('https://shop.example.test/', 'non-prod', ['shop.example.test'], { production: true });
+  assert.equal(r.ok, false);
+  assert.match(r.reason ?? '', /declared production/);
 });
 
 test('wildcard hosts match a subdomain', () => {

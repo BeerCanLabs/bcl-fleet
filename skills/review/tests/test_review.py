@@ -21,10 +21,10 @@ class ReviewSkillTest(unittest.TestCase):
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
         self.assertEqual(field(manifest, "entry"), "review")
 
-    def test_one_instructions_tool_named_for_the_skill(self):
+    def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in review.tools()]
-        self.assertEqual(names, ["review_instructions"])
-        self.assertIn("review_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(names, ["review_instructions", "review_check_findings", "review_pin_check", "review_record_epic"])
+        self.assertRegex((HERE / "skill.yaml").read_text(encoding="utf-8"), r"(?m)^  action: review_record_epic$")
 
     def test_instructions_carry_the_fleet_spec(self):
         text = review.tools()[0]["handler"]({}, {})

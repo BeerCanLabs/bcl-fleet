@@ -29,10 +29,14 @@
         "required": ["id", "severity", "file", "line", "finding", "source_ids", "raised_by"],
         "properties": {
           "id": { "type": "string" },
-          "severity": { "enum": ["blocker", "bug", "nit"] },
+          "severity": { "enum": ["blocker", "bug", "nit", "owner-decision"] },
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 1 },
           "finding": { "type": "string" },
+          "suggested_fix": { "type": "string" },
+          "rule": { "type": "string" },
+          "change": { "type": "string" },
+          "safe_placeholder": { "type": "string" },
           "source_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "raised_by": { "type": "array", "minItems": 1, "items": { "type": "string" } },
           "kept_by": { "type": "array", "items": { "type": "string" } }

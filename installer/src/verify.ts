@@ -1,7 +1,9 @@
-// Verification: each agent wakes, Flo can reach Rev and Cody, a smoke-test pull request completes review.
+// Verification: each agent wakes, Flo can reach the agents she builds and deploys with, a smoke-test pull request
+// completes review.
 
 import type { FactoryTransport } from './factory.ts';
 import { agentId } from './plan.ts';
+import { REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginMissing } from './reviewer-login.ts';
 import type { Answers, FleetDefinition } from './types.ts';
 
 export interface VerifyCheck {
@@ -14,9 +16,20 @@ export interface VerifyCheck {
 export interface VerifyReport {
   status: 'passed' | 'failed';
   checks: VerifyCheck[];
+  /** Setup that is missing but does not fail verification. */
+  warnings: string[];
 }
 
+/** Wakes an agent and waits for its run. A factory that does not answer fails the check; the wake is not sent again. */
 async function wake(t: FactoryTransport, id: string, input: Record<string, unknown>, timeoutSeconds: number) {
+  try {
+    return await wakeAndWait(t, id, input, timeoutSeconds);
+  } catch (e) {
+    return { ok: false, runId: undefined as string | undefined, run: undefined as Record<string, unknown> | undefined, detail: `wake ${id} failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+async function wakeAndWait(t: FactoryTransport, id: string, input: Record<string, unknown>, timeoutSeconds: number) {
   const r = await t.request('POST', `/api/v1/agents/${encodeURIComponent(id)}/wake`, { input });
   if (r.status !== 200 && r.status !== 201 && r.status !== 202) {
     return { ok: false, runId: undefined as string | undefined, run: undefined as Record<string, unknown> | undefined, detail: `wake ${id} failed (HTTP ${r.status})` };
@@ -33,6 +46,9 @@ function resultOf(run: Record<string, unknown> | undefined): Record<string, unkn
   const r = run?.result;
   return r && typeof r === 'object' && !Array.isArray(r) ? r as Record<string, unknown> : {};
 }
+
+/** The agents Flo builds and deploys with (docs/flow-handoff.md), in the order the report names them. */
+const REACH_ROLES = ['rev', 'cody', 'tessa', 'thanos'];
 
 export async function verifyFleet(opts: {
   transport: FactoryTransport;
@@ -51,17 +67,19 @@ export async function verifyFleet(opts: {
   }
 
   const woke = checks.filter((c) => c.id.startsWith('wake:')).every((c) => c.status === 'pass');
+  const targets = REACH_ROLES.filter((role) => ids[role]);
   if (woke && ids.flow && ids.rev && ids.cody) {
-    const reach = await wake(opts.transport, ids.flow, { event: 'fleet-verify', check: 'reach', targets: [ids.rev, ids.cody] }, timeout);
-    const reached = resultOf(reach.run).reached;
-    const list = Array.isArray(reached) ? reached as Array<{ id?: string; ok?: boolean }> : [];
-    const revOk = list.some((x) => x.id === ids.rev && x.ok) || resultOf(reach.run).rev === true;
-    const codyOk = list.some((x) => x.id === ids.cody && x.ok) || resultOf(reach.run).cody === true;
-    const ok = reach.ok && revOk && codyOk;
+    const reach = await wake(opts.transport, ids.flow, { event: 'fleet-verify', check: 'reach', targets: targets.map((role) => ids[role]) }, timeout);
+    const result = resultOf(reach.run);
+    const list = Array.isArray(result.reached) ? result.reached as Array<{ id?: string; ok?: boolean }> : [];
+    const reached = targets.map((role) => ({ role, ok: list.some((x) => x.id === ids[role] && x.ok) || result[role] === true }));
+    const ok = reach.ok && reached.every((x) => x.ok);
+    const [first, second, ...rest] = targets.map((role) => opts.definition.roles.find((r) => r.role === role)!.name.split(' (')[0]!);
+    const extra = rest.length ? `, and ${rest.join(' and ')}` : '';
     checks.push({
       id: 'reach',
       status: ok ? 'pass' : 'fail',
-      detail: ok ? 'Flo reached Rev and Cody' : `Flo reach failed (rev=${revOk}, cody=${codyOk})`,
+      detail: ok ? `Flo reached ${first} and ${second}${extra}` : `Flo reach failed (${reached.map((x) => `${x.role}=${x.ok}`).join(', ')})`,
       runId: reach.runId,
     });
   } else {
@@ -93,12 +111,21 @@ export async function verifyFleet(opts: {
     checks.push({ id: 'smoke', status: 'fail', detail: 'smoke check skipped because a required agent did not wake' });
   }
 
-  return { status: checks.every((c) => c.status === 'pass') ? 'passed' : 'failed', checks };
+  const warnings: string[] = [];
+  for (const role of Object.keys(REVIEWER_LOGIN_ROLES)) {
+    const id = ids[role];
+    if (!id) continue;
+    const policy = await opts.transport.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`).catch(() => undefined);
+    const env = (policy?.body as { env?: Record<string, string> } | undefined)?.env;
+    if (policy?.status === 200 && !env?.[REVIEWER_LOGIN_ENV]?.trim()) warnings.push(reviewerLoginMissing(role, id));
+  }
+  return { status: checks.every((c) => c.status === 'pass') ? 'passed' : 'failed', checks, warnings };
 }
 
 export function renderVerify(report: VerifyReport): string {
   const lines = ['Verification:'];
   for (const c of report.checks) lines.push(`  ${c.status.padEnd(4)} ${c.id}: ${c.detail}${c.runId ? ` (run ${c.runId})` : ''}`);
+  for (const w of report.warnings) lines.push(`  warn ${w}`);
   lines.push(report.status === 'passed' ? 'Verification passed.' : 'Verification failed.');
   return `${lines.join('\n')}\n`;
 }

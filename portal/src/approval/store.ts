@@ -1,20 +1,29 @@
 // In-memory grooming items and the approvals recorded against them.
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { writeDataFileSync } from '../data-folder-write.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import type { ContentHashes } from './content.ts';
 import { type ApprovalDecision, type ApprovalInput, classifyApproval, type TeamMember } from './count.ts';
 
 export interface GroomingItem {
   productId: string;
   id: string;
   version: number;
+  /** Fingerprint of the content at this version. Missing when only a version number was given. */
+  contentHash?: string;
+  documentHash?: string;
 }
 
 export interface RecordedApproval {
   memberId: string;
   role: string;
   version: number;
+  /** Fingerprint of the content this approval covers, copied from the item when it was approved. */
+  contentHash?: string;
   recordedAt: string;
   decision: ApprovalDecision;
 }
@@ -29,6 +38,19 @@ export class ApprovalError extends Error {
   }
 }
 
+/** A lock from another host is taken as left behind after this long. Locks are held for milliseconds. */
+const STALE_LOCK_MS = 30_000;
+const HOST = hostname().replace(/\s+/g, '') || 'unknown-host';
+/** Tells this process from an earlier one with the same id. */
+const PROCESS_MARK = randomUUID();
+
+/** An item's recorded fingerprints, when it has them. */
+function hashesOf(item: GroomingItem): ContentHashes | undefined {
+  if (typeof item.contentHash !== 'string' || !item.contentHash) return undefined;
+  return { contentHash: item.contentHash, ...(typeof item.documentHash === 'string' ? { documentHash: item.documentHash } : {}) };
+}
+
+const MAX_VERSION = 100_000;
 const ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 export class InMemoryApprovalStore {
@@ -37,21 +59,59 @@ export class InMemoryApprovalStore {
 
   private key(productId: string, itemId: string) { return `${productId}\0${itemId}`; }
 
+  /** Waits until another process is not changing the approvals. In memory there is no other process. */
+  async whenUnlocked(_waitMs: number): Promise<void> {}
+
   /** Forgets every product's items and approvals in memory. */
   protected clearAll(): void {
     this.items.clear();
     this.approvals.clear();
   }
 
-  putItem(productId: string, id: string, version: number): GroomingItem {
+  /**
+   * Records an item's version, and its content when the caller has it. A version never goes down, because an approval
+   * of the earlier version would count again. Content that changed gets a higher version than the one it replaces,
+   * whatever version was asked for, so an approval stays with exactly what was approved. Returns what was recorded.
+   */
+  putItem(productId: string, id: string, version: number, content?: ContentHashes): GroomingItem {
     assertNoSecrets({ productId, id, version });
     const errors: string[] = [];
     if (!ITEM_ID.test(id)) errors.push('item id must be 1-100 letters, digits, dot, colon, dash or underscore');
+    // A version never goes down again, so a slip such as 9999999999 would be there for good.
     if (!Number.isInteger(version) || version < 1) errors.push('item version must be a positive integer');
+    else if (version > MAX_VERSION) errors.push(`item version must be at most ${MAX_VERSION}`);
     if (errors.length) throw new ApprovalError('item_invalid', errors);
-    const item: GroomingItem = { productId, id, version };
+    const existing = this.items.get(this.key(productId, id));
+    if (existing && version < existing.version) {
+      throw new ApprovalError('item_version_conflict', [`item ${id} is at version ${existing.version}; a version cannot go down`]);
+    }
+    const changed = Boolean(existing && content && existing.contentHash !== content.contentHash);
+    const kept = content ?? existing;
+    const item: GroomingItem = {
+      productId,
+      id,
+      version: changed && version === existing!.version ? version + 1 : version,
+      ...(kept?.contentHash ? { contentHash: kept.contentHash } : {}),
+      ...(kept?.documentHash ? { documentHash: kept.documentHash } : {}),
+    };
     this.items.set(this.key(productId, id), item);
-    return item;
+    return { ...item };
+  }
+
+  /** The version an item with this content is, or will be once it is recorded. */
+  versionFor(productId: string, id: string, content: ContentHashes): number {
+    const existing = this.getItem(productId, id);
+    if (!existing) return 1;
+    return existing.contentHash === content.contentHash ? existing.version : existing.version + 1;
+  }
+
+  /**
+   * Records the content of an item from before content was recorded, at the version it has. Approvals given before then
+   * do not name their content, so they stop counting: nothing shows that they cover this content.
+   */
+  adoptContent(productId: string, id: string, content: ContentHashes): void {
+    const existing = this.items.get(this.key(productId, id));
+    if (existing && !existing.contentHash) this.items.set(this.key(productId, id), { ...existing, ...content });
   }
 
   getItem(productId: string, id: string): GroomingItem | null {
@@ -68,13 +128,17 @@ export class InMemoryApprovalStore {
     assertNoSecrets(input);
     const item = this.getItem(productId, itemId);
     if (!item) throw new ApprovalError('item_not_found', [`item ${itemId} was not found`]);
+    if (input.contentHash && input.contentHash !== item.contentHash) {
+      throw new ApprovalError('item_version_conflict', [`item ${itemId} changed since it was shown; read it again before you approve it`]);
+    }
     const member = team.find((m) => m.id === input.memberId);
     const role = input.role && input.role.length > 0 ? input.role : (member?.role ?? '');
-    const decision = classifyApproval({ ...input, role }, team, { roles: requiredRoles }, item.version);
+    const decision = classifyApproval({ ...input, role, contentHash: item.contentHash }, team, { roles: requiredRoles }, item.version, item.contentHash);
     const rec: RecordedApproval = {
       memberId: input.memberId,
       role,
       version: input.version,
+      ...(item.contentHash ? { contentHash: item.contentHash } : {}),
       recordedAt: new Date().toISOString(),
       decision,
     };
@@ -91,10 +155,11 @@ export class InMemoryApprovalStore {
     return (this.approvals.get(this.key(productId, itemId)) ?? []).map((rec) => ({
       ...rec,
       decision: classifyApproval(
-        { memberId: rec.memberId, role: rec.role, version: rec.version },
+        { memberId: rec.memberId, role: rec.role, version: rec.version, contentHash: rec.contentHash },
         team,
         { roles: requiredRoles },
         item.version,
+        item.contentHash,
       ),
     }));
   }
@@ -126,13 +191,36 @@ export class InMemoryApprovalStore {
   protected addMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
     let added = false;
     for (const item of snapshot.items ?? []) {
-      if (!this.items.has(this.key(productId, item.id))) { this.putItem(productId, item.id, item.version); added = true; }
+      if (!this.items.has(this.key(productId, item.id))) { this.putItem(productId, item.id, item.version, hashesOf(item)); added = true; }
     }
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       const k = this.key(productId, itemId);
       if (!this.approvals.has(k) && this.items.has(k)) { this.approvals.set(k, structuredClone(list)); added = true; }
     }
     return added;
+  }
+
+  /** Whether addMissing would add something. */
+  protected hasMissing(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): boolean {
+    const added = new Set((snapshot.items ?? []).map((item) => item.id));
+    return [...added].some((id) => !this.items.has(this.key(productId, id)))
+      || Object.keys(snapshot.approvals ?? {}).some((id) => !this.approvals.has(this.key(productId, id)) && (added.has(id) || this.items.has(this.key(productId, id))));
+  }
+
+  /** Every product's snapshot, by product id, read in one pass. */
+  protected exportAll(): Record<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }> {
+    const all = new Map<string, { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }>();
+    const of = (productId: string) => {
+      let found = all.get(productId);
+      if (!found) { found = { items: [], approvals: {} }; all.set(productId, found); }
+      return found;
+    };
+    for (const item of this.items.values()) of(item.productId).items.push(item);
+    for (const [k, list] of this.approvals) {
+      const at = k.indexOf('\0');
+      of(k.slice(0, at)).approvals[k.slice(at + 1)] = list;
+    }
+    return Object.fromEntries([...all].sort(([a], [b]) => (a < b ? -1 : 1)));
   }
 
   /** Snapshot for a file-backed grooming store. Keys stay product-scoped. */
@@ -152,7 +240,7 @@ export class InMemoryApprovalStore {
 
   private applySnapshot(productId: string, snapshot: { items: GroomingItem[]; approvals: Record<string, RecordedApproval[]> }): void {
     // A grooming record whose approvals copy has no items is read as a record with no items kept in it, as addMissing does.
-    for (const item of snapshot.items ?? []) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version });
+    for (const item of snapshot.items ?? []) this.items.set(this.key(productId, item.id), { productId, id: item.id, version: item.version, ...hashesOf(item) });
     for (const [itemId, list] of Object.entries(snapshot.approvals ?? {})) {
       this.approvals.set(this.key(productId, itemId), structuredClone(list));
     }
@@ -200,8 +288,15 @@ export class FileApprovalStore extends InMemoryApprovalStore {
   private lastText: string | null = null;
   private lockDepth = 0;
 
-  constructor(dir: string) {
+  private readonly lockWaitMs: number;
+
+  /**
+   * `lockWaitMs` is how long a change waits for another process that holds the lock. The wait holds up the thread, so
+   * the running portal, which answers everyone on that thread, waits less than a second; the command-line tool can wait.
+   */
+  constructor(dir: string, opts: { lockWaitMs?: number } = {}) {
     super();
+    this.lockWaitMs = opts.lockWaitMs ?? 15_000;
     this.dir = dir;
     this.file = join(dir, 'approvals.json');
     this.loadFile();
@@ -280,6 +375,63 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
 
   /**
+   * Whether the lock file was left by a process that has stopped. A lock is held for milliseconds. It names its process
+   * id, its host and a mark made when that process started:
+   * - this host and this process id with another mark: a process before this one had the id (in a container the portal
+   *   is always process 1), so it has stopped;
+   * - this host and another process id: ask the system whether that process runs;
+   * - another host, such as a second container on the same folder: its processes cannot be seen from here, so only age
+   *   tells. A lock with no host, from an earlier version, is judged by its process id, and by age when the id is ours.
+   */
+  private lockIsStale(text: string, ageMs: number): boolean {
+    const [pidText, host, mark] = text.trim().split(/\s+/);
+    const old = ageMs > STALE_LOCK_MS;
+    const pid = Number(pidText);
+    if (!pidText || !Number.isInteger(pid) || pid <= 0) return ageMs > 5_000; // being written, or never finished
+    if (host && host !== HOST) return old;
+    if (pid === process.pid) return host ? mark !== PROCESS_MARK || this.lockDepth === 0 : old;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+  }
+
+  /** Takes a stale lock away. False when someone else took or replaced it meanwhile; theirs is left in place. */
+  private removeStaleLock(lock: string, text: string): boolean {
+    const aside = `${lock}.${randomUUID()}`;
+    try { renameSync(lock, aside); } catch { return false; }
+    try {
+      if (readFileSync(aside, 'utf8') === text) return true;
+      try { linkSync(aside, lock); } catch { /* a newer lock is there already */ }
+      return false;
+    } finally {
+      try { unlinkSync(aside); } catch { /* already gone */ }
+    }
+  }
+
+  /** True when no live process holds the lock right now. A stale lock is removed. */
+  private lockIsFree(lock: string): boolean {
+    try {
+      const text = readFileSync(lock, 'utf8');
+      return this.lockIsStale(text, Date.now() - statSync(lock).mtimeMs) && this.removeStaleLock(lock, text);
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT';
+    }
+  }
+
+  /** Waits for the lock without holding up other requests. withLock then waits only for a new holder. */
+  override async whenUnlocked(waitMs: number): Promise<void> {
+    const lock = this.file + '.lock';
+    const start = Date.now();
+    while (!this.lockIsFree(lock)) {
+      if (Date.now() - start > waitMs) throw new ApprovalsLockTimeout();
+      await new Promise((resolve) => { setTimeout(resolve, 20); });
+    }
+  }
+
+  /**
    * Runs fn while holding approvals.json.lock in the data folder, so the portal and the grooming command-line tool do
    * not read and write approvals.json at the same time. A lock left by a process that has stopped is removed.
    */
@@ -288,6 +440,7 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     const lock = this.file + '.lock';
     mkdirSync(this.dir, { recursive: true });
     const start = Date.now();
+    const own = `${process.pid} ${HOST} ${PROCESS_MARK}\n`;
     for (;;) {
       let fd: number;
       try {
@@ -298,25 +451,14 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         // follows fails closed as before, without the file path.
         if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return fn();
         if (code !== 'EEXIST') throw err;
-        try {
-          const pid = Number(readFileSync(lock, 'utf8').trim());
-          if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
-            try { process.kill(pid, 0); } catch (e) {
-              if ((e as NodeJS.ErrnoException).code === 'ESRCH') { unlinkSync(lock); continue; }
-            }
-          } else if (!pid && Date.now() - statSync(lock).mtimeMs > 5000) {
-            unlinkSync(lock); continue;
-          }
-        } catch {
-          continue;
-        }
+        if (this.lockIsFree(lock)) continue;
         // Waited too long for another live process: answer plainly, without the lock file path.
-        if (Date.now() - start > 15000) throw new ApprovalsLockTimeout();
+        if (Date.now() - start > this.lockWaitMs) throw new ApprovalsLockTimeout();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
         continue;
       }
       try {
-        writeSync(fd, String(process.pid));
+        writeSync(fd, own);
         this.lockDepth++;
         try {
           return fn();
@@ -325,19 +467,16 @@ export class FileApprovalStore extends InMemoryApprovalStore {
         }
       } finally {
         closeSync(fd);
-        try { unlinkSync(lock); } catch { /* already gone */ }
+        // Only this process's lock: one held past the age limit may have been taken over from another host.
+        try { if (readFileSync(lock, 'utf8') === own) unlinkSync(lock); } catch { /* already gone */ }
       }
     }
   }
 
   private write(): void {
-    const products: Record<string, ProductApprovals> = {};
-    for (const id of this.allProducts().sort()) products[id] = this.exportProduct(id);
     mkdirSync(this.dir, { recursive: true });
-    const tmp = this.file + '.tmp';
-    const text = JSON.stringify({ products }, null, 2) + '\n';
-    writeFileSync(tmp, text);
-    renameSync(tmp, this.file);
+    const text = JSON.stringify({ products: this.exportAll() }, null, 2) + '\n';
+    writeDataFileSync(this.file, text, this.file + '.tmp'); // the lock is held, so nobody else uses this name
     this.lastText = text;
   }
 
@@ -361,10 +500,15 @@ export class FileApprovalStore extends InMemoryApprovalStore {
     }
   }
 
-  override putItem(productId: string, id: string, version: number): GroomingItem {
+  override putItem(productId: string, id: string, version: number, content?: ContentHashes): GroomingItem {
     let item!: GroomingItem;
-    this.persistChange(productId, () => { item = super.putItem(productId, id, version); });
+    this.persistChange(productId, () => { item = super.putItem(productId, id, version, content); });
     return item;
+  }
+
+  override adoptContent(productId: string, id: string, content: ContentHashes): void {
+    const existing = this.getItem(productId, id);
+    if (existing && !existing.contentHash) this.persistChange(productId, () => { super.adoptContent(productId, id, content); });
   }
 
   override record(productId: string, itemId: string, input: ApprovalInput, team: TeamMember[], requiredRoles: string[]): RecordedApproval {
@@ -415,6 +559,9 @@ export class FileApprovalStore extends InMemoryApprovalStore {
 
   /** Adds items and approvals from a grooming record that are not kept yet; returns true when something was added. */
   adoptMissing(productId: string, snapshot: ProductApprovals): boolean {
+    // Nothing to add is the usual case, and reading a grooming record then writes nothing.
+    this.refreshFromDisk();
+    if (!super.hasMissing(productId, snapshot)) return false;
     let added = false;
     this.persistChange(productId, () => { added = super.addMissing(productId, snapshot); });
     return added;

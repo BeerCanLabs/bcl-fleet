@@ -167,3 +167,17 @@ test('the minimum permissions used are the portal\'s minimum permissions for all
     }
   }
 });
+
+test('Flo\'s app needs Workflows (write), and an app without it is told how GitHub adds it', async () => {
+  assert.equal(REQUIRED_PERMISSIONS.flow.workflows, 'write');
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await installed(f, e);
+    const { workflows: _none, ...before } = REQUIRED_PERMISSIONS.flow;
+    setPerms(f, 'flow', before);
+    const st = await run(['status', '--url', f.url], e);
+    assert.equal(st.code, 3, st.out);
+    assert.match(st.out, /acme-flow: GitHub App is missing minimum permissions workflows:write/);
+    assert.match(st.out, /adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request/);
+  });
+});

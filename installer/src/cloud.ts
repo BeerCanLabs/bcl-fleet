@@ -157,7 +157,7 @@ export function definitionForCloud(definition: FleetDefinition, cloud: FactoryCl
   return {
     ...definition,
     roles: definition.roles.map((r) => r.role === 'thanos'
-      ? { ...r, skills: r.skills.map((k) => (k.id === from ? { id: to, version: skillVersionOf(to) } : k)) }
+      ? { ...r, skills: r.skills.map((k) => (k.id === from ? { ...k, id: to, version: skillVersionOf(to) } : k)) }
       : r),
   };
 }

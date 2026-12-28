@@ -112,7 +112,7 @@ test("after a team change, only the product's current team reads its grooming", 
   }
 });
 
-test('a team member still gets grooming_not_found before a proposal, and an unknown product still answers product_not_found', async () => {
+test('a team member still gets grooming_not_found before a proposal, and an unknown product answers the same as one the person is not on', async () => {
   const portal = await startPortal();
   try {
     const po = await signIn(portal.base, 'pat.po');
@@ -123,7 +123,7 @@ test('a team member still gets grooming_not_found before a proposal, and an unkn
     assert.equal(before.json.error, 'grooming_not_found');
     const unknown = await call(portal.base, 'GET', '/api/products/no-such-product/grooming', po);
     assert.equal(unknown.status, 404, unknown.text);
-    assert.equal(unknown.json.error, 'product_not_found');
+    assert.equal(unknown.json.error, 'grooming_not_found');
     const unsignedUnknown = await call(portal.base, 'GET', P + '/grooming', none);
     assert.equal(unsignedUnknown.status, 401);
   } finally {

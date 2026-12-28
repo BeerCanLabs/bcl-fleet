@@ -30,6 +30,7 @@ const SINGLE_REPO_EVENTS = new Set([
   'review-requested',
   'check-completed',
   'review-outcome',
+  'pr-comment',
   'helper-ended',
   'deploy-completed',
   'epic-map-changed',

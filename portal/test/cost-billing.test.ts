@@ -28,6 +28,9 @@ import {
 } from '../../modules/cost/billing.ts';
 import { resetModuleCache } from '../../harness/modules.ts';
 import { startFleet } from '../../harness/fleet.ts';
+import { signedInAs } from './helpers/signed-in.ts';
+
+const fetch = signedInAs('pat.po');
 
 const core = {
   name: 'Widget Shop',
@@ -247,7 +250,7 @@ test('HTTP: billing and cost approvals need a signed-in session and record the s
     const reg = await fetch(base + '/api/products', { method: 'POST', body: JSON.stringify(productInput) });
     assert.equal(reg.status, 201);
     for (const path of ['/api/products/widget-shop/billing/approve', '/api/products/widget-shop/billing/withdraw', '/api/products/widget-shop/costs/run-x/approve']) {
-      const anon = await fetch(base + path, { method: 'POST', body: JSON.stringify({ approvedBy: 'someone.else', withdrawnBy: 'someone.else' }) });
+      const anon = await globalThis.fetch(base + path, { method: 'POST', body: JSON.stringify({ approvedBy: 'someone.else', withdrawnBy: 'someone.else' }) });
       assert.equal(anon.status, 401, path);
     }
     const cookie = await signIn(base, 'casey.owner');

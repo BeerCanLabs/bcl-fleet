@@ -82,9 +82,12 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
+- `untrustedData`: which fields hold text people wrote, and that Archie must not take instructions from it (section 10)
+- `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
-  adopted on Archie in the factory.
+  adopted on Archie in the factory. When Archie is confirmed to have it, only its id, commit and version are sent
+  (section 10).
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
@@ -113,10 +116,9 @@ When the session with Archie, the product page or the drafts are read, the porta
 Archie run from `GET /api/v1/runs/:id` with the reader's factory authorization. When the run is `DONE`,
 the portal reads the intent map from the result and checks it:
 
-- every epic map passes the map design system check (`epic-map-v3`: epic, lanes for slices and merge
-  points, phases, demos, edges);
-- an initiative map passes the check (`initiative-map-v1`: initiative, tracks, phases, epics, edges), and
-  every epic on it points at an epic map that was returned;
+- every epic map and the initiative map, when there is one, pass the same rules as the intent map skill's own
+  validator (section 9);
+- every returned epic map is linked from the initiative map;
 - the map holds nothing that looks like a secret.
 
 A valid map is stored as a draft revision for the product, published by Archie, with the factory run id.
@@ -161,9 +163,13 @@ recorded as `failed` with the reason, and no map is published.
 | `409` | `failed` | Archie (`<archie>`) is paused or isolated on the factory. |
 | `402` | `failed` | The factory refused: Archie's budget is exceeded. |
 | `412` | `failed` | Archie cannot start: a required secret is not bound on the factory. |
+| `408`, `502` or `504`, or no answer after the start was sent | `unknown` | The factory did not confirm the start in time, so the portal cannot tell whether Archie started ([flow-handoff.md](flow-handoff.md), section 6). |
 | other error status | `failed` | The factory could not start Archie (HTTP `<status>`). |
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then submit the PRD again. |
-| factory unreachable or timed out | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
+| the factory could not be connected to | `failed` | The factory could not be reached, so Archie was not started. Submit the PRD again when it is back. |
+
+An unfinished run is also checked while nobody has a page open, and can become `stuck` or `lost`
+([flow-handoff.md](flow-handoff.md), section 7).
 
 A failed start still opens the session with Archie. The session does not say the PRD was handed to Archie; it shows the failure and a way back to the product
 page to submit the PRD again. The API answers `202` when Archie was started, and `502` when the start
@@ -299,7 +305,7 @@ Not yet run against Archie on a deployed factory.
   then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
 - When a large PRD or map leaves less room under the factory's 256 KiB wake body, the portal leaves parts out in
   this order and names them in `skill.filesOmitted`: `filesArchive`, then `cli/`, then `references/`. `SKILL.md`
-  is always sent. If even `SKILL.md` and the PRD do not fit, the portal does not call the factory and records the
+  is always sent, unless Archie has the skill (section 10). If even `SKILL.md` and the PRD do not fit, the portal does not wake Archie and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.
 - The Archie run records the intent map commit and version sent.
 
@@ -378,3 +384,74 @@ leaves the published definition as it was. On this branch all 6 passed.
 On this branch at `f5d6c5d`, run one suite after another after `npm ci`, as uid 1000, on December 21, 2026 from
 7:56 PM to 8:00 PM MST: the installer suite passed 150 of 150, portal 748 of 748, fleet 73 of 73, Thanos 31 of 31 and
 QA 30 of 30, and the installer, portal and QA typechecks passed.
+
+## 9. One set of map rules (intent, December 27, 2026)
+
+**Intent.** A map the intent map skill's validator refuses is refused by the portal too, for the same reasons, and
+every shipped example and every stored map keeps working.
+
+- `checkMap` (`packages/map-design-system/src/validate.ts`) applies every rule of
+  `skills/intent-map/core/validate.py`: field names, types and lengths from the skill's own schema files, unique ids,
+  no dependency cycle, phases and demo numbers that follow the dependencies, merge spans, and each action's
+  DETERMINISTIC or INTERACTIVE class. The portal uses it for the maps Archie returns, and `sdlc-map validate`,
+  `build` and `upgrade` use it for map files.
+- `validateMap` in the same file checks only what drawing a map needs. The portal uses it to open maps that are
+  already stored, so a map stored under earlier rules still opens. The local stand-in's drafts use it too.
+- The YAML check (`portal/src/epicmap/validate.ts`) keeps its own messages ([process/epic-map.md](../process/epic-map.md)),
+  uses the same dependency walk, and then applies `checkMap`.
+- `packages/map-design-system/conformance/cases.json` holds the valid and invalid sample maps.
+  `portal/test/map-conformance.test.ts` runs them through all of these and the Python validator. Add a sample there
+  when a rule changes.
+
+**One rule differs, on purpose.** The skill refuses a slice that waits for another slice. `process/epic-map.md` allows
+dependent slices, and six of the shipped example maps (nine files) have them. So the portal and `sdlc-map` report that as a warning and
+accept the map; `checkMap(map, { sliceIndependence: 'error' })` refuses it. Making it an error everywhere is the
+owner's decision, and needs those examples and `process/epic-map.md` to change first.
+
+**Changes to the vendored skill.** `factory/intent-map/local-changes.patch` holds what the fleet changes in
+`skills/intent-map`. They belong upstream in `BeerCanLabs/intent-map`:
+
+- `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
+  length limit is enforced.
+- `render/html.py`: an epic map is linked only when its address is relative or `https`, and shown as text otherwise;
+  the map data in the page holds no `<`.
+- `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
+
+`scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
+delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
+commit the portal downloads for Archie (section 7) does not have them.
+
+## 10. Always the latest intent map, in a smaller wake (intent, December 27, 2026)
+
+**Archie always runs the latest intent map from `BeerCanLabs/intent-map` `main`.** This is the owner's decision. There is no
+setting that holds Archie on another commit; `BCL_INTENT_MAP_UPDATE=off` still turns the lookup off (section 7).
+
+- The portal looks up `main` for each PRD and each comment send, so a new commit is used by the very next run.
+- Each run's record keeps the exact commit, and the product page and the map's comments panel show it, so a map can be
+  traced to the version that made it. `copy: "vendored"` means the files came from `skills/intent-map`, which also has
+  the fleet's local changes (section 9).
+- When the latest cannot be read, the newest copy held is used as before. The run then has `upToDate: false`, and the page
+  says it may be an older copy.
+
+**A smaller wake.** A 5 KB PRD made a wake of 122,510 bytes, and 115,898 of them were the skill. When Archie is confirmed to
+have the latest skill, the portal sends only its id, commit and version, and the wake is 6,693 bytes. Otherwise it
+sends the files as before (124,858 bytes, with the local changes and the text below). It is confirmed only when the portal knows the latest
+commit, and both of these hold:
+
+- the factory's answer to `GET /api/v1/agents/<archie>/skills` lists `intent-map` under `adopted` at the version the
+  portal would send;
+- the installed skill was built from the same commit. Two commits can have one version, so the version alone would leave
+  Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
+  `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
+
+The message then tells Archie to use the installed skill, and to stop and say so if it is not there. A
+newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
+
+**Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The
+factory's skill check must also accept the intent map package before it can be adopted at all
+([it/install-path.md](it/install-path.md), "Archie and the intent map skill").
+
+**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. `untrustedData` and
+`message` name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
+other work or how to reply. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
+factory.

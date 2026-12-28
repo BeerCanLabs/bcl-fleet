@@ -55,11 +55,39 @@ export interface DraftSettings {
   drafting_table: string;
 }
 
+/**
+ * The company's answer to who may create product repos (docs/guided-setup.md, "Who may create product repos"). The
+ * fleet recommends nothing and assumes nothing: until it is answered, only a fleet admin may.
+ */
+export const REPO_CREATORS = ['any-product-team', 'fleet-admins'] as const;
+
+export interface RepoCreationSettings {
+  who: string;
+  /** Set by the portal when the answer is given or changed, never taken from the request. */
+  answered_by: string;
+  answered_at: string;
+}
+
+/**
+ * "Let Thanos create and deploy": the fleet admin's approval for Thanos to create infrastructure, deploy, and create or
+ * recreate the CI/CD job, for every product whose own deploys are on. Until it is answered he does none of it.
+ */
+export const THANOS_DEPLOYS = ['yes', 'no'] as const;
+
+export interface ThanosSettings {
+  deploys: string;
+  /** Set by the portal when the answer is given or changed, never taken from the request. */
+  answered_by: string;
+  answered_at: string;
+}
+
 export interface FleetAdminSettings {
   company_name: string;
   cloud: CloudSettings;
   new_product: NewProductSettings;
   draft: DraftSettings;
+  repo_creation: RepoCreationSettings;
+  thanos: ThanosSettings;
 }
 
 export interface MissingSetting {
@@ -84,6 +112,8 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
     jira_project_key_rule: '',
   },
   draft: { answer: '', drafting_table: '' },
+  repo_creation: { who: '', answered_by: '', answered_at: '' },
+  thanos: { deploys: '', answered_by: '', answered_at: '' },
 }) as FleetAdminSettings;
 
 /**
@@ -119,6 +149,8 @@ export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSetti
       jira_project_key_rule: p.jira_project_key_rule || d.jira_project_key_rule,
     },
     draft: { ...settings.draft },
+    repo_creation: { ...settings.repo_creation },
+    thanos: { ...settings.thanos },
   };
 }
 
@@ -212,6 +244,8 @@ export function fillSettings(input: unknown): FleetAdminSettings {
   const cloud = isPlainObject(src.cloud) ? src.cloud : {};
   const np = isPlainObject(src.new_product) ? src.new_product : {};
   const draft = isPlainObject(src.draft) ? src.draft : {};
+  const rc = isPlainObject(src.repo_creation) ? src.repo_creation : {};
+  const th = isPlainObject(src.thanos) ? src.thanos : {};
   const out: FleetAdminSettings = {
     company_name: str(src.company_name).slice(0, 80),
     cloud: {
@@ -238,6 +272,8 @@ export function fillSettings(input: unknown): FleetAdminSettings {
     draft: RETIRED_DRAFT_ANSWERS.includes(str(draft.answer)) || !str(draft.answer)
       ? { answer: '', drafting_table: '' }
       : { answer: str(draft.answer), drafting_table: str(draft.drafting_table) },
+    repo_creation: { who: str(rc.who), answered_by: str(rc.answered_by), answered_at: str(rc.answered_at) },
+    thanos: { deploys: str(th.deploys), answered_by: str(th.answered_by), answered_at: str(th.answered_at) },
   };
   return out;
 }
@@ -261,7 +297,7 @@ export function validateSettings(input: unknown): string[] {
     return errors;
   }
   const src = isPlainObject(input) ? input : {};
-  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft'], '', errors);
+  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
   if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
   if (src.new_product !== undefined) {
     rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
@@ -303,6 +339,20 @@ export function validateSettings(input: unknown): string[] {
   else if (!d.answer && d.drafting_table)
     errors.push('Say how the drafting table came to be: already-adopted (DRAFT is installed there) or want-to-adopt (set DRAFT up there).');
   if (d.drafting_table && !REPO.test(d.drafting_table)) errors.push('The drafting table repository must be owner/name.');
+  if (src.repo_creation !== undefined) {
+    if (!isPlainObject(src.repo_creation)) errors.push('repo_creation must be an object');
+    rejectUnknown(src.repo_creation, ['who', 'answered_by', 'answered_at'], 'repo_creation.', errors);
+  }
+  if (s.repo_creation.who && !(REPO_CREATORS as readonly string[]).includes(s.repo_creation.who))
+    errors.push('Who may create product repos must be any-product-team or fleet-admins.');
+  if (src.thanos !== undefined) {
+    if (!isPlainObject(src.thanos)) errors.push('thanos must be an object');
+    rejectUnknown(src.thanos, ['deploys', 'answered_by', 'answered_at'], 'thanos.', errors);
+    // A value that is not text would otherwise be read as not answered, and saved as that.
+    if (isPlainObject(src.thanos) && src.thanos.deploys !== undefined && typeof src.thanos.deploys !== 'string') errors.push('Whether Thanos may create and deploy must be yes or no.');
+  }
+  if (s.thanos.deploys && !(THANOS_DEPLOYS as readonly string[]).includes(s.thanos.deploys))
+    errors.push('Whether Thanos may create and deploy must be yes or no.');
   return errors;
 }
 
@@ -310,6 +360,17 @@ export function checkedSettings(input: unknown): FleetAdminSettings {
   const errors = validateSettings(input);
   if (errors.length) throw new SettingsInvalidError(errors);
   return fillSettings(input);
+}
+
+/**
+ * Why this person may not have a product repo created, or an existing one protected; '' when they may. The one rule for
+ * both, asked on the server before anything is saved or started.
+ */
+export function repoCreationRefusal(settings: FleetAdminSettings, isFleetAdmin: boolean): string {
+  if (isFleetAdmin || settings.repo_creation.who === 'any-product-team') return '';
+  return settings.repo_creation.who === 'fleet-admins'
+    ? 'Your company lets only fleet admins create product repos or have existing ones protected. Ask a fleet admin to do it.'
+    : 'Your company has not said yet who may create product repos, so only a fleet admin can create one or have an existing one protected. A fleet admin answers that question in fleet setup.';
 }
 
 function missing(key: string): MissingSetting {

@@ -8,6 +8,10 @@ This runner still emits the browser portion of the shared result (`kind: qa-resu
 
 Tessa never merges, deploys, edits the code under test, or judges the review.
 
+The browser reaches only the hosts in `allowed_hosts`, and never a link-local or cloud metadata address. Set
+`allow_private_network` to test a preview on this machine or a private network, and `production: false` for a host whose
+name looks like production but is not. The environment a fleet admin recorded for the product needs no such statement. The rules are in [`process/qa-browser.md`](../../process/qa-browser.md).
+
 ## Against the environment Thanos deployed
 
 For a product with an environment recorded for Thanos, Tessa does not take a preview URL by hand. She runs

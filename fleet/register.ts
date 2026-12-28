@@ -32,7 +32,7 @@ const SOUL: Record<FleetRole, (display: string) => string> = {
   coder: (d) => `You are ${d}. You implement one Ready story per pull request. You never approve or merge your own pull request.`,
   reviewer: (d) => `You are ${d}. You run the quality gate and post the verdict. You never write the code you review.`,
   qa: (d) => `You are ${d}. You check that accepted work meets the story and the definition of done.`,
-  ops: (d) => `You are ${d}. You deploy, watch, and diagnose. You never bypass deploy approval.`,
+  ops: (d) => `You are ${d}. You deploy, watch, and diagnose. You never push code, approve, or merge.`,
 };
 
 export function soulFor(role: FleetRole): string {

@@ -3,10 +3,9 @@
 // docs/thanos-environments.md section 7; #108, #111).
 // Records hold names and a credential reference only. Secret-shaped values are refused, never repeated.
 
-import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import {
-  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, validateEnvironment, writeEnvironment,
+  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, inboundProblem, keepChoices, validateEnvironment, writeEnvironment,
   type EnvironmentRecord,
 } from '../../../thanos/src/record.ts';
 import { credentialRefFitsCloud, credentialRefValid } from '../../../thanos/src/credentials.ts';
@@ -15,13 +14,16 @@ import { checkCredential, type CredentialCheck } from '../../../thanos/src/provi
 import { tessaReadiness, thanosReadiness, type TessaSetupRecord } from '../../../thanos/src/readiness.ts';
 import { tessaSetupPath } from '../../../thanos/src/record.ts';
 import type { ReadinessItem } from './guided.ts';
+import { recordedProducts } from './thanos-switch.ts';
 
 export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => defaultStateDir(env);
 
 export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
-  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string };
+  environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean };
+  /** What still keeps Thanos from creating it. */
+  needs?: string;
   infrastructureExists: boolean;
   deployment?: { status: string; url: string | null; sha: string; environment: string };
 }
@@ -35,7 +37,8 @@ export async function productEnvironmentView(stateDir: string, product: string):
   return {
     product,
     recorded: true,
-    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef },
+    environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}) },
+    ...(inboundProblem(env) ? { needs: inboundProblem(env)! } : {}),
     infrastructureExists: Boolean(infra),
     ...(dep ? { deployment: { status: dep.status, url: dep.url, sha: dep.sha, environment: dep.environment } } : {}),
   };
@@ -63,7 +66,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   const pick = (k: string) => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
   const { record, errors } = validateEnvironment({
     product, cloud, account: pick('account'), region: pick('region'), environment: pick('environment'),
-    credentialRef: pick('credentialRef'), stack: 'database-website',
+    credentialRef: pick('credentialRef'), stack: 'database-website', allowedFrom: raw.allowedFrom, protectData: raw.protectData,
   });
   if (!record) {
     // Validation messages name fields and accepted forms, never the refused value; still, drop anything secret-shaped.
@@ -83,7 +86,9 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
       return { status: 409, body: { error: 'infrastructure_exists', errors: [`Thanos has already created infrastructure for ${previous.product} on ${previous.cloud} ${previous.account} / environment ${previous.environment}. Destroy it before moving ${previous.product} to another cloud, account or environment.`] } };
     }
   }
-  await writeEnvironment(stateDir, record);
+  let kept: EnvironmentRecord;
+  try { kept = await keepChoices(stateDir, record); } catch (e) { return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
+  await writeEnvironment(stateDir, kept);
   return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
 }
 
@@ -94,14 +99,6 @@ export interface ProductReadiness {
 }
 
 const WORST: Record<string, number> = { ready: 0, 'not-checked': 1, 'not-reachable': 2, 'not-configured': 3 };
-
-async function recordedProducts(stateDir: string): Promise<string[]> {
-  try {
-    return (await readdir(join(stateDir, 'environments'))).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).filter((p) => isSlug(p));
-  } catch {
-    return [];
-  }
-}
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise((resolve) => {

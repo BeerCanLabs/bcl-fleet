@@ -1,0 +1,9 @@
+{
+  "extends": "../portal/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "..",
+    "typeRoots": ["../portal/node_modules/@types"]
+  },
+  "include": ["cli.ts", "src/**/*.ts", "templates/**/*.ts", "test/**/*.ts", "types/**/*.d.ts", "sample-product/*.ts"]
+}

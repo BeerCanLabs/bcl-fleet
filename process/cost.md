@@ -41,7 +41,8 @@ default model table and no hard-coded price table.
 2. Each role's model is that agent's live factory configuration. The estimate names that source, and names the
    ledger sighting when the factory ledger has one.
 3. Prices come from the factory model list, the same catalog the ledger bills from. The estimate names that source.
-4. Jurors are priced as the models Rev actually picks jurors from.
+4. Jurors are priced as the models Rev actually picks jurors from. A live estimate counts each review round twice:
+   reviewers, then as many new voters ([../docs/rev-flip.md](../docs/rev-flip.md)).
 5. A subscription model priced at $0 counts as $0.
 6. If a model has no price in the factory model list, the estimate fails and names the model. It does not guess
    or fall back to a default price.

@@ -1,15 +1,26 @@
 // Environment records, infrastructure records and deployment records (docs/thanos-environments.md sections 2 and 5).
 // One state directory holds them. Records hold names and credential references, never secret values.
 
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { assertNoSecrets } from './secrets.ts';
+import { sinkOf } from './results.ts';
 import { credentialRefFitsCloud, credentialRefValid } from './credentials.ts';
 
 export const CLOUDS = ['aws', 'gcp', 'local'] as const;
 export type Cloud = (typeof CLOUDS)[number];
 export const STACKS = ['database-website'] as const;
 export type Stack = (typeof STACKS)[number];
+
+/** Names given to a product environment's cloud resources. Kept in the infrastructure record, so they never change once used. */
+export interface ResourceNames {
+  /** Prefix of every resource, at most 40 characters. */
+  prefix: string;
+  /** GCP: the service account the app runs as, and the Serverless VPC Access connector, which allow fewer characters. */
+  runtimeAccount: string;
+  connector: string;
+}
 
 export interface EnvironmentRecord {
   product: string;
@@ -19,8 +30,16 @@ export interface EnvironmentRecord {
   environment: string;
   credentialRef: string;
   stack: Stack;
+  /** AWS: the only IPv4 ranges the app accepts connections from. Without any, Thanos refuses to create it. */
+  allowedFrom?: string[];
+  /** The company's choice: the database is protected from deletion, leaves a final snapshot on AWS, and keeps backups longer. */
+  protectData?: boolean;
   updatedAt: string;
+  /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
+  names?: ResourceNames;
 }
+
+export type InfraStatus = 'applying' | 'ready' | 'failed' | 'destroying' | 'destroy-failed';
 
 export interface InfraRecord {
   product: string;
@@ -28,7 +47,15 @@ export interface InfraRecord {
   cloud: Cloud;
   stack: Stack;
   resources: Array<{ kind: string; name: string; id?: string }>;
+  /** When the infrastructure was last created or updated successfully; empty when it never was. */
   appliedAt: string;
+  /** Records written before this field existed are of finished environments. */
+  status?: InfraStatus;
+  /** Why the last apply or destroy failed. */
+  reason?: string;
+  names?: ResourceNames;
+  /** Production only: the last apply turned deletion protection off, so destroy may run. */
+  deletable?: true;
   /** Local fake only: the port the hosting listens on. */
   port?: number;
 }
@@ -46,6 +73,8 @@ export interface DeploymentRecord {
   reason?: string;
   deployedAt: string;
   database?: { engine: string; reachable: boolean };
+  /** Until when this version keeps the test environment for QA (section 5a), when it was deployed in a turn. */
+  turn?: { expiresAt: string };
 }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -110,13 +139,36 @@ async function readChecked<T extends { product?: unknown; environment?: unknown 
   return r;
 }
 
-async function writeJson(file: string, value: unknown): Promise<void> {
+export async function writeJson(file: string, value: unknown): Promise<void> {
   assertNoSecrets(value);
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   await writeFile(tmp, JSON.stringify(value, null, 2) + '\n');
   await rename(tmp, file);
 }
+
+/** An address or range such as 203.0.113.7 or 203.0.113.0/24, written as AWS stores it. Undefined when it is not one, or is wider than /8. */
+export function addressRange(text: string): string | undefined {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(text.trim());
+  if (!m) return undefined;
+  const parts = m.slice(1, 5).map(Number);
+  const bits = m[5] === undefined ? 32 : Number(m[5]);
+  if (parts.some((n) => n > 255) || bits < 8 || bits > 32) return undefined;
+  const ip = parts.reduce((n, p) => n * 256 + p, 0);
+  const size = 2 ** (32 - bits);
+  const base = Math.floor(ip / size) * size;
+  return [24, 16, 8, 0].map((s) => Math.floor(base / 2 ** s) % 256).join('.') + '/' + bits;
+}
+
+/** Why Thanos may not create the environment yet, or undefined. An AWS app never opens to every address. */
+export function inboundProblem(env: EnvironmentRecord): string | undefined {
+  if (env.cloud !== 'aws' || env.allowedFrom?.length) return undefined;
+  return `no addresses may reach ${env.product}/${env.environment} yet, and Thanos does not open it to everyone. ` +
+    `Record them with: node thanos/cli.ts env set --product ${env.product} ... --allow-from <address or range>[,<more>] (docs/thanos-environments.md section 3)`;
+}
+
+/** The bucket a product environment's CI/CD job reads its state from. */
+export const cicdStateBucket = (env: EnvironmentRecord): string => `${namesOf(env).prefix}-fleet-state`;
 
 export function validateEnvironment(input: Record<string, unknown>): { record?: EnvironmentRecord; errors: string[] } {
   const errors: string[] = [];
@@ -128,6 +180,13 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
   const environment = s('environment');
   const credentialRef = s('credentialRef') || (s('cloud') === 'local' ? 'local' : '');
   const stack = s('stack') || 'database-website';
+  const protectData = input.protectData;
+  const from = Array.isArray(input.allowedFrom) ? input.allowedFrom.map(String) : s('allowedFrom').split(',').map((x) => x.trim()).filter(Boolean);
+  const ranges = from.map(addressRange);
+  if (from.length && cloud !== 'aws') errors.push('allowed addresses can only be set for an AWS environment');
+  else if (ranges.includes(undefined)) errors.push('allowed addresses must be IPv4 addresses or ranges no wider than /8, for example 203.0.113.7 or 203.0.113.0/24');
+  if (from.length > 50) errors.push('at most 50 allowed addresses');
+  if (protectData !== undefined && typeof protectData !== 'boolean') errors.push('protectData must be true or false');
   if (!SLUG.test(product)) errors.push('product must be a lowercase slug (the product id in the Product Portal registry)');
   if (!(CLOUDS as readonly string[]).includes(cloud)) errors.push('cloud must be aws, gcp or local');
   if (!SLUG.test(environment)) errors.push('environment must be a lowercase slug, for example test');
@@ -146,6 +205,7 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
     record: {
       product, cloud: cloud as Cloud, account: cloud === 'local' ? 'local' : account,
       region: region || 'local', environment, credentialRef, stack: stack as Stack,
+      ...(from.length ? { allowedFrom: [...new Set(ranges as string[])] } : {}), ...(typeof protectData === 'boolean' ? { protectData } : {}),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -153,12 +213,87 @@ export function validateEnvironment(input: Record<string, unknown>): { record?: 
 
 export const readEnvironment = (stateDir: string, product: string) => readChecked<EnvironmentRecord>(environmentPath(stateDir, product), product);
 export const writeEnvironment = (stateDir: string, r: EnvironmentRecord) => writeJson(environmentPath(stateDir, r.product), r);
-export const readInfra = (stateDir: string, product: string, environment: string) => readChecked<InfraRecord>(infraPath(stateDir, product, environment), product, environment);
-export const writeInfra = (stateDir: string, r: InfraRecord) => writeJson(infraPath(stateDir, r.product, r.environment), r);
-export const readDeployment = (stateDir: string, product: string, environment: string) => readChecked<DeploymentRecord>(deploymentPath(stateDir, product, environment), product, environment);
-export const writeDeployment = (stateDir: string, r: DeploymentRecord) => writeJson(deploymentPath(stateDir, r.product, r.environment), r);
+/**
+ * A new record for a product keeps the addresses and the data protection recorded earlier when it does not name them.
+ * An environment that exists keeps its data protection: it is turned off with apply --allow-delete, on purpose.
+ */
+export async function keepChoices(stateDir: string, record: EnvironmentRecord): Promise<EnvironmentRecord> {
+  const before = await readEnvironment(stateDir, record.product);
+  if (!before || before.cloud !== record.cloud || before.environment !== record.environment) return record;
+  if (before.protectData && record.protectData === false && await readInfra(stateDir, record.product, record.environment)) {
+    throw new Error(`${record.product}/${record.environment} exists with data protection, so it keeps it. To remove the environment, turn the protection off with: thanos apply --product ${record.product} --allow-delete`);
+  }
+  return {
+    ...record,
+    ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
+    ...(record.protectData === undefined && before.protectData !== undefined ? { protectData: before.protectData } : {}),
+  };
+}
 
-/** Resource name prefix: bcl-<product>-<environment>, lowercase letters, digits and hyphens. */
+export const readInfra = (stateDir: string, product: string, environment: string) => readChecked<InfraRecord>(infraPath(stateDir, product, environment), product, environment);
+export async function writeInfra(stateDir: string, r: InfraRecord): Promise<void> {
+  await writeJson(infraPath(stateDir, r.product, r.environment), r);
+  await sinkOf(stateDir)?.infra(r);
+}
+/** Forget an environment that no longer exists: what was created and what was deployed there. */
+export async function clearRecords(stateDir: string, product: string, environment: string): Promise<void> {
+  assertProductSlug(product);
+  if (!isSlug(environment)) throw new Error('environment must be a lowercase slug, for example test');
+  await rm(infraPath(stateDir, product, environment), { force: true });
+  await rm(deploymentPath(stateDir, product, environment), { force: true });
+  await sinkOf(stateDir)?.cleared(product, environment);
+}
+export const readDeployment = (stateDir: string, product: string, environment: string) => readChecked<DeploymentRecord>(deploymentPath(stateDir, product, environment), product, environment);
+export async function writeDeployment(stateDir: string, r: DeploymentRecord): Promise<void> {
+  await writeJson(deploymentPath(stateDir, r.product, r.environment), r);
+  await sinkOf(stateDir)?.deployment(r);
+}
+
+/** Whether the environment was created and is not being removed, so a build can be deployed to it. */
+export function infraUsable(r: InfraRecord | undefined): r is InfraRecord {
+  if (!r || r.status === 'destroying' || r.status === 'destroy-failed') return false;
+  return r.status === undefined || r.status === 'ready' || r.appliedAt !== '';
+}
+
+/** Cut a name to a length. A cut name ends in a hash of the whole name, so two long names stay different. */
+export function shortName(name: string, max: number): string {
+  if (name.length <= max) return name;
+  const hash = createHash('sha256').update(name).digest('hex').slice(0, 8);
+  return name.slice(0, max - 9).replace(/-+$/, '') + '-' + hash;
+}
+
+function fullPrefix(product: string, environment: string): string {
+  return `bcl-${product}-${environment}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+$/, '');
+}
+
+/** Resource name prefix of a new environment: bcl-<product>-<environment>, lowercase letters, digits and hyphens. */
 export function resourcePrefix(product: string, environment: string): string {
-  return `bcl-${product}-${environment}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40).replace(/-+$/, '');
+  return shortName(fullPrefix(product, environment), 40);
+}
+
+function newNames(product: string, environment: string): ResourceNames {
+  const prefix = resourcePrefix(product, environment);
+  return { prefix, runtimeAccount: shortName(prefix, 30), connector: shortName(prefix, 25) };
+}
+
+/** Names as given before cut names had a hash. Environments created then keep them. */
+export function earlierNames(product: string, environment: string): ResourceNames {
+  const prefix = fullPrefix(product, environment).slice(0, 40).replace(/-+$/, '');
+  return { prefix, runtimeAccount: prefix.slice(0, 30).replace(/-+$/, ''), connector: prefix.slice(0, 25) };
+}
+
+export function namesOf(env: EnvironmentRecord): ResourceNames {
+  return env.names ?? newNames(env.product, env.environment);
+}
+
+const NAME = /^bcl-[a-z0-9-]{1,36}$/;
+
+/** The environment with the names its infrastructure uses: the recorded ones, or the earlier ones for an older record. */
+export async function withNames(stateDir: string, env: EnvironmentRecord): Promise<EnvironmentRecord> {
+  if (env.names) return env;
+  const infra = await readInfra(stateDir, env.product, env.environment);
+  if (!infra) return env;
+  const names = infra.names ?? earlierNames(env.product, env.environment);
+  for (const n of [names.prefix, names.runtimeAccount, names.connector]) if (!NAME.test(n)) throw new Error(`the infrastructure record of ${env.product}/${env.environment} holds a resource name that Thanos does not give; refusing to use it`);
+  return { ...env, names };
 }

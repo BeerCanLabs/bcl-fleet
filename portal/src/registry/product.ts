@@ -1,7 +1,9 @@
-import { mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import type { RunWatch } from '../fleet/run-watch.ts';
+import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { writeDataFile } from '../data-folder-write.ts';
 export interface TeamMember {
   id: string;
   role: string;
@@ -33,6 +35,8 @@ export interface RegistrationInput {
    * saved new-product guidelines, so Thanos and Tessa are checked against it. Product teams' lists leave it out.
    */
   fleetTest?: true;
+  /** An existing product's repo whose default branch a signed-in person said yes to protecting. Left out: nobody did. */
+  branchProtectionYes?: { repo: string; confirmedBy: string; confirmedAt: string };
   /** Product team. Omitted: seed from pm (product_owner) and techLead (tech_lead). */
   team?: TeamMember[];
 }
@@ -42,7 +46,11 @@ export interface AppVisibilityRecord {
   rev: boolean;
 }
 
-export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed';
+/**
+ * 'unknown': the factory did not confirm a start, so a run may exist (docs/flow-handoff.md, section 6). 'stuck': too
+ * long in one state. 'lost': the factory no longer knows the run (section 7).
+ */
+export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'stuck' | 'lost';
 
 export interface FlowRunRecord {
   runId: string;
@@ -59,6 +67,23 @@ export interface FlowRunRecord {
   purpose?: 'onboarding' | 'map-handoff';
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
+  /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
+  watch?: RunWatch;
+}
+
+/** Someone with admin permission on the repo posted the product's one-time code there (setup/repo-ownership.ts). */
+export interface RepoOwnershipRecord {
+  repo: string;
+  /** The signed-in person the code was given to. */
+  provenBy: string;
+  /** The GitHub login that posted it, and the issue it is in. */
+  githubLogin: string;
+  issue: number;
+  provenAt: string;
+  /** What Flo's tools check the issue against each time. The code itself is not kept. */
+  codeSha256: string;
+  issuedAt: string;
+  expiresAt: string;
 }
 
 export interface FlowOnboardingReport {
@@ -67,9 +92,17 @@ export interface FlowOnboardingReport {
   boardUrl?: string;
   sdlcCommit?: string;
   repoExisted?: boolean;
+  /** Whether GitHub showed the default branch rules in force after onboarding. */
+  branchProtected?: boolean;
+  /** The error code of the tool that stopped onboarding, such as repo_exists. */
+  stopped?: string;
+  /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
+  ownership?: { login: string; issue: number; code: string };
 }
 
 export interface FlowOnboardingRecord {
+  /** The person whose one-time code this run checks. */
+  ownershipBy?: string;
   planned?: { org: string; repo: string; boardTitle: string };
   report?: FlowOnboardingReport;
 }
@@ -85,6 +118,12 @@ export interface Product extends RegistrationInput {
   boardUrl?: string;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
+  /** Whether the default branch was protected when Flo onboarded the product. Not known when left out. */
+  branchProtected?: boolean;
+  /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
+  repoName?: string;
+  /** Proof that a repo Flo did not create belongs to this product's team. */
+  repoOwnership?: RepoOwnershipRecord;
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
@@ -92,10 +131,17 @@ export interface Product extends RegistrationInput {
   team: TeamMember[];
 }
 
+export interface RepoChange {
+  repoName?: string;
+  repoOwnership?: RepoOwnershipRecord;
+  branchProtectionYes?: Product['branchProtectionYes'] | null;
+}
+
 export interface NewProductSetupRecord {
   board: string;
   boardUrl: string;
   sdlcCommit: string;
+  branchProtected?: boolean;
   /** Left out when it was not checked (a factory onboarding run cannot check what Cody and Rev can see). */
   appVisibility?: AppVisibilityRecord;
 }
@@ -211,6 +257,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (input.kind !== undefined) p.kind = input.kind;
     if (input.owner !== undefined) p.owner = input.owner;
     if (input.fleetTest === true) p.fleetTest = true;
+    if (input.branchProtectionYes) p.branchProtectionYes = { ...input.branchProtectionYes };
     // Callers that register directly (not through the portal route) may still pass costCenter on the input.
     const inputCost = (input as { costCenter?: unknown }).costCenter;
     if (typeof extra.costCenter === 'string') p.costCenter = extra.costCenter;
@@ -269,6 +316,29 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const next: Product = { ...current, ...setup };
     this.products.set(productId, next);
     return next;
+  }
+
+  /** What Flo reported about the default branch of an existing product's repo. */
+  async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, branchProtected };
+    this.products.set(productId, next);
+    return next;
+  }
+
+  /** Changes only what is known about the product's repo. A value of null removes the field. */
+  async recordRepo(productId: string, change: RepoChange): Promise<Product> {
+    assertNoSecrets(change);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current };
+    if (change.repoName !== undefined) next.repoName = change.repoName;
+    if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
+    if (change.branchProtectionYes === null) delete next.branchProtectionYes;
+    else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };
+    this.products.set(productId, next);
+    return structuredClone(next);
   }
 
   /** Claims the repo Flo created for a saved brand-new product. */
@@ -407,14 +477,7 @@ export class FileProductRegistry extends InMemoryProductRegistry {
       const products = [...this.products.values()];
       assertNoSecrets(products);
       await mkdir(dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
-      try {
-        await writeFile(tmp, JSON.stringify({ version: 1, products }, null, 2));
-        await rename(tmp, this.file);
-      } catch (err) {
-        await rm(tmp, { force: true }).catch(() => {});
-        throw err;
-      }
+      await writeDataFile(this.file, JSON.stringify({ version: 1, products }, null, 2));
     };
     return write();
   }
@@ -435,11 +498,22 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.recordNewProductSetup(productId, setup));
   }
 
+  override async recordBranchProtection(productId: string, branchProtected: boolean): Promise<Product> {
+    return this.change(() => super.recordBranchProtection(productId, branchProtected));
+  }
+
+  override async recordRepo(productId: string, change: RepoChange): Promise<Product> {
+    return this.change(() => super.recordRepo(productId, change));
+  }
+
   override async claimRepo(productId: string, repo: string): Promise<Product> {
     return this.change(() => super.claimRepo(productId, repo));
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
+    // Looking at a product asks how its run is going; an answer that says nothing new is not written again.
+    const current = this.products.get(productId);
+    if (current?.flowRun && isDeepStrictEqual(current.flowRun, flowRun)) return structuredClone(current);
     return this.change(() => super.recordFlowRun(productId, flowRun));
   }
 }

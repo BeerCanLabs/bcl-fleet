@@ -5,12 +5,17 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FleetDefinition, FleetRole } from './types.ts';
+import type { AddonAction, FleetDefinition, FleetRole } from './types.ts';
+import { addonActionsOf } from './skill-package.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const INSTALLER_ROOT = join(HERE, '..');
 export const REPO_ROOT = join(INSTALLER_ROOT, '..');
-export const DEFINITION_VERSION = '0.1.0';
+/**
+ * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
+ * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
+ */
+export const DEFINITION_VERSION = '0.2.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -21,8 +26,23 @@ function skillVersion(id: string): string {
   return m[1]!.replace(/^['"]|['"]$/g, '');
 }
 
+/** The Portal's name as a factory add-on. */
+const PORTAL = 'fleet';
+
 function skill(id: string) {
-  return { id, version: skillVersion(id) };
+  return { id, version: skillVersion(id), ...(addonActionsOf(id, PORTAL).length ? { addon: PORTAL } : {}) };
+}
+
+/** A skill two agents share: which of its Portal actions each one uses. Any other skill's actions are all its agent's. */
+const PORTAL_PART: Record<string, Record<string, string[]>> = {
+  triage: { flow: ['triage_list', 'triage_get', 'triage_submit', 'triage_start'], archie: ['triage_get', 'triage_size_check'] },
+};
+
+/** Each agent is granted exactly the Portal actions it uses, of those its skills declare. */
+function withPortalActions(role: FleetRole): FleetRole {
+  const all = role.skills.filter((s) => s.addon === PORTAL).flatMap((s) => addonActionsOf(s.id, PORTAL, PORTAL_PART[s.id]?.[role.role]));
+  const actions: AddonAction[] = [...new Map(all.map((a) => [`${a.method} ${a.path}`, a])).values()];
+  return actions.length ? { ...role, addons: { [PORTAL]: { actions } } } : role;
 }
 
 // The intent map skill is vendored from BeerCanLabs/intent-map at 1525ddb (skills/intent-map: the whole repository,
@@ -62,14 +82,15 @@ function roles(): FleetRole[] {
       role: 'flow', identity: 'flow', name: 'Flo (Fleet Scrum Master)', required: true, kind: 'config-only',
       soul: 'You are Flo (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       // onboard-product: Flo creates a brand-new product's repo, linked board and sdlc.yaml on a factory (#202).
-      skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product')],
+      skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product'), skill('triage')],
       routes: ['github', 'models'],
-      wakeAgents: ['cody', 'rev', 'archie'],
+      wakeAgents: ['cody', 'rev', 'archie', 'tessa', 'thanos'],
       subagents: [],
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'economy',
-      // Administration (write) creates a brand-new product's repo; Organization projects (write) creates its board (#202).
-      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', administration: 'write', organization_projects: 'write' }, optional: { workflows: 'write' } },
+      // Administration (write) creates a brand-new product's repo; Organization projects (write) creates its board (#202);
+      // Workflows (write) adds the starter workflow to it.
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', administration: 'write', organization_projects: 'write', workflows: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('flow'),
     },
     {
@@ -99,7 +120,7 @@ function roles(): FleetRole[] {
     {
       role: 'archie', identity: 'archie', name: 'Archie (Fleet Architect)', required: true, kind: 'config-only',
       soul: 'You are Archie (Fleet Architect), the architect of this fleet. You spike, groom, and turn a PRD into an intent map (an epic map, or an initiative map with its epic maps) with the intent map skill. You never merge or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
-      skills: [{ id: INTENT_MAP_SKILL.id, version: INTENT_MAP_SKILL.version }],
+      skills: [{ id: INTENT_MAP_SKILL.id, version: INTENT_MAP_SKILL.version }, skill('triage')],
       routes: ['github', 'models'],
       wakeAgents: ['flow', 'rev'],
       subagents: [],
@@ -122,7 +143,7 @@ function roles(): FleetRole[] {
     },
     {
       role: 'thanos', identity: 'thanos', name: 'Thanos (Fleet CloudOps)', required: true, kind: 'config-only',
-      soul: 'You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never bypass deploy approval, push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
+      soul: 'You are Thanos (Fleet CloudOps), the CloudOps agent of this fleet. You provision infrastructure, deploy, watch deploys, and diagnose problems and file tickets. You never push code, approve, or merge. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       skills: [skill('aws-deploy')],
       routes: ['github', 'models'],
       wakeAgents: [],
@@ -143,7 +164,7 @@ export function buildDefinition(opts: { version?: string; commit: string }): Fle
     schema: 1,
     version: opts.version ?? DEFINITION_VERSION,
     bclFleetCommit: opts.commit,
-    roles: roles(),
+    roles: roles().map(withPortalActions),
     helpers: [{
       id: 'juror',
       name: 'Juror',
@@ -160,7 +181,6 @@ export function buildDefinition(opts: { version?: string; commit: string }): Fle
       'fleet.definition.channel': 'stable',
       'fleet.env.warn_pct': 80,
       'fleet.models.economy_max_output_usd_per_mtok': 2,
-      'fleet.models.premium_min_output_usd_per_mtok': 25,
       'fleet.verify.wake_timeout_seconds': 300,
       'fleet.verify.smoke_timeout_seconds': 1800,
       'fleet.verify.close_smoke_pr': true,

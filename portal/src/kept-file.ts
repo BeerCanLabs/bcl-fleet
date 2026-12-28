@@ -1,8 +1,9 @@
 // JSON files in the portal data folder that keep state across a portal restart
 // (docs/guided-setup.md, "Deploy freezes, small-work requests and review rounds survive a portal restart").
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { writeDataFileSync } from './data-folder-write.ts';
 
 /** A kept file the portal cannot read is left unchanged, and the portal does not start with it. */
 export class KeptFileError extends Error {
@@ -24,7 +25,5 @@ export function readKeptJson(file: string): unknown {
 /** Writes a kept JSON file through a temporary file that replaces it in one step. */
 export function writeKeptJson(file: string, value: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  renameSync(tmp, file);
+  writeDataFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }

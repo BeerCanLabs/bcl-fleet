@@ -198,7 +198,7 @@ test('the intent map is read from Archie reply block, an object result, or a bar
   const bare = intentMapFromResult({ result: e1 });
   assert.equal(bare.epics[0]!.json.kind, 'epic-map');
   const init = initiativeExample();
-  const multi = intentMapFromResult({ content: [{ type: 'text', text: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'A'), epic(18, 'B'), epic(42, 'C'), epic(40, 'D')] } }).reply }] });
+  const multi = intentMapFromResult({ content: [{ type: 'text', text: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'Epic A'), epic(18, 'Epic B'), epic(42, 'Epic C'), epic(40, 'Epic D')] } }).reply }] });
   assert.ok(multi.initiative);
   assert.equal(multi.epics.length, 4);
   assert.throws(() => intentMapFromResult({ reply: 'I could not read the PRD.' }), /no intent map/);
@@ -237,7 +237,7 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
 
     const runId = [...ff.runs.keys()].at(-1)!;
     const init = initiativeExample();
-    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'A'), epic(18, 'B'), epic(42, 'C'), epic(40, 'D')] } }) });
+    ff.runs.set(runId, { runId, state: 'DONE', result: archieReply({ intentMap: { initiative: init, epics: [epic(25, 'Epic A'), epic(18, 'Epic B'), epic(42, 'Epic C'), epic(40, 'Epic D')] } }) });
     const done = await (await fetch(p.base + sessionUrl, { headers: { cookie } })).text();
     assert.match(done, /Archie finished in the factory \(run run-\d+\) and published draft revision 1: an initiative map with 4 epic maps\./);
     assert.match(done, /data-archie-state="succeeded"/);

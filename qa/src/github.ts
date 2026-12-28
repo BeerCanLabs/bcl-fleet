@@ -18,7 +18,10 @@ function tokenFromEnv(): string | undefined {
   return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
 }
 
-async function githubFetch(path: string, init: RequestInit = {}): Promise<Response> {
+/** How long one GitHub call, its response body included, may take. */
+export const GITHUB_TIMEOUT_MS = 15_000;
+
+async function githubFetch(path: string, timeoutMs: number, init: RequestInit = {}): Promise<Response> {
   const token = tokenFromEnv();
   if (!token) throw new Error('no GitHub token in the environment; posting skipped');
   const headers = new Headers(init.headers);
@@ -26,42 +29,46 @@ async function githubFetch(path: string, init: RequestInit = {}): Promise<Respon
   headers.set('authorization', `Bearer ${token}`);
   headers.set('user-agent', 'bcl-fleet-qa-browser');
   headers.set('x-github-api-version', '2022-11-28');
-  return fetch(`https://api.github.com${path}`, { ...init, headers });
+  return fetch(`https://api.github.com${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) });
 }
 
-export const livePoster: CommentPoster = {
-  async list(repo, pr) {
-    const comments: GitHubComment[] = [];
-    for (let page = 1; page <= 10; page++) {
-      const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`);
-      if (!res.ok) throw new Error(`list comments failed: HTTP ${res.status}`);
-      const batch = await res.json() as Array<{ id: number; body?: string }>;
-      comments.push(...batch.map((c) => ({ id: c.id, body: c.body ?? '' })));
-      if (batch.length < 100) break;
-    }
-    return comments;
-  },
-  async create(repo, pr, body) {
-    const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ body }),
-    });
-    if (!res.ok) throw new Error(`create comment failed: HTTP ${res.status}`);
-    const json = await res.json() as { html_url: string };
-    return { url: json.html_url };
-  },
-  async update(repo, commentId, body) {
-    const res = await githubFetch(`/repos/${repo}/issues/comments/${commentId}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ body }),
-    });
-    if (!res.ok) throw new Error(`update comment failed: HTTP ${res.status}`);
-    const json = await res.json() as { html_url: string };
-    return { url: json.html_url };
-  },
-};
+export function githubPoster(timeoutMs = GITHUB_TIMEOUT_MS): CommentPoster {
+  return {
+    async list(repo, pr) {
+      const comments: GitHubComment[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`, timeoutMs);
+        if (!res.ok) throw new Error(`list comments failed: HTTP ${res.status}`);
+        const batch = await res.json() as Array<{ id: number; body?: string }>;
+        comments.push(...batch.map((c) => ({ id: c.id, body: c.body ?? '' })));
+        if (batch.length < 100) break;
+      }
+      return comments;
+    },
+    async create(repo, pr, body) {
+      const res = await githubFetch(`/repos/${repo}/issues/${pr}/comments`, timeoutMs, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) throw new Error(`create comment failed: HTTP ${res.status}`);
+      const json = await res.json() as { html_url: string };
+      return { url: json.html_url };
+    },
+    async update(repo, commentId, body) {
+      const res = await githubFetch(`/repos/${repo}/issues/comments/${commentId}`, timeoutMs, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body }),
+      });
+      if (!res.ok) throw new Error(`update comment failed: HTTP ${res.status}`);
+      const json = await res.json() as { html_url: string };
+      return { url: json.html_url };
+    },
+  };
+}
+
+export const livePoster: CommentPoster = githubPoster();
 
 export async function postEvidenceComment(
   poster: CommentPoster,

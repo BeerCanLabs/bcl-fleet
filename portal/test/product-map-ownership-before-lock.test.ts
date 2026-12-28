@@ -18,7 +18,8 @@ import { publishOwnMaps } from './fixtures/own-maps.ts';
 
 async function fakeFactory(who: { actor: string }) {
   const codes = new Map<string, { challenge: string }>();
-  const tokens = new Set<string>();
+  // Each token belongs to the person who was signed in when it was made, as on the real factory.
+  const tokens = new Map<string, string>();
   const server = createServer(async (req, res) => {
     const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
     const url = new URL(req.url ?? '/', base);
@@ -45,11 +46,11 @@ async function fakeFactory(who: { actor: string }) {
       const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
       if (!entry || entry.challenge !== challenge) return json(400, { error: 'invalid_grant' });
       const tk = 'tok-' + Math.random().toString(36).slice(2);
-      tokens.add(tk);
+      tokens.set(tk, who.actor);
       return json(200, { access_token: tk, token_type: 'Bearer' });
     }
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
-    if (url.pathname === '/api/v1/whoami') return tokens.has(bearer) ? json(200, { actor: who.actor, roles: [] }) : json(401, { error: 'unauthorized' });
+    if (url.pathname === '/api/v1/whoami') return tokens.has(bearer) ? json(200, { actor: tokens.get(bearer), roles: [] }) : json(401, { error: 'unauthorized' });
     if (/\/wake$/.test(url.pathname) && req.method === 'POST') return json(202, { runId: 'run-1', agentId: 'archie', state: 'STARTING' });
     return json(404, { error: 'not_found' });
   });

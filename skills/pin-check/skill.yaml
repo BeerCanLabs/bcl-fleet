@@ -1,11 +1,12 @@
 id: pin-check
-version: 0.1.0
+version: 0.1.1
 summary: Rev's mechanical check of a deploy-repo pin pull request. Approves a pin-only head with no jurors; any other diff answers full-review. Design in process/pin-pull-requests.md.
 needs:
   access:
     github: { permissions: { contents: read, pull_requests: write, checks: read } }
   models: none
-  config: [deploy.repo, deploy.pin_path]
+  config: [deploy.repo, deploy.pin_path, deploy.source_repo, deploy.source_branch]
+tool: review_pin_check in the review skill, which Rev adopts; this folder is the contract and is not a package of its own
 actions:
   check:
     inputs:

@@ -2,6 +2,7 @@
 // section 6). Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
 import { escapeHtml } from '../ui/html.ts';
+import { intentMapLine } from '../intake/archie-runs.ts';
 import type { ArchieRevisionRecord } from '../intake/archie-revisions.ts';
 
 export function revisionPanel(record: ArchieRevisionRecord): string {
@@ -12,6 +13,7 @@ export function revisionPanel(record: ArchieRevisionRecord): string {
     : record.failure && !record.progress.includes(record.failure) ? record.failure : '';
   if (failureText)
     lines.push(`<p class="archie-revision-failure" style="color:#b91c1c">${escapeHtml(failureText)}</p>`);
+  if (record.intentMap) lines.push(`<p class="archie-intent-map">${escapeHtml(intentMapLine(record.intentMap))}</p>`);
   if (record.state === 'queued' || record.state === 'running')
     lines.push('<p class="hint">Reload this page to see whether Archie has finished.</p>');
   return `<section id="archie-revision-panel" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +

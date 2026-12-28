@@ -44,19 +44,21 @@ The portal is an OAuth 2.1 public client of the factory, using the authorization
 1. A person who is not signed in opens a portal page and is sent to `/auth/login`.
 2. `/auth/login` shows one button, **Sign in with the Agent Factory**. There is no name field.
 3. The button goes to `GET /auth/factory/start`. The portal makes a random `state` and a PKCE
-   verifier, keeps them on the server with the page to return to, binds them to the browser with a
-   short-lived `HttpOnly` cookie, and redirects the browser to the factory's authorization endpoint
+   verifier, puts them with the page to return to in a short-lived `HttpOnly` cookie that only the portal
+   can read or change (AES-256-GCM, with a key made when the portal starts), and redirects the browser to the factory's authorization endpoint
    with `response_type=code`, the portal's client id, `redirect_uri=<portal>/auth/callback`,
    `state`, the S256 challenge and `resource=<issuer>/api`.
 4. The factory signs the person in with its own login page if needed, and asks them to approve
    access. It redirects back to `GET /auth/callback?code=...&state=...`.
-5. The callback accepts the answer only when `state` matches a pending sign-in started by this
-   browser, and only once. A callback from another browser is refused and leaves the pending
+5. The callback accepts the answer only when `state` matches the sign-in in this browser's cookie, and
+   only once. The portal keeps no list of waiting sign-ins, so starting many cannot push out someone else's. A callback from another browser is refused and leaves the pending
    sign-in alone, so it cannot cancel the real person's sign-in. The portal exchanges the code and the verifier at the factory's token
    endpoint, then calls `GET /api/v1/whoami` on the factory API with the access token.
 6. Only a `200` from whoami with a non-empty `actor` creates a portal session. The session's
-   principal is that `actor` (for example `user:dale.sackrider`). The portal does not keep the
-   factory access token after this check.
+   principal is that `actor` (for example `user:dale.sackrider`). The portal keeps
+   the person's factory access token and refresh token with their session, in memory on the server, to read
+   and start things in the factory as that person ([flow-handoff.md](flow-handoff.md)). They are never sent
+   to the browser, written to disk or logged, and they are dropped when the session ends.
    After sign-in the portal returns only to a page on the portal itself. A return path that a
    browser would read as another site, such as one starting with `/\\` or containing a backslash,
    tab or newline, goes to `/ui/setup` instead.
@@ -76,9 +78,39 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_FACTORY_CLIENT_ID` | Optional. A client id registered with the factory for this portal. |
 | `PORTAL_FACTORY_SCOPE` | Optional. The scope the portal asks for. Unset, the factory gives its default, which is below admin. |
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
+| `PORTAL_SESSION_IDLE_MINUTES` | Optional. A session nobody used for this long ends. Default 60. |
+| `PORTAL_SESSION_MAX_HOURS` | Optional. A session ends this long after sign-in, however much it is used. Default 12. |
+| `PORTAL_SESSION_LIMIT` | Optional. The most sessions kept at once. Default 5000. The least recently used ends first. One person keeps at most 10. |
 
 When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
 and the sign-in page says sign-in is not configured.
+
+### When access ends
+
+- **Sessions run out**: after an hour without use and twelve hours after sign-in, unless the settings above say otherwise.
+  A restart ends them all.
+- **Decisions ask the factory again.** Before an approval, a go, a team or config change, or a fleet admin's change, the
+  portal asks the factory's `whoami` who the person is. If the factory no longer accepts their sign-in, or knows them as
+  someone else, the session ends and nothing is changed (401 `session_ended`). If the factory cannot be asked, nothing is
+  changed either (503 `identity_not_confirmed`), and the person can try again. Whether someone is a fleet admin is taken
+  from the same fresh answer. Reading pages does not ask.
+- **Signing out revokes the tokens** at the factory when its discovery names a `revocation_endpoint` on the factory's own
+  address. The same happens when a session runs out. When the factory offers none, the tokens run out on their own.
+- **Leaving a team ends access to the product at once.** Who is a member is the product's current team. The product
+  manager and tech lead named at registration, and the recorded owner, count only when they are on the team, except that
+  the recorded owner keeps access while the team has no product owner.
+
+### What the browser is told
+
+Every answer carries a content security policy that runs only the portal's own scripts (by file, or by the SHA-256 of the
+script in the page), lets forms lead only to the portal and GitHub, and lets only the factory's own address frame the
+portal. It also carries `X-Content-Type-Options`, `Referrer-Policy` and `Cache-Control: no-store`, and
+`Strict-Transport-Security` when the portal's public address is HTTPS. Style attributes are allowed, because the maps
+place their boxes with them. A page that gets a new inline script must be listed in `portalScripts` in
+`portal/src/server.ts`; `portal/test/access-ends.test.ts` fails when a page has one the policy would stop.
+
+A write whose `Origin` (or `Sec-Fetch-Site`) says it came from another site is refused with 403 `cross_site_request`. A
+request with neither header is not from a page and goes on to the usual checks.
 
 ### What stays the same
 
@@ -96,9 +128,74 @@ test stub:
 - The portal process turns it on only when `PORTAL_DEV_TYPED_LOGIN=1` **and** `PORTAL_FACTORY_URL`
   is not set. A deployed portal is configured with its factory, so the stub cannot be reached there
   even if the flag is set by mistake.
+- With it on, the portal listens on `127.0.0.1` only, so no other machine can reach it.
 - The automated tests turn it on inside the test process only.
 
 When the stub is off, `POST /auth/login` creates no session and answers `404`.
+
+## Who may use each address
+
+Every address of the portal is closed unless the access table in `portal/src/access-policy.ts` opens it. The table is
+checked before any handler runs. An address that is not in it is answered 404, so a new route does nothing until someone
+decides there who may use it.
+
+| Who | What |
+|---|---|
+| Anyone | `/healthz`, `/readyz`, `/auth/*` and the two static files the pages load. Nothing else. |
+| Any signed-in person | The portal's start pages, guided setup, new-product plans and registering a product. |
+| A member of the product, or a fleet admin | The product's record, team list, config, checks, install links, review rounds, activation, estimates, costs and Ready checks, its start state, and its repos and small work. The person who owns the cost center may also see and approve its billing. |
+| The product's current team only | Its maps, comments, approvals, grooming and drafts. A fleet admin who is not on the team may not decide for it. |
+| The product owner | Changing the team or the config ([process/approval.md](../process/approval.md)). |
+| A fleet admin | The fleet configuration, budget, GitHub Apps, environments, the fleet's test product and team repairs. |
+
+Someone not signed in gets 401, or the sign-in page for a page. A signed-in person outside a product gets the same 404 as
+for a product that does not exist. Lists hold only what the person may see. A small-work request for a repo no product
+claims can be read by the person who submitted it, and sized or started only by a fleet admin or an agent.
+`portal/test/route-access.test.ts` asks for every address in the table as someone not signed in, an outsider, a member, a
+fleet admin and an agent.
+
+### Agents on a factory
+
+On a portal that runs as a factory add-on, the factory says which agent is calling. This needs a factory that supports
+agent calls to add-ons.
+
+1. The agent's run sends its run token to the address in `FACTORY_ADDON_FLEET_URL`, followed by the portal's own path.
+2. The factory checks the run and the agent's grant, removes every credential from the request, and adds
+   `X-Factory-Agent-Assertion`: an ES256 statement, valid for a minute, of the agent's full id, its run and the add-on.
+3. The portal checks the statement with the factory's keys (`$FACTORY_URL/jwks`, kept for at most five minutes) and finds
+   the agent by its full installed id. Each agent may use only the addresses that name it in
+   `portal/src/access-policy.ts`.
+
+- A statement that is wrong in any way, or keys that cannot be read, is 401 `agent_assertion_invalid`. An agent that is not
+  one of this fleet's is 403 `agent_not_in_fleet`; one at another agent's address is 403 `agent_not_allowed`.
+- A request with a statement is the agent's and nobody else's. A person's sign-in on it is not looked at, no session is
+  started, and an agent never counts as a person or a fleet admin.
+- `PORTAL_AGENT_TOKENS` is not read there. A portal that finds it set says so in its log.
+- The ids are `<PORTAL_FLEET_COMPANY>-<agent>`, as the install gives them. `PORTAL_FLOW_AGENT_ID`, `PORTAL_REV_AGENT_ID`,
+  `PORTAL_ARCHIE_AGENT_ID`, `PORTAL_TESSA_AGENT_ID` and `PORTAL_THANOS_AGENT_ID` name another one.
+- What each agent is granted: [install-path.md](it/install-path.md#each-agents-portal-actions). Agents call through one helper
+  for each language: `access/factory-addon.ts` and `fleet_portal.py` in the skills.
+
+### Agents on a portal that is not on a factory
+
+The fleet's agents have no portal session. An agent that calls the portal sends a service credential, which the deploying
+team makes and gives to both sides. **With none configured, no agent is let in.**
+
+| Setting | Meaning |
+|---|---|
+| `PORTAL_AGENT_TOKENS` | `name=token` entries separated by commas or new lines, for example `rev=<token>,flow=<token>`. Names are lowercase. A token is at least 32 characters with no spaces, for example from `openssl rand -hex 32`. Give each agent its own. |
+| `PORTAL_AGENT_TOKENS_FILE` | A file with the same entries, for a deployment that mounts secrets as files. |
+
+- The agent sends the token as `Authorization: Bearer <token>`, or in the `X-Portal-Agent-Token` header.
+- It opens only these addresses: `GET /api/repos/{owner}/{name}`, `/api/small-work` and what is under it,
+  `GET /api/start-state/:id`, `POST /api/runs/start` and `/finish`, `POST /api/qa/gate`, and, for a product,
+  `review-rounds`, `ready` and reading `epic-reviews`. Any other address answers 403.
+- `PUT /api/products/:id/epic-reviews/:number` records Rev's review of an epic, with
+  `{ "outcome": "pass_to_approval", "text_sha256": "<sha256 of the epic text>" }`. Only the agent named `rev` may use it.
+- To replace a token, list the agent twice with the old and the new token, move the agent to the new one, then remove the
+  old entry. Settings are read when the portal starts.
+- A malformed entry stops the portal at start, with a message that names the entry's place and never its value. Tokens are
+  kept in memory as SHA-256 digests, compared in constant time, and never logged.
 
 ## Team member ids
 
@@ -130,12 +227,12 @@ whichever way the product is registered or its team changed.
   to the portal once, when `pm`, `techLead` or a team member id is not a known factory identity.
   Nothing is registered or changed.
 - `POST /api/products` requires a signed-in person, as the other product routes do, and answers
-  `401` when nobody is signed in. Today it registers a product for anyone, signed in or not.
+  `401` when nobody is signed in.
 - The old registration form at `/` says that the tech lead and product manager are factory
   identities, and shows the signed-in person's factory identity.
 - Since the change described in [guided-setup.md](guided-setup.md), "The old registration form at `/` gives way to guided setup", on a portal pointed at a factory `/` no longer serves the old registration form: it sends a signed-in person to guided setup at `/ui/setup`.
 - When no factory is configured (local development and tests, where the typed-name sign-in stub may
-  be on), the products API and the team route behave as before.
+  be on), the products API and the team route accept typed names. Registering still needs a signed-in person.
 
 On `main` since [PR #137](https://github.com/BeerCanLabs/bcl-fleet/pull/137) (merged December 20, 2026, 11:01 PM MST), the portal does this.
 The known factory identities are the signed-in person and the factory actors in the known-people list
@@ -240,8 +337,8 @@ person's factory session and must sign people in itself, as described above.
   calls and go to `FACTORY_URL`. The token is still asked for `resource=<issuer>/api`, where the issuer is the
   public factory address. The portal sends codes, verifiers and tokens only to the factory: discovery that names a
   token endpoint, registration endpoint or resource on any other origin is refused, and registration, the code
-  exchange and every token refresh never follow a redirect (a token answer other than `200` fails). At most 1000
-  sign-ins wait for their callback at once; expired ones are dropped on each new start, then the oldest.
+  exchange and every token refresh never follow a redirect (a token answer other than `200` fails). A sign-in waits for
+  its callback for ten minutes, in the browser's own cookie.
 - **Cookies.** The Portal's session cookie has `Path=/fleet` and its sign-in cookie `Path=/fleet/auth`, so the
   browser sends them only to the Portal, never to the rest of the factory.
 - **Data.** Products, team and config, approvals, grooming records, maps and comments, drafts, setup answers,

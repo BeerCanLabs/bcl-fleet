@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { rememberSecretValue, scrub } from '../src/secrets.ts';
+import { cpuTime } from './cpu-time.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PEM = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -82,11 +83,16 @@ test('short pieces below the documented limits are left alone, by design', () =>
   assert.equal(red('x ' + short + ' y'), 'x ' + short + ' y');
 });
 
-test('scrubbing stays fast on long output: 100 KB of repeated a1. takes well under 100 ms (review of PR #176)', () => {
-  const text = 'a1.'.repeat(Math.ceil(100_000 / 3)).slice(0, 100_000);
-  scrub(text);
-  let best = Infinity;
-  for (let i = 0; i < 3; i++) { const s = performance.now(); scrub(text); best = Math.min(best, performance.now() - s); }
-  assert.ok(best < 100, 'scrub took ' + best.toFixed(1) + ' ms');
-  assert.equal(scrub(text), text);
+test('scrubbing stays fast on long output: repeated a1. takes little CPU time, and it grows with the length (review of PR #176)', () => {
+  const text = (length: number) => 'a1.'.repeat(Math.ceil(length / 3)).slice(0, length);
+  const [short, usual, long] = [text(25_000), text(100_000), text(200_000)];
+  // About 10 ms; before the review fix it was about 3400 ms. First, so slow code fails here and not minutes later.
+  const first = cpuTime(() => scrub(short), 1);
+  assert.ok(first < 500, 'scrub of 25 KB took ' + first.toFixed(1) + ' ms of CPU time');
+  const ms = cpuTime(() => scrub(usual));
+  assert.ok(ms < 500, 'scrub of 100 KB took ' + ms.toFixed(1) + ' ms of CPU time');
+  // 8 times the text takes about 8 times as long; it would be 64 times if the time grew with the square.
+  const growth = cpuTime(() => scrub(long)) / cpuTime(() => scrub(short));
+  assert.ok(growth < 20, '8 times the text took ' + growth.toFixed(1) + ' times as long');
+  assert.equal(scrub(usual), usual);
 });

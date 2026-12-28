@@ -119,7 +119,7 @@ test('integration check fails when the app answers but does not keep what the UI
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   const port = (server.address() as { port: number }).port;
   try {
-    const r = await integrationCheck('http://127.0.0.1:' + port + '/');
+    const r = await integrationCheck('http://127.0.0.1:' + port + '/', { allowed_hosts: ['127.0.0.1'], allow_private_network: true });
     assert.equal(r.result, 'fail');
     assert.ok(r.evidence.some((e) => /not read back from the API/.test(e)), r.evidence.join('; '));
   } finally {
@@ -156,4 +156,42 @@ test('review #116: Tessa fails when the running build reports a different commit
     other?.kill('SIGTERM');
     await destroyLocal(dir, env);
   }
+});
+
+test('the recorded environment is tested whatever its name: a production name or address is not a reason to refuse it', async () => {
+  for (const name of ['prod', 'production']) {
+    const dir = mkdtempSync(join(tmpdir(), 'tessa-prod-'));
+    const { record: env } = validateEnvironment({ product: 'notes', cloud: 'local', environment: name });
+    await writeEnvironment(dir, env!);
+    await apply(dir, env!);
+    try {
+      assert.equal((await deploy({ stateDir: dir, env: env!, sha: SHA, buildDir: sample })).status, 'deployed');
+      if (name === 'prod') {
+        // Browser checks and the integration check really run.
+        const out = await run(dir);
+        assert.equal(out.environment.status, 'tested', out.environment.reason);
+        assert.equal(out.result.overall, 'pass', JSON.stringify(out.result.criteria, null, 1));
+      }
+      // Stating production: true still refuses it.
+      const stated = await runTessaOnEnvironment({ stateDir: dir, product: 'notes', storyMarkdown: story, story: 1, repo: 'BeerCanLabs/bcl-fleet', pr: 1, head_sha: SHA, artifact_dir: join(dir, 'artifacts'), production: true });
+      assert.equal(stated.environment.status, 'not-tested');
+      assert.match(stated.environment.reason!, /declared production/);
+    } finally {
+      await destroyLocal(dir, env!);
+    }
+  }
+});
+
+test('a production-looking address is accepted from the recorded environment only', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tessa-prod-'));
+  const { record: env } = validateEnvironment({ product: 'notes', cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'live', credentialRef: 'env:NOT_SET', allowedFrom: ['203.0.113.7'] });
+  await writeEnvironment(dir, env!);
+  mkdirSync(join(dir, 'environments', 'notes', 'deployments'), { recursive: true });
+  for (const [name, url] of [['live', 'http://app.prod.example.invalid/'], ['pr-7', 'http://pr-7.prod.example.invalid/'], ['prod', 'http://other.example.invalid/']] as const) {
+    writeFileSync(join(dir, 'environments', 'notes', 'deployments', `${name}.json`), JSON.stringify({ product: 'notes', environment: name, cloud: 'aws', url, sha: SHA, status: 'deployed' }));
+  }
+  const on = (environment?: string) => runTessaOnEnvironment({ stateDir: dir, product: 'notes', environment, storyMarkdown: story, story: 1, repo: 'BeerCanLabs/bcl-fleet', pr: 1, head_sha: SHA, artifact_dir: join(dir, 'artifacts') });
+  for (const recorded of [undefined, 'live']) assert.match((await on(recorded)).environment.reason!, /does not answer$/, 'it was asked, not refused');
+  assert.match((await on('pr-7')).environment.reason!, /address is refused: .*looks like production/);
+  assert.match((await on('prod')).environment.reason!, /address is refused: .*declared production/);
 });

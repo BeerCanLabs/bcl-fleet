@@ -270,7 +270,7 @@ test('node fleet/cli.ts: on macOS, never prints the Keychain key when the factor
 function slowSecurity(h: string, mode: 'hang' | 'hangterm') {
   const f = join(h, 'fakebin', 'security');
   const s = readFileSync(f, 'utf8').split('\n');
-  s.splice(2, 0, mode === 'hang' ? 'sleep 60' : "trap '' TERM; sleep 60; sleep 60");
+  s.splice(2, 0, mode === 'hang' ? 'exec sleep 60' : "trap '' TERM; exec sleep 60");
   writeFileSync(f, s.join('\n'));
 }
 
@@ -300,7 +300,7 @@ async function runSlow(cmd: Cmd, mode: 'hang' | 'hangterm', env: NodeJS.ProcessE
       setup(m.h, url);
       slowSecurity(m.h, mode);
       const t0 = Date.now();
-      const r = await runCli(argsFor(cmd, url), { ...m.env, ...env }, 45000);
+      const r = await runCli(argsFor(cmd, url), { ...m.env, BCL_FLEET_KEYCHAIN_TIMEOUT_MS: '1000', ...env }, 45000);
       result = { ...r, h: m.h, auth: [...auth], calls: securityCalls(m.h), ms: Date.now() - t0 };
     } finally { proxy.close(); }
   });

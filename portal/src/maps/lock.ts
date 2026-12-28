@@ -3,6 +3,7 @@
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
 
@@ -10,6 +11,8 @@ export interface MapLock {
   productId: string;
   mapId: string;
   revision: number;
+  /** Fingerprint of the map that was approved. Missing on locks from before it was recorded. */
+  contentHash?: string;
   approvedBy: string;
   role: string;
   lockedAt: string;
@@ -69,6 +72,12 @@ export class MapLockStore {
     return found ? structuredClone(found) : null;
   }
 
+  /** Every locked map of a product. */
+  list(productId: string): MapLock[] {
+    this.load(productId);
+    return [...this.locks.values()].filter((lock) => lock.productId === productId).map((lock) => structuredClone(lock));
+  }
+
   isLocked(productId: string, mapId: string): boolean {
     return this.get(productId, mapId) !== null;
   }
@@ -79,6 +88,7 @@ export class MapLockStore {
     this.load(productId);
     const found = this.locks.get(key(productId, mapId));
     if (!found) return null;
+    if (isDeepStrictEqual(found.flow, flow)) return structuredClone(found); // nothing new to write
     const next = { ...found, flow: structuredClone(flow) };
     this.locks.set(key(productId, mapId), next);
     this.save(productId);

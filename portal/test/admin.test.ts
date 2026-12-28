@@ -157,7 +157,7 @@ test('admin can save settings over HTTP and see the saved values', async () => {
     const setup = await (await fetch(base + '/ui/setup', { headers: { cookie } })).text();
     assert.match(setup, /<span class="co">Acme<\/span>/);
 
-    const home = await (await fetch(base + '/')).text();
+    const home = await (await fetch(base + '/', { headers: { cookie } })).text();
     assert.match(home, /Acme/);
     assert.match(home, /Product portal/);
   } finally { server.close(); }
@@ -167,7 +167,7 @@ test('brand-new product setup names a missing setting instead of failing silentl
   const { server, base, settings, cookie } = await withPortal();
   try {
     await settings.put({ ...complete, new_product: { ...complete.new_product, github_org: '' } }, 'tester');
-    const api = await fetch(base + '/api/new-product/plan?name=Widget%20Shop');
+    const api = await fetch(base + '/api/new-product/plan?name=Widget%20Shop', { headers: { cookie } });
     assert.equal(api.status, 409);
     const body = await api.json() as { configured: boolean; message: string; missing: Array<{ label: string }> };
     assert.equal(body.configured, false);
@@ -175,8 +175,8 @@ test('brand-new product setup names a missing setting instead of failing silentl
     assert.deepEqual(body.missing.map((m) => m.label), ['GitHub organization for new repos']);
 
     const login = await fetch(base + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ principal: 'pat-owner', returnTo: '/ui/setup' }), redirect: 'manual' });
-    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
-    const page = await (await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie } })).text();
+    const owner = login.headers.get('set-cookie')?.split(';')[0] ?? '';
+    const page = await (await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie: owner } })).text();
     assert.match(page, /GitHub organization for new repos/);
     assert.match(page, /A fleet admin needs to fill in/);
     const chatPlan = await fetch(base + '/portal-api/new-product/plan?name=Widget%20Shop&scope_id=widget-shop', {
@@ -191,7 +191,7 @@ test('brand-new product setup names a missing setting instead of failing silentl
     assert.match(chatPage, /Flo - your scrum master/);
 
     await settings.put(complete, 'tester');
-    const planRes = await fetch(base + '/api/new-product/plan?name=Widget%20Shop');
+    const planRes = await fetch(base + '/api/new-product/plan?name=Widget%20Shop', { headers: { cookie } });
     assert.equal(planRes.status, 200);
     const plan = await planRes.json() as { repo: string; cloud: { target: string } };
     assert.equal(plan.repo, 'acme/app-widget-shop');

@@ -6,6 +6,10 @@ export interface SecretRef {
   purpose: string;
 }
 
+/** One call an agent may make to an add-on, in the shape the factory's policy takes. `{name}` in a path is one segment. */
+export interface AddonAction { method: string; path: string; hold: boolean }
+export type AddonCallSupport = 'supported' | 'unsupported' | 'unknown';
+
 export interface FleetRole {
   role: string;
   identity: string;
@@ -13,7 +17,8 @@ export interface FleetRole {
   required: boolean;
   kind: 'config-only';
   soul: string;
-  skills: Array<{ id: string; version: string }>;
+  /** `addon`: the skill declares calls to that add-on, so only a factory that supports them takes it. */
+  skills: Array<{ id: string; version: string; addon?: string }>;
   routes: string[];
   wakeAgents: string[];
   subagents: string[];
@@ -21,6 +26,8 @@ export interface FleetRole {
   modelTier: ModelTier;
   github: { required: Record<string, GitHubLevel>; optional: Record<string, GitHubLevel> } | null;
   secretRefs: SecretRef[];
+  /** Exactly what the agent may call in each add-on, from the skills that declare it. */
+  addons?: Record<string, { actions: AddonAction[] }>;
 }
 
 export interface FleetHelper {
@@ -56,6 +63,8 @@ export interface Answers {
   /** Kept so answers and install records written by earlier installs still read. The install no longer uses it: models are chosen in guided setup. */
   models: Record<string, string>;
   chatSurfaces: string[];
+  /** The reviewer's GitHub login, when the admin gave one; set on Flo as FLEET_REVIEWER_LOGIN. */
+  reviewerLogin?: string;
 }
 
 export interface CatalogModel {
@@ -71,6 +80,8 @@ export interface LiveAgent {
   policy: Record<string, unknown>;
   models?: { currentModel?: string; models?: string[] };
   skills: Array<{ id: string; version: string }>;
+  /** The HTTP status of a policy read that failed (not a 404), so the policy is not known. */
+  policyUnread?: number;
   /** The secrets the factory says the agent declares (requires, ungated, gated), when its record lists them. */
   declaredSecrets?: string[];
 }
@@ -86,6 +97,8 @@ export interface LiveApp {
 }
 
 export interface LiveState {
+  /** Whether the factory lets agents call add-ons; read before anything that needs it is written. */
+  addonCalls?: AddonCallSupport;
   agents: Record<string, LiveAgent>;
   helpers: string[];
   apps: Record<string, LiveApp>;
@@ -108,7 +121,9 @@ export interface LiveState {
 }
 
 export interface LastApplied {
-  agents: Record<string, { routes?: string[]; wakeAgents?: string[]; subagents?: string[]; env?: Record<string, string>; model?: string }>;
+  agents: Record<string, { routes?: string[]; wakeAgents?: string[]; subagents?: string[]; env?: Record<string, string>; model?: string; soul?: string }>;
+  /** Content hash of each skill version (`id@version`) as the fleet first registered or adopted it. */
+  skills?: Record<string, string>;
 }
 
 export interface PlanItem {
@@ -127,7 +142,7 @@ export interface PlanCheck {
 }
 
 export interface PlanWrite {
-  kind: 'agent-create' | 'policy' | 'helper-create' | 'skill-register' | 'skill-adopt' | 'name';
+  kind: 'agent-create' | 'policy' | 'helper-create' | 'skill-register' | 'skill-adopt' | 'name' | 'soul';
   id: string;
   role?: string;
   record?: Record<string, unknown>;
@@ -135,6 +150,7 @@ export interface PlanWrite {
   helper?: FleetHelper;
   skill?: { id: string; version: string };
   name?: string;
+  soul?: string;
 }
 
 export interface FleetPlan {
@@ -159,6 +175,10 @@ export interface InstallRecord {
   answers: Answers;
   definitionVersion: string;
   lastApplied: LastApplied;
+  /** Set while the first install has not finished; a re-run finishes it. */
+  incomplete?: boolean;
+  /** The install used a definition given with --definition, which upgrades keep using. */
+  customDefinition?: boolean;
 }
 
 export const EXIT = { ok: 0, error: 1, usage: 2, check: 3, parked: 4, verify: 5 } as const;

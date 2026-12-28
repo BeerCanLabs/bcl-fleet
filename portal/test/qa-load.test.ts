@@ -70,6 +70,7 @@ test('allow-list refuses production and unknown hosts', () => {
   const prod = checkAllowList('https://production.example.test/health', ['preview.example.test']);
   assert.equal(prod.ok, false);
   assert.match(prod.reason ?? '', /production|allow-list/);
+  assert.equal(checkAllowList('https://production.example.test/health', ['production.example.test']).ok, true, 'accepted when it is on the list, as for the recorded environment');
   const unknown = checkAllowList('https://other.example.test/', ['preview.example.test']);
   assert.equal(unknown.ok, false);
 });

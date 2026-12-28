@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { parseLimitedYaml, type YamlBudget } from '../limited-yaml.ts';
 import { type ProductConfig, DEFAULTS, LENSES } from '../config/schema.ts';
 import { type Schema, validateSchema } from './jsonschema.ts';
 import { type EpicMap, checkEpicMap } from '../epicmap/validate.ts';
@@ -32,23 +32,28 @@ export interface EpicContext {
   rev_identity?: string;
   /** Product team. Without it, signatures do not count (fail closed). */
   team?: TeamMember[];
+  /**
+   * Whether the signer gave this approval in the portal. When set, a signature without one does not count. A caller
+   * that has no portal records leaves it out.
+   */
+  signed?: (signature: { signer: string; role: string; version: number }) => boolean;
   /** When set, the story or epic must name this product. */
   productId?: string;
 }
 
 export interface DorResult { ready: boolean; errors: string[]; warnings: string[] }
 
-export function parseFrontMatter(markdown: string): Record<string, unknown> {
+export function parseFrontMatter(markdown: string, budget?: YamlBudget): Record<string, unknown> {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
   if (!m) throw new Error('no YAML front matter header');
-  const data = parse(m[1] ?? '') as unknown;
+  const data = parseLimitedYaml(m[1] ?? '', budget);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('front matter is not a mapping');
   return data as Record<string, unknown>;
 }
 
 const VAGUE = /\b(works?|properly|correctly|fast|quickly|user[- ]friendly|intuitive|robust|seamless(ly)?|etc\.?|as expected|appropriate(ly)?)\b/i;
 const MEASURE = /\d|"[^"]+"|'[^']+'|\b(shows?|lists?|returns?|redirect(s|ed)?|displays?|rejects?|logs?|status|error|disabled|enabled|visible|hidden|created|deleted|sent)\b/i;
-const PLACEHOLDER = /<[^>]+>/;
+const PLACEHOLDER = /<[^<>]+>/;
 
 interface Signature { role: string; signer: string; lenses: string[]; version: number }
 
@@ -101,7 +106,9 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
       { roles: readyRoles },
       version,
     );
-    if (decision.counts) sigs.push(s);
+    if (decision.counts && ctx.signed && !ctx.signed(s)) {
+      warnings.push(`signature by ${s.signer} as ${s.role} does not count: the portal has no approval by ${s.signer} as ${s.role} for version ${s.version}`);
+    } else if (decision.counts) sigs.push(s);
     else warnings.push(`signature by ${s.signer || '(none)'} as ${s.role || '(none)'} does not count: ${decision.reason}`);
   }
   const lensesNeeded = kind === 'epic' ? ['product'] : [...LENSES];

@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import type { Page } from 'playwright';
 import { checkTarget, navigationAllowed } from './allowlist.ts';
+import { launchGuardedBrowser, type GuardedBrowser } from './guard.ts';
+import { resolveHost } from './network.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { criterionText, deriveSteps, isUiCriterion, parseStory } from './story.ts';
 import type {
@@ -18,23 +20,6 @@ function nowIso(): string {
 
 function resolveUrl(base: string, path: string | undefined): string {
   return new URL(path && path.length ? path : '/', base).toString();
-}
-
-async function launchBrowser(): Promise<Browser> {
-  const executablePath = process.env.QA_BROWSER_PATH;
-  try {
-    return await chromium.launch({
-      headless: true,
-      executablePath: executablePath || undefined,
-    });
-  } catch (first) {
-    const chrome = '/usr/bin/google-chrome';
-    try {
-      return await chromium.launch({ headless: true, executablePath: chrome, channel: undefined });
-    } catch {
-      throw first;
-    }
-  }
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -100,7 +85,8 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
   mkdirSync(input.artifact_dir, { recursive: true });
   const story = parseStory(input.storyMarkdown);
   const storyRef = story.ref ?? '#unknown';
-  const allow = checkTarget(input.target_url, input.target_kind, input.allowed_hosts);
+  const allow = checkTarget(input.target_url, input.target_kind, input.allowed_hosts, { production: input.production });
+  const policy = { allowed_hosts: input.allowed_hosts, allow_private_network: input.allow_private_network };
 
   const blockedResult = (reason: string): QaBrowserResult => {
     const result: QaBrowserResult = {
@@ -132,16 +118,19 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
   };
 
   if (!allow.ok) return blockedResult(allow.reason ?? 'target refused');
+  const resolved = await resolveHost(allow.url!.hostname, policy);
+  // A name that does not resolve is left to the browser run, which reports an unreachable preview.
+  if (!resolved.ok && !resolved.reason.endsWith('does not resolve')) return blockedResult(resolved.reason);
 
   const checkMs = input.check_timeout_seconds * 1000;
   const runDeadline = Date.now() + input.run_timeout_seconds * 1000;
-  let browser: Browser | undefined;
+  let guarded: GuardedBrowser | undefined;
   const criteria: CriterionReport[] = [];
   const artifacts: string[] = [];
   let previewUnreachable = false;
 
   try {
-    browser = await launchBrowser();
+    guarded = await launchGuardedBrowser(policy);
     for (const ac of story.acceptance_criteria) {
       if (Date.now() > runDeadline) {
         criteria.push({
@@ -188,7 +177,9 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
         continue;
       }
 
-      const page = await browser.newPage();
+      const refusedBefore = guarded.refused.length;
+      let leftList: string | undefined;
+      const page = await guarded.browser.newPage();
       page.setDefaultTimeout(checkMs);
       page.setDefaultNavigationTimeout(checkMs);
       const console_errors: string[] = [];
@@ -203,6 +194,12 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
       });
       page.on('response', (res) => {
         if (res.status() >= 400) network_errors.push(`${res.request().method()} ${res.url()} HTTP ${res.status()}`);
+      });
+      // Every hop of a top-level navigation, including one the guard refuses before it is sent.
+      page.on('request', (req) => {
+        if (req.isNavigationRequest() && req.frame() === page.mainFrame() && !navigationAllowed(req.url(), input.allowed_hosts)) {
+          leftList ??= `left allow-list: ${new URL(req.url()).origin}`;
+        }
       });
       page.on('framenavigated', (frame) => {
         if (frame === page.mainFrame() && frame.url() && frame.url() !== 'about:blank' && !navigationAllowed(frame.url(), input.allowed_hosts)) {
@@ -219,14 +216,11 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
             await runStep(page, step, input.target_url, input.allowed_hosts, checkMs);
           }
         })(), checkMs * Math.max(steps.length, 1), `${ac.id}`);
-        if (console_errors.some((e) => e.startsWith('left allow-list:'))) {
-          throw new Error(console_errors.find((e) => e.startsWith('left allow-list:')) ?? 'left allow-list');
-        }
       } catch (err) {
         result = 'fail';
         const message = err instanceof Error ? err.message : String(err);
         log.push(message);
-        if (/net::ERR_|NS_ERROR_|ECONNREFUSED|preview/i.test(message) && steps[0]?.action === 'goto') previewUnreachable = true;
+        if (/net::ERR_|NS_ERROR_|ECONNREFUSED|preview/i.test(message) && steps[0]?.action === 'goto' && !leftList) previewUnreachable = true;
       }
       try {
         await withTimeout(
@@ -239,6 +233,12 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
         log.push(`screenshot failed: ${err instanceof Error ? err.message : String(err)}`);
       }
       await withTimeout(page.close({ runBeforeUnload: false }), 3_000, `${ac.id} close`).catch(() => undefined);
+      network_errors.push(...guarded.refused.slice(refusedBefore));
+      leftList ??= console_errors.find((e) => e.startsWith('left allow-list:'));
+      if (leftList) {
+        result = 'fail';
+        log.push(leftList);
+      }
       criteria.push({
         id: ac.id,
         text: criterionText(ac),
@@ -256,7 +256,7 @@ export async function runBrowserChecks(input: BrowserRunInput): Promise<QaBrowse
     const reason = err instanceof Error ? err.message : String(err);
     return blockedResult(`browser failed to start: ${reason}`);
   } finally {
-    if (browser) await withTimeout(browser.close(), 5_000, 'browser close').catch(() => undefined);
+    if (guarded) await guarded.close();
   }
 
   const ui = criteria.filter((c) => c.result !== 'skipped');

@@ -1,7 +1,7 @@
 // Parse a grooming item (epic, story, or epic map) and stamp its version (process/approval-comment.md).
 
 import { createHash } from 'node:crypto';
-import { parse } from 'yaml';
+import { parseLimitedYaml } from '../limited-yaml.ts';
 import { parseFrontMatter } from '../dor/validate.ts';
 import { parseEpicMap, type EpicMap } from '../epicmap/validate.ts';
 
@@ -73,7 +73,7 @@ function markdownBody(text: string): string {
 
 /** First 12 hex characters of SHA-256(title + newline + body), trailing whitespace trimmed per line. */
 export function versionStamp(title: string, body: string): string {
-  const trimLines = (s: string) => s.split(/\r?\n/).map((line) => line.replace(/\s+$/, '')).join('\n');
+  const trimLines = (s: string) => s.split(/\r?\n/).map((line) => line.trimEnd()).join('\n');
   const payload = `${trimLines(title)}\n${trimLines(body)}`;
   return createHash('sha256').update(payload, 'utf8').digest('hex').slice(0, 12);
 }
@@ -130,7 +130,7 @@ function fromEpicMap(text: string): GroomingItem {
 export function parseGroomingItem(text: string): GroomingItem {
   const trimmed = text.trimStart();
   if (trimmed.startsWith('---')) return fromMarkdown(text);
-  const data = parse(text) as unknown;
+  const data = parseLimitedYaml(text);
   if (data && typeof data === 'object' && !Array.isArray(data) && (data as { kind?: string }).kind === 'epic-map') {
     return fromEpicMap(text);
   }

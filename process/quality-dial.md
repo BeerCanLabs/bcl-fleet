@@ -32,16 +32,17 @@ Rev's own review, because Rev does not review.
    required checks are green.
 3. **Merge.** Rev combines the juror lists into one list. Findings that describe the same problem become one
    finding. Rev adds nothing and drops nothing. The list handed to voters does not name which juror raised a
-   finding. Severity is the majority's; on a tie, the higher severity.
+   finding. When jurors disagree on the severity, the highest one wins.
 4. **Pass 2, vote.** The same number of **new** jurors, not the pass 1 jurors, each vote keep or drop on every
    finding in the merged list, without seeing the other votes.
 5. **Tally.** A blocker or bug is kept when keep votes meet `review.keep_threshold` for that severity. Nits are
    notes only and never block. An `owner-decision` finding is not a bug:
     it never sends the pull request back and never blocks merge ([review-loop.md](review-loop.md)).
-6. Clean (no kept blocker or bug) plus green CI: Rev approves on the reviewed head SHA. Open owner questions do not withhold that approval. Otherwise the PR goes back
+6. Clean (no kept blocker or bug, and no blocker found late on this head) plus green CI: Rev approves on the reviewed head SHA. Open owner questions do not withhold that approval. Otherwise the PR goes back
    to Cody.
 7. **Later rounds.** After a send-back, jurors check that the previous kept findings are fixed and review only the
-   lines changed since the previously reviewed head.
+   lines changed since the previously reviewed head. A blocker found on an unchanged line is not voted on; it
+   sends the pull request back like a kept one, and at the round limit the jury votes on it before it can close the pull request ([severity-rubric.md](severity-rubric.md#a-blocker-found-late)).
 8. **Failed juror review.** A failed, timed-out or unusable review is asked once more, then replaced by another
    approved model. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
    with `review-error` and no approval and no send-back.
@@ -69,3 +70,6 @@ Green required checks plus an approval on the current head from a reviewer ident
 carrying the verdict record. A pin-only pull request in the deploy repo may carry Rev's pin-check record in place
 of a jury verdict ([pin-pull-requests.md](pin-pull-requests.md)). A pin-check approval never merges a pull request
 outside the deploy repo. A clean rebase keeps the approval; a code-changing conflict needs a fresh review.
+
+**Required checks** are the ones branch protection, rulesets or `required_checks` in `sdlc.yaml` name. When a repo names
+none, every check on the head must pass and there must be at least one.

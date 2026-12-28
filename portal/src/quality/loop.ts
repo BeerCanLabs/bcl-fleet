@@ -3,9 +3,9 @@
 
 import { type ProductConfig, DEFAULTS } from '../config/schema.ts';
 import { type TeamMember } from '../approval/count.ts';
+import type { YamlBudget } from '../limited-yaml.ts';
 import {
   checkStory,
-  checkStoryMarkdown,
   parseFrontMatter,
   type DorResult,
   type EpicContext,
@@ -22,6 +22,8 @@ export interface StoryToCheck {
   markdown?: string;
   header?: Record<string, unknown>;
   ctx?: EpicContext;
+  /** Why the story could not be read. It is then not ready, for this reason. */
+  unreadable?: string;
 }
 
 export interface StoryReadyResult {
@@ -43,6 +45,7 @@ function refOf(header: Record<string, unknown> | undefined, fallback: string): s
 export function checkStoryForProduct(
   story: StoryToCheck,
   product: ProductReadyRules,
+  budget?: YamlBudget,
 ): StoryReadyResult {
   const ctx: EpicContext = {
     ...(story.ctx ?? {}),
@@ -51,9 +54,15 @@ export function checkStoryForProduct(
   };
   let result: DorResult;
   let header = story.header;
-  if (story.markdown !== undefined) {
-    result = checkStoryMarkdown(story.markdown, product.config, ctx);
-    try { header = parseFrontMatter(story.markdown); } catch { /* parse errors already in result */ }
+  if (story.unreadable !== undefined) {
+    result = { ready: false, errors: [story.unreadable], warnings: [] };
+  } else if (story.markdown !== undefined) {
+    try {
+      header = parseFrontMatter(story.markdown, budget);
+      result = checkStory(header, product.config, ctx);
+    } catch (err) {
+      result = { ready: false, errors: [(err as Error).message], warnings: [] };
+    }
   } else if (story.header) {
     result = checkStory(story.header, product.config, ctx);
   } else {
@@ -75,9 +84,10 @@ export function checkStoryForProduct(
 export function checkStories(
   stories: StoryToCheck[],
   product: ProductReadyRules = { productId: '', config: DEFAULTS, team: [] },
+  budget?: YamlBudget,
 ): StoryReadyResult[] {
   return stories.map((story, i) => {
-    const checked = checkStoryForProduct(story, product);
+    const checked = checkStoryForProduct(story, product, budget);
     if (checked.ref === '(story)' || checked.ref === '(missing)')
       return { ...checked, ref: `(story ${i + 1})` };
     return checked;

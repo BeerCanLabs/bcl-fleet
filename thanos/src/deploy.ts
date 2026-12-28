@@ -1,11 +1,12 @@
 // CI/CD deploy path (docs/thanos-environments.md sections 4 and 5): deploy an exact commit to the product's
 // test environment, wait for health, and record the test environment URL for Tessa.
 
-import { readInfra, resourcePrefix, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { infraUsable, namesOf, readInfra, withNames, writeDeployment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 import { checkHealth, localDeploy } from './local.ts';
 import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec } from './exec.ts';
 import { RealCloudRefused } from './provision.ts';
+import { assertMayCreate } from './switch.ts';
 
 export interface DeployInput {
   stateDir: string;
@@ -23,7 +24,8 @@ function via(env: EnvironmentRecord): DeploymentRecord['via'] {
 }
 
 export async function deploy(input: DeployInput, exec: Exec = run): Promise<DeploymentRecord> {
-  const { stateDir, env, sha } = input;
+  const { stateDir, sha } = input;
+  const env = await withNames(stateDir, input.env);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('sha must be the 40-character lowercase hex commit SHA being deployed');
   const record = (status: DeploymentRecord['status'], url: string | null, extra: Partial<DeploymentRecord> = {}): DeploymentRecord => ({
     product: env.product, environment: env.environment, cloud: env.cloud, url, sha, ...(input.pr ? { pr: input.pr } : {}),
@@ -34,8 +36,10 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   // Refuse real-cloud deploys before anything is recorded, whether or not the infrastructure exists yet.
   if (env.cloud !== 'local' && !input.allowRealCloud) throw new RealCloudRefused(`refusing to deploy to real ${env.cloud.toUpperCase()} resources without --allow-real-cloud`);
 
+  await assertMayCreate(stateDir, env);
+
   const infra = await readInfra(stateDir, env.product, env.environment);
-  if (!infra) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
+  if (!infraUsable(infra)) return fail(`infrastructure for ${env.product}/${env.environment} is not created; Thanos must apply it before deploying`);
 
   if (env.cloud === 'local') {
     if (!input.buildDir) return fail('local deploy needs --build-dir');
@@ -52,7 +56,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   }
 
   if (!input.image) return fail('cloud deploy needs --image');
-  const name = resourcePrefix(env.product, env.environment);
+  const name = namesOf(env).prefix;
   let url: string | null = null;
   if (env.cloud === 'aws') {
     const c = await resolveCredentialAsync('aws', env.credentialRef);
@@ -103,7 +107,7 @@ export async function deploy(input: DeployInput, exec: Exec = run): Promise<Depl
   const dbReachable = h.body?.database === 'reachable';
   const runningSha = typeof h.body?.sha === 'string' ? h.body.sha : undefined;
   const r = !h.ok
-    ? record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})`, database: { engine: 'postgres', reachable: dbReachable } })
+    ? record('failed', url, { reason: `the deployed build did not pass its health check (${h.reason ?? 'HTTP ' + h.status})${env.cloud === 'aws' && h.status === undefined ? '. Nothing answered from here: check that the allowed addresses include the machine that deploys (docs/thanos-environments.md section 3)' : ''}`, database: { engine: 'postgres', reachable: dbReachable } })
     : !dbReachable
       ? record('failed', url, { reason: 'the deployed build answers, but its health check does not report the database reachable', database: { engine: 'postgres', reachable: false } })
       : runningSha !== undefined && runningSha !== sha

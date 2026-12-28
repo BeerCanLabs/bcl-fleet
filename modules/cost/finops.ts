@@ -3,6 +3,7 @@
 // Role models and prices are required inputs: there is no hard-coded default model or price table.
 // Live factory estimates (each agent's configured model and the factory model list) live in estimates.ts.
 
+import { JURY_PASSES_PER_ROUND } from './estimates.ts';
 import { assertDisplayName, finopsName, ledgerEntry } from './names.ts';
 
 export const DEFAULT_TOKEN_BASELINE = Object.freeze({
@@ -122,7 +123,7 @@ function computeModelRows({
   baseline: typeof DEFAULT_TOKEN_BASELINE;
 }) {
   const storyPasses = stories * passesPerStory;
-  const juryPasses = stories * Math.max(0, passesPerStory - 1);
+  const juryPasses = stories * Math.max(0, passesPerStory - 1) * JURY_PASSES_PER_ROUND;
   const specs: Array<[string, number, number]> = [
     ['chiefArchitect', baseline.chiefArchitect.input, baseline.chiefArchitect.output],
     ['finops', baseline.finops.input, baseline.finops.output],

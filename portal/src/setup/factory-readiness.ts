@@ -6,10 +6,11 @@
 // woken, resumed or changed. The authorization is never logged or returned.
 
 import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
+import { refreshFactoryGrant } from './factory-client.ts';
 import { agentListOf } from './installed-agent.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
-import { REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
 import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
@@ -133,7 +134,7 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}.`, ...withLink };
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
   return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
 }
@@ -186,9 +187,9 @@ export class FactoryReadiness {
       };
     }
     const rows = (agentListOf(list!.body) ?? []).map(rec);
-    const reads = await this.appReads(rows, call);
+    const [reads, agents] = await Promise.all([this.appReads(rows, call), this.agents(rows, list!, call)]);
     return {
-      agents: await this.agents(rows, list!, call), finley: this.finley(rows), githubApps: this.githubApps(reads),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(reads),
       githubOrg: org ? this.orgAccess(reads, org) : orgAccessNotChecked('', ''),
     };
   }
@@ -295,16 +296,13 @@ export class FactoryReadiness {
   /** One installations read per fleet agent, shared by the GitHub Apps item and the organization access item. */
   private async appReads(rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>): Promise<AppRead[]> {
     const idOf = (x: Row) => String(x.id ?? x.agentId ?? '');
-    const out: AppRead[] = [];
-    for (const [role, name] of ROLES) {
+    return Promise.all(ROLES.map(async ([role, name]): Promise<AppRead> => {
       const p = this.pick(role, rows);
-      if (p.ambiguous) { out.push({ role, name, id: '', ambiguous: p.ambiguous, listed: false, answer: null }); continue; }
+      if (p.ambiguous) return { role, name, id: '', ambiguous: p.ambiguous, listed: false, answer: null };
       const id = p.id!;
       const listed = rows.some((x) => idOf(x) === id);
-      const answer = await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`);
-      out.push({ role, name, id, listed, answer });
-    }
-    return out;
+      return { role, name, id, listed, answer: await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`) };
+    }));
   }
 
   /**
@@ -430,7 +428,7 @@ export class FactoryReadiness {
     return {
       id: 'github-apps', label: GITHUB_APPS_LABEL,
       state: onlyUnknown ? 'not-checked' : 'not-ready',
-      detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
+      detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${bad.some((r) => r.result === 'missing') ? ` ${HOW_TO_ADD_PERMISSIONS}.` : ''}${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
       gap: GITHUB_APPS_GAP,
     };
   }
@@ -472,8 +470,34 @@ export class FactoryReadiness {
     return { id: prefixes.size === 1 ? `${[...prefixes][0]}-${role}` : guess };
   }
 
+  /** One agent's model, from its model read or else its policy. Nothing is read for an agent that is not listed. */
+  private async modelRead(p: { id: string; ambiguous?: string[] }, rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>):
+    Promise<{ m: Answer | null; model?: string; modelUnknown: boolean }> {
+    const id = p.id;
+    if (p.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === id)) return { m: null, modelUnknown: true };
+    const m = await call(`/api/v1/agents/${encodeURIComponent(id)}/models`);
+    let model: string | undefined;
+    let modelUnknown = false;
+    if (m && m.status === 200) {
+      const b = rec(m.body);
+      model = typeof b.currentModel === 'string' && b.currentModel ? b.currentModel : undefined;
+    } else if (m && m.status === 404) {
+      model = undefined;
+    } else {
+      modelUnknown = true;
+    }
+    if (!model && !modelUnknown) {
+      const pol = await call(`/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`);
+      if (pol && pol.status === 200 && typeof rec(pol.body).currentModel === 'string') model = String(rec(pol.body).currentModel) || undefined;
+    }
+    return { m, ...(model ? { model } : {}), modelUnknown };
+  }
+
   private async agents(rows: Array<Record<string, unknown>>, list: Answer, call: (p: string) => Promise<Answer | null>): Promise<ReadinessItem> {
-    const catalogAnswer = await call('/api/v1/models');
+    // Every read goes out at once: the catalog, and each agent's model.
+    const catalogRead = call('/api/v1/models');
+    const modelReads = new Map(ROLES.map(([role]) => [role, this.modelRead(this.pick(role, rows), rows, call)] as const));
+    const catalogAnswer = await catalogRead;
     let approved: string[] | undefined;
     let catalogProblem = '';
     if (catalogAnswer && catalogAnswer.status === 200) {
@@ -502,21 +526,7 @@ export class FactoryReadiness {
       else if (state === 'PENDING_BUDGET') { problems.push(BUDGET_WAIT); unknownOnly = false; needs.add('budget'); }
       else if (!RUNNABLE_STATES.includes(state)) { problems.push(`state ${state} stops it from running`); unknownOnly = false; }
 
-      const m = await call(`/api/v1/agents/${encodeURIComponent(id)}/models`);
-      let model: string | undefined;
-      let modelUnknown = false;
-      if (m && m.status === 200) {
-        const b = rec(m.body);
-        model = typeof b.currentModel === 'string' && b.currentModel ? b.currentModel : undefined;
-      } else if (m && m.status === 404) {
-        model = undefined;
-      } else {
-        modelUnknown = true;
-      }
-      if (!model && !modelUnknown) {
-        const pol = await call(`/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`);
-        if (pol && pol.status === 200 && typeof rec(pol.body).currentModel === 'string') model = String(rec(pol.body).currentModel) || undefined;
-      }
+      const { m, model, modelUnknown } = (await modelReads.get(role))!;
       if (modelUnknown) problems.push(m ? `could not read its model (HTTP ${m.status})` : 'could not read its model (the factory did not answer)');
       else if (!model) { problems.push('no model'); unknownOnly = false; needs.add('model'); }
       else if (!approved) problems.push(`model ${model}, but ${catalogProblem}`);
@@ -558,32 +568,9 @@ export class FactoryReadiness {
     return item('ready', `Ready: Chuck Finley is available from the factory house staff${state ? ` (state ${state})` : ''}.`);
   }
 
-  private async refresh(session: PortalSession, grant: FactoryGrant): Promise<FactoryGrant | null> {
-    if (!grant.refreshToken) return null;
-    try {
-      const res = await this.fetchImpl(grant.tokenEndpoint, {
-        method: 'POST',
-        redirect: 'manual', // never follow a redirect with a refresh token
-        headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token', refresh_token: grant.refreshToken, client_id: grant.clientId, resource: grant.resource,
-        }).toString(),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-      const b = rec(await res.json().catch(() => null));
-      if (res.status !== 200 || typeof b.access_token !== 'string') return null;
-      const next: FactoryGrant = {
-        ...grant,
-        accessToken: b.access_token,
-        ...(typeof b.refresh_token === 'string' ? { refreshToken: b.refresh_token } : {}),
-        ...(typeof b.expires_in === 'number' ? { expiresAt: this.now() + b.expires_in * 1000 } : {}),
-      };
-      const s = this.sessions.get(session.id);
-      if (s) s.factoryGrant = next;
-      return next;
-    } catch {
-      return null;
-    }
+  /** Shared with every other factory call of the session, so one refresh token is never sent twice. */
+  private refresh(session: PortalSession, grant: FactoryGrant): Promise<FactoryGrant | null> {
+    return refreshFactoryGrant({ sessions: this.sessions, fetch: this.fetchImpl, timeoutMs: this.timeoutMs, now: this.now }, session.id, grant);
   }
 
   private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {

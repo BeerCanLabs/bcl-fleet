@@ -5,7 +5,7 @@ export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 
 export type GitHubPermissionLevel = 'read' | 'write';
 export type GitHubPermissions = Partial<Record<
   | 'contents' | 'pull_requests' | 'issues' | 'checks' | 'statuses' | 'metadata'
-  | 'organization_projects' | 'actions' | 'administration',
+  | 'organization_projects' | 'actions' | 'administration' | 'workflows',
   GitHubPermissionLevel
 >>;
 

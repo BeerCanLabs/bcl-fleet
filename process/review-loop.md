@@ -52,6 +52,11 @@ When that happens the gate:
 
 The same file and rule with the **same** change is not a contradiction; a kept blocker or bug still sends back.
 
+## Carrying questions between rounds
+
+Every round is given the questions earlier rounds left open, and its report on the pull request lists the ones it did not
+raise again. Rev passes the `open_questions` a round returned to the next round, without those the owner has answered.
+
 ## Digest
 
 Flo keeps one digest of open questions per product. Each entry names the story, the pull request, the file,

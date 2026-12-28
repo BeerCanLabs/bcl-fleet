@@ -21,10 +21,10 @@ class CloudDeploySkillTest(unittest.TestCase):
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
         self.assertEqual(field(manifest, "entry"), "cloud_deploy")
 
-    def test_one_instructions_tool_named_for_the_skill(self):
+    def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in cloud_deploy.tools()]
-        self.assertEqual(names, ["cloud_deploy_instructions"])
-        self.assertIn("cloud_deploy_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(names, ["cloud_deploy_instructions", "read_environment"])
+        self.assertRegex((HERE / "skill.yaml").read_text(encoding="utf-8"), r"(?m)^  action: read_environment$")
 
     def test_instructions_carry_the_fleet_spec(self):
         text = cloud_deploy.tools()[0]["handler"]({}, {})

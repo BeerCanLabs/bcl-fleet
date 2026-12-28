@@ -57,6 +57,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
   if (w.kind === 'agent-create') {
     const existing = await t.request('GET', `/api/v1/registry/agents/${encodeURIComponent(w.id)}`);
     if (existing.status === 200) return 'kept';
+    if (existing.status !== 404) throw new Error(`could not check whether ${w.id} exists (HTTP ${existing.status}); run the command again`);
     const created = await t.request('POST', '/api/v1/agents', w.record);
     if (created.status !== 200 && created.status !== 201) throw new Error(`create ${w.id} failed (HTTP ${created.status})`);
     if (w.policy) {
@@ -79,9 +80,17 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     if (put.status !== 200) throw new Error(`display name for ${w.id} failed (HTTP ${put.status})`);
     return 'updated';
   }
+  if (w.kind === 'soul' && w.soul) {
+    const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/settings`, { soul: w.soul });
+    if (put.status === 200) return 'updated';
+    // A factory that does not let this person or this agent take a soul leaves it as an open step.
+    if ([403, 404, 405, 501].includes(put.status)) return `refused (HTTP ${put.status})`;
+    throw new Error(`soul text for ${w.id} failed (HTTP ${put.status})`);
+  }
   if (w.kind === 'helper-create') {
     const existing = await t.request('GET', `/api/v1/registry/subagents/${encodeURIComponent(w.id)}`);
     if (existing.status === 200) return 'kept';
+    if (existing.status !== 404) throw new Error(`could not check whether helper ${w.id} exists (HTTP ${existing.status}); run the command again`);
     const created = await t.request('POST', '/api/v1/registry/subagents', w.helper);
     if (created.status !== 200 && created.status !== 201) throw new Error(`helper ${w.id} failed (HTTP ${created.status})`);
     return 'created';
@@ -120,7 +129,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
   return 'skipped';
 }
 
-const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'name', 'policy', 'skill-register', 'skill-adopt'];
+const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'name', 'soul', 'policy', 'skill-register', 'skill-adopt'];
 
 export async function applyFleet(opts: {
   plan: FleetPlan;
@@ -140,6 +149,8 @@ export async function applyFleet(opts: {
     return { status: plan.humanSteps.length ? 'parked' : 'noop', steps: [], humanSteps: plan.humanSteps, record: plan.nextApplied };
   }
   const steps: ApplyResult['steps'] = [];
+  // What was read for the plan may be old by now (the confirmation waited), so each write reads again.
+  transport.forget?.();
   try {
     for (const w of writes) {
       const result = await writeOne(transport, w, opts.tokens ?? [], opts.skillPackage ?? (() => undefined));

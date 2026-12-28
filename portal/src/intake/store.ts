@@ -61,6 +61,7 @@ export class ArchieIntakeStore {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     const reply = session.messages.find((m) => m.from === 'archie');
+    if (reply?.text === text) return session; // this file holds every PRD: do not rewrite it on each page view
     if (reply) reply.text = text;
     else session.messages.push({ from: 'archie', text });
     this.save();

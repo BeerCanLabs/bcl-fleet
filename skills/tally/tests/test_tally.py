@@ -21,9 +21,9 @@ class TallySkillTest(unittest.TestCase):
         self.assertEqual(field(manifest, "version"), field(spec, "version"))
         self.assertEqual(field(manifest, "entry"), "tally")
 
-    def test_one_instructions_tool_named_for_the_skill(self):
+    def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in tally.tools()]
-        self.assertEqual(names, ["tally_instructions"])
+        self.assertEqual(names, ["tally_instructions", "tally_merge_reviews", "tally_votes", "tally_epic_votes"])
         self.assertIn("tally_instructions", (HERE / "skill.yaml").read_text(encoding="utf-8"))
 
     def test_instructions_carry_the_fleet_spec(self):

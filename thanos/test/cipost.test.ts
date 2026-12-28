@@ -23,7 +23,11 @@ test('CI context: CodeBuild pull request and push builds, Cloud Build, repositor
   assert.equal(ciContext({}).ci, false);
   const { record } = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' });
   assert.match(gcpCloudBuild(record!, 'bcl-fleet', 'example-org/notes'), /BCL_CI_REPO=example-org\/notes/);
-  assert.match(awsBuildspec(record!), /CODEBUILD_WEBHOOK_TRIGGER/);
+  // On AWS the repository is fixed when the job is created, and the pull request comes from CodeBuild's record of the
+  // build (handoff.test.ts), so the deploy job reads neither from variables a build could have set.
+  const aws = awsBuildspec(record!, { repo: 'example-org/notes' });
+  assert.match(aws, /deploy-build .*--build-id "\$BCL_BUILD_ID" .*--repo example-org\/notes /);
+  assert.doesNotMatch(aws, /--pr |CODEBUILD_WEBHOOK_TRIGGER/);
 });
 
 test('CI/CD deploy posts on the pull request when known; push build finds it by commit; --pr without --repo says why', async () => {
