@@ -938,7 +938,7 @@
   }
 
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget"). The
-  // admin picks one monthly amount; the portal splits it evenly across the six agents on the factory and starts the
+  // admin picks one monthly amount; the portal splits it by each agent's expected use on the factory and starts the
   // deploy of each agent that waited for its budget.
   function usd(n) { return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); }
   async function showFleetBudget() {
@@ -975,17 +975,18 @@
       readinessChips();
       return markAsk();
     }
-    say(typeof b.fleetMonthUsd === 'number' ? 'The fleet budget is ' + usd(b.fleetMonthUsd) + ' a month now. Pick a new monthly amount, or go back.' : 'Pick the fleet\'s monthly budget. I split it evenly across the six agents.');
+    say(typeof b.fleetMonthUsd === 'number' ? 'The fleet budget is ' + usd(b.fleetMonthUsd) + ' a month now. Pick a new monthly amount, or go back.' : 'Pick the fleet\'s monthly budget. I split it by how much each agent is expected to use.');
     var list = b.choices.map(function (amount) {
-      return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount); } };
+      return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount, b); } };
     });
     list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
     markAsk();
   }
-  function confirmFleetBudget(amount) {
-    var each = Math.floor(amount * 100 / 6) / 100;
-    say('Set the fleet budget to ' + usd(amount) + ' a month? Each agent gets about ' + usd(each) + ' a month, and each agent waiting for its budget is then deployed.');
+  function confirmFleetBudget(amount, b) {
+    var split = (b.splits || {})[String(amount)] || {};
+    var shares = b.agents.map(function (a) { return a.name + ' ' + usd(split[a.role] || 0); }).join(', ');
+    say('Set the fleet budget to ' + usd(amount) + ' a month? Each month: ' + shares + '. Each agent waiting for its budget is then deployed.');
     chips([
       { label: 'Set ' + usd(amount) + ' a month', cls: 'primary', go: function () { setFleetBudget(amount); } },
       { label: 'Pick another amount', go: function () { return showFleetBudget(); } },

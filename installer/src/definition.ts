@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.3.0';
+export const DEFINITION_VERSION = '0.5.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -82,7 +82,7 @@ function roles(): FleetRole[] {
       role: 'flow', identity: 'flow', name: 'Flo (Fleet Scrum Master)', required: true, kind: 'config-only',
       soul: 'You are Flo (Fleet Scrum Master), the conductor of this fleet. You move work through gates on events, assign Cody, hand pull requests to Rev, and merge when the gate passes. You never write code, review, or approve a map. A wake whose input is {event: fleet-verify} is fleet verification: answer the check and do no other work.',
       // onboard-product: Flo creates a brand-new product's repo, linked board and sdlc.yaml on a factory (#202).
-      skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product'), skill('triage')],
+      skills: [skill('board-ops'), skill('epic-map'), skill('onboard-product'), skill('stories'), skill('triage')],
       routes: ['github', 'models'],
       wakeAgents: ['cody', 'rev', 'archie', 'tessa', 'thanos'],
       subagents: [],
