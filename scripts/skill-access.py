@@ -505,7 +505,6 @@ def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[st
     wrong += [f"{a}: its work needs {g}, which the minimum of its GitHub App (portal/src/github/identities.ts) does not hold" for a, g in sorted(gaps - KNOWN_GAPS.keys())]
     wrong += [f"{a}: {g} is no longer missing; take it out of KNOWN_GAPS (scripts/skill-access.py)" for a, g in sorted(KNOWN_GAPS.keys() - gaps)]
     wrong += [f"skills/agent-calls.txt: no agent {r[0]}" for r in rows if r[0] not in (*adopted, "all")]
-    wrong += _too_much(rows, adopted)
     return "\n".join(out), wrong
 
 
@@ -537,8 +536,11 @@ def report(root: Path, write: bool = False) -> tuple[str, list[str]]:
     out, wrong, all_needs = [INTRO], [], {}
     try:
         rows = agent_calls(root)
+        wrong = _too_much(rows, roles(root))
     except AccessError as err:
-        return "", [str(err)]
+        wrong = [str(err)]
+    if wrong:
+        return "", wrong
     for file in sorted((root / "skills").glob("*/skill.yaml")):
         text = file.read_text(encoding="utf-8")
         entry = re.search(r"^entry: (\w+)$", text, re.M)
