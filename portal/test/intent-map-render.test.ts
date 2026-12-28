@@ -129,3 +129,30 @@ test('the recorded patch is exactly what the vendored skill changes, and a sync 
   }
   assert.match(readFileSync(join(fleet, 'skills/intent-map/SOURCE.md'), 'utf8'), /local-changes\.patch/);
 });
+
+test('a chain of 1,500 demos gets its phases, passes the check and draws', () => {
+  const map = structuredClone(bases['epic-v3']);
+  const [first] = map.demos;
+  const n = 1500;
+  map.stories = Array.from({ length: n }, (_, i) => `#${i + 1}`);
+  // Listed last demo first, the order in which the earlier walk went deepest.
+  map.demos = map.stories.map((s: string, i: number) => ({ ...structuredClone(first), id: `d${i + 1}`, demo: i + 1, phase: 1, stories: [s] })).reverse();
+  map.lanes = [map.lanes[0]];
+  map.edges = Array.from({ length: n - 1 }, (_, i) => ({ from: `d${i + 1}`, to: `d${i + 2}`, label: 'next', intent: 'The next demo builds on this one.' }));
+  delete map.shared_contract;
+  const r = py<{ errors: string[]; last: number; phases: number; cards: number; cycle: string }>(`
+from core.derive import derive_epic_schedule, longest_chain_depths
+from core.validate import check_map
+from render.html import render_html
+out = derive_epic_schedule(data)
+page = render_html(out)
+ids = [d["id"] for d in data["demos"]]
+try:
+    longest_chain_depths(ids, data["edges"] + [{"from": ids[0], "to": ids[-1]}])
+    cycle = ""
+except ValueError as err:
+    cycle = str(err)
+print(json.dumps({"errors": check_map(out)["errors"], "last": max(d["phase"] for d in out["demos"]), "phases": len(out["phases"]),
+  "cards": sum(f'"{i}"' in page for i in ids), "cycle": cycle}))`, map);
+  assert.deepEqual(r, { errors: [], last: n, phases: n, cards: n, cycle: 'dependencies form a cycle' });
+});
