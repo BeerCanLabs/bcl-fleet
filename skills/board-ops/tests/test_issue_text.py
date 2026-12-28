@@ -29,6 +29,11 @@ class ReadIssueTest(unittest.TestCase):
         self.assertEqual(got["comments_left_out"] + len(got["comments"]), 9)
         self.assertTrue(got["comments"][-1]["text"].startswith("8 "), "the newest stay")
 
+    def test_quotes_and_line_breaks_do_not_make_it_longer_than_the_factory_takes(self):
+        said, got = read({ISSUE: {"title": "T", "body": '"\n' * 9_000}, COMMENTS: []})
+        self.assertLessEqual(len(said), 20_000)
+        self.assertGreater(got["text_cut"], 0)
+
     def test_bad_input(self):
         for bad in ({"repo": "x"}, {"number": 0}, {"number": "1/comments"}):
             self.assertEqual(read({}, **bad)[1]["error"], "input_invalid")

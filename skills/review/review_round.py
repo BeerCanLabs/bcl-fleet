@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import fleet_attempts
 import jurors
+import merge_gate
+import pin_check
 import tally
-from fleet_github import GateReadError, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
-from fleet_markers import format_marker, is_int, parse_verdict, redact
+from fleet_github import GateReadError, assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, redact, with_marker
+from round_tally import SHORTENED
 from fleet_write import WriteLost, check_text, comment, send
 
-#: The factory wakes Flo with review-outcome for a comment of another agent that holds this (its github-webhooks.ts).
-WAKES_FLOW = "<!-- sdlc-review: the fleet-verdict record is on the last line -->"
 #: What a later round gets from the one before.
 CARRIED = ("kept", "open_questions", "late_blockers")
 
@@ -50,7 +51,12 @@ def _clean(value, where: str = "the carried findings"):
         return redact(value, where)
     if isinstance(value, list):
         return [_clean(v, where) for v in value]
-    return {k: _clean(v, where) for k, v in value.items()} if isinstance(value, dict) else value
+    if not isinstance(value, dict):
+        return value
+    out = {k: _clean(v, where) for k, v in value.items()}
+    if out.get("finding") != value.get("finding"):
+        out["finding"] += SHORTENED  # with this the tally keeps its id, which it made from the full text
+    return out
 
 
 def _with_carry(report: str, carry: dict) -> str:
@@ -59,7 +65,11 @@ def _with_carry(report: str, carry: dict) -> str:
     if record is None:
         raise GateReadError("report_unreadable", "the tally's report has no readable record, so nothing was posted")
     said = report.rstrip().rpartition("\n")[0].rstrip()
-    return check_text(f"{said}\n\n{WAKES_FLOW}\n{format_marker('fleet-verdict', {**record, 'carry': _clean(carry)})}")
+    whole = f"{said}\n\n{format_marker('fleet-verdict', {**record, 'carry': _clean(carry)})}"
+    # A file name can look like a secret too. The round was paid for, so its report goes out without that.
+    for pattern in _SECRETS:
+        whole = pattern.sub("[redacted]", whole)
+    return check_text(whole)
 
 
 def _approve(pull: dict, head: str, said: str) -> None:
@@ -74,10 +84,10 @@ def _approve(pull: dict, head: str, said: str) -> None:
         raise GateReadError("approval_not_given", f"GitHub did not take the approval (status {status}). Rev's GitHub App needs pull requests: write and may not be the author.")
 
 
-def _open(repo: str, pr: int, head: str) -> dict:
+def _open(repo: str, pr: int, head: str, base: str) -> dict:
     """The pull request, when a verdict on this head may still be posted."""
     now = read_pull(repo, pr)
-    if now["head"] != head or now["state"] != "open":
+    if now["head"] != head or now["state"] != "open" or now["base"] != base:
         raise GateReadError("head_moved", "the pull request changed while the jurors ran, so their verdict is void; start a new round")
     waits = fleet_attempts.not_checked(now)
     if waits:
@@ -85,33 +95,95 @@ def _open(repo: str, pr: int, head: str) -> dict:
     return now
 
 
-def run(repo, pr, config=None, config_version=0, accepted_late_blockers=None) -> dict:
-    accepted = accepted_late_blockers or []
-    if not is_int(config_version) or config_version < 0 or not isinstance(accepted, list) or not all(isinstance(i, str) for i in accepted):
-        raise GateReadError("input_invalid", "config_version is a whole number and accepted_late_blockers a list of ids")
+def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
+    """The pin check of a deploy-repo pull request (process/pin-pull-requests.md). None: it takes the full round."""
+    result = pin_check.check(pull, settings)
+    if result["outcome"] != "approve":
+        return None
+    done = {"outcome": "approve", "kind": "pin_check", "head_sha": pull["head"], "started": 0, "approved": True}
+    for r in read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/reviews"):
+        if same_login(text(rec(r.get("user")).get("login")), reviewer) and r.get("state") == "APPROVED" and r.get("commit_id") == pull["head"] and parse_pin_check(text(r.get("body"))) == result["record"]:
+            return {**done, "already_reviewed": True, "posted": False}
+    assert_same_head(pull)
+    _approve(pull, pull["head"], pin_check.comment(result["record"]))
+    return {**done, "posted": True}
+
+
+def _count_again(pull: dict, settings: dict, last: dict, ids: list[str], max_loops) -> dict:
+    """The same round without the late blockers a person accepted (process/severity-rubric.md). They were all it held against the
+    pull request, so it is clean now, and no juror is asked again."""
+    none = {"head_sha": pull["head"], "started": 0, "posted": False}
+    not_green = checks_not_green(pull["repo"], pull["base"], pull["head"], settings["required_checks"])
+    if not_green:
+        return {**none, "outcome": "checks_not_green", "not_green": not_green}
+    attempts = fleet_attempts.run(pull["repo"], pull["number"], max_loops)
+    if attempts["stopped"]:
+        return {**none, "outcome": "story_stopped", "why": attempts["why"]}
+    record = {**last, "outcome": "approve", "late_blockers": 0, "late_blocker_ids": ids, "carry": {**_carry([("", last, "")]), "kept": [], "late_blockers": []}}
+    said = check_text(f"## Round {last.get('round')}, counted again\n\nHead: `{pull['head']}`\nOutcome: **approve**\nA person accepted the late blockers {', '.join(ids)}, and nothing else held this pull request.\n\n"
+                      + format_marker("fleet-verdict", record))
+    _approve(_open(pull["repo"], pull["number"], pull["head"], pull["base"]), pull["head"], said)
+    return {"outcome": "approve", "kind": last.get("kind"), "head_sha": pull["head"], "round": last.get("round"), "failed_attempts": attempts["failed_attempts"], "started": 0, "approved": True, "posted": True,
+            "accepted_late_blockers": ids, **comment(pull["repo"], pull["number"], said)}
+
+
+def _too_big(pull: dict, first: dict, records: list, config_version: int) -> dict:
+    """Says on the pull request that it has to be split, once for each commit. It is no failed attempt."""
+    out = {**first, "posted": False}
+    if first["outcome"] != "needs_split" or any(r["outcome"] == "needs_split" and r["head_sha"] == first["head_sha"] for _, r, _ in records):
+        return out
+    record = {"v": 1, "pr": pull["number"], "head_sha": first["head_sha"], "round": 0, "config_version": config_version, "outcome": "needs_split", "kind": "error", "jurors": []}
+    return {**out, **comment(pull["repo"], pull["number"], with_marker(f"**This pull request has to be split before it can be reviewed.** {first['reason']}", format_marker("fleet-verdict", record)))}
+
+
+def run(repo, pr, config=None, config_version=0) -> dict:
+    if not is_int(config_version) or config_version < 0:
+        raise GateReadError("input_invalid", "config_version is a whole number")
+    if rec(config).get("juror_count") != 0:
+        try:
+            tally._config(config)
+        except tally.InputError as err:
+            raise GateReadError("input_invalid", f"config: {err}") from None
     pull = read_pull(repo, pr)
-    reviewer = reviewer_login(read_settings(pull["repo"], pull["default_branch"]))
+    settings = read_settings(pull["repo"], pull["default_branch"])
+    reviewer = reviewer_login(settings)
     if not reviewer:
         raise GateReadError("reviewer_identity_not_configured", "Set FLEET_REVIEWER_LOGIN or review.reviewer_login, so the rounds of this pull request can be found.")
     if same_login(reviewer, pull["author"]):
         raise GateReadError("author_cannot_approve", "Rev wrote this pull request, so Rev does not review it.")
+    none = {"head_sha": pull["head"], "started": 0, "posted": False}
+    if pull["base"] != pull["default_branch"]:
+        # What a pull request changes depends on its base, and an approval stays when the base is changed later.
+        return {**none, "outcome": "not_the_default_branch", "reason": f"This pull request goes into {pull['base']}. It is reviewed once it goes into {pull['default_branch']}."}
+    waits = None if pull["state"] == "open" else "pull_request_not_open"
+    waits = waits or fleet_attempts.not_checked(pull)
+    if waits:
+        return {**none, "outcome": waits}
+    if (pin := _pin(pull, settings, reviewer)):
+        return pin
     records = _records(pull, reviewer)
-    here = [r for r in records if r[1]["head_sha"] == pull["head"] and r[1]["outcome"] != "review_error"]
-    if here and not accepted:
+    here = [r for r in records if r[1]["head_sha"] == pull["head"] and r[1]["outcome"] not in ("review_error", "needs_split")]
+    if here:
         # A second wake for a finished round pays for nothing. An approval whose report was lost gets its comment now.
-        where, record, said = here[-1]
-        missing = pull["state"] == "open" and not any(w == "comment" for w, _, _ in here)
-        return {"outcome": record["outcome"], "already_reviewed": True, "head_sha": pull["head"], "round": record.get("round"), "started": 0, **(comment(repo, pr, said) if missing else {})}
+        record, said = here[-1][1:]
+        gate = merge_gate.run(repo, pr)
+        if gate["reason"] == "late_blocker_accepted":
+            return _count_again(pull, settings, record, gate["accepted_late_blockers"], rec(config).get("max_retry_loops"))
+        missing = not any(where == "comment" and r == record for where, r, _ in here)
+        withdrawn = record["outcome"] == "approve" and gate["reason"] == "approval_withdrawn"
+        return {**none, "outcome": record["outcome"], "already_reviewed": True, "round": record.get("round"), "approved": record["outcome"] == "approve" and not withdrawn,
+                **({"reason": "Someone dismissed this approval. Rev does not give it again for the same commit; a new commit gets a new round."} if withdrawn else {}),
+                **({"posted": True, **comment(repo, pr, said)} if missing else {})}
 
     before = _carry(records)
     first = jurors.run(repo, pr, previous_kept=before["kept"], config=config)
     if "reviews" not in first:
-        return {**first, "posted": False}
+        return _too_big(pull, first, records, int(config_version))
     head = first["head_sha"]
     given = {k: v for k, v in (("juror_count", rec(config).get("juror_count")), ("max_retry_loops", rec(config).get("max_retry_loops")), ("keep_threshold", rec(config).get("keep_threshold"))) if v is not None}
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
                "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
-               "accepted_late_blockers": accepted, "config": given}
+               "config": given}
     started = first["started"]
     try:
         # A panel that is not full is a failed round; nobody votes on it.
@@ -135,7 +207,7 @@ def run(repo, pr, config=None, config_version=0, accepted_late_blockers=None) ->
     # After a failed round the next one still checks what was kept before it.
     kept = before["kept"] if result["outcome"] == "review_error" else result["kept"]
     said = _with_carry(result["report"], {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]})
-    now = _open(repo, pr, head)
+    now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
     if approved:
         _approve(now, head, said)

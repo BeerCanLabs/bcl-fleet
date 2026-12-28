@@ -42,19 +42,21 @@ def _merge(repo, pr, limit=None) -> dict:
         return {"merged": False, "reason": "not_the_default_branch", "head_sha": gate["head_sha"], "base": pull["base"]}
     allowed = rec(read(f"/repos/{repo}"))
     # A rebase makes new commits, which nobody reviewed.
-    method = "merge" if allowed.get("allow_merge_commit") is not False else "squash" if allowed.get("allow_squash_merge") is not False else None
-    if method is None:
-        return {"merged": False, "reason": "merge_method_not_allowed", "head_sha": gate["head_sha"]}
-    try:
-        # GitHub refuses when the head is another one by now.
-        status, made = send("PUT", f"/repos/{repo}/pulls/{pull['number']}/merge", {"sha": gate["head_sha"], "merge_method": method})
-    except WriteLost as err:
-        if merged():
-            return {"merged": True, "head_sha": gate["head_sha"], "method": method}
-        raise GateReadError("merge_not_done", f"{err}, and the pull request is not merged. Call this again.") from None
-    if status == 200 and made.get("merged") is True:
-        return {"merged": True, "head_sha": gate["head_sha"], "merge_sha": text(made.get("sha")), "method": method}
-    return {"merged": False, "reason": "github_refused", "status": status, "head_sha": gate["head_sha"]}
+    methods = [m for m, key in (("merge", "allow_merge_commit"), ("squash", "allow_squash_merge")) if allowed.get(key) is not False]
+    status = None
+    for method in methods:
+        try:
+            # GitHub refuses when the head is another one by now.
+            status, made = send("PUT", f"/repos/{repo}/pulls/{pull['number']}/merge", {"sha": gate["head_sha"], "merge_method": method})
+        except WriteLost as err:
+            if merged():
+                return {"merged": True, "head_sha": gate["head_sha"], "method": method}
+            raise GateReadError("merge_not_done", f"{err}, and the pull request is not merged. Call this again.") from None
+        if status == 200 and made.get("merged") is True:
+            return {"merged": True, "head_sha": gate["head_sha"], "merge_sha": text(made.get("sha")), "method": method}
+        if status != 405:  # 405: a rule of the branch does not take this method, for example a linear history
+            break
+    return {"merged": False, "head_sha": gate["head_sha"], **({"reason": "github_refused", "status": status} if methods else {"reason": "merge_method_not_allowed"})}
 
 
 def _trusted(repo: str, post: dict) -> bool:
@@ -62,24 +64,38 @@ def _trusted(repo: str, post: dict) -> bool:
     return user.get("type") == "Bot" or (text(user.get("login")) != "" and may_write(repo, text(user.get("login"))))
 
 
+def _since_restart(repo: str, numbers: list[int]) -> list[dict]:
+    """The comments on these, oldest first, after the last one a person of the team wrote: that restarts a stopped story."""
+    posts = sorted((c for n in dict.fromkeys(numbers) for c in read_all(f"/repos/{repo}/issues/{n}/comments")), key=lambda c: text(c.get("created_at")))
+    for i in reversed(range(len(posts))):
+        if rec(posts[i].get("user")).get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in text(posts[i].get("body")) and _trusted(repo, posts[i]):
+            return posts[i + 1:]
+    return posts
+
+
 def _record_qa(result, limit=None) -> dict:
-    """Gates one qa-result and posts the record of a failure, once for each head."""
+    """Gates one qa-result and posts the record of a failure, once for each head. A restart begins a new count, so it is posted again after one."""
     decision = qa_gate.run(result, limit)
     said = decision.pop("comment", None)
     if said is None:
         return {**decision, "posted": False}
-    failure = fleet_attempts.failure_of(said, int(result["pr"]))
-    for post in read_all(f"/repos/{result['repo']}/issues/{int(result['pr'])}/comments"):
-        if fleet_attempts.failure_of(text(post.get("body")), int(result["pr"])) == failure and _trusted(result["repo"], post):
+    pr = int(result["pr"])
+    failure = fleet_attempts.failure_of(said, pr)
+    for post in _since_restart(result["repo"], [pr, int(result["story"])]):
+        if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and _trusted(result["repo"], post):
             return {**decision, "posted": False, "already": True}
-    return {**decision, "posted": True, **comment(result["repo"], result["pr"], said)}
+    return {**decision, "posted": True, **comment(result["repo"], pr, said)}
 
 
 def _label(repo: str, number: int, on: bool) -> bool:
-    """Puts `blocked` on the story or takes it off. True when it changed."""
+    """Puts `blocked` on the story or takes it off. True when it changed. One a person put there is theirs to take off."""
     has = any(rec(i).get("name") == BLOCKED for i in rec(read(f"/repos/{repo}/issues/{number}")).get("labels") or [])
     if has == on:
         return False
+    if not on:
+        given = [e for e in read_all(f"/repos/{repo}/issues/{number}/timeline") if e.get("event") == "labeled" and rec(e.get("label")).get("name") == BLOCKED]
+        if not given or rec(given[-1].get("actor")).get("type") != "Bot":
+            return False
     try:
         status, _ = send("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": [BLOCKED]}) if on else send("DELETE", f"/repos/{repo}/issues/{number}/labels/blocked", {})
     except WriteLost as err:
@@ -94,16 +110,12 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     """Makes the pull request and the story say what the count of failed attempts says now."""
     attempts = fleet_attempts.run(repo, pr, limit)
     said = attempts.pop("comment", None)
-    posts = read_all(f"/repos/{repo}/issues/{attempts['pr']}/comments")
-    stops = [i for i, p in enumerate(posts) if read_marker(text(p.get("body")), "fleet-story-stopped") is not None and _trusted(repo, p)]
     out: dict = {**attempts, "posted": False}
     if said:
-        # Said already, unless a person wrote since: that may have been the restart before this stop.
-        told = bool(stops) and not any(rec(p.get("user")).get("type") == "User" for p in posts[stops[-1] + 1:])
-        if not told:
+        posts = _since_restart(repo, [*attempts["pulls"], *([attempts["story"]] if attempts["story"] else [])])
+        if not any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and _trusted(repo, p) for p in posts):
             out.update(posted=True, **comment(repo, attempts["pr"], said))
-    if attempts["story"] and (said or stops):
-        # Without a recorded stop the label is someone else's, for another reason.
+    if attempts["story"]:
         out["label_changed"] = _label(repo, attempts["story"], bool(said))
     return out
 

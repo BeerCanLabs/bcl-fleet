@@ -50,6 +50,8 @@ class Live(FakeGitHub):
         else:
             issue = path.split("/labels")[0]
             self.answers[issue] = {**self.answers[issue], "labels": [{"name": "blocked"}] if method == "POST" else []}
+            if method == "POST":
+                self.answers[issue + "/timeline" + PAGE].append({"event": "labeled", "actor": BOT, "label": {"name": "blocked"}})
         if self.lost:
             raise fleet_write.WriteLost("no answer")
         return 200, made
@@ -111,6 +113,10 @@ class MergeTest(unittest.TestCase):
         live.answers[f"/repos/{repo}"] = {"allow_merge_commit": False, "allow_squash_merge": False}
         got = call(live, "flow_ops_merge", repo=repo, pr=7)
         self.assertEqual((got["reason"], live.writes), ("merge_method_not_allowed", []), "never by rebase")
+        live, repo, head = merge_case()
+        live.status = 405
+        got = call(live, "flow_ops_merge", repo=repo, pr=7)
+        self.assertEqual(([w[2] for w in live.writes], got["merged"]), ([{"sha": head, "merge_method": m} for m in ("merge", "squash")], False), "a branch with a linear history takes only the second")
 
     def test_only_into_the_default_branch(self):
         live, repo, head = merge_case()
@@ -173,6 +179,26 @@ class RecordTest(unittest.TestCase):
         live.answers[comments].append({"id": 901, "user": DEV, "body": "go on", "created_at": "2026-03-02T00:00:00Z"})
         got = call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)
         self.assertEqual((got["stopped"], got["label_changed"], live.answers[f"/repos/{REPO}/issues/{STORY}"]["labels"]), (False, True, []), got)
+
+    def test_a_restart_begins_a_new_count_and_a_stranger_starts_nothing(self):
+        comments = f"/repos/{REPO}/issues/{PR}/comments{PAGE}"
+        live = story(*map(failed, range(5)))
+        call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)
+        for n in range(3):
+            live.answers[comments].append({"id": 900 + n, "user": STRANGER, "body": "hi", "created_at": f"2026-03-0{n + 1}T00:00:00Z"})
+            self.assertFalse(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["posted"])
+        live = story(*map(failed, range(4)), (BOT, fleet_attempts.qa_comment(result(), True)), (DEV, "go on"))
+        got = call(live, "flow_ops_record_qa", result=result())
+        self.assertEqual((got["posted"], got["failed_attempts"]), (True, 1), got)
+        self.assertEqual(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["failed_attempts"], 1)
+
+    def test_whose_label_it_is_decides_and_not_which_pull_request(self):
+        issue, timeline = f"/repos/{REPO}/issues/{STORY}", f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"
+        for who, off in ((BOT, True), (DEV, False)):
+            live = story(labels=["blocked"])  # this pull request has no record of the stop
+            live.answers[timeline].append({"event": "labeled", "actor": who, "label": {"name": "blocked"}})
+            got = call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)
+            self.assertEqual((got["label_changed"], live.answers[issue]["labels"] == []), (off, off))
 
     def test_a_label_set_for_another_reason_stays(self):
         live = story(labels=["blocked"])

@@ -22,7 +22,7 @@ export const SHARED_FILES = {
   'tally.py': { from: 'skills/tally/tally.py', to: ['review'] },
   'round_tally.py': { from: 'skills/tally/round_tally.py', to: ['review'] },
   'merge_rules.py': { from: 'skills/board-ops/merge_rules.py', to: ['flow-ops'] },
-  'merge_gate.py': { from: 'skills/board-ops/merge_gate.py', to: ['flow-ops'] },
+  'merge_gate.py': { from: 'skills/board-ops/merge_gate.py', to: ['flow-ops', 'review'] },
   'fleet_attempts.py': { from: 'skills/review/fleet_attempts.py', to: ['board-ops', 'flow-ops', 'qa', 'self-check'] },
   'rule_change.py': { from: 'skills/rules/rule_change.py', to: ['board-ops', 'flow-ops', 'self-check'] },
   'rule_sections.py': { from: 'skills/rules/rule_sections.py', to: ['board-ops', 'flow-ops', 'self-check'] },
