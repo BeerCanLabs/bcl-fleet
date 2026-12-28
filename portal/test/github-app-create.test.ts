@@ -311,7 +311,7 @@ test('the GitHub Apps step lists each fleet agent with its state and what to do 
   const ff = await fakeFactory({
     installs: {
       'acme-archie': owner({ installed: false, error: 'not_installed', installUrl: `${GITHUB}/apps/acme-archie-app/installations/new` }),
-      'acme-cody': owner({ installed: true, repositorySelection: 'selected', repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' } }),
+      'acme-cody': owner({ installed: true, repositorySelection: 'selected', repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' } }),
       'acme-rev': owner({ installed: true, repositories: ['acme/web'], permissions: { metadata: 'read', contents: 'read' } }),
       'acme-tessa': { configured: true, owners: [] },
     },
@@ -331,7 +331,7 @@ test('the GitHub Apps step lists each fleet agent with its state and what to do 
     assert.equal(by.archie!.installUrl, `${GITHUB}/apps/acme-archie-app/installations/new`);
     assert.equal(by.cody!.state, 'installed');
     assert.equal(by.rev!.state, 'missing-permissions');
-    assert.match(by.rev!.detail, /lacks pull_requests:write, checks:read, statuses:read/);
+    assert.match(by.rev!.detail, /lacks pull_requests:write, issues:write, checks:read, statuses:read/);
     assert.equal(by.tessa!.state, 'not-installed');
     assert.equal(by.tessa!.installUrl, undefined, 'with no install page named, the portal finds it through the factory');
     assert.ok(ff.calls.every((c) => c.method === 'GET'), 'listing makes no factory write');

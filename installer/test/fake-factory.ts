@@ -315,8 +315,8 @@ export class FakeFactory {
     const minimum: Record<string, Record<string, string>> = {
       flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
       archie: { metadata: 'read', contents: 'read', issues: 'write' },
-      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read' },
-      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', checks: 'read', statuses: 'read' },
+      cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
+      rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
       tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
       thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
     };
