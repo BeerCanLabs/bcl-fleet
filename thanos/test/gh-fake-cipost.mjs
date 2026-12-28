@@ -1,4 +1,5 @@
 // Local fake of the GitHub API for cipost.test.ts. Arguments: request log file, file holding the pull requests for a commit.
+// It prints its port once it listens.
 import { createServer } from 'node:http';
 import { appendFileSync, readFileSync } from 'node:fs';
 const [logFile, pullsFile] = process.argv.slice(2);
@@ -14,4 +15,4 @@ createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req
   const m = p.match(/\/issues\/comments\/(\d+)$/);
   if (m && req.method === 'PATCH') { const c = comments.find((c) => c.id === Number(m[1])); if (c) c.body = JSON.parse(b).body; return send(200, { html_url: 'c' + m[1] }); }
   send(404, {});
-}); }).listen(4882, '127.0.0.1');
+}); }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });

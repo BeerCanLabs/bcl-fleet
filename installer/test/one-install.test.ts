@@ -25,9 +25,9 @@ test('Thanos has his own GitHub App secret references and minimum permissions fo
     metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read',
   });
   assert.equal(thanos.github?.required.contents, 'read');
-  assert.deepEqual(thanos.skills.map((s) => s.id), ['aws-deploy']);
+  assert.deepEqual(thanos.skills.map((s) => s.id), ['aws-deploy', 'rules']);
   const tessa = definition.roles.find((r) => r.role === 'tessa')!;
-  assert.deepEqual(tessa.skills.map((s) => s.id), ['qa', 'qa-browser', 'qa-load']);
+  assert.deepEqual(tessa.skills.map((s) => s.id), ['qa', 'qa-browser', 'qa-load', 'rules']);
 });
 
 test('Finley check reads the registry and never writes', async () => {

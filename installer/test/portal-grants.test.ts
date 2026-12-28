@@ -131,7 +131,8 @@ test('a factory without agent calls to add-ons: those skills and grants are left
     assert.match(r.text, /aws-deploy 0\.0\.2 was not put on acme-thanos: this fleet version needs a factory that supports agent calls to add-ons/);
     assert.match(r.text, /open step {2}acme-tessa: .*needs a factory that supports agent calls to add-ons/);
     assert.equal(r.code, 4, 'parked on open steps, not failed');
-    assert.deepEqual(f.agents.get('acme-thanos')!.skills, [{ id: 'aws-deploy', version: '0.0.1' }], 'it keeps the version it has');
+    const rules = definition.roles.find((r) => r.role === 'thanos')!.skills.find((s) => s.id === 'rules')!;
+    assert.deepEqual(f.agents.get('acme-thanos')!.skills, [{ id: 'aws-deploy', version: '0.0.1' }, { id: 'rules', version: rules.version }], 'it keeps the version it has, and gets the skill that needs no add-on');
     assert.ok(!f.skillUploads.some((u) => ['aws-deploy', 'qa'].includes(u.id)));
     assert.ok(f.skillUploads.some((u) => u.id === 'board-ops'));
     assert.ok(f.addons.has('fleet'));
