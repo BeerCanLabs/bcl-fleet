@@ -12,8 +12,9 @@ tools:
   plan_ops_hand_over_map: { inputs: { required: [repo, epic, map], optional: [dryRun] }, outputs: { required: [ok, version], optional: [already, comment_url] } }
   plan_ops_save_story:    { inputs: { required: [repo, epic, key, title, text], optional: [replaces_sha256, dryRun] }, outputs: { required: [ok, number, created, changed, url, text_sha256] } }
 rules:
-  - 'the order: read the PRD, save each epic, write its map with epic.number set to that issue, check the map with intent_map_validate, hand it over with plan_ops_hand_over_map, and wake Flo with the repo and the epic only'
+  - 'the order: read the PRD, save each epic, write its map with epic.number set to that issue, check the map with intent_map_validate, hand it over with plan_ops_hand_over_map, and wake Flo with wake_agent, the repo and the epic only'
   - texts follow the templates of epics and stories (process/templates), front matter first. Write {{number}} where the issue names itself, as in "#{{number}}"
+  - once a story exists, add it to the epic's stories list and to its slice on the map, or it can never be Ready (process/definition-of-ready.md)
   - stories come only after the product team approved the map (process/grooming.md). epic_unapproved means wait; never ask for the label yourself and never put it on
   - to change a text, read it first, keep what others wrote, and give its text_sha256 as replaces_sha256. text_changed means someone changed it since; read it again
   - a changed map gets a higher version and is handed over again, on the same epic

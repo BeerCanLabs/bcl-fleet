@@ -13,7 +13,7 @@ const CANNOT = [
 export const AGENT_WORK_LABEL = 'Agents do all of their work on the factory';
 export const AGENT_WORK_DETAIL = `Not ready, and nothing you can set up changes it yet: ${CANNOT.join('; ')}. `
   + 'Building, testing and deploying wait for two factory features, a workspace for coding agents and a connector for CI jobs. The GitHub work waits for tools in the fleet. '
-  + "Until then people do these steps. Rev reviews and approves and Flo merges with tools of their own, but nothing starts Flo when Rev is done, so a person does. Flo's merge check counts only Rev's own approval, not a person's.";
+  + "Until then people do these steps. Rev reviews and approves and Flo merges with tools of their own. A comment of your team on GitHub starts no agent yet, so tell Flo. Her merge check counts only Rev's own approval, not a person's.";
 
 /** Chat a factory can have and the fleet cannot use: nothing in the fleet or the shared runtime reads or answers there. */
 const CHAT_NOT_YET: Record<string, string> = { slack: 'Slack', teams: 'Microsoft Teams' };
