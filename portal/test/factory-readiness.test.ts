@@ -24,6 +24,7 @@ interface Opts {
   catalog?: Row[];
   /** The factory's helper list; by default it has the fleet's juror helper with no model. */
   helpers?: unknown;
+  helpersStatus?: number;
   models?: Record<string, { status?: number; currentModel?: string | null; policyModel?: string; allowed?: string[] }>;
 }
 
@@ -74,7 +75,7 @@ async function fakeFactory(opts: Opts = {}) {
       const finley = opts.finley === undefined ? { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING' } : opts.finley;
       return json(200, [...(opts.agents ?? ROLES.map((r) => ({ id: `${company}-${r}`, state: 'SLEEPING' }))), ...(finley ? [finley] : [])]);
     }
-    if (url.pathname === '/api/v1/registry/subagents') return json(200, opts.helpers ?? [{ id: `${company}-juror`, approvedModels: [] }]);
+    if (url.pathname === '/api/v1/registry/subagents') return json(opts.helpersStatus ?? 200, opts.helpers ?? [{ id: `${company}-juror`, approvedModels: [] }]);
     if (url.pathname === '/api/v1/models') {
       if (opts.catalogStatus && opts.catalogStatus !== 200) return json(opts.catalogStatus, { error: 'refused' });
       return json(200, { items: opts.catalog ?? [{ id: 'model-economy', approved: true }, { id: 'model-old', approved: false }] });
@@ -363,6 +364,16 @@ test('the setup data has each juror\'s model and price, read from the factory', 
     assert.equal(r.items.jurors!.state, 'not-ready');
     assert.match(r.items.jurors!.detail, /Juror 1: big, .*does not name it as economy; Juror 2: free, .*no full price for it; Juror 3: gone, it is not in the factory's model list/);
   }, env);
+  // Votes take the models from the end, so a fourth one counts too.
+  await run({ catalog: odd, helpers: helpers('eco-a', 'eco-b', 'eco-c', 'big') }, (r) => {
+    const item = r.items.jurors as Item & { jurors: unknown[] };
+    assert.equal(item.state, 'not-ready');
+    assert.equal(item.jurors.length, 3);
+    assert.match(item.detail, /Votes and replacements also use: big, .*does not name it as economy/);
+  }, env);
+  // The helper goes with the Rev that was found, also when no company is set.
+  await run({ catalog, helpers: helpers('eco-a', 'eco-b', 'eco-c') }, (r) => assert.equal(r.items.jurors!.state, 'ready', r.items.jurors!.detail));
+  await run({ catalog, helpersStatus: 403 }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: the factory's helper list could not be read/), env);
   await run({ catalog, helpers: [] }, (r) => assert.match(r.items.jurors!.detail, /^Not ready: the juror helper acme-juror is not on the factory/), env);
   await run({ catalog, helpers: [{ id: 'acme-juror' }] }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: .*does not say which models acme-juror may use/), env);
   await run({ catalogStatus: 500 }, (r) => assert.match(r.items.jurors!.detail, /^Not checked: the factory's model list could not be read/), { PORTAL_FLEET_COMPANY: 'acme' });

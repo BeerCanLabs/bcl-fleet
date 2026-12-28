@@ -146,7 +146,7 @@ test('each juror has the model Rev\'s juror tool gives it, with its price; what 
     { name: 'eco-blocked', tier: 'economy', blocked: true }, { name: 'eco-old', tier: 'economy', approved: false }, { name: 'std', tier: 'standard', price: { inputPerMTok: 1, outputPerMTok: 2 } },
   ];
   const none = { inputPerMTok: null, outputPerMTok: null };
-  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'eco-b'], catalog, 3, 'economy'), [
+  assert.deepEqual(pickJurors(['eco-a', 'eco-b'], catalog, 3, 'economy'), [
     { juror: 'juror-1', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
     { juror: 'juror-2', model: 'eco-b', tier: 'economy', inputPerMTok: null, outputPerMTok: 1, problem: 'the factory\'s model list names no full price for it' },
     { juror: 'juror-3', model: null, tier: null, ...none, problem: 'the juror helper has no other approved model for it' },
@@ -156,6 +156,11 @@ test('each juror has the model Rev\'s juror tool gives it, with its price; what 
     { juror: 'juror-2', model: 'eco-blocked', tier: 'economy', ...none, problem: 'the factory does not approve it' },
     { juror: 'juror-3', model: 'eco-old', tier: 'economy', ...none, problem: 'the factory does not approve it' },
     { juror: 'juror-4', model: 'gone', tier: null, ...none, problem: 'it is not in the factory\'s model list' },
+    { juror: 'spare', model: 'eco-a', tier: 'economy', inputPerMTok: 0.1, outputPerMTok: 0.5 },
+  ]);
+  // The tool takes the list as it is, so a model listed twice runs two jurors; past the count are votes and replacements.
+  assert.deepEqual(pickJurors(['eco-a', 'eco-a', 'std'], catalog, 2, 'economy').map((j) => [j.juror, j.model, j.problem]), [
+    ['juror-1', 'eco-a', undefined], ['juror-2', 'eco-a', 'another juror has the same model'], ['spare', 'std', 'the factory\'s model list does not name it as economy'],
   ]);
   assert.equal(pickJurors([], catalog, 1, 'economy')[0]!.problem, 'the juror helper has no approved model for it');
 });
