@@ -101,7 +101,7 @@ Resources:
         PR and main CI for BeerCanLabs/bcl-fleet: secret scan, dependency audit, tests and type checks.
         Webhook on pull requests against main and pushes to main; reports a GitHub commit status named test.
       ServiceRole: !GetAtt ServiceRole.Arn
-      ConcurrentBuildLimit: 3
+      ConcurrentBuildLimit: 10
       TimeoutInMinutes: 20
       QueuedTimeoutInMinutes: 20
       Source:

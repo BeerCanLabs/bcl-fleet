@@ -115,8 +115,9 @@ An exact version is not the one AWS keeps ready on its build hosts, so a build m
 
 ## When no build starts
 
-The project runs at most three builds at a time (`ConcurrentBuildLimit`). A push that arrives while three are running gets no build and
-no `test` status, and GitHub shows it as pending. Push again with your next change once a build has ended.
+The project runs a limited number of builds at a time (`ConcurrentBuildLimit`, 10 in the template). A push that arrives while
+that many are running gets no build and no `test` status, and GitHub shows it as pending for good. It is not queued:
+push again with your next change, or merge `main` into the branch, once a build has ended.
 
 This follows the same CloudFormation pattern as `BeerCanLabs/submind-aws` and
 `BeerCanLabs/agentic-sdlc`. GitHub Actions is what those repos also use, but this repo's write
