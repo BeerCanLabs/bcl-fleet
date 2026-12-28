@@ -9,7 +9,7 @@ import { ConfigResolver, FileConfigStore, InMemoryConfigStore, InMemoryLastResol
 test('defaults are valid and match process/tunables.md headline values', () => {
   assert.deepEqual(validateConfig(DEFAULTS), []);
   assert.equal(DEFAULTS.review.juror_count, 3);
-  assert.equal(DEFAULTS.review.max_retry_loops, 3);
+  assert.equal(DEFAULTS.review.max_retry_loops, 5);
   assert.equal(DEFAULTS.review.diff_split_limit_bytes, 60_000);
   assert.equal(DEFAULTS.phase.duration_hours, null);
   assert.equal(DEFAULTS.phase.budget_usd, null);
@@ -21,7 +21,7 @@ test('defaults are valid and match process/tunables.md headline values', () => {
 test('overrides merge onto defaults; arrays replace', () => {
   const c = resolveConfig({ review: { juror_count: 0 }, dor: { signers: [{ role: 'lead', lenses: ['product', 'design', 'architecture', 'security', 'testability'], min: 1 }] } });
   assert.equal(c.review.juror_count, 0);
-  assert.equal(c.review.max_retry_loops, 3);
+  assert.equal(c.review.max_retry_loops, 5);
   assert.equal(c.dor.signers.length, 1);
   assert.deepEqual(validateConfig(c), []);
 });
@@ -182,10 +182,9 @@ test('UX Designer is off unless fleet.uxDesigner is configured; model and verdic
 
 test('QA tunables default to unset; decided values validate; invented keys fail', () => {
   assert.equal(DEFAULTS.qa.relative_to_review, null);
-  assert.equal(DEFAULTS.qa.failure_counts_toward_send_back_limit, null);
   assert.equal(DEFAULTS.qa.model_tier, null);
   assert.deepEqual(validateConfig(DEFAULTS), []);
-  assert.deepEqual(validateConfig(resolveConfig({ qa: { relative_to_review: 'before-review', failure_counts_toward_send_back_limit: false, model_tier: 'standard' } })), []);
+  assert.deepEqual(validateConfig(resolveConfig({ qa: { relative_to_review: 'before-review', model_tier: 'standard' } })), []);
   assert.match(validateConfig(resolveConfig({ qa: { relative_to_review: 'during-review' } } as never)).join('\n'), /qa.relative_to_review/);
   assert.match(validateConfig(resolveConfig({ qa: { model: 'gpt' } } as never)).join('\n'), /unknown key qa.model/);
 });

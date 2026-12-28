@@ -74,18 +74,20 @@ function count(input: RoundInput, record: RoundRecord): RoundResult {
 function write(input: RoundInput, record: RoundRecord, artifact: RoundArtifact, ballots: Ballot[], reason?: string) {
   // One that the tally made an owner question is on that list instead, and holds nothing (process/review-loop.md).
   const asked = new Set(artifact.merged.filter((m) => m.late && m.open_question !== undefined).map((m) => m.id));
-  // Voted on and not kept: only a full vote at the round limit can do that.
+  // Voted on and not kept: only a full vote on the last attempt can do that.
   const voted = artifact.outcome !== 'review_error' && lateNeedsVote(input.config, input.prior_send_backs);
   const need = effectiveThreshold(input.config, 'blocker', ballots.length);
   const lost = new Set(voted ? artifact.merged.filter((m) => m.late && (m.kept_by ?? []).length < need).map((m) => m.id) : []);
   const late_blockers = lateOf(input, record).filter((f) => !asked.has(f.id)).map((f) => (lost.has(f.id) ? { ...f, open: false, dropped: true as const } : f));
   const carried = carriedQuestions(input.prior_open_questions ?? [], artifact.merged);
   const marker = renderMarker(artifact, record.reviews, ballots, late_blockers, carried);
-  const report = renderReport({ ...artifact, reviews: record.reviews, ballots, reason, late: late_blockers, carried });
+  const report = renderReport({ ...artifact, max_retry_loops: input.config.max_retry_loops, reviews: record.reviews, ballots, reason, late: late_blockers, carried });
   return { outcome: artifact.outcome, artifact, marker, report: withMarker(report, marker), late_blockers };
 }
 
+/** A round that ended without a verdict. It is a failed attempt when jurors ran (process/review-loop.md). */
 function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResult {
+  const send_backs = input.prior_send_backs + (record.reviews.length ? 1 : 0);
   const artifact = artifactOf({
     pr: input.pr,
     head_sha: input.head_sha,
@@ -96,13 +98,13 @@ function fail(input: RoundInput, record: RoundRecord, reason: string): RoundResu
     reviews: record.reviews,
     merged: record.merged,
     votes: record.ballots.flatMap((b) => b.votes),
-    send_backs: input.prior_send_backs,
+    send_backs,
   });
   return {
     kind: 'error',
     record: { ...record, stage: 'done' },
     ...write(input, record, artifact, record.ballots, reason),
-    send_backs: input.prior_send_backs,
+    send_backs,
     kept: [],
     open_questions: [],
     reason,
@@ -188,7 +190,7 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
   record.merged = merged;
 
   record.stage = 'voting';
-  // One vote for everything: at the round limit the late blockers are on the same ballot.
+  // One vote for everything: on the last attempt the late blockers are on the same ballot.
   const voters = voterList([...merged, ...voteOnLate]);
   const mergedIds = voters.map((m) => m.id);
   const pass2Models = [...runtime.models].reverse();

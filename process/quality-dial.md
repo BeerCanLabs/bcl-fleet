@@ -42,10 +42,11 @@ Rev's own review, because Rev does not review.
    to Cody.
 7. **Later rounds.** After a send-back, jurors check that the previous kept findings are fixed and review only the
    lines changed since the previously reviewed head. A blocker found on an unchanged line is not voted on; it
-   sends the pull request back like a kept one, and at the round limit the jury votes on it before it can close the pull request ([severity-rubric.md](severity-rubric.md#a-blocker-found-late)).
+   sends the pull request back like a kept one, and on the last attempt the jury votes on it before it can close the pull request ([severity-rubric.md](severity-rubric.md#a-blocker-found-late)).
 8. **Failed juror review.** A failed, timed-out or unusable review is asked once more, then replaced by another
    approved model. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
-   with `review-error` and no approval and no send-back.
+   with `review-error` and no approval and no send-back. It counts as one of the story's failed attempts
+   ([review-loop.md](review-loop.md#when-a-story-stops)).
 
 The round report names, for each finding, who raised it, each vote, and who kept it.
 9. On a front-end story, Rev also requires a visual or browser check and a preview link in the PR body

@@ -32,17 +32,29 @@ interface CodeBuildBuild {
   artifacts?: { location?: string; sha256sum?: string };
 }
 
+/** A build this deploy job does not deploy. `failed`: the build itself did not succeed. */
+export class BuildRefused extends Error {
+  readonly sha?: string;
+  readonly pr?: number;
+  readonly failed: boolean;
+  constructor(why: string, at: { sha?: string; pr?: number }, failed: boolean) {
+    super('this build is not deployed: ' + why);
+    this.sha = at.sha; this.pr = at.pr; this.failed = failed;
+  }
+}
+
 /** Check CodeBuild's record of a build against what this deploy job accepts. Throws with the reason it is refused. */
 export function verifyBuild(env: EnvironmentRecord, build: CodeBuildBuild, want: BuildExpectation): VerifiedBuild {
-  const refuse = (why: string): never => { throw new Error('this build is not deployed: ' + why); };
-  if (build.projectName !== want.project) refuse('it is a build of project ' + String(build.projectName) + ', not ' + want.project);
-  if (build.buildStatus !== 'SUCCEEDED') refuse('its status is ' + String(build.buildStatus));
-  if (want.repo && repoFromUrl(build.source?.location)?.toLowerCase() !== want.repo.toLowerCase()) refuse('its source is not the repository ' + want.repo);
   const sha = build.resolvedSourceVersion ?? '';
-  if (!/^[0-9a-f]{40}$/.test(sha)) refuse('CodeBuild does not say which commit it built');
   // Pull request builds have pr/<n>; push builds have the branch or the commit. Either may end in ^{<commit>}.
   const version = (build.sourceVersion ?? '').replace(/\^\{[0-9a-f]{40}\}$/, '');
   const pr = /^pr\/([1-9][0-9]{0,8})$/.exec(version);
+  const known = { ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}), ...(pr ? { pr: Number(pr[1]) } : {}) };
+  const refuse = (why: string, failed = false): never => { throw new BuildRefused(why, known, failed); };
+  if (build.projectName !== want.project) refuse('it is a build of project ' + String(build.projectName) + ', not ' + want.project);
+  if (build.buildStatus !== 'SUCCEEDED') refuse('its status is ' + String(build.buildStatus), true);
+  if (want.repo && repoFromUrl(build.source?.location)?.toLowerCase() !== want.repo.toLowerCase()) refuse('its source is not the repository ' + want.repo);
+  if (!/^[0-9a-f]{40}$/.test(sha)) refuse('CodeBuild does not say which commit it built');
   if (!pr && ![sha, want.branch, 'refs/heads/' + want.branch].includes(version)) refuse('it was started for ' + (version || 'an unknown version') + ', which is neither a pull request nor the branch ' + want.branch);
   const at = `arn:aws:s3:::${cicdNames(env).stateBucket}/${UNTRUSTED_PREFIX}/`;
   const location = build.artifacts?.location ?? '';
@@ -63,6 +75,7 @@ const BUILD_ID = /^(arn:aws:codebuild:[a-z0-9-]+:[0-9]{12}:build\/)?([A-Za-z0-9_
 export async function readBuild(env: EnvironmentRecord, buildId: string, want: BuildExpectation, exec: Exec = run): Promise<VerifiedBuild> {
   if (!BUILD_ID.test(buildId)) throw new Error('--build-id must be a CodeBuild build id or its ARN');
   const c = await resolveCredentialAsync('aws', env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const r = await exec('aws', ['codebuild', 'batch-get-builds', '--ids', buildId, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) });
   let build: CodeBuildBuild | undefined;
   try { build = (JSON.parse(r.stdout) as { builds?: CodeBuildBuild[] }).builds?.[0]; } catch { /* reported below */ }
@@ -73,6 +86,7 @@ export async function readBuild(env: EnvironmentRecord, buildId: string, want: B
 /** Copy the verified build's image into the product's image store. Returns the image by digest. */
 export async function pushVerifiedImage(env: EnvironmentRecord, b: VerifiedBuild, exec: Exec = run): Promise<string> {
   const c = await resolveCredentialAsync('aws', env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const childEnv = credentialChildEnv(c);
   const dir = await mkdtemp(join(tmpdir(), 'thanos-build-'));
   try {

@@ -23,6 +23,9 @@ export function carriedQuestions(prior: PriorQuestion[], merged: MergedFinding[]
 /** A late blocker has its own part of the report, unless it became a question for the owner. */
 const listed = (m: MergedFinding) => !m.late || m.open_question !== undefined;
 
+const STORY_STOPS = 'The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count.';
+export const EPIC_STOPS = 'The epic is held for a person: it reached the limit of failed attempts.';
+
 /** The report for people. Post it through withMarker, which escapes comment openers and adds the record. */
 export function renderReport(input: {
   pr: number;
@@ -34,8 +37,11 @@ export function renderReport(input: {
   merged: MergedFinding[];
   ballots: Ballot[];
   send_backs: number;
+  max_retry_loops: number;
   reason?: string;
   later_scope?: string;
+  /** Said when this round was the last attempt. */
+  stops?: string;
   /** Pull request rounds only: late blockers of this head, and the questions earlier rounds left open. */
   late?: LateBlocker[];
   carried?: PriorQuestion[];
@@ -45,12 +51,13 @@ export function renderReport(input: {
     '',
     `Head: \`${input.head_sha}\``,
     `Outcome: **${input.outcome}** (${input.kind})`,
-    `Send-backs: ${input.send_backs}`,
+    `Failed attempts: ${input.send_backs} of ${input.max_retry_loops}`,
   ];
   if (input.round > 1) {
     lines.push(input.later_scope ?? 'Scope: previous kept findings and only the lines changed since the last reviewed head.');
   }
   if (input.reason) lines.push(`Reason: ${oneLine(input.reason)}`);
+  if ((input.outcome === 'close_rethink' || input.outcome === 'review_error') && input.send_backs >= input.max_retry_loops) lines.push(input.stops ?? STORY_STOPS);
   lines.push('', '### Pass 1 reviews', '');
   for (const review of input.reviews) {
     lines.push(`- ${review.juror} (${review.status}): ${review.findings.length} finding(s)`);
@@ -82,7 +89,7 @@ export function renderReport(input: {
   }
   if (input.late) {
     if (input.late.length) {
-      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. At the round limit the jury votes on it, and only a kept one closes the pull request.', '');
+      lines.push('', '### Late blockers', '', 'Found on lines the round did not change, so not voted on. An open one sends the pull request back to Cody like any kept blocker. A person who may write to the repo can comment `late blocker: accept` instead; nothing waits for that. On the last attempt the jury votes on it, and only a kept one closes the pull request.', '');
       for (const f of input.late) lines.push(`- ${f.id} (${f.open ? 'open' : f.dropped ? 'not kept by the vote' : 'accepted'}) ${f.raised_by}: ${locationOf(f)} — ${textOf(f)}`);
     }
     return lines.join('\n');
