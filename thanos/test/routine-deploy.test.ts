@@ -2,7 +2,7 @@
 // CodeBuild and Cloud Build run them, with stand-in cloud programs and a stand-in factory that counts who is started.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -14,7 +14,7 @@ import { awsBuildspec, gcpCloudBuild } from '../src/cicd.ts';
 import type { Exec } from '../src/exec.ts';
 import { validateEnvironment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { packTool } from '../src/tool.ts';
-import { factoryAddress, wakeThanos } from '../src/wake.ts';
+import { factoryAddress, wakeCommand, wakeThanos } from '../src/wake.ts';
 import { takeTurn, startTesting, type Turn } from '../src/turns.ts';
 import { fileStore } from '../src/shared-store.ts';
 import { switchedOn } from './switched-on.ts';
@@ -23,7 +23,7 @@ const { parse } = createRequire(join(import.meta.dirname, '../../portal/package.
 
 const SHA = '3'.repeat(40);
 const DIGEST = 'sha256:' + '9'.repeat(64);
-const TOKEN = 'stand-in-wake-token-0123456789';
+let SECRET = 'stand-in-hook-secret-0123456789';
 const REPO = 'example-org/notes';
 const BUILD_ID = 'arn:aws:codebuild:us-east-1:123456789012:build/bcl-notes-test-build:0a1b2c3d-0000-4000-8000-000000000001';
 const LOCATION = 'arn:aws:s3:::bcl-notes-test-fleet-state/untrusted-builds/0a1b2c3d-0000-4000-8000-000000000001/image.zip';
@@ -33,18 +33,34 @@ const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-p
 // An address of its own on this machine: the port is always 8080, and two runs of this suite may not meet.
 const APP_ADDRESS = `127.${1 + Math.floor(Math.random() * 254)}.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 
-interface Wake { path: string; key: string; auth: string; input: { event: { type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } }; startKey: string } }
+interface Wake { path: string; delivery: string; input: { source: string; event: { id: string; type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } } } }
+/** The runs the factory started. */
 const wakes: Wake[] = [];
+let refused = 0;
 let factory: Server; let app: Server; let factoryUrl = ''; let appUrl = '';
 /** What the deployed product answers on /health. */
 let health: Record<string, unknown> = {};
+/** What a job is given as the hook's secret; the right one unless a test says otherwise. */
+const job = { get secret() { return given ?? SECRET; } };
+let given: string | undefined;
 /** What the factory answers a start with. */
 let answer = 202;
+let state = 'STARTING';
 
 before(async () => {
+  // As the factory does it: the body is checked against its signature, and one delivery id starts one run.
   factory = createServer((q, r) => {
-    let b = ''; q.on('data', (d) => { b += d; });
-    q.on('end', () => { wakes.push({ path: q.url!, key: String(q.headers['idempotency-key']), auth: String(q.headers.authorization), input: JSON.parse(b).input }); r.writeHead(answer, { 'content-type': 'application/json' }); r.end('{"runId":"run-1","state":"STARTING"}'); });
+    const parts: Buffer[] = []; q.on('data', (d: Buffer) => parts.push(d));
+    q.on('end', () => {
+      const body = Buffer.concat(parts);
+      const say = (status: number, o: object) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
+      if (q.headers['x-factory-signature'] !== 'sha256=' + createHmac('sha256', SECRET).update(body).digest('hex')) { refused++; return say(401, { error: 'bad_webhook_signature' }); }
+      const delivery = String(q.headers['x-github-delivery']);
+      if (!/^[A-Za-z0-9-]{1,64}$/.test(delivery)) return say(400, { error: 'missing_delivery_id' });
+      if (wakes.some((w) => w.delivery === delivery)) return say(200, { ok: true, duplicate: true });
+      wakes.push({ path: q.url!, delivery, input: JSON.parse(body.toString('utf8')) });
+      say(answer, { runId: 'run-1', state });
+    });
   });
   app = createServer((_q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(health)); });
   await new Promise<void>((r) => factory.listen(0, '127.0.0.1', () => r()));
@@ -83,7 +99,7 @@ async function machine(env: EnvironmentRecord, over: { build?: object; fail?: st
   const realCurl = spawnSync('bash', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim();
   program(join(bin, 'curl'), failing + `case "$*" in *nodejs.org*) cp ${dir}/node.tgz "$3" ;; *go-containerregistry*) cp ${dir}/crane.tgz "$3" ;; *) exec ${realCurl} "$@" ;; esac\n`);
   // The two public downloads are stand-ins, so their published checksums cannot match; the tool's is really checked.
-  program(join(bin, 'sha256sum'), `line=$(cat); case "$line" in *tool.tgz*) echo "$line" | /usr/bin/env -i PATH=/usr/bin:/bin sha256sum -c - ;; esac\n`);
+  program(join(bin, 'sha256sum'), `[ "$1" = -c ] || exec /usr/bin/env -i PATH=/usr/bin:/bin sha256sum; line=$(cat); case "$line" in *tool.tgz*) echo "$line" | /usr/bin/env -i PATH=/usr/bin:/bin sha256sum -c - ;; esac\n`);
   program(join(bin, 'aws'), failing + `case "$*" in
   "s3 sync "*) cp -r ${bucket}/environments/. "$4" ;;
   "s3 cp s3://"*"/tools/"*) cp ${dir}/tool.tgz "$4" ;;
@@ -124,18 +140,18 @@ async function codeBuild(m: Machine, wake = true, image = BUILD_ID) {
     const ph = spec.phases[p] as { commands: string[]; finally?: string[] };
     return `if [ -z "$FAILED" ]; then\n${ph.commands.map((c) => `[ -n "$FAILED" ] || eval ${sh(c)} || FAILED=1`).join('\n')}\n${(ph.finally ?? []).map((c) => `eval ${sh(c)}`).join('\n')}\nfi`;
   }).join('\n') + '\n[ -z "$FAILED" ]';
-  return m.run(script, { ...spec.env.variables, CODEBUILD_BUILD_ID: 'bcl-notes-test-deploy:77', BCL_BUILD_ID: image, ...(wake ? { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_TOKEN: TOKEN } : {}) });
+  return m.run(script, { ...spec.env.variables, CODEBUILD_BUILD_ID: 'bcl-notes-test-deploy:77', BCL_BUILD_ID: image, ...(wake ? { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: job.secret } : {}) });
 }
 
 /** Cloud Build: each step in its own shell, with $NAME substituted and $$ meaning a dollar sign; stops at the first failed step that may not fail. */
 async function cloudBuild(m: Machine) {
-  const text = gcpCloudBuild(gcp, m.tool.sha256, REPO, undefined, { url: factoryUrl, agent: 'acme-thanos', tokenSecret: 'wake-token' });
+  const text = gcpCloudBuild(gcp, m.tool.sha256, REPO, undefined, { url: factoryUrl, agent: 'acme-thanos', secret: 'wake-secret' });
   const spec = parse(text.replaceAll('/bcl', m.work));
   const fill = (s: string) => s.replace(/\$\$|\$([A-Z_]+)/g, (all, name) => (all === '$$' ? '$' : ({ COMMIT_SHA: SHA, BUILD_ID: 'gcb-77' } as Record<string, string>)[name] ?? assert.fail('unknown substitution ' + all)));
   let out = '';
   for (const s of spec.steps) {
     const env = Object.fromEntries((s.env ?? []).map((e: string) => [e.slice(0, e.indexOf('=')), fill(e.slice(e.indexOf('=') + 1))]));
-    for (const name of s.secretEnv ?? []) env[name] = TOKEN;
+    for (const name of s.secretEnv ?? []) env[name] = job.secret;
     const args = (s.args as string[]).map(fill);
     const r = await m.run(s.entrypoint === 'bash' ? args[1]! : ['docker', ...args].map(sh).join(' '), env);
     out += r.out;
@@ -165,12 +181,12 @@ for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, 
     assert.equal(m.published().status, 'failed');
     assert.equal(wakes.length, 1, r.out);
     const [w] = wakes;
-    assert.deepEqual([w!.path, w!.auth, w!.key], ['/api/v1/agents/acme-thanos/wake', 'Bearer ' + TOKEN, w!.input.startKey]);
+    assert.deepEqual([w!.path, w!.input.source, w!.delivery], ['/api/v1/hooks/acme-thanos', 'cicd-deploy', createHash('sha256').update(w!.input.event.id).digest('hex')]);
     const e = w!.input.event;
     assert.deepEqual([e.type, e.product, e.repo, e.head_sha, e.payload.environment], ['deploy-failed', 'notes', REPO, SHA, 'test']);
     assert.match(e.payload.reason, /database reachable/);
     assert.match(e.payload.build!, /77$/);
-    assert.ok(!r.out.includes(TOKEN), 'the token is not in the log');
+    assert.ok(!r.out.includes(SECRET), 'the secret is not in the log');
   });
 
   test(`${cloud}: the setting being off is a decision, not a failure, and starts nobody`, async () => {
@@ -220,7 +236,7 @@ test('AWS: a failure after the build is known names its commit and pull request,
     assert.equal(r.code, 1);
     assert.equal(wakes.length, 1, r.out);
     const e = wakes[0]!.input.event;
-    assert.deepEqual([e.head_sha, e.pr, e.payload.image_build, wakes[0]!.key], [SHA, 7, BUILD_ID, 'deploy-failed:' + BUILD_ID]);
+    assert.deepEqual([e.head_sha, e.pr, e.payload.image_build, wakes[0]!.input.event.id], [SHA, 7, BUILD_ID, 'deploy-failed:' + BUILD_ID]);
     assert.match(e.payload.reason, /could not be (read|written)/);
   }
 });
@@ -242,7 +258,7 @@ for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, 
 test('AWS: a job started by hand, without an image build, has a key of its own', async () => {
   wakes.length = 0;
   await codeBuild(await machine(aws, { fail: '*nodejs.org*' }), true, '');
-  assert.deepEqual(wakes.map((w) => w.key), ['deploy-failed:bcl-notes-test-deploy:77']);
+  assert.deepEqual(wakes.map((w) => w.input.event.id), ['deploy-failed:bcl-notes-test-deploy:77']);
 });
 
 test('text the deployed build answers with does not reach the agent', async () => {
@@ -268,6 +284,113 @@ for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, 
   });
 }
 
+for (const [cloud, env, run] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, cloudBuild]] as const) {
+  test(`${cloud}: a wrong secret is refused by the factory and starts nobody, from the tool and from the shell`, async () => {
+    given = 'another-secret-0123456789';
+    try {
+      for (const over of [{}, { dies: true }]) {
+        wakes.length = 0; refused = 0; health = { database: 'unreachable', sha: SHA };
+        const r = await run(await machine(env, over));
+        assert.deepEqual([wakes.length, refused], [0, 1], r.out);
+        assert.match(r.out, /factory answered HTTP 401/);
+        assert.ok(!r.out.includes(given), 'nor is a wrong one in the log');
+      }
+    } finally { given = undefined; }
+  });
+}
+
+test('the shell signs like the tool, for secrets of any length and content, and one build is delivered once', async () => {
+  const saved = SECRET;
+  try {
+    for (const secret of ['s', 'x'.repeat(64), 'y'.repeat(65), 'long '.repeat(40), 'quote " back \\ dollar $HOME `id` percent %s \\n é ü', 'f'.repeat(128)]) {
+      SECRET = secret;
+      wakes.length = 0; refused = 0; health = good;
+      const m = await machine(aws, { dies: true });
+      await codeBuild(m);
+      assert.deepEqual([wakes.length, refused], [1, 0], secret);
+      const g = await machine(gcp, { dies: true });
+      await cloudBuild(g);
+      assert.deepEqual([wakes.length, refused], [2, 0], secret);
+    }
+    // EventBridge can start two jobs for one image build, one ending in the tool and one in the shell.
+    wakes.length = 0; health = { database: 'unreachable', sha: SHA };
+    await codeBuild(await machine(aws));
+    await codeBuild(await machine(aws, { dies: true }));
+    assert.equal(wakes.length, 1);
+  } finally { SECRET = saved; }
+});
+
+test('a build that was sent before starts nobody and says so, and so does an event the factory does not act on', async () => {
+  const env = { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: SECRET, BCL_BUILD_ID: 'again-1' };
+  const f = { product: 'notes', environment: 'test', reason: 'r' };
+  wakes.length = 0;
+  assert.deepEqual(await wakeThanos(f, env), { started: true, detail: 'started acme-thanos with the failure' });
+  const again = await wakeThanos(f, env);
+  assert.equal(again.started, false);
+  assert.match(again.detail, /was not started again/);
+  assert.equal(wakes.length, 1);
+  answer = 200;
+  try {
+    const ignored = await wakeThanos(f, { ...env, BCL_BUILD_ID: 'again-2' });
+    assert.equal(ignored.started, false);
+    assert.match(ignored.detail, /did not act on it/);
+    // The factory answers 202 also for a run that could not start.
+    answer = 202; state = 'FAILED';
+    const failed = await wakeThanos(f, { ...env, BCL_BUILD_ID: 'again-3' });
+    assert.equal(failed.started, false);
+    assert.match(failed.detail, /ended at once as FAILED/);
+  } finally { answer = 202; state = 'STARTING'; }
+});
+
+test('a stored secret with a line break at its end is named as the cause, and is not printed', async () => {
+  given = SECRET + '\n'; // the factory dropped the line break when it read its own copy
+  try {
+    const r = await wakeThanos({ product: 'notes', environment: 'test', reason: 'r' }, { THANOS_WAKE_URL: factoryUrl, THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: given, BCL_BUILD_ID: 'line-1' });
+    assert.equal(r.started, false);
+    assert.match(r.detail, /HTTP 401; the stored hook secret ends with a line break/);
+    health = good;
+    const shell = await cloudBuild(await machine(gcp, { dies: true }));
+    assert.match(shell.out, /the stored hook secret ends with a line break/);
+    assert.ok(!(r.detail + shell.out).includes(SECRET));
+  } finally { given = undefined; }
+});
+
+test('the fallback names a program that its image lacks, sends nothing then, and hides the secret from a traced shell', () => {
+  const script = wakeCommand({ done: '/nowhere', stage: 'x', build: 'b-1', product: 'notes', environment: 'test' });
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-few-'));
+  const link = (name: string) => writeFileSync(join(dir, name), `#!/bin/sh\nPATH=/usr/bin:/bin exec ${name} "$@"\n`, { mode: 0o755 });
+  for (const name of ['sha256sum', 'cut', 'tr', 'sed', 'date']) link(name);
+  writeFileSync(join(dir, 'curl'), `#!/bin/sh\n: > ${dir}/sent\n`, { mode: 0o755 });
+  const secret = 'example '.repeat(4);
+  const go = () => spawnSync('/bin/sh', ['-eux', '-c', script], { env: { PATH: dir, THANOS_WAKE_URL: 'https://factory.example', THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: secret }, encoding: 'utf8' });
+  const without = go();
+  assert.equal(without.status, 0, without.stderr);
+  assert.match(without.stdout, /Thanos was not started: this image has no od/);
+  assert.ok(!existsSync(join(dir, 'sent')));
+  link('od');
+  const withAll = go();
+  assert.equal(withAll.status, 0, withAll.stderr);
+  assert.ok(existsSync(join(dir, 'sent')));
+  assert.ok(!(without.stderr + withAll.stderr).includes(secret));
+});
+
+test('the generated fallback works in a plain POSIX shell and names the secret in no argument', () => {
+  const script = wakeCommand({ done: '/nowhere', stage: 'x', build: 'b-1', product: 'notes', environment: 'test' });
+  const dir = mkdtempSync(join(tmpdir(), 'thanos-sh-'));
+  // Every program the shell starts writes its arguments down first; the shell's own commands start none.
+  for (const name of ['curl', 'sha256sum', 'cut', 'od', 'tr', 'sed', 'date']) {
+    writeFileSync(join(dir, name), `#!/bin/sh\nfor a; do echo "$a" >> ${dir}/args; done\n${name === 'curl' ? '' : `PATH=/usr/bin:/bin exec ${name} "$@"\n`}`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  const secret = 'only-in-the-shell-0123456789';
+  const r = spawnSync('sh', ['-c', script], { env: { PATH: `${dir}:/usr/bin:/bin`, THANOS_WAKE_URL: 'https://factory.example', THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: secret }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const args = readFileSync(join(dir, 'args'), 'utf8');
+  const body = args.split('\n').find((l) => l.startsWith('{'))!;
+  assert.ok(args.includes('x-factory-signature: sha256=' + createHmac('sha256', secret).update(body).digest('hex')), args);
+  assert.ok(!args.includes(secret) && !args.includes(Buffer.from(secret).toString('hex')));
+});
+
 test('a job without the factory address starts nobody, says so, and has the same steps as before', async () => {
   wakes.length = 0; health = { database: 'unreachable', sha: SHA };
   const r = await codeBuild(await machine(aws), false);
@@ -277,12 +400,12 @@ test('a job without the factory address starts nobody, says so, and has the same
   assert.doesNotMatch(awsBuildspec(aws) + gcpCloudBuild(gcp), /WAKE|finally|allowFailure|trap/);
 });
 
-test('the token goes only to a factory over https, is given to the job by name, and a lost answer is not sent again', async () => {
+test('what is sent goes only to a factory over https, is given to the job by name, and a lost answer is not sent again', async () => {
   for (const bad of ['http://factory.example', 'https://a:b@factory.example', 'https://factory.example/?x=1', 'ftp://x', 'https://x"; rm', '$(x)']) assert.equal(factoryAddress(bad), undefined, bad);
   let asked = 0;
   const silent = createServer((q) => { asked++; q.socket.destroy(); });
   await new Promise<void>((r) => silent.listen(0, '127.0.0.1', () => r()));
-  const at = { THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_TOKEN: TOKEN };
+  const at = { THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: job.secret };
   try {
     const r = await wakeThanos({ product: 'notes', environment: 'test', sha: SHA }, { ...at, THANOS_WAKE_URL: `http://127.0.0.1:${(silent.address() as { port: number }).port}` });
     assert.equal(r.started, false);
@@ -291,7 +414,7 @@ test('the token goes only to a factory over https, is given to the job by name, 
     assert.equal((await wakeThanos({ product: 'notes', environment: 'test' }, { ...at, THANOS_WAKE_URL: 'http://factory.example' })).started, false);
   } finally { silent.close(); }
 
-  const wake = { url: 'https://factory.example/', agent: 'acme-thanos', tokenSecret: 'thanos-wake' };
+  const wake = { url: 'https://factory.example/', agent: 'acme-thanos', secret: 'thanos-wake' };
   for (const env of [aws, gcp]) {
     const dir = switchedOn(mkdtempSync(join(tmpdir(), 'thanos-wake-')));
     const calls: string[] = [];
@@ -307,8 +430,8 @@ test('the token goes only to a factory over https, is given to the job by name, 
     assert.equal((await createCicdJob(dir, env, { allowRealCloud: true }, exec)).job!.wake!.agent, 'acme-thanos', 'kept by a later --create');
     const all = calls.join('\n');
     if (env.cloud === 'aws') {
-      assert.match(all, /"Sid":"ReadWakeToken","Effect":"Allow","Action":\["secretsmanager:GetSecretValue"\],"Resource":"arn:aws:secretsmanager:us-east-1:123456789012:secret:thanos-wake-\*"/);
-      assert.match(all, /\{"name":"THANOS_WAKE_TOKEN","value":"thanos-wake","type":"SECRETS_MANAGER"\}/);
+      assert.match(all, /"Sid":"ReadWakeSecret","Effect":"Allow","Action":\["secretsmanager:GetSecretValue"\],"Resource":"arn:aws:secretsmanager:us-east-1:123456789012:secret:thanos-wake-\*"/);
+      assert.match(all, /\{"name":"THANOS_WAKE_SECRET","value":"thanos-wake","type":"SECRETS_MANAGER"\}/);
       assert.match(all, /"build-status":\["SUCCEEDED","FAILED","FAULT","TIMED_OUT"\]/);
       assert.doesNotMatch(all.split('\n').filter((c) => c.includes('bcl-notes-test-build"') && c.includes('codebuild create-project')).join(), /WAKE/, 'the job that runs repository code never has the token');
     } else assert.match(all, /secrets add-iam-policy-binding thanos-wake .*secretAccessor/);

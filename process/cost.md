@@ -46,10 +46,26 @@ default model table and no hard-coded price table.
 2. Each role's model is that agent's live factory configuration. The estimate names that source, and names the
    ledger sighting when the factory ledger has one.
 3. Prices come from the factory model list, the same catalog the ledger bills from. The estimate names that source.
-4. Jurors are priced as the models Rev actually picks jurors from. A live estimate counts each review round twice:
-   reviewers, then as many new voters ([../docs/rev-flip.md](../docs/rev-flip.md)).
+4. Jurors are priced as the models Rev actually picks jurors from. Every pass of a story is reviewed by each juror, and
+   every pass but the clean last one is voted on by as many new jurors ([../docs/rev-flip.md](../docs/rev-flip.md)):
+   with three jurors, 12 juror runs a story. A diff too long for one prompt is read in parts, a run for each; the
+   estimate counts one part. The product's own juror count is used.
+   The estimate counts one Tessa run for every pass. An estimate is refused when no agent is named for her (`qa` in `PORTAL_ROLE_AGENTS`).
+   Input that is read again from the prompt cache is priced at the model list's price for cached input. When the list
+   has none, it is priced as other input, and the estimate says so.
 5. A subscription model priced at $0 counts as $0.
 6. If a model has no price in the factory model list, the estimate fails and names the model. It does not guess
    or fall back to a default price.
 7. Changing an agent's configured model changes the estimate.
 8. The latest estimate feeds the cost approval the team signs off.
+
+### Estimate and recorded cost
+
+An estimate asked for with a phase issue's number can be compared with what that phase's runs cost:
+`GET /api/products/:id/estimates/compare?phase=<number>`. The answer has, for each agent and in total, the estimate, the
+recorded cost, the number of runs and the gap. It names agents that have no recorded run, because the recorded total may
+then be too low. Runs that did not say whose they were are under `unknown`. Infrastructure is estimated but is in no run's
+cost, so it is shown apart.
+
+The token counts are in `portal/src/fleet/expected-use.ts`. Tessa's, and the share of input read from the cache, are
+assumptions. Correct them from this comparison once real phases are recorded.

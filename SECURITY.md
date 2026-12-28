@@ -17,6 +17,9 @@ The CI build ([`docs/CODEBUILD_CI.md`](docs/CODEBUILD_CI.md), status `test`) fai
   change them. An exception is a narrow entry in [`scripts/ci/gitleaks.toml`](scripts/ci/gitleaks.toml), reviewed like code.
 - **Dependency audit** ([`scripts/ci/audit.sh`](scripts/ci/audit.sh)): `npm audit` over every committed lockfile; a high
   or critical advisory fails.
+- **Code, template and image scans** ([`scripts/ci/scan.sh`](scripts/ci/scan.sh)): common faults in the code, in the cloud
+  templates and Dockerfiles, and in the base images, which must be pinned by digest. What they do not cover is in
+  [`docs/CODEBUILD_CI.md`](docs/CODEBUILD_CI.md#scans).
 
 A finding blocks merge once the `test` status is required on `main`
 ([repository settings](docs/CODEBUILD_CI.md#repository-settings-owner)). A scan is a backstop, not permission: a value that

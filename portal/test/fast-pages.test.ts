@@ -329,6 +329,7 @@ const AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const working = (path: string): Response =>
   path === '/api/v1/registry/agents' ? json(200, { agents: [...AGENTS.map((r) => ({ id: `factory-${r}`, name: r, state: 'SLEEPING' })), { id: 'finley', name: 'Chuck Finley', houseStaff: true, state: 'SLEEPING' }] })
   : path === '/api/v1/models' ? json(200, { models: [{ name: 'm1' }] })
+  : path === '/api/v1/registry/subagents' ? json(200, { subagents: [{ id: 'factory-juror', approvedModels: ['m1'] }] })
   : path.endsWith('/models') ? json(200, { currentModel: 'm1' })
   : path.endsWith('/installations') ? json(200, { configured: true, owners: [{ org: 'acme', installed: true, repositories: [], permissions: {} }] })
   : path.endsWith('/policy') ? json(200, { budgetUsd: { perMonth: 10 } })
@@ -367,6 +368,22 @@ test('a setup page answers within its one time limit, whatever the factory and t
       }
     } finally { p.close(); }
   }
+}));
+
+test('a model list that never answers does not hold the page: the jurors are not checked, the rest is', inFolder(async (dir) => {
+  await new FileAdminSettingsStore(dir).put(FLEET, PAT);
+  const p = await portalOn(dir, (path) => (path === '/api/v1/models' ? new Promise<Response>(() => {}) : working(path)), { setupLimitMs: 1_000 });
+  try {
+    const r = await p.call('GET', '/portal-api/guided-setup');
+    assert.equal(r.status, 200, r.text);
+    assert.ok(r.ms < 1_900, `${Math.round(r.ms)} ms`);
+    const items = r.json().readiness as Array<{ id: string; state: string; detail: string }>;
+    const [jurors, finley] = ['jurors', 'finley'].map((id) => items.find((i) => i.id === id)!);
+    assert.equal(jurors!.state, 'not-checked');
+    assert.match(jurors!.detail, /^Not checked: the factory's model list could not be read/);
+    assert.equal(finley!.state, 'ready', finley!.detail);
+    assert.ok(p.asked.includes('GET /api/v1/models'), 'the model list was asked for');
+  } finally { p.close(); }
 }));
 
 test('a cloud check that takes long does not hold the page; its answer is there the next time', inFolder(async (dir) => {

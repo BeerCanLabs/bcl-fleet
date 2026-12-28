@@ -154,7 +154,7 @@ test('the portal says which GitHub App posts a product\'s CI/CD deploys once a j
     const { sinkOf } = await import('../../thanos/src/results.ts');
     await sinkOf(dir)!.job({
       product: 'notes', environment: 'test', cloud: 'aws', job: 'bcl-notes-test-deploy', kind: 'codebuild-project', serviceIdentity: 'arn:aws:iam::123456789012:role/bcl-notes-test-codebuild', permissions: [], createdAt: new Date().toISOString(),
-      githubApp: { appId: '4242', keySecret: 'thanos-gh-key' }, wake: { url: 'https://factory.example', agent: 'acme-thanos', tokenSecret: 'thanos-wake' },
+      githubApp: { appId: '4242', keySecret: 'thanos-gh-key' }, wake: { url: 'https://factory.example', agent: 'acme-thanos', secret: 'thanos-wake' },
     });
     assert.ok(existsSync(jobFile(f.stateDir, 'notes')), 'a job that can start Thanos is a record the portal keeps');
     assert.equal((await ask()).deployApp, '4242');

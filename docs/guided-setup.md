@@ -267,6 +267,18 @@ held for its budget until then.
 Code: `portal/src/setup/fleet-budget.ts`, the expected use in `portal/src/fleet/expected-use.ts`, the routes in `portal/src/server.ts`, and the step in
 `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-budget.test.ts`, `portal/test/fleet-chat.test.ts`.
 
+### Setup shows each juror's model and price
+
+The readiness list has the item **Review jurors** (`jurors` in `GET /portal-api/guided-setup`, fleet admin only, on a
+portal pointed at a factory). For each juror it names the model and its price for input and output. The models are the
+ones approved for the fleet's juror helper (`<company>-juror`), in the order Rev's juror tool takes them
+([rev-flip.md](rev-flip.md)). The item is not ready when the helper is missing, a juror has no model of its own, a model is
+listed twice, or a model is not approved, not of the jurors' tier or without a price in the factory's model list. That
+holds for each of the helper's models, because votes and replacements use the later ones too; the item names those as well.
+It is not checked when the factory's helper list does not name the helper's models. The item does not check that Rev may
+start the helper. It is checked for the shipped juror count and tier; a product may set its own
+([tunables.md](../process/tunables.md)). Code: `portal/src/setup/juror-models.ts`.
+
 ### The fleet's test product (intent, December 23, 2026)
 
 The fleet admin's new-product guidelines (fleet configuration: GitHub organization, repo name rule, board title rule,

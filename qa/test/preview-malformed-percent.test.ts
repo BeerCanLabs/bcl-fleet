@@ -91,3 +91,15 @@ test('the preview server command keeps running after a request whose path is not
     if (child.exitCode === null) child.kill();
   }
 });
+
+test('a path cannot leave the preview folder, not even for a folder whose name starts the same', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'qa-preview-out-'));
+  for (const d of ['site', 'site-private']) mkdirSync(join(parent, d));
+  writeFileSync(join(parent, 'site', 'index.html'), 'home');
+  writeFileSync(join(parent, 'site-private', 'a.txt'), 'private');
+  const preview = await startPreview(join(parent, 'site'));
+  try {
+    assert.equal((await raw(preview.port, '/')).status, 200);
+    assert.equal((await raw(preview.port, '/..%2fsite-private/a.txt')).status, 403);
+  } finally { await preview.close(); }
+});
