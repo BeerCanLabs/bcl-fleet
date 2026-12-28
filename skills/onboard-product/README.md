@@ -49,7 +49,7 @@ Every tool that changes a repo first finds out whose it is, and changes nothing 
 - **Anyone else's.** `repo_exists`, or `ownership_not_proven` when the check found no such issue or GitHub could not be
   asked. The answer says nothing else about the repo.
 
-A proven repo gets no workflow. `protection.protected` then only says whether the rules above are already in force, unless
+A proven repo gets no workflow. `protection.protected` then only says whether merging needs someone else's approval (as `check_default_branches` does), unless
 the portal set `protectExisting`: a person also said yes to protecting it, and Flo passes `protect_existing: true`.
 
 Flo then ends its final answer with one fenced json block:
@@ -70,11 +70,19 @@ default branch. Only after a yes, and with the repo's ownership to check as abov
 `branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
 ownership}`, which adds the ruleset above and changes nothing else.
 
+Without a yes, the wake holds `branchCheck: {repos}` instead, and so does the wake for the go on an approved map, so the answer
+is renewed. Flo calls `check_default_branches` `{repos}`. It only reads, so it needs no proof of ownership, and answers
+`branches: [{repo, protected, reason}]`. `protected` is true when merging needs a pull request, one approval, and a new
+approval after new commits; a missing status check is named but does not count. It is null when GitHub does not say, as
+for branch protection of the older kind (not a ruleset), whose approval rule GitHub does not show to Flo. An unprotected repo is a
+warning: the portal shows it, and work carries on.
+
 **Whose existing repo it is.** The portal registers an existing product's repo only after someone who may write to it posted
 the product's one-time code there. The wake then holds `repoAccess: {repo, ownership}`, and Flo calls `check_repo_access`
 `{repo, ownership}` before anything else. It makes the same check as above, reads only, and takes write permission as well
 as admin, because nothing in the repo changes. Its answer adds `permission` to `ownership`. A proof by someone who may only
 write does not count for the tools that change a repo: those check for admin themselves.
+The same wake holds `branchCheck` when no one said yes to protection, so Flo looks at that repo's branch right after the check.
 
 ## How the tools reach GitHub
 
@@ -87,7 +95,8 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos, set their topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, only while she sets up a repo: to create it, set its topics and the default branch ruleset.
+  Nothing else she does needs it, so it can be removed on GitHub once the repo is set up. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.

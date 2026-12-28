@@ -1,10 +1,12 @@
 id: onboard-product
-version: 0.4.0
+version: 0.5.0
 summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, commits the sdlc.yaml the portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat.
 needs:
   access:
     # Flo's own GitHub App, through the factory's gatekeeper-egress. Creating a repo needs Administration (write) on
     # the organization; creating and linking a board needs Organization projects (write).
+    # Administration is for setting up a repo only: Flo's other work never needs it. The person who manages her app
+    # can remove it on GitHub between new products.
     # Issues (read) is for the one-time code that proves whose an existing repo is.
     # The starter workflow needs Workflows (write); without it the tool says the workflow was not added.
     github: { permissions: { administration: write, organization_projects: write, contents: write, workflows: write, issues: read, metadata: read } }
@@ -14,6 +16,7 @@ tools:
   create_product_repo:  { inputs: { required: [org, name, visibility, mark], optional: [description, template, base_branch, ownership, dryRun] }, outputs: { required: [ok, existed, repo, ownership], optional: [note] } }
   create_linked_board:  { inputs: { required: [org, repo, title, mark], optional: [columns, template_project, ownership, dryRun] }, outputs: { required: [ok, existed, board] } }
   commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection, test_command], optional: [test_command_note] } }
+  check_default_branches: { inputs: { required: [repos], optional: [dryRun] }, outputs: { required: [ok, branches] } }
   protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
   check_repo_access:      { inputs: { required: [repo, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership] } }
 order:
@@ -35,7 +38,9 @@ rules:
   - the default branch is called protected only when protection.protected is true; never claim it otherwise, and never work around a refusal
   - never set protect_existing unless onboarding.protectExisting is true, which means a person said yes in the Product Portal to protecting that repo's default branch; an existing repo is otherwise left as it is
   - an existing product's wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy and ownership, unchanged. Without it, never call that tool
+  - 'a wake that holds branchCheck asks whether an agent could merge its own work; call check_default_branches with its repos, put the branches it returned in the final json block as {"onboarding": {"branches"}}, say the reason of each one that is not protected, and carry on: an unprotected repo is a warning, never a reason to stop. When the tool answers ok false, say so and leave branches out'
   - "an existing product's wake holds repoAccess when it is not known yet whether the repo is the team's; then call check_repo_access first, with its repo and ownership unchanged. When it answers ok false, do nothing else with that repo and end with {\"onboarding\": {\"repo\", \"stopped\": the tool's error, \"ownership\": null}}; when it answers ok, go on as the wake says and end with {\"onboarding\": {\"repo\", \"ownership\": the one it returned, unchanged}}"
+  - 'a wake can hold repoAccess together with branchCheck or branchProtection. Then check_repo_access comes first, and the final answer is still one json block: repo and ownership as above, with branches from check_default_branches or branchProtected from protect_default_branch added to it. Never leave ownership out'
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:
