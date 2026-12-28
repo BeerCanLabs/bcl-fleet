@@ -133,7 +133,7 @@ test('every call of a tool and every call an agent makes on its own is an action
     // A tool that writes, in a skill two agents have: both could make that write.
     ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*updateProjectV2Field\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
-    ['skills/agent-calls.txt', 'archie | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
+    ['skills/agent-calls.txt', 'thanos | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
   ];
   for (const [file, from, to, expected] of cases) {
     const { status, said } = change(file, from, to);

@@ -45,7 +45,7 @@ def attempts_tool(arguments: dict, context: dict) -> str:
 
 def read_issue_tool(arguments: dict, context: dict) -> str:
     repo, number = arguments.get("repo"), arguments.get("number")
-    return answer(issue_text.run, repo, number, dry=is_dry(arguments, context), plan={"repo": repo, "number": number})
+    return answer(issue_text.run, repo, number, arguments.get("start"), dry=is_dry(arguments, context), plan={"repo": repo, "number": number})
 
 
 def tools() -> list[dict]:
@@ -108,6 +108,7 @@ def tools() -> list[dict]:
                 "properties": {
                     "repo": {"type": "string", "description": "owner/name"},
                     "number": {"type": "integer", "minimum": 1},
+                    "start": {"type": "integer", "minimum": 0, "description": "Characters of the text to leave out, to read on when text_cut says it was cut."},
                     "dryRun": {"type": "boolean"},
                 },
                 "required": ["repo", "number"],
