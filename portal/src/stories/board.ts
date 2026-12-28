@@ -1,0 +1,113 @@
+// The stories Flo has started for each product, so two wakes of Flo at the same moment never start more stories than
+// `stories.max_parallel` allows (process/workflow.md, step 7). Kept in memory, or in <dataDir>/stories.json so a portal
+// restart keeps them. GitHub stays the record of the work itself; this only says which stories have a place.
+
+import { join } from 'node:path';
+import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
+import { KeptFileError, readKeptJson } from '../kept-file.ts';
+import { planStories, type PlannedStory, type StoryPlan } from './plan.ts';
+
+export interface StoryRecord {
+  story: string;
+  /** The phase issue's number. */
+  phase: number;
+  state: 'running' | 'done';
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface NextStories extends StoryPlan {
+  running: string[];
+}
+
+type Products = Map<string, Map<string, StoryRecord>>;
+
+export class StoryBoard {
+  private products: Products = new Map();
+  private readonly changes = new ChangeQueue();
+  private readonly now: () => string;
+
+  constructor(opts: { now?: () => string } = {}) {
+    this.now = opts.now ?? (() => new Date().toISOString());
+  }
+
+  list(productId: string): StoryRecord[] {
+    return structuredClone([...(this.products.get(productId)?.values() ?? [])]);
+  }
+
+  /** Gives each story that may start its place, and says why the others wait. `finished`: stories known to be done. */
+  next(productId: string, input: { phase: number; stories: PlannedStory[]; finished: string[]; limit: number }): Promise<NextStories> {
+    return this.change(productId, (stories, at) => {
+      for (const story of input.finished) {
+        const known = stories.get(story);
+        if (known?.state !== 'done') stories.set(story, { story, phase: known?.phase ?? input.phase, state: 'done', startedAt: known?.startedAt ?? at, updatedAt: at });
+      }
+      const inState = (state: StoryRecord['state']) => new Set([...stories.values()].filter((s) => s.state === state).map((s) => s.story));
+      const running = inState('running');
+      const plan = planStories({ stories: input.stories, done: inState('done'), running, limit: input.limit });
+      for (const story of plan.start) stories.set(story, { story, phase: input.phase, state: 'running', startedAt: at, updatedAt: at });
+      return { ...plan, running: [...running] };
+    });
+  }
+
+  /** `done`: its place is free and stories that need it may start. `released`: its place is free and it may start again. */
+  finish(productId: string, story: string, outcome: 'done' | 'released'): Promise<boolean> {
+    return this.change(productId, (stories, at) => {
+      const known = stories.get(story);
+      if (!known) return false;
+      if (outcome === 'released') stories.delete(story);
+      else if (known.state !== 'done') stories.set(story, { ...known, state: 'done', updatedAt: at });
+      return true;
+    });
+  }
+
+  /** One change at a time. It counts only once it is saved, so a failed write changes nothing. */
+  private change<T>(productId: string, work: (stories: Map<string, StoryRecord>, at: string) => T): Promise<T> {
+    return this.changes.run(async () => {
+      const before = this.products.get(productId) ?? new Map<string, StoryRecord>();
+      const stories = new Map(before);
+      const result = work(stories, this.now());
+      const same = stories.size === before.size && [...stories].every(([id, record]) => before.get(id) === record);
+      if (!same) {
+        const products = new Map(this.products).set(productId, stories);
+        await this.save(products);
+        this.products = products;
+      }
+      return result;
+    });
+  }
+
+  protected load(products: Products): void { this.products = products; }
+  protected async save(_products: Products): Promise<void> { /* in memory only */ }
+}
+
+const isRecord = (v: unknown): v is StoryRecord => {
+  const r = v as StoryRecord | null;
+  return Boolean(r) && typeof r === 'object' && typeof r!.story === 'string' && Number.isInteger(r!.phase)
+    && ['running', 'done'].includes(r!.state) && typeof r!.startedAt === 'string' && typeof r!.updatedAt === 'string';
+};
+
+/** Stories kept in <dataDir>/stories.json. A file the portal cannot read stops the start and is left unchanged. */
+export class FileStoryBoard extends StoryBoard {
+  private readonly file: string;
+
+  constructor(dir: string, opts: { now?: () => string } = {}) {
+    super(opts);
+    this.file = join(dir, 'stories.json');
+    const kept = readKeptJson(this.file);
+    if (kept === undefined) return;
+    const products = (kept as { products?: unknown } | null)?.products;
+    if (!products || typeof products !== 'object' || Array.isArray(products)) throw new KeptFileError(this.file + ' does not hold a products object');
+    const loaded: Products = new Map();
+    for (const [productId, list] of Object.entries(products)) {
+      if (!Array.isArray(list) || !list.every(isRecord)) throw new KeptFileError(this.file + ' holds an entry for ' + productId + ' that is not a list of stories');
+      loaded.set(productId, new Map(list.map((r) => [r.story, r])));
+    }
+    this.load(loaded);
+  }
+
+  protected override async save(products: Products): Promise<void> {
+    const out = Object.fromEntries([...products].map(([id, stories]) => [id, [...stories.values()]]));
+    await writeDataFile(this.file, JSON.stringify({ products: out }, null, 2) + '\n');
+  }
+}

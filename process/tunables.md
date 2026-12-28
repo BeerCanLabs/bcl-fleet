@@ -34,6 +34,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | `phase.duration_hours` | number 1-40 or unset | unset | Optional time box for one phase. Unset unless the product owner sets it for that phase at phase start; recorded on the phase issue. When unset, planning does not fit, trim, or split work to a clock. When set, it sizes what planning accepts for that phase. |
 | `phase.budget_usd` | number \| unset | unset | Hard spend cap for the phase. |
 | `phase.budget_warn_pct` | int 1-100 | `80` | Flo warns the PO at this share of the budget. |
+| `stories.max_parallel` | int 1-20 | `2` | How many stories of the product may be in progress at once ([workflow.md](workflow.md), step 7). `1` works through them one at a time. |
 
 ## Definition of Ready and Done
 

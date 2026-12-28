@@ -21,6 +21,8 @@ import { gateQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
+import { FileStoryBoard, StoryBoard } from './stories/board.ts';
+import { answerStories } from './stories/routes.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
 import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
@@ -208,6 +210,8 @@ export interface PortalDeps {
   productStartState?: InMemoryProductStartState;
   /** Review rounds started for each product. Defaults to an in-memory store. */
   reviewRounds?: InMemoryReviewRoundStore;
+  /** The stories Flo has started for each product. Defaults to an in-memory board. */
+  stories?: StoryBoard;
   billing?: BillingStoreLike;
   estimates?: EstimateStoreLike;
   factory?: unknown;
@@ -1058,6 +1062,7 @@ export function createPortal(deps: PortalDeps) {
     return costState;
   };
   const moduleOffWork = new ModuleOffWork();
+  const stories = deps.stories ?? new StoryBoard();
 
   async function billingDeps(productId?: string) {
     const st = await costStateFor();
@@ -3005,6 +3010,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const notices = await thanosSwitches.copyToJobs(id);
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
+      if (parts[3] === 'stories') {
+        const answer = await answerStories(stories, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req) });
+        return send(res, answer.status, answer.body);
+      }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
         const payload = (await body(req)) as { bytes?: number; lines?: number; files?: string[]; round?: number };
         const history = rounds.history(id);
@@ -3201,6 +3210,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
           smallWork: new FileSmallWorkStore(dataDir),
           productStartState: new FileProductStartState(dataDir),
           reviewRounds: new FileReviewRoundStore(dataDir),
+          stories: new FileStoryBoard(dataDir),
           epicReviews: new EpicReviewStore(dataDir),
         };
       } catch (err) {

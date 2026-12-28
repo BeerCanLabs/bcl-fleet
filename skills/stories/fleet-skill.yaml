@@ -1,0 +1,64 @@
+id: stories
+version: 0.1.0
+summary: Flo asks the Product Portal which Ready stories may start now. Independent stories start side by side, up to stories.max_parallel; a story that needs another one waits until that one is done. Plain code decides; no model.
+needs:
+  access: none
+  models: none
+  portal: through the factory   # every call, reads included; see portal_calls
+  config: [stories.max_parallel]
+tools: stories_next (next), stories_finish (finish), stories_list (list)
+actions:
+  next:
+    inputs:
+      type: object
+      required: [product_id, phase, stories]
+      properties:
+        product_id: { type: string }
+        phase: { type: integer, minimum: 1, description: "the phase issue's number" }
+        stories:
+          type: array
+          description: every Ready story of the phase, most important first
+          items:
+            type: object
+            required: [story]
+            properties:
+              story: { description: "the story issue's number; owner/name#number when the product has several repos" }
+              depends_on: { type: array, description: "stories that must be done first" }
+              done: { type: boolean, description: "true when the story is already Done" }
+    outputs:
+      type: object
+      required: [productId, phase, limit, start, running, waiting]
+      properties:
+        start: { type: array, description: "stories to start now; each has its place already" }
+        running: { type: array, description: "stories that were in progress before this call" }
+        waiting: { type: array, items: { type: object, required: [story, reason] } }
+  finish:
+    inputs:
+      type: object
+      required: [product_id, story, outcome]
+      properties:
+        product_id: { type: string }
+        story: { description: "the story, as in next" }
+        outcome: { enum: [done, released] }
+    outputs: { type: object, required: [productId, story, outcome] }
+  list:
+    inputs: { type: object, required: [product_id], properties: { product_id: { type: string } } }
+    outputs: { type: object, required: [productId, limit, stories] }
+rules:
+  - call stories_next when a phase starts, when a story becomes Ready, and after every stories_finish
+  - list only stories that are Ready and whose slice may start (the slices it depends on are demoed and accepted)
+  - wake Cody once for each story in start, in the same turn, and name one story in each wake; never wake Cody for a story that is waiting
+  - a factory that runs one Cody at a time queues the second wake; leave it queued, and the stories run one after the other
+  - when the factory refuses a wake, call stories_finish with released for that story; it is offered again on the next call
+  - a story in running with no Cody run, no branch and no pull request lost its wake; wake Cody for it again
+  - call stories_finish with done when the story is Done, and with released when it goes back to the backlog, is blocked for a person, or is reopened
+  - when a tool answers ok false, start nothing and report its reason
+errors:
+  - stories_invalid: the list names something that is not a story of this product, lists a story twice, or a story depends on itself
+  - story_not_started: the story had no place to give back
+  - product_not_found: the portal has no such product
+side_effects: [records in the Product Portal which stories are in progress]
+idempotency: a story that is in progress or done is not offered again; finish with the same outcome changes nothing more
+portal_calls:
+  - each tool makes one call to the Product Portal through the factory (docs/portal-sign-in.md, "Agents on a factory"); it needs a factory that supports agent calls to add-ons
+reference_implementation: portal/src/stories (GET /api/products/:id/stories, POST /api/products/:id/stories/next, POST /api/products/:id/stories/finish)

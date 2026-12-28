@@ -36,6 +36,8 @@ export interface ProductConfig {
   };
   /** duration_hours is null unless the product owner set a time box for one phase. There is no preset length. */
   phase: { duration_hours: number | null; budget_usd: number | null; budget_warn_pct: number };
+  /** How many stories of the product may be in progress at once. */
+  stories: { max_parallel: number };
   dor: { template: string; signers: SignerRule[]; allow_same_person_multiple_roles: boolean };
   /** Roles whose approval of a grooming item counts. See process/approval.md. */
   approval_rule: { roles: string[] };
@@ -91,6 +93,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     round_budget_usd: null,
   },
   phase: { duration_hours: null, budget_usd: null, budget_warn_pct: 80 },
+  stories: { max_parallel: 2 },
   dor: {
     template: 'story-v1',
     signers: [
@@ -235,6 +238,7 @@ export function validateConfig(c: ProductConfig): string[] {
     e.push('phase.duration_hours must be a number from 1 to 40, or null when no time box is set');
   numOrNull(c.phase.budget_usd, 'phase.budget_usd');
   int(c.phase.budget_warn_pct, 1, 100, 'phase.budget_warn_pct');
+  int(c.stories?.max_parallel, 1, 20, 'stories.max_parallel');
 
   if (!Array.isArray(c.dor.signers) || c.dor.signers.length === 0) e.push('dor.signers must list at least one signer');
   else {

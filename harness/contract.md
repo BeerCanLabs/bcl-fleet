@@ -54,6 +54,9 @@ themselves.
 
 ## Guarantees a harness must give
 
+- Runs one agent several times at once when it can, each run with its own workspace, so Flo can have
+  `stories.max_parallel` stories in progress (process/workflow.md, step 7). A harness that runs an agent once at a time
+  queues the next run, or refuses it plainly; the stories then run one after the other.
 - Delivers each event at least once; agents are idempotent by the keys skills declare.
 - Applies the access layer: agents never receive raw credentials.
 - Enforces the secrets rule on anything it persists (transcripts, memory, logs).
