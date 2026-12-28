@@ -12,7 +12,7 @@ import { assertProductSlug, deploymentPath, environmentPath, infraPath, isSlug, 
 import { setSink, type ResultsSink, type TurnReleased } from './results.ts';
 import { ThanosOff, switchPath, type ThanosSwitch } from './switch.ts';
 
-export interface PortalEnvironment { product: string; environment: EnvironmentRecord | null; thanos: ThanosSwitch['thanos']; deploy: boolean }
+export interface PortalEnvironment { product: string; environment: EnvironmentRecord | null; thanos: ThanosSwitch['thanos']; deploy: boolean; /** The id of the GitHub App a CI/CD job posts its deploys with. */ deployApp?: string }
 export interface PortalResults {
   infrastructure: Record<string, InfraRecord>;
   deployments: Record<string, DeploymentRecord>;
@@ -28,7 +28,7 @@ export async function portalEnvironment(product: string, opts: PortalCallOptions
   assertProductSlug(product);
   const r = await callPortal<Partial<PortalEnvironment>>('GET', portalPath(product, 'environment'), undefined, opts);
   if (r.product !== product || r.environment === undefined || (r.environment && r.environment.product !== product)) throw new PortalCallError(0, 'answer_unreadable', 'the Product Portal gave an answer that cannot be used');
-  return { product, environment: r.environment, thanos: r.thanos ?? 'unreadable', deploy: r.deploy === true };
+  return { product, environment: r.environment, thanos: r.thanos ?? 'unreadable', deploy: r.deploy === true, ...(typeof r.deployApp === 'string' ? { deployApp: r.deployApp } : {}) };
 }
 
 const off = (e: unknown) => new ThanosOff(`refused, and nothing was changed: the Product Portal could not be asked about this product, so Thanos does not go on. ${(e as Error).message}`);

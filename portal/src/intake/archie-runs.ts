@@ -40,7 +40,7 @@ export class ArchieRunStore {
   /** Stores a record. An unchanged one is not written again, so `updatedAt` is the time of the last real change. */
   put(record: ArchieRunRecord): ArchieRunRecord {
     const { run, changed } = this.set(record);
-    if (changed) this.save();
+    if (changed || this.noted) this.save();
     return run;
   }
 

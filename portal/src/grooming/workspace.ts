@@ -213,6 +213,7 @@ export class GroomingWorkspace {
    * changes nothing (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
    */
   private keepingApprovalsOnFailure<T>(productId: string, change: () => T): T {
+    this.load(productId); // so that what its record brings in is part of what is put back
     const before = this.approvals.exportProduct(productId);
     try {
       return change();
