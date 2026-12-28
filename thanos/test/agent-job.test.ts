@@ -26,7 +26,7 @@ const result = (out: string) => JSON.parse(readFileSync(join(out, 'result.json')
 test('a request becomes one of the known commands, with the job\'s own cloud identity', () => {
   assert.deepEqual(readRequest(ask(), REPO).args, ['plan', '--product', 'notes']);
   const d = readRequest(ask({ action: 'deploy', sha: SHA, image: IMAGE, pr: 7, takeTurn: true }), REPO);
-  assert.deepEqual(d.args, ['deploy', '--job-identity', '--publish', '--product', 'notes', '--sha', SHA, '--image', IMAGE, '--pr', '7', '--take-turn', '--repo', REPO, '--allow-real-cloud']);
+  assert.deepEqual(d.args, ['deploy', '--job-identity', '--publish', '--wait-minutes', '0', '--product', 'notes', '--sha', SHA, '--image', IMAGE, '--pr', '7', '--take-turn', '--repo', REPO, '--allow-real-cloud']);
   assert.equal(d.records.environment.credentialRef, 'aws-default');
 });
 
@@ -69,6 +69,7 @@ test('the result holds what the command said and the records as it left them, al
   assert.equal(await runRequest(ask({ action: 'apply' }), { repo: REPO, ...f, exec }), 0);
   await collect(f);
   const r = result(f.out);
+  assert.deepEqual(r.before, { infrastructure: null, deployment: null, cicdJob: null }, 'what it started from');
   assert.deepEqual([r.ok, r.output, r.records.infrastructure.status, r.records.deployment], [true, { done: true }, 'ready', null]);
 
   const g = folder();
@@ -91,17 +92,34 @@ test('Tessa\'s job tests only the address in a deployment record of this product
 const called = (which: 'tessa' | 'thanos') => parse(readFileSync(join(import.meta.dirname, `../../.github/workflows/${which}-job.yml`), 'utf8'));
 const step = (name: string) => called('thanos').jobs.run.steps.find((s: { name?: string }) => s.name === name);
 
-test('a product\'s file only calls the fleet\'s workflow, with one input and the least access, and Flo has the same text', () => {
+test('a product\'s file only calls the fleet\'s workflow, with the least access, and Flo has the same text', () => {
   for (const which of ['tessa', 'thanos'] as const) {
     const w = parse(agentWorkflow(which)); const job = w.jobs.fleet;
     assert.deepEqual([Object.keys(w.on), Object.keys(w.on.workflow_dispatch.inputs), w.permissions, Object.keys(w.jobs)], [['workflow_dispatch'], ['request'], {}, ['fleet']]);
     assert.deepEqual(job.permissions, which === 'tessa' ? { contents: 'read' } : { contents: 'read', 'id-token': 'write' });
     assert.equal(job.uses, `BeerCanLabs/bcl-fleet/.github/workflows/${which}-job.yml@${JOBS_TAG}`);
-    assert.deepEqual([job.steps, job.with, Object.keys(called(which).on.workflow_call.inputs)], [undefined, { request: '${{ inputs.request }}' }, ['request']]);
-    assert.equal(w.concurrency['cancel-in-progress'], false);
+    // Nothing is passed on: the called workflow reads what the run was started with.
+    assert.deepEqual([job.steps, job.with, called(which).on.workflow_call], [undefined, undefined, null]);
+    // Tessa's checks wait for a turn in the environment, not for each other: GitHub keeps only one waiting run and drops the rest.
+    assert.deepEqual(w.concurrency, which === 'tessa' ? undefined : { group: 'fleet-thanos-${{ github.actor_id }}', 'cancel-in-progress': false });
   }
   const flo = spawnSync('python3', ['-c', 'import json, fleet_workflows; print(json.dumps(fleet_workflows.JOB_FILES))'], { cwd: join(import.meta.dirname, '../../skills/onboard-product'), encoding: 'utf8' });
   assert.deepEqual(JSON.parse(flo.stdout), { 'fleet-tessa.yml': agentWorkflow('tessa'), 'fleet-thanos.yml': agentWorkflow('thanos') });
+});
+
+test('the programs read the request the run was started with, and refuse when there is none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'event-')); const f = folder();
+  const go = (event: object) => {
+    writeFileSync(join(dir, 'event.json'), JSON.stringify(event)); writeFileSync(join(dir, 'output'), '');
+    const env = { ...process.env, GITHUB_EVENT_PATH: join(dir, 'event.json'), GITHUB_OUTPUT: join(dir, 'output'), GITHUB_REPOSITORY: REPO, REQUEST: ask({ product: 'shop' }) };
+    const r = spawnSync(process.execPath, [join(import.meta.dirname, '../agent-job.ts'), 'where', '--state-dir', f.stateDir, '--out', f.out], { encoding: 'utf8', env });
+    return [r.status, readFileSync(join(dir, 'output'), 'utf8').split('\n')[1]];
+  };
+  assert.deepEqual(go({ inputs: { request: ask() } }), [0, 'aws_region=us-east-1']);
+  assert.deepEqual(go({}), [2, undefined]);
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, '../../qa/src/agent-job.ts'), '--out', f.out], { encoding: 'utf8', env: { ...process.env, GITHUB_EVENT_PATH: join(dir, 'event.json'), GITHUB_REPOSITORY: REPO } });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(result(f.out).reason, /empty/);
 });
 
 test('the job signs in to the account in the checked record, and to no other place', () => {
@@ -115,7 +133,10 @@ test('the fleet\'s workflows put nothing from outside into a command, pin what t
     const w = called(which); const job = w.jobs.run;
     assert.deepEqual([Object.keys(w.on), w.permissions], [['workflow_call'], {}]);
     assert.deepEqual(job.permissions, which === 'tessa' ? { contents: 'read' } : { contents: 'read', 'id-token': 'write' });
-    assert.equal(job.if, "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)");
+    // A run started again keeps the first starter's name, and the cloud asks for that name only. Any other calling file is refused too.
+    assert.deepEqual(job.if.trim().split(/ &&\s+/), ["github.event_name == 'workflow_dispatch'", 'github.run_attempt == 1', "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+      `github.workflow_ref == format('{0}/.github/workflows/fleet-${which}.yml@{1}', github.repository, github.ref)`]);
+    assert.doesNotMatch(JSON.stringify(job), /inputs\.|"REQUEST"/, 'the request comes from the record of the start and is in no log');
     for (const s of job.steps) {
       if (s.uses) assert.match(s.uses, /^actions\/[a-z-]+@[0-9a-f]{40}$/);
       if (s.run) { assert.doesNotMatch(s.run, /\$\{\{/); if (/curl .*-o/.test(s.run)) assert.match(s.run, /sha256sum -c -/); }
@@ -130,13 +151,19 @@ test('the AWS sign-in puts temporary keys in the job\'s environment and masks ea
   const s = step('AWS access for one hour');
   const dir = mkdtempSync(join(tmpdir(), 'sign-in-'));
   const tool = (n: string, body: string) => { writeFileSync(join(dir, n), `#!/bin/bash\n${body}\n`); chmodSync(join(dir, n), 0o755); };
-  tool('curl', `echo "$@" > ${dir}/curl.args; echo '{"value":"the.jwt"}'`);
+  // A name with ÿ and ? in it, so that the token has the letters - and _ that plain base64 has not.
+  const claims = { aud: 'sts.amazonaws.com', sub: 'repo:x@1/yÿÿ??>>', job_workflow_ref: 'BeerCanLabs/bcl-fleet/w@refs/tags/t', repository_owner_id: '4242', actor_id: '777', actor: 'not shown' };
+  const jwt = ['{}', JSON.stringify(claims), 'signature'].map((x) => Buffer.from(x).toString('base64url')).join('.');
+  tool('curl', `echo "$@" > ${dir}/curl.args; echo '{"value":"${jwt}"}'`);
   tool('aws', `echo "$@" > ${dir}/aws.args; echo '{"AccessKeyId":"ID1","SecretAccessKey":"S/2+=","SessionToken":"T3=="}'`);
   const env = { PATH: `${dir}:${process.env.PATH}`, GITHUB_ENV: join(dir, 'env'), ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://gh.example/t?v=1', ROLE: 'arn:aws:iam::123456789012:role/bcl-fleet-jobs', AWS_REGION: 'us-east-1' };
   const r = spawnSync('bash', ['-e', '-c', s.run], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(join(dir, 'env'), 'utf8'), 'AWS_ACCESS_KEY_ID=ID1\nAWS_SECRET_ACCESS_KEY=S/2+=\nAWS_SESSION_TOKEN=T3==\nAWS_REGION=us-east-1\n');
-  for (const v of ['the.jwt', 'ID1', 'S/2+=', 'T3==']) assert.ok(r.stdout.includes('::add-mask::' + v));
+  const { actor: _actor, ...printed } = claims;
+  assert.deepEqual(JSON.parse(/this job:\n(\{[\s\S]*?\n\})/.exec(r.stdout)![1]!), printed);
+  assert.equal(r.stdout.split(jwt.split('.')[1]!).length, 2, 'the token is in the log only where it is masked');
+  for (const v of [jwt, 'ID1', 'S/2+=', 'T3==']) assert.ok(r.stdout.includes('::add-mask::' + v));
   assert.match(readFileSync(join(dir, 'curl.args'), 'utf8'), /https:\/\/gh\.example\/t\?v=1&audience=sts\.amazonaws\.com/);
   assert.match(readFileSync(join(dir, 'aws.args'), 'utf8'), /assume-role-with-web-identity --role-arn arn:aws:iam::123456789012:role\/bcl-fleet-jobs .*--duration-seconds 3600/);
 });

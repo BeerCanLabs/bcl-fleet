@@ -68,7 +68,7 @@ NEEDS = [
     (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),
     (r"GET /repos/\{\}/actions/(runs/\{\}(/artifacts)?|artifacts/\{\}/zip|workflows/\{\}/runs)", {"actions": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
-    (r"GET /repos/\{\}/commits/\{\}/status", {"statuses": "read"}),
+    (r"GET /repos/\{\}/commits/\{\}/status(es)?", {"statuses": "read"}),
     # On a pull request GitHub takes pull_requests: write for a comment; on an issue it wants issues: write, which the skill that
     # comments there needs for its labels too.
     (r"POST /repos/\{\}/issues/\{\}/comments", {"pull_requests": "write"}),

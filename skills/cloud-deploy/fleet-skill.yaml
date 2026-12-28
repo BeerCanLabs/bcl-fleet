@@ -3,7 +3,7 @@ version: 0.1.4
 summary: Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP.
 needs:
   access:
-    github: { permissions: { metadata: read, actions: write } }
+    github: { permissions: { metadata: read, contents: read, actions: write } }
     secrets: []   # credentials are named references in the product's environment record; never values
 inputs:
   required: [product]
@@ -17,7 +17,7 @@ outputs:
 errors: [environment_missing, credential_not_checked, health_check_failed]
 side_effects: [creates, changes or destroys infrastructure in the product's recorded environment; records the test environment URL; may post the deploy record on the pull request]
 steps:
-  - "On a factory there is no shell. There every node thanos/cli.ts command below is a CI job in the product's repository: start it with thanos_start (action is the command's name, such as plan, apply or deploy) and read it with thanos_result until finished is true. Read the result of every job, also a failed one, because that writes its records to the portal. Say succeeded only when the tool does. When the factory has no approval for the job, or the workflow is missing, say so and stop; fleet setup shows an admin what to add. This works only for a product whose repository uses GitHub Actions"
+  - "On a factory there is no shell. There every node thanos/cli.ts command below is a CI job in the product's repository: start it with thanos_start (action is the command's name, such as plan, apply or deploy) and read it with thanos_result until finished is true. Read the result of every job, also a failed one, because that writes its records to the portal. Say succeeded only when the tool does. When the factory has no approval for the job, or the workflow is missing, say so and stop; fleet setup shows an admin what to add. This works only for a product whose repository uses GitHub Actions, and not yet for Google Cloud or for previews (preview has no action there); say so when it is asked for. When a deploy answers that another version is being tested, start it again later"
   - "The fleet admin's setting 'Let Thanos create and deploy' is the approval to create infrastructure, deploy, and create or recreate the CI/CD job. Never ask for another one and never wait for one. On aws and gcp pass --allow-real-cloud to those commands yourself. It is a guard against a mistyped command, not a permission"
   - "When a command refuses because that setting is off or not answered, or because deploys are off for the product, stop, report what it says, and go on with other work. Never edit the setting's file and never look for another way to create or deploy"
   - "On a factory the commands read the environment, the setting and earlier results from the Product Portal and write results back there. When the portal does not answer, that counts as off: stop and report what the command says. Never pass --state-dir there"

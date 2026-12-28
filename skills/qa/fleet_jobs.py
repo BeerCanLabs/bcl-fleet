@@ -7,6 +7,7 @@ the jobs an admin approved. Skills that need this hold a copy (scripts/pack-skil
 """
 from __future__ import annotations
 
+import base64
 import http.client
 import io
 import json
@@ -20,6 +21,7 @@ import zipfile
 import zlib
 
 import fleet_portal
+from fleet_workflows import JOB_FILES
 
 TIMEOUT_SECONDS = 130
 MAX_REQUEST = 60_000
@@ -113,7 +115,7 @@ def read_product(product: str) -> dict:
     return answer
 
 
-def _place(repo: str) -> str:
+def default_branch(repo: str) -> str:
     branch = _object(_ci("GET", f"/repos/{repo}")).get("default_branch")
     if not isinstance(branch, str) or not branch:
         raise JobError("github_failed", f"GitHub did not name the default branch of {repo}.")
@@ -125,23 +127,33 @@ def _run(run: dict, workflow: str, branch: str) -> bool:
     return str(run.get("path") or "").split("@")[0] == f".github/workflows/{workflow}" and run.get("event") == "workflow_dispatch" and run.get("head_branch") == branch
 
 
-def _newest(repo: str, workflow: str, like: dict | None = None) -> dict:
-    """The newest run, or the newest one started by whoever started `like`: a person's press of the button holds no record back."""
-    found = _object(_ci("GET", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs?per_page=50")).get("workflow_runs")
-    who = lambda run: (run.get("actor") or {}).get("id")
-    return next((r for r in found if isinstance(r, dict) and (like is None or who(r) == who(like))), {}) if isinstance(found, list) else {}
+def _check_file(repo: str, workflow: str, ref: str) -> None:
+    """The file must be the fleet's, letter for letter: a changed one could run anything and leave anything as its result."""
+    try:
+        raw = _object(_ci("GET", f"/repos/{repo}/contents/.github/workflows/{urllib.parse.quote(workflow, safe='')}?ref={urllib.parse.quote(ref, safe='')}")).get("content")
+        text = base64.b64decode(str(raw or "")).decode("utf-8", "replace")
+    except JobError as err:
+        if err.error != "http_404":
+            raise
+        raise JobError("workflow_missing", f"{repo} has no {workflow} on its default branch yet. Flo opens a pull request with it; a person merges that.") from None
+    except ValueError:
+        text = ""
+    if text != JOB_FILES[workflow]:
+        raise JobError("workflow_changed", f"{workflow} in {repo} is not the fleet's file any more, so it is not used. Flo opens a pull request that puts it right; a person merges that.")
 
 
-def start(repo: str, workflow: str, request: dict, alone: bool) -> dict:
+def mine(repo: str, workflow: str) -> list[dict]:
+    """The latest runs an app started, newest first. A person's press of the button is not among them."""
+    found = _object(_ci("GET", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/runs?per_page=30")).get("workflow_runs")
+    return [r for r in found if isinstance(r, dict) and isinstance(r.get("id"), int) and (r.get("actor") or {}).get("type") == "Bot"] if isinstance(found, list) else []
+
+
+def start(repo: str, workflow: str, request: dict) -> dict:
     text = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
     if len(text) > MAX_REQUEST:
         raise JobError("request_too_large", f"The request has {len(text)} characters and a job takes {MAX_REQUEST}.")
-    branch = _place(repo)
-    if alone:
-        # The records of a job that is still running are not in the portal yet, so a second one would start from old ones.
-        newest = _newest(repo, workflow)
-        if newest and newest.get("status") != "completed":
-            raise JobError("job_running", f"Job {newest.get('id')} is not finished. Read its result first.")
+    branch = default_branch(repo)
+    _check_file(repo, workflow, branch)
     answer = _object(_ci("POST", f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow, safe='')}/dispatches", {"ref": branch, "inputs": {"request": text}}))
     run = answer.get("workflow_run_id")
     if not isinstance(run, int):
@@ -150,11 +162,11 @@ def start(repo: str, workflow: str, request: dict, alone: bool) -> dict:
 
 
 def result(repo: str, workflow: str, run_id: object, wait_seconds: object, output: str) -> dict:
-    """What the job left: {finished: False} while it runs, else its result.json with `newest` beside it."""
+    """What the job left: {finished: False} while it runs, else its result.json."""
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id < 1:
         raise JobError("input_invalid", "run_id is the number the start tool returned")
     wait = min(max(wait_seconds, 0), MAX_WAIT_SECONDS) if isinstance(wait_seconds, int) and not isinstance(wait_seconds, bool) else 0
-    branch, until = _place(repo), time.monotonic() + wait
+    branch, until = default_branch(repo), time.monotonic() + wait
     while True:
         run = _object(_ci("GET", f"/repos/{repo}/actions/runs/{run_id}"))
         if not _run(run, workflow, branch):
@@ -165,10 +177,11 @@ def result(repo: str, workflow: str, run_id: object, wait_seconds: object, outpu
     url = f"https://github.com/{repo}/actions/runs/{run_id}"
     if run.get("status") != "completed":
         return {"finished": False, "url": url}
+    _check_file(repo, workflow, str(run.get("head_sha") or ""))
     listed = _object(_ci("GET", f"/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")).get("artifacts")
     found = [a for a in listed if isinstance(a, dict) and a.get("name") == output and not a.get("expired")] if isinstance(listed, list) else []
     if not found or not isinstance(found[0].get("id"), int):
-        why = "It was not started by this agent's own GitHub App, or the approval names another branch." if run.get("conclusion") == "skipped" else "Its log on GitHub says why."
+        why = "The fleet's workflow refuses a run that was started again, or from another branch or file." if run.get("conclusion") == "skipped" else "Its log on GitHub says why."
         raise JobError("no_result", f"The job ended as {run.get('conclusion')} and left no result. {why} {url}")
     raw = _ci("GET", f"/repos/{repo}/actions/artifacts/{found[0]['id']}/zip")
     try:
@@ -179,7 +192,7 @@ def result(repo: str, workflow: str, run_id: object, wait_seconds: object, outpu
     left = _object(text) if len(text) <= MAX_RESULT else {}
     if not isinstance(left.get("ok"), bool):
         raise JobError("unreadable_result", f"The job's result could not be read. {url}")
-    return {"finished": True, "url": url, "left": left, "newest": _newest(repo, workflow, run).get("id") == run_id}
+    return {"finished": True, "url": url, "left": left}
 
 
 def shown(value: object) -> object:

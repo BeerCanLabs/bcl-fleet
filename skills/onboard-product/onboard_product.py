@@ -687,7 +687,7 @@ def _jobs(repo: str, branch: str, straight: bool) -> dict:
         if all((_job_file(repo, branch, name) or ("",))[0] == text for name, text in JOB_FILES.items()):
             return answer("ready")
         owner = repo.split("/")[0]
-        status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&head={urllib.parse.quote(f'{owner}:{JOBS_BRANCH}', safe='')}")
+        status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(f'{owner}:{JOBS_BRANCH}', safe='')}")
         if status != 200 or not isinstance(pulls, list):
             raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
         if pulls:
@@ -725,6 +725,9 @@ def _add_fleet_workflows(arguments: dict, context: dict) -> str:
         return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
     if _dry(arguments, context):
         return _ok(dryRun=True, repo=repo)
+    if arguments.get("ownership"):
+        # A repo that is not registered for the product yet.
+        _prove(repo, arguments["ownership"], ("admin", "write"))
     status, info = _request("GET", f"/repos/{repo}")
     branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
     if not branch:
@@ -1117,7 +1120,7 @@ def tools() -> list[dict]:
             "description": "Open a pull request that adds the two small workflow files Tessa and Thanos start their jobs with. It changes nothing on the default branch, opens the pull request once, and answers jobs.state: ready (the files are there), pull-request (url: a person merges it), closed or failed (reason). Use it when the wake holds fleetWorkflows.",
             "parameters": {
                 "type": "object",
-                "properties": {"repo": {"type": "string", "description": "fleetWorkflows.repo from the wake, exactly."}, "dryRun": {"type": "boolean"}},
+                "properties": {"repo": {"type": "string", "description": "fleetWorkflows.repo from the wake, exactly."}, "ownership": {**OWNERSHIP_INPUT, "description": "fleetWorkflows.ownership from the wake, exactly. Nothing is offered when it does not prove whose repo it is."}, "dryRun": {"type": "boolean"}},
                 "required": ["repo"],
             },
             "handler": lambda a, c: _run(_add_fleet_workflows, a, c),

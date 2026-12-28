@@ -3,13 +3,16 @@
 name: Tessa job
 on:
   workflow_call:
-    inputs:
-      request: { required: true, type: string }
 permissions: {}
+# The request is read from GitHub's own record of the start, never from what the calling file passes on.
 jobs:
   run:
-    # Only from the file on the product's default branch. It holds no key and tests only a deployed address.
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Only from the product's own small file on its default branch, started by a dispatch, and only its first run. Whoever starts a run
+    # again keeps the name of the one who started it first, and another workflow could be started by something this agent does.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.workflow_ref == format('{0}/.github/workflows/fleet-tessa.yml@{1}', github.repository, github.ref)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -33,8 +36,6 @@ jobs:
           npm ci --prefix fleet/portal --ignore-scripts --no-audit --no-fund
           (cd fleet/qa && npx --no-install playwright install --with-deps chromium)
       - name: Run the checks
-        env:
-          REQUEST: ${{ inputs.request }}
         run: node fleet/qa/src/agent-job.ts --out "$RUNNER_TEMP/out"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

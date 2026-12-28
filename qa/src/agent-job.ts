@@ -1,9 +1,9 @@
 // Tessa's browser and load checks as a CI job (docs/agent-ci-jobs.md). On a factory she has no browser and no shell, so she
 // starts this job in the product's repository and reads what it leaves. She sends the story and the records of the version
 // to test; the job tests the address in the deployment record and no other. It holds no key and posts nothing.
-//   REQUEST=<json> node qa/src/agent-job.ts --out <dir>
+//   GITHUB_EVENT_PATH=<file> node qa/src/agent-job.ts --out <dir>
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -57,7 +57,8 @@ export async function runRequest(text: string | undefined, o: { repo: string; ou
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(o.repo)) throw new Error('the repository of the job is not known');
     r = readRequest(text);
   } catch (e) { save({ ok: false, refused: true, reason: (e as Error).message }); return 2; }
-  const about = { checks: r.checks, product: r.product, headSha: r.headSha, pr: r.pr };
+  // `asked` tells Tessa whether this was her question: anyone who may write to the repository can start this job with another.
+  const about = { checks: r.checks, product: r.product, headSha: r.headSha, pr: r.pr, asked: { story: r.story, storyNumber: r.storyNumber, deployment: r.deployment } };
   save({ ok: false, ...about, reason: 'the job stopped before the checks ended' });
   const common = { repo: o.repo, pr: r.pr, head_sha: r.headSha, story: r.storyNumber, storyMarkdown: r.story };
   const stateDir = mkdtempSync(join(tmpdir(), 'tessa-job-'));
@@ -85,7 +86,9 @@ export async function runRequest(text: string | undefined, o: { repo: string; ou
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const i = process.argv.indexOf('--out');
   if (i < 0 || !process.argv[i + 1]) { console.error('usage: agent-job.ts --out <dir>'); process.exit(2); }
-  const { REQUEST, ...env } = process.env;
-  process.env = env;
-  process.exitCode = await runRequest(REQUEST, { repo: env.GITHUB_REPOSITORY ?? '', out: resolve(process.argv[i + 1]!) });
+  const env = process.env;
+  // As GitHub recorded it when the run was started; the calling file cannot change it, and it is in no log.
+  let request: string | undefined;
+  try { request = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH!, 'utf8')).inputs.request; } catch { /* refused as empty */ }
+  process.exitCode = await runRequest(request, { repo: env.GITHUB_REPOSITORY ?? '', out: resolve(process.argv[i + 1]!) });
 }

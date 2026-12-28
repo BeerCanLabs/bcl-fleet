@@ -42,6 +42,10 @@ test('what somebody else changed in between stays', async () => {
 test('another branch replaces the entry of the same workflow; other products stay; the factory\'s limit is kept', () => {
   const other = { ...JOB, repository: 'example-org/shop' };
   assert.deepEqual(allowCiJob(JOB)({ ciJobs: [{ ...JOB, ref: 'old' }, other] }), { ciJobs: [other, JOB] });
+  // The factory compares names without regard to case and refuses a list with the same job twice.
+  const typed = { ...JOB, repository: JOB.repository.toUpperCase() };
+  assert.equal(allowCiJob(JOB)({ ciJobs: [typed] }), undefined);
+  assert.deepEqual(allowCiJob(JOB)({ ciJobs: [{ ...typed, ref: 'old' }] }), { ciJobs: [JOB] });
   const full = Array.from({ length: 50 }, (_, i) => ({ ...JOB, repository: `example-org/p${i}` }));
   assert.throws(() => allowCiJob(JOB)({ ciJobs: full }), /50 CI jobs/);
 });

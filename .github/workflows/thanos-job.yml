@@ -4,13 +4,16 @@
 name: Thanos job
 on:
   workflow_call:
-    inputs:
-      request: { required: true, type: string }
 permissions: {}
+# The request is read from GitHub's own record of the start, never from what the calling file passes on.
 jobs:
   run:
-    # Only from the file on the product's default branch. The cloud itself checks that Thanos started it.
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Only from the product's own small file on its default branch, started by a dispatch, and only its first run. Whoever starts a run
+    # again keeps the name of the one who started it first, and another workflow could be started by something this agent does.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.workflow_ref == format('{0}/.github/workflows/fleet-thanos.yml@{1}', github.repository, github.ref)
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     permissions:
@@ -32,8 +35,6 @@ jobs:
           echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
       - name: Which cloud account
         id: cloud
-        env:
-          REQUEST: ${{ inputs.request }}
         run: node fleet/thanos/agent-job.ts where --state-dir "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out"
       - name: AWS access for one hour
         if: steps.cloud.outputs.aws_role != ''
@@ -44,6 +45,9 @@ jobs:
           set -euo pipefail
           jwt=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value)
           echo "::add-mask::$jwt"
+          # What GitHub says about this job and the role is tested against. Never the token itself.
+          echo "GitHub's claims about this job:"
+          jq -rR 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | {aud, sub, job_workflow_ref, repository_owner_id, actor_id}' <<< "$jwt" 2>/dev/null || echo "They could not be read."
           keys=$(aws sts assume-role-with-web-identity --role-arn "$ROLE" --role-session-name fleet-thanos --duration-seconds 3600 --web-identity-token "$jwt" --query Credentials --output json)
           for pair in AWS_ACCESS_KEY_ID:AccessKeyId AWS_SECRET_ACCESS_KEY:SecretAccessKey AWS_SESSION_TOKEN:SessionToken; do
             value=$(jq -er ".${pair#*:}" <<< "$keys")
@@ -52,8 +56,6 @@ jobs:
           done
           echo "AWS_REGION=$AWS_REGION" >> "$GITHUB_ENV"
       - name: Run the command
-        env:
-          REQUEST: ${{ inputs.request }}
         run: node fleet/thanos/agent-job.ts run --state-dir "$RUNNER_TEMP/state" --out "$RUNNER_TEMP/out"
       - name: Add the records
         if: always()

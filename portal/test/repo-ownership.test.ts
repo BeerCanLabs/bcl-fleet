@@ -100,7 +100,7 @@ call = {t["name"]: (lambda h: lambda **a: json.loads(h(a, {})))(t["handler"]) fo
 def onboard():
     said = answer()
     if wake.get("fleetWorkflows") and "stopped" not in said:
-        said["jobs"] = call["add_fleet_workflows"](repo=wake["fleetWorkflows"]["repo"])["jobs"]
+        said["jobs"] = call["add_fleet_workflows"](**wake["fleetWorkflows"])["jobs"]
     return said
 def answer():
     o = wake.get("onboarding")

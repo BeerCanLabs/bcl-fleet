@@ -3,6 +3,7 @@ through and refuses is taken from the factory's own rules (agent-factory package
 packages/contract/src/ci-jobs.ts, pull request 1456): a job starts only when its repository, workflow file and ref are
 approved exactly, every other way to start one is refused, and an output file is given only for a repository with an approval.
 """
+import base64
 import io
 import json
 import os
@@ -11,6 +12,8 @@ import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
+
+from fleet_workflows import JOB_FILES
 
 TOKEN = "run-token-for-this-test"
 REPO = "example-org/notes"
@@ -24,6 +27,7 @@ class FakeJobs:
         self.left: dict[int, object] = {}
         self.portal: dict[tuple[str, str], tuple[int, object]] = {}
         self.github: dict[str, object] = {f"/repos/{REPO}": {"default_branch": "main"}}
+        self.files = dict(JOB_FILES)
         self.seen: list[tuple[str, str, object]] = []
         fake = self
 
@@ -58,6 +62,9 @@ class FakeJobs:
             if not any(j["repository"].lower() == m[1].lower() and j["workflow"] == m[2] and j["ref"] == body["ref"] for j in self.jobs):
                 return 403, {"error": "ci_job_not_approved"}
             return 200, {"workflow_run_id": self.add(status="queued")}
+        if file := re.fullmatch(rf"/repos/{REPO}/contents/\.github/workflows/([a-z.-]+)", path):
+            text = self.files.get(file[1])
+            return (200, {"content": base64.encodebytes(text.encode()).decode()}) if text else (404, {"message": "Not Found"})
         m = re.fullmatch(rf"/repos/{REPO}/actions/(.+)", path)
         if m and method == "GET":
             rest = m[1]
@@ -78,7 +85,7 @@ class FakeJobs:
         return (200, self.github[path]) if method == "GET" and path in self.github else (404, {"message": "Not Found"})
 
     def add(self, **over) -> int:
-        run = {"id": 100 + len(self.runs), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", "actor": {"id": 41}, **over}
+        run = {"id": 100 + len(self.runs), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", "head_sha": "c" * 40, "actor": {"id": 41, "type": "Bot"}, **over}
         self.runs.append(run)
         return run["id"]
 

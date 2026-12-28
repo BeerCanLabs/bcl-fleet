@@ -1261,8 +1261,8 @@ export function createPortal(deps: PortalDeps) {
   // It lives as long as the portal, so GitHub's return finds the setup this session started.
   const setupReads = new SharedReads();
   const thanosChecks = new SharedReads();
-  /** Whose rights were used for a product's CI job entries already, so that looking at a product asks the factory once. */
-  const jobsTried = new Set<string>();
+  /** Whose rights were used for a product's CI job entries already, so that looking at a product does not ask the factory each time. */
+  const jobsTried = new Map<string, number>();
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
@@ -1482,8 +1482,9 @@ export function createPortal(deps: PortalDeps) {
   // Which branch is a repo's default one, until Flo has said it (docs/agent-ci-jobs.md).
   const jobsBranch = (): string => settings.new_product.base_branch || 'main';
   // As part of adding a product and of a go. It never stops either: what is missing is shown in fleet setup.
-  const allowJobsFor = async (signedIn: PortalSession, product: Product | null): Promise<void> => {
-    if (appSetupFactory && product?.repos.length) await appSetupFactory.allowAgentJobs(signedIn, [product], jobsBranch()).catch(() => []);
+  const allowJobsFor = async (signedIn: PortalSession, product: Product | null): Promise<boolean> => {
+    if (!appSetupFactory || !product?.repos.length) return true;
+    return (await appSetupFactory.allowAgentJobs(signedIn, [product], jobsBranch()).catch(() => ['not known'])).length === 0;
   };
   // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
   const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
@@ -1549,9 +1550,10 @@ export function createPortal(deps: PortalDeps) {
         const now = await freshFlowRun(saved, signedIn);
         // The product is added: with the rights of the person who added it, never of someone else who looks at it. Once.
         const key = [signedIn.principal, now.productId, now.repos[0], now.agentJobs?.branch].join(' ');
-        if (now.flowRun?.state === 'succeeded' && now.flowRun.startedBy === signedIn.principal && now.repos.length && !jobsTried.has(key)) {
-          jobsTried.add(key);
-          await allowJobsFor(signedIn, now);
+        if (now.flowRun?.state === 'succeeded' && now.flowRun.startedBy === signedIn.principal && now.repos.length && !(Date.now() < (jobsTried.get(key) ?? 0))) {
+          // Asked again after ten minutes when it did not work, for example because the factory did not answer.
+          jobsTried.set(key, Date.now() + 10 * 60_000);
+          if (await allowJobsFor(signedIn, now)) jobsTried.set(key, Infinity);
         }
         return now;
       };

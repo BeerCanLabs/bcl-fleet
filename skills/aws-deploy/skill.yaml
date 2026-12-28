@@ -87,6 +87,11 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/commits/{id}/status
     hold: false
+  - id: github-get-contents-github-workflows-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/.github/workflows/{id}
+    hold: false
   - id: github-patch-issues-comments-one
     route: github
     method: PATCH

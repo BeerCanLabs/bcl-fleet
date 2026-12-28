@@ -12,21 +12,21 @@ on:
         required: true
         type: string
 permissions: {{}}
-# One at a time, and never stopped by the next.
-concurrency:
-  group: fleet-{key}
-  cancel-in-progress: false
-jobs:
+{one}jobs:
   fleet:
     permissions:
       contents: read{more}
     uses: BeerCanLabs/bcl-fleet/.github/workflows/{key}-job.yml@ci-jobs-v1
-    with:
-      request: ${{{{ inputs.request }}}}
+"""
+
+_ONE = """# His jobs run one at a time, and a run that somebody else starts does not take their place.
+concurrency:
+  group: fleet-thanos-${{ github.actor_id }}
+  cancel-in-progress: false
 """
 
 #: File in .github/workflows -> the exact text.
 JOB_FILES = {
-    "fleet-tessa.yml": _TEXT.format(name="Tessa", key="tessa", more=""),
-    "fleet-thanos.yml": _TEXT.format(name="Thanos", key="thanos", more="\n      id-token: write"),
+    "fleet-tessa.yml": _TEXT.format(name="Tessa", key="tessa", more="", one=""),
+    "fleet-thanos.yml": _TEXT.format(name="Thanos", key="thanos", more="\n      id-token: write", one=_ONE),
 }

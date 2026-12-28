@@ -2,7 +2,7 @@
 
 **State: built and tested with stand-ins; not used yet.** Nothing here ran on GitHub, in a cloud or on a running factory. Before the first use:
 
-1. The owner of this repository creates the tag `ci-jobs-v1` and a ruleset that lets only them create, move or delete `ci-jobs-*`.
+1. The owner of this repository protects the tag, then creates it ([steps](#the-tag), in that order).
 2. The factory can start CI jobs (agent-factory pull request 1456).
 3. Tessa's and Thanos's GitHub Apps have **Actions (write)**, and an owner of the organization accepted it.
 4. For deploys, the [role in AWS](it/cloud-access-for-ci-jobs-aws.md).
@@ -28,14 +28,16 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
 | Leaves | `result.json` with the qa-result and the comment, screenshots and logs | `result.json` with what the command said and the records after it |
 
 - **One input, `request`, as JSON.** It is checked before anything runs: a fixed list of actions, only the fields that action takes,
-  strict forms for each. It goes to the program as an environment variable and from there as separate arguments. It is never part
-  of a shell command.
+  strict forms for each. The program reads it from GitHub's own record of the start (the event file), not from what the calling file passes on,
+  and gives it to the command as separate arguments. It is never part of a shell command, and the log does not show it.
 - **The fleet's code only.** The product's repository is not checked out, so nothing in a pull request runs here. Node, Terraform and
   the actions are pinned.
-- **Only the file on the default branch runs.** On the factory only the agent can start it. On GitHub anyone who may write to the
-  repository can press the button too; a job of theirs gets no cloud access, because the cloud checks who started it.
+- **Only the product's own small file on the default branch, started by a dispatch, and only its first run.** The fleet's workflow refuses the rest. That
+  matters because a run that is started again keeps the first starter's name, and because another workflow of the product could be started by
+  something Thanos does. On GitHub anyone who may write to the repository can press the button; a job of theirs gets no cloud access, because the cloud
+  checks who started it.
 - **The account and the region** come from the environment record in the request, and the role has the same name in every account.
-- **One job of each kind at a time,** and a new one does not stop the one that runs.
+- **Thanos's jobs run one at a time,** and a run of somebody else does not take their place. Tessa's wait for a turn in the environment instead.
 - **The tag moves with a fleet release,** so products and clouds need no change for one. Whoever can move it decides what runs with the
   cloud access of every adopter. Before the first use a ruleset on this repository must let only its owner create or move `ci-jobs-*`.
 - An organization that allows only chosen actions has to allow `BeerCanLabs/bcl-fleet` and `actions/*`.
@@ -46,6 +48,16 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
 - **Any other** gets one pull request with them, from a branch of its own, which a person merges. Flo opens it when a product is added and at each go
   on a map, so products from before an upgrade get it too. She does not open again what a person closed.
 - When the text of the files changes, the next look opens a new pull request. The fleet's own workflow changes without one.
+
+## The tag
+
+The rule comes first: a tag that exists before it could have been made by anyone who may write here.
+
+1. This repository on GitHub: Settings, Rules, Rulesets, **New ruleset**, **New tag ruleset**. Name `ci-jobs`, enforcement **Active**.
+2. Bypass list: only **Repository admin**. Target tags: include by pattern `ci-jobs-*`.
+3. Rules: turn on **Restrict creations**, **Restrict updates**, **Restrict deletions** and **Block force pushes**. Create.
+4. Then, as that admin, on the merged commit: `git tag ci-jobs-v1 <commit>` and `git push origin ci-jobs-v1`.
+5. Check: the ruleset is Active, and `git ls-remote origin refs/tags/ci-jobs-v1` shows that commit.
 
 ## The records
 
@@ -62,14 +74,14 @@ role lets in a job only when all of these are true, and GitHub signs each of the
 
 | Claim | Must be |
 |---|---|
-| `job_workflow_ref` | the fleet's `thanos-job.yml` at its tag. A workflow of the product, merged or not, is refused |
+| `job_workflow_ref` | the fleet's `thanos-job.yml` at its tag. A workflow of the product that asks by itself is refused; one that calls the fleet's is stopped there |
 | `repository_owner_id` | the company's GitHub organization, by its number |
 | `actor_id` | this company's Thanos, by the number of his GitHub App's account |
 
 - AWS lists these as condition keys, and since May 12, 2026 takes `job_workflow_ref` instead of `sub`
   ([keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html),
   [history](https://docs.aws.amazon.com/IAM/latest/UserGuide/document-history.html)). The template of `sub` in a repository is not changed, so
-  other cloud roles of a product go on working. `sub` is not used at all: its form differs for repositories made after July 15, 2026.
+  other cloud roles of a product go on working. AWS's pages disagree on whether a policy may leave `sub` out; the steps say what to add if it is refused. `sub` is not relied on: its form differs for repositories made after July 15, 2026.
 - Google Cloud can map any claim of the token and test it
   ([guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines)). The steps for it are not written yet.
 - These statements come from search results of those pages, which could not be opened from where this was written. Read them again before
@@ -90,12 +102,19 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 - The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
   story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which
   would cut a record, so these tools read the file themselves. They are held to the same approvals.
-- A result is used only from a run of the fleet's workflow file, on the default branch, started by hand. Any other run could leave
-  anything. It must be about the same product and environment.
-- Thanos starts no second job while one runs, and an older result is not written over a newer one.
+- A result is used only from a run of the fleet's workflow file, started by a dispatch on the default branch, and only when the file at that commit is the
+  fleet's letter for letter. A changed file could leave anything.
+- **Thanos's result** is written to the portal only where the portal still has the record the job started from. So an old result, or one of a run with
+  made-up records, changes nothing. He starts no second job while one runs, and a start first writes what an unread job left.
+- **Tessa's result** counts only when the job was asked about the same pull request and commit, the story as it is on GitHub now, and the address where the version is
+  deployed now. A version that a CI/CD job deployed is found by Thanos's own status on the commit. When nothing was tested, it is no result.
+- A deploy does not wait in the job for the test environment, because its cloud access ends after an hour. It answers that another version is being tested,
+  and Thanos starts it again later.
 - Each agent's GitHub App needs **Actions (write)** to start a job. An app that exists already gets it only when the person who
   manages the app adds it and an owner of the organization accepts.
 
 ## Still to do
 
-The steps and the values for Google Cloud.
+- The steps and the values for Google Cloud.
+- Previews (`thanos/cli.ts preview`): the command asks GitHub which pull requests are open, and the job has no access of Thanos's to ask with.
+- Entries of a product whose repository changed stay in the policy until an admin removes them.

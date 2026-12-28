@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, type Exec } from './exec.ts';
 import { jobFile, type CicdJobRecord } from './cicd-job.ts';
-import { previewSettingsPath, type PreviewSettings } from './previews.ts';
+import { releasedPath, type TurnReleased } from './deploy-in-turn.ts';
 import { deploymentPath, infraPath, readDeployment, readInfra, validateEnvironment, writeEnvironment, writeJson, type DeploymentRecord, type EnvironmentRecord, type InfraRecord } from './record.ts';
 import { scrub } from './secrets.ts';
 import { switchPath } from './switch.ts';
@@ -21,7 +21,7 @@ const digestImage = /^[a-z0-9][A-Za-z0-9._/:-]{0,300}@sha256:[0-9a-f]{64}$/;
 const slug = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const name = /^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,254}$/;
 
-type Take = 'sha' | 'pr' | 'image' | 'allowDelete' | 'takeTurn' | 'wake' | 'githubApp';
+type Take = 'sha' | 'pr' | 'image' | 'allowDelete' | 'takeTurn' | 'branch' | 'wake' | 'githubApp';
 interface Action { args: string[]; takes?: Take[]; needs?: Take[]; real?: boolean; repo?: boolean }
 /** Everything the job can do. A field that an action does not take is refused, so no request is half understood. */
 const ACTIONS: Record<string, Action> = {
@@ -29,14 +29,11 @@ const ACTIONS: Record<string, Action> = {
   plan: { args: ['plan'] },
   apply: { args: ['apply'], takes: ['allowDelete'], real: true },
   destroy: { args: ['destroy'], real: true },
-  deploy: { args: ['deploy', '--job-identity', '--publish'], takes: ['pr', 'takeTurn'], needs: ['sha', 'image'], real: true, repo: true },
+  deploy: { args: ['deploy', '--job-identity', '--publish', '--wait-minutes', '0'], takes: ['pr', 'takeTurn'], needs: ['sha', 'image'], real: true, repo: true },
   deployment: { args: ['deployment', '--refresh'] },
   'turn-show': { args: ['turn', 'show'] },
   'turn-release': { args: ['turn', 'release'], needs: ['pr', 'sha'] },
-  'preview-sync': { args: ['preview', 'sync'], real: true, repo: true },
-  'preview-list': { args: ['preview', 'list'] },
-  'preview-down': { args: ['preview', 'down'], needs: ['pr'], real: true },
-  'cicd-create': { args: ['cicd', '--create'], takes: ['wake', 'githubApp'], real: true, repo: true },
+  'cicd-create': { args: ['cicd', '--create'], takes: ['branch', 'wake', 'githubApp'], real: true, repo: true },
   'cicd-status': { args: ['cicd', '--status'] },
   'switch-push': { args: ['switch', 'push'] },
 };
@@ -46,7 +43,8 @@ export interface Records {
   switch: { thanos: string; deploy: boolean };
   infrastructure?: InfraRecord;
   deployment?: DeploymentRecord;
-  previewSettings?: PreviewSettings;
+  /** What Tessa last said she is done with, so that a deploy finds the environment free. */
+  released?: TurnReleased;
   cicdJob?: CicdJobRecord;
 }
 export interface ThanosRequest { action: string; product: string; args: string[]; records: Records }
@@ -69,6 +67,7 @@ const FLAGS: Record<Take, (v: unknown) => string[]> = {
   image: (v) => ['--image', matching(v, digestImage, 'image (name it with its digest)')],
   allowDelete: (v) => { if (v !== true) throw new Error('allowDelete can only be true'); return ['--allow-delete']; },
   takeTurn: (v) => { if (v !== true) throw new Error('takeTurn can only be true'); return ['--take-turn']; },
+  branch: (v) => ['--branch', matching(v, /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/, 'branch')],
   wake: (v) => { const w = only(v, 'wake', ['url', 'agent', 'secret']); return ['--wake-url', matching(w.url, /^https:\/\/[A-Za-z0-9:/._-]{1,290}$/, 'wake.url'), '--wake-agent', matching(w.agent, /^[a-z0-9][a-z0-9-]{0,99}$/, 'wake.agent'), '--wake-secret', matching(w.secret, name, 'wake.secret')]; },
   githubApp: (v) => {
     const g = only(v, 'githubApp', ['appId', 'keySecret', 'installationId']);
@@ -95,7 +94,7 @@ export function readRequest(text: string | undefined, repo: string | undefined):
   if (action.repo) args.push('--repo', matching(repo, /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, 'the repository of the job'));
   if (action.real) args.push('--allow-real-cloud');
 
-  const records = only(r.records, 'records', ['environment', 'switch', 'infrastructure', 'deployment', 'previewSettings', 'cicdJob']);
+  const records = only(r.records, 'records', ['environment', 'switch', 'infrastructure', 'deployment', 'released', 'cicdJob']);
   const { record, errors } = validateEnvironment(isObject(records.environment) ? records.environment : {});
   if (!record) throw new Error(`the environment record is not usable: ${errors.join('; ')}`);
   if (record.product !== product) throw new Error('the environment record is of another product');
@@ -107,7 +106,7 @@ export function readRequest(text: string | undefined, repo: string | undefined):
     if (v === undefined) continue;
     if (!isObject(v) || v.product !== product || v.environment !== record.environment || v.cloud !== record.cloud) throw new Error(`records.${k} is not about ${product}/${record.environment}`);
   }
-  if (records.previewSettings !== undefined && !isObject(records.previewSettings)) throw new Error('records.previewSettings must be an object');
+  if (records.released !== undefined) only(records.released, 'records.released', ['pr', 'sha', 'at']);
   // The job signs in with its own short-lived identity. The reference in the record is for where Thanos himself runs.
   return { action: r.action as string, product, args, records: { ...records, environment: { ...record, credentialRef: record.cloud === 'aws' ? 'aws-default' : 'gcp-default' } } as unknown as Records };
 }
@@ -128,11 +127,16 @@ async function writeRecords(dir: string, { product, records: r }: ThanosRequest)
   await writeJson(switchPath(dir, product), { product, ...r.switch });
   if (r.infrastructure) await writeJson(infraPath(dir, product, environment), r.infrastructure);
   if (r.deployment) await writeJson(deploymentPath(dir, product, environment), r.deployment);
-  if (r.previewSettings) await writeJson(previewSettingsPath(dir, product), r.previewSettings);
+  if (r.released) await writeJson(releasedPath(dir, product, environment), r.released);
   if (r.cicdJob) await writeJson(jobFile(dir, product), r.cicdJob);
 }
 
 const parsed = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
+
+/** The request as GitHub recorded it when the run was started. The calling file cannot change it, and it is in no log. */
+export function givenRequest(eventFile: string | undefined): string | undefined {
+  try { return (JSON.parse(readFileSync(eventFile!, 'utf8')) as { inputs?: { request?: string } }).inputs?.request; } catch { return undefined; }
+}
 
 /** Leaves why nothing ran, where the agent reads it. */
 export function refuse(out: string, e: unknown): void {
@@ -147,7 +151,9 @@ export async function runRequest(text: string | undefined, o: { repo?: string; s
   const save = (result: object) => writeFileSync(join(o.out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
   let request: ThanosRequest;
   try { request = readRequest(text, o.repo); } catch (e) { refuse(o.out, e); return 2; }
-  const about = { action: request.action, product: request.product, environment: request.records.environment.environment };
+  // `before` tells Thanos whether the portal still has what this job started from, so nothing newer is written over.
+  const { infrastructure = null, deployment = null, cicdJob = null } = request.records;
+  const about = { action: request.action, product: request.product, environment: request.records.environment.environment, before: { infrastructure, deployment, cicdJob } };
   // In place before anything starts, so a job that is stopped halfway does not look finished.
   save({ ok: false, ...about, reason: 'the job stopped before the command ended' });
   await writeRecords(o.stateDir, request);

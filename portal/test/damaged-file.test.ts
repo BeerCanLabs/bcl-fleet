@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readEnvironment, readInfra } from '../../thanos/src/record.ts';
+import { previewSettings } from '../../thanos/src/previews.ts';
 import { saveProductEnvironment } from '../src/setup/thanos-env.ts';
 import { FileAdminSettingsStore } from '../src/admin/store.ts';
 import { FileApprovalStore } from '../src/approval/store.ts';
@@ -37,6 +38,7 @@ test('every store names its damaged file and does not say what is in it', async 
     ['drafts.json', (d) => new DraftStore({ dataDir: d })],
     ['shop.config.json', (d) => new FileConfigStore(d).latest('shop')],
     ['environments/shop.json', (d) => readEnvironment(d, 'shop')],
+    ['environments/shop/previews.json', (d) => previewSettings(d, 'shop')],
     ['environments/shop/infra/test.json', (d) => readInfra(d, 'shop', 'test')],
     ['fleet-settings.json', (d) => new FileAdminSettingsStore(d).get()],
   ];

@@ -22,17 +22,15 @@ on:
         required: true
         type: string
 permissions: {}
-# One at a time, and never stopped by the next.
+${which === 'thanos' ? `# His jobs run one at a time, and a run that somebody else starts does not take their place.
 concurrency:
-  group: fleet-${which}
+  group: fleet-thanos-\${{ github.actor_id }}
   cancel-in-progress: false
-jobs:
+` : ''}jobs:
   fleet:
     permissions:
       contents: read${which === 'thanos' ? '\n      id-token: write' : ''}
     uses: ${called(which)}@${JOBS_TAG}
-    with:
-      request: \${{ inputs.request }}
 `;
 }
 

@@ -213,7 +213,7 @@ class FakeGitHub:
             return 201, {"ref": body["ref"]}
         m = re.match(r"^/repos/([^/]+/[^/]+)/pulls$", path)
         if method == "GET" and m:
-            return 200, [p for p in reversed(self.pulls.get(m.group(1), [])) if p["head"] == query["head"][0].split(":")[1]][:1]
+            return 200, [p for p in reversed(self.pulls.get(m.group(1), [])) if p["base"] == query["base"][0] and p["head"] == query["head"][0].split(":")[1]][:1]
         if method == "POST" and m:
             if self.refuse_pull:
                 return self.refuse_pull, {"message": "Resource not accessible by integration"}
@@ -765,6 +765,9 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual((out["ok"], out["jobs"]["state"]), (True, "failed"))
         self.gh.refuse_pull = None
         self.assertEqual(call("add_fleet_workflows", repo=repo)["jobs"]["state"], "pull-request")
+        self.gh.add_repo("acme/unproven")
+        self.assertEqual(call("add_fleet_workflows", repo="acme/unproven", ownership=ownership())["error"], "ownership_not_proven")
+        self.assertNotIn("acme/unproven", self.gh.pulls)
         self.assertEqual(call("add_fleet_workflows", repo="acme/nowhere")["error"], "repo_not_found")
         self.assertEqual(call("add_fleet_workflows", repo="nope")["error"], "input_invalid")
         self.assertTrue(call("add_fleet_workflows", repo=repo, dryRun=True)["dryRun"])

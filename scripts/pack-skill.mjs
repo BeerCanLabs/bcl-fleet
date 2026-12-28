@@ -38,6 +38,7 @@ export const SHARED_FILES = {
   'fleet_github.py': { from: 'skills/review/fleet_github.py', to: ['board-ops', 'flow-ops', 'qa', 'rules', 'self-check', 'plan-ops'] },
   'fleet_portal.py': { from: 'skills/cloud-deploy/fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage', 'flow-ops'] },
   'tests/test_fleet_portal.py': { from: 'skills/cloud-deploy/tests/test_fleet_portal.py', to: ['aws-deploy', 'qa', 'review', 'stories', 'triage', 'flow-ops'] },
+  'fleet_workflows.py': { from: 'skills/onboard-product/fleet_workflows.py', to: ['cloud-deploy', 'aws-deploy', 'qa'] },
   'fleet_jobs.py': { from: 'skills/cloud-deploy/fleet_jobs.py', to: ['aws-deploy', 'qa'] },
   'thanos_jobs.py': { from: 'skills/cloud-deploy/thanos_jobs.py', to: ['aws-deploy'] },
   'tests/test_thanos_jobs.py': { from: 'skills/cloud-deploy/tests/test_thanos_jobs.py', to: ['aws-deploy'] },

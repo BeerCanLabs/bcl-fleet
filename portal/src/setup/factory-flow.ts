@@ -135,8 +135,8 @@ export function branchProtectionText(isProtected: boolean | undefined): string {
 }
 
 /** Asks Flo for the two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md) in the product's first repo. */
-const jobsFor = (p: Product, repo: string) => ({ payload: { fleetWorkflows: { repo } }, mark: { jobsFor: p.productId } });
-const JOBS_MESSAGE = ' Then call add_fleet_workflows of the onboard-product skill with repo: fleetWorkflows.repo. It opens one pull request with the two files Tessa and Thanos start their CI jobs with, ' +
+const jobsFor = (p: Product, repo: string, ownership?: OwnershipCheck) => ({ payload: { fleetWorkflows: { repo, ...(ownership ? { ownership } : {}) } }, mark: { jobsFor: p.productId } });
+const JOBS_MESSAGE = ' Then call add_fleet_workflows of the onboard-product skill with repo and ownership exactly as in fleetWorkflows; leave ownership out when it holds none. It opens one pull request with the two files Tessa and Thanos start their CI jobs with, ' +
   'or finds the files or the pull request there. Say its url when a person has to merge it, or its reason, and carry on; it is not a reason to stop. ';
 const JOBS_ANSWER = '"jobs": <the jobs add_fleet_workflows returned, unchanged; leave this out if it did not answer>';
 
@@ -419,7 +419,7 @@ export class FactoryFlowRunner implements FlowRunner {
     // A repo that is only now shown to be the team's is looked at in the same run, with the ones registered before.
     const look = p.kind !== 'existing' || yes ? undefined : asked ? branchCheckFor({ ...p, repos: [...p.repos, asked] }) : input.proveOwnership ? undefined : branchCheckFor(p);
     // The other runs that work on a registered repo, or on one that is shown to be the team's first.
-    const jobs = yes || asked ? jobsFor(p, p.repos[0] ?? repo) : undefined;
+    const jobs = yes || asked ? jobsFor(p, p.repos[0] ?? repo, p.repos.length ? undefined : ownership) : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',

@@ -18,7 +18,7 @@ async function one(t: FactoryTransport, id: string, secretRef: string, write: bo
   const url = `/api/v1/agents/${encodeURIComponent(id)}/settings`;
   if (write) t.forget?.();
   const live = await t.request('GET', url);
-  if (live.status !== 200) return say('unknown', live.status === 404 ? 'the agent is not on the factory yet' : [401, 403].includes(live.status) ? `you may not read its settings (HTTP ${live.status}); a factory admin runs factory fleet status` : `its settings could not be read (HTTP ${live.status}); run the command again`);
+  if (live.status !== 200) return say('unknown', live.status === 404 ? 'the agent is not on the factory yet' : [401, 403].includes(live.status) ? `you may not read its settings (HTTP ${live.status}); a factory admin runs factory fleet ${write ? 'upgrade' : 'status'}` : `its settings could not be read (HTTP ${live.status}); run the command again`);
   let have = webhookSecretRef(live.body);
   if (have !== undefined && have !== secretRef) return say('other-trigger', `it has a webhook of its own, signed with ${have}, which this install did not set and leaves as it is. To use the fleet's, remove that one on the factory, then run factory fleet upgrade. ${WITHOUT}`);
   if (have === undefined) {
