@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_HEADER, AgentCredentials } from '../src/agent-credential.ts';
@@ -121,6 +121,30 @@ test('bodies sent in pieces at the same time cannot get around the limit, and gi
       const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(small)); c.close(); } });
       assert.equal((await p.call(cookie, 'POST', '/api/small-work', body)).status, 201, `request ${i}`);
     }
+  } finally { p.close(); }
+});
+
+test('a body in pieces that comes together with its headers is counted too', async () => {
+  const p = await portal({ fairUse: new FairUse({ person: limits(500, 500, 600_000) }, () => 0) });
+  try {
+    const cookie = await p.signIn('pat');
+    const body = JSON.stringify({ repo: 'o/shop', title: 'A fix', body: 'x'.repeat(7_900) });
+    const { hostname, port } = new URL(p.base);
+    const seen: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      seen.push(await new Promise<string>((done, fail) => {
+        const socket = connect(Number(port), hostname, () => {
+          socket.write(`POST /api/small-work HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`);
+        });
+        let text = '';
+        socket.on('data', (d) => { text += d; });
+        socket.on('close', () => done(text.split(' ')[1] ?? ''));
+        socket.on('error', fail);
+      }));
+    }
+    // 600,000 less eleven bodies of about 8,000 no longer holds the largest one there can be.
+    assert.deepEqual([seen[0], seen.at(-1)], ['201', '429']);
+    assert.ok(seen.filter((s) => s === '201').length <= 12);
   } finally { p.close(); }
 });
 
