@@ -28,6 +28,7 @@ RUN mkdir -p /data && chown node:node /data && chmod 0750 /data
 USER node
 VOLUME ["/data"]
 EXPOSE 8080
+# The image's own small wget, not a second node process every 30 seconds. A proxy setting does not apply to it.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["node", "-e", "const b=(process.env.ADDON_BASE_PATH||process.env.PORTAL_BASE_PATH||'').replace(/\\/+$/,'');fetch('http://127.0.0.1:'+(process.env.PORTAL_PORT||8080)+b+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+  CMD b="${PORTAL_BASE_PATH:-$ADDON_BASE_PATH}"; exec wget -q -Y off -T 4 -O /dev/null "http://127.0.0.1:${PORTAL_PORT:-8080}${b%/}/healthz"
 CMD ["node", "portal/src/server.ts"]
