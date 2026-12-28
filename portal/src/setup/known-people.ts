@@ -6,6 +6,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface KnownPeopleStore {
   add(principal: string): Promise<void>;
@@ -32,7 +33,7 @@ export class FileKnownPeopleStore extends InMemoryKnownPeopleStore {
   private load(): Promise<void> {
     this.loaded ??= (async () => {
       try {
-        const raw = JSON.parse(await readFile(this.file, 'utf8')) as unknown;
+        const raw = parseDataFile(await readFile(this.file, 'utf8'), this.file) as unknown;
         if (Array.isArray(raw)) raw.forEach((p) => { if (typeof p === 'string' && p) this.people.add(p); });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;

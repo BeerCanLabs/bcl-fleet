@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import type { FactoryAnswer, NoFactoryAnswer } from './factory-client.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface StartAttempt {
   /** What is being started, for example `go:widget-shop:epic-1:r2`. */
@@ -39,7 +40,7 @@ export class StartAttempts {
     mkdirSync(opts.dataDir, { recursive: true });
     this.file = join(opts.dataDir, 'start-attempts.json');
     try {
-      const snap = JSON.parse(readFileSync(this.file, 'utf8')) as { attempts?: StartAttempt[] };
+      const snap = parseDataFile(readFileSync(this.file, 'utf8'), this.file) as { attempts?: StartAttempt[] };
       for (const a of snap.attempts ?? []) this.open.set(a.scope, a);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;

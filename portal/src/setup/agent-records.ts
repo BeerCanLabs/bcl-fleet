@@ -12,6 +12,7 @@ import { clearRecords, deploymentPath, infraPath, isSlug, readDeployment, readEn
 import type { TurnReleased } from '../../../thanos/src/results.ts';
 import { findSecretKinds } from '../../../thanos/src/secrets.ts';
 import type { ThanosSwitches } from './thanos-switch.ts';
+import { parseDataFile } from '../kept-file.ts';
 
 export interface Answer { status: number; body: Record<string, unknown> }
 
@@ -60,7 +61,7 @@ const no = (status: number, error: string, message: string): Answer => ({ status
 const PREVIEW = /^pr-[1-9][0-9]{0,8}$/;
 
 async function json<T>(file: string): Promise<T | undefined> {
-  try { return JSON.parse(await readFile(file, 'utf8')) as T; } catch (e) {
+  try { return parseDataFile(await readFile(file, 'utf8'), file) as T; } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw e;
   }

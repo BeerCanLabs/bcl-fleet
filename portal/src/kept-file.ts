@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { writeDataFileSync } from './data-folder-write.ts';
 
+export { DamagedFileError, parseDataFile } from '../../thanos/src/damaged-file.ts';
+
 /** A kept file the portal cannot read is left unchanged, and the portal does not start with it. */
 export class KeptFileError extends Error {
   constructor(message: string) {
@@ -18,7 +20,8 @@ export function readKeptJson(file: string): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch (err) {
-    throw new KeptFileError(file + ' cannot be read as JSON: ' + (err as Error).message);
+    // The parser's message quotes the file.
+    throw new KeptFileError(file + (err instanceof SyntaxError ? ' cannot be read as JSON' : ' cannot be read: ' + (err as Error).message));
   }
 }
 
