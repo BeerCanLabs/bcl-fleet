@@ -8,6 +8,8 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { RepoOwnership } from '../src/setup/repo-ownership.ts';
+import { saveWithProvenRepo } from './helpers/proven-repo.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow.ts';
 import type { FlowRunner } from '../src/setup/flow-run.ts';
@@ -112,14 +114,15 @@ async function fakeFactory(opts: FactoryOpts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore) => FlowRunner) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
+  const repoOwnership = new RepoOwnership();
   const app = createPortal({
     registry,
     sessions,
-    ...(flowRunner ? { flowRunner: flowRunner(sessions) } : {}),
+    ...(flowRunner ? { repoOwnership, flowRunner: flowRunner(sessions, repoOwnership) } : {}),
     configs: new InMemoryConfigStore(),
     apps: [],
     inspector: unconfiguredInspector,
@@ -161,17 +164,12 @@ const team = [
 ];
 const MAP = 'epic-40';
 
-async function registerAndApprove(base: string, cookie: string, members = team) {
-  const reg = await fetch(base + '/portal-api/products', {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team: members }),
-  });
-  const regBody = await reg.json() as { flowRun?: { runId: string; state: string; progress: string; failure?: string } };
+async function registerAndApprove(base: string, cookie: string, registry: InMemoryProductRegistry, members = team) {
+  const regBody = await saveWithProvenRepo(base, cookie, registry, { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team: members });
   const approve = await fetch(base + `/api/products/widget-shop/maps/${MAP}/approve`, {
     method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }),
   });
-  return { reg, regBody, approve };
+  return { regBody, approve };
 }
 
 const go = (base: string, cookie: string) =>
@@ -192,7 +190,7 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
   const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    const { regBody, approve } = await registerAndApprove(base, cookie);
+    const { regBody, approve } = await registerAndApprove(base, cookie, registry);
     assert.equal(approve.status, 201);
     const approved = await approve.json() as { flow: { state: string; runId: string; progress: string } };
     assert.equal(approved.flow.runId, '');
@@ -250,17 +248,44 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
 
 test('go is refused before approval, and for a team member without decision authority', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    const reg = await fetch(base + '/portal-api/products', {
-      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team }),
-    });
-    assert.equal(reg.status, 201);
-    assert.equal((await go(base, cookie)).status, 409);
+    await saveWithProvenRepo(base, cookie, registry, { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team });
+    const early = await go(base, cookie);
+    assert.deepEqual([early.status, (await early.json() as { error: string }).error], [409, 'map_not_approved']);
     assert.equal((await fetch(base + `/api/products/widget-shop/maps/${MAP}/go`, { method: 'POST' })).status, 401);
     assert.equal(ff.calls.filter((c) => c.path.includes(MAP)).length, 0);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('go waits while Flo checks another repo of the product, and not when that check is stuck', async () => {
+  const ff = await fakeFactory();
+  const { app, base, registry } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    await registerAndApprove(base, cookie, registry);
+    await registry.recordRepo('widget-shop', { reposToProve: ['example-org/second'] });
+    const check = { runId: 'check', progress: 'x', startedBy: 'user:pat.po', purpose: 'onboarding' as const, onboarding: { checksRepo: 'example-org/second' } };
+    await registry.recordFlowRun('widget-shop', { ...check, state: 'running' });
+    const early = await go(base, cookie);
+    assert.deepEqual([early.status, (await early.json() as { error: string }).error], [409, 'flow_running']);
+    await registry.recordFlowRun('widget-shop', { ...check, state: 'stuck' });
+    assert.equal((await go(base, cookie)).status, 200);
+  } finally { await closeAll(app, ff.server); }
+});
+
+test('go is refused while the product\'s repo is not registered', async () => {
+  const ff = await fakeFactory();
+  const { app, base } = await startPortal(ff.url);
+  try {
+    const headers = { cookie: await factorySignIn(base), 'content-type': 'application/json' };
+    const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    await (await post('/portal-api/products', { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' })).arrayBuffer();
+    assert.equal((await post(`/api/products/widget-shop/maps/${MAP}/approve`, { revision: 1 })).status, 201);
+    const res = await post(`/api/products/widget-shop/maps/${MAP}/go`, {});
+    assert.deepEqual([res.status, (await res.json() as { error: string }).error], [409, 'repo_not_registered']);
+    assert.equal(ff.calls.filter((c) => c.path.endsWith('/wake')).length, 0);
   } finally { await closeAll(app, ff.server); }
 });
 
@@ -274,10 +299,10 @@ for (const [status, pattern] of [
 ] as Array<[number, RegExp]>) {
   test(`factory answers ${status}: the failure is shown plainly, the map stays locked, and go can be retried`, async () => {
     const ff = await fakeFactory({ wakeStatus: status });
-    const { app, base } = await startPortal(ff.url);
+    const { app, base, registry } = await startPortal(ff.url);
     try {
       const cookie = await factorySignIn(base);
-      await registerAndApprove(base, cookie);
+      await registerAndApprove(base, cookie, registry);
       const res = await go(base, cookie);
       assert.equal(res.status, 502);
       const body = await res.json() as { flow: { state: string; failure: string } };
@@ -296,7 +321,8 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
   const registry = new InMemoryProductRegistry();
   // Who is asking can still be confirmed, but the connection for the start itself is refused.
   let refused = false;
-  const { app, base } = await startPortal(ff.url, registry, false, (sessions) => new FactoryFlowRunner({
+  const { app, base } = await startPortal(ff.url, registry, false, (sessions, ownership) => new FactoryFlowRunner({
+    ownership,
     flowAgentId: 'acme-flow', factoryUrl: ff.url, registry, sessions, findInstalled: false,
     fetch: ((input, init) => refused && String(input).endsWith('/wake')
       ? Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }))
@@ -304,7 +330,7 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
   }));
   try {
     const cookie = await factorySignIn(base);
-    await registerAndApprove(base, cookie);
+    await registerAndApprove(base, cookie, registry);
     refused = true;
     const res = await go(base, cookie);
     assert.equal(res.status, 502);
@@ -321,10 +347,10 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
 
 test('a go whose answer is lost is recorded as unknown, not as failed, and a second go does not start another run', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    await registerAndApprove(base, cookie);
+    await registerAndApprove(base, cookie, registry);
     ff.agents.down = true;
     const first = await (await go(base, cookie)).json() as { flow: { state: string; runId: string; progress: string } };
     assert.equal(first.flow.state, 'unknown');
@@ -341,10 +367,10 @@ test('a go whose answer is lost is recorded as unknown, not as failed, and a sec
 
 test('factory gone altogether: who is asking cannot be confirmed, so the go is refused and nothing is recorded', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    await registerAndApprove(base, cookie);
+    await registerAndApprove(base, cookie, registry);
     ff.server.closeAllConnections();
     await new Promise<void>((r) => ff.server.close(() => r()));
     const res = await go(base, cookie);
@@ -357,20 +383,20 @@ test('factory gone altogether: who is asking cannot be confirmed, so the go is r
 
 test('an expired factory token is refreshed before Flo is started', async () => {
   const ff = await fakeFactory({ expireFirstToken: true });
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    const { regBody } = await registerAndApprove(base, cookie);
+    const { regBody } = await registerAndApprove(base, cookie, registry);
     assert.equal(regBody.flowRun?.state, 'running', regBody.flowRun?.failure);
     assert.ok(ff.calls[0]!.auth.startsWith('tok-refreshed-'), 'refreshed token used');
   } finally { await closeAll(app, ff.server); }
 });
 
 test('without a factory, the local stand-in handles go and says so', async () => {
-  const { app, base } = await startPortal(null);
+  const { app, base, registry } = await startPortal(null);
   try {
     const cookie = await typedSignIn(base, 'user:pat.po');
-    await registerAndApprove(base, cookie);
+    await registerAndApprove(base, cookie, registry);
     const res = await go(base, cookie);
     const body = await res.json() as { runner: string; flow: { progress: string } };
     assert.equal(body.runner, 'local-stand-in');
@@ -382,7 +408,7 @@ test('without a factory, the local stand-in handles go and says so', async () =>
 
 test('review #117: a GET on the go address starts nothing; only POST tells Flo to go', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
     const reg = await fetch(`${base}/portal-api/products`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' }) });
@@ -405,10 +431,10 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flo t
 
 test('review #117: two goes that arrive together start Flo once', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url);
+  const { app, base, registry } = await startPortal(ff.url);
   try {
     const cookie = await factorySignIn(base);
-    await registerAndApprove(base, cookie);
+    await registerAndApprove(base, cookie, registry);
     const before = ff.calls.filter((c) => c.path.endsWith('/wake')).length;
     const [a, b] = await Promise.all([go(base, cookie), go(base, cookie)]);
     assert.equal(a.status, 200);
@@ -419,7 +445,7 @@ test('review #117: two goes that arrive together start Flo once', async () => {
 
 test('merge with guided setup: Save of a brand-new product wakes Flo in the factory with the saved fleet configuration', async () => {
   const ff = await fakeFactory();
-  const { app, base } = await startPortal(ff.url, new InMemoryProductRegistry(), true);
+  const { app, base, registry } = await startPortal(ff.url, new InMemoryProductRegistry(), true);
   try {
     const cookie = await factorySignIn(base);
     const settings = await fetch(base + '/portal-api/fleet-settings', {
