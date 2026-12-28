@@ -207,7 +207,7 @@ each answer (`--factory-delay`), six times each; `--server` times an earlier ver
   costs a little time and saves none, so the largest lists are not faster in this table; over a network they are a small
   part of their size.
 
-What still grows with the number of products: changes to `products.json`, `archie-sessions.json` and `small-work.json`
+What still grows with the number of products: changes to `products.json` and `archie-sessions.json`
 write the whole file, and the lists read every product. At 500 products each stays under 30 ms.
 
 ## Running it
