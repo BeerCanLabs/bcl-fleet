@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "0.11.0",
-  "bclFleetCommit": "add2814d01cb9f2c6f1066b95b5f5a1ed5738b73",
+  "version": "0.12.0",
+  "bclFleetCommit": "44d107808a84c461aed9d72b0a6a7654a6595bf5",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,7 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.4.0"
         },
         {
           "id": "stories",
@@ -35,7 +35,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -144,11 +144,11 @@
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         },
         {
           "id": "self-check",
-          "version": "0.1.0"
+          "version": "0.2.0"
         }
       ],
       "routes": [
@@ -195,16 +195,16 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.6.0",
+          "version": "0.7.0",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.5.0"
+          "version": "0.6.0"
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -274,7 +274,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -339,7 +339,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.4.1",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
@@ -352,7 +352,7 @@
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         }
       ],
       "routes": [
@@ -425,12 +425,12 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.3",
+          "version": "0.0.2",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.2.1"
+          "version": "0.3.0"
         }
       ],
       "routes": [

@@ -374,7 +374,7 @@ def _set_draft(repo: str, pull: dict, draft: bool) -> None:
 def _result(w: dict, names: list[str], failed: list[dict]) -> str:
     cell = lambda said: said.replace("\\", "\\\\").replace("|", "\\|")
     rows = [f"| {n} | {state} | {cell(how)} |" for n, state, how in w["shown"]]
-    whose = "set by the repo" if w["repo_command"] else "named by Cody, because `sdlc.yaml` sets no `test_command`"
+    whose = "set by the repo" if w["repo_command"] else "named by Cody, because `sdlc.yaml` on the default branch sets no `test_command`. To settle it, add one line there, for example `test_command: npm test`"
     if failed:
         # The first line says what failed. The output of the tests stays with Cody.
         said = [f"**Not ready for review.** Cody's check failed on `{w['head']}`, so this stays a draft:", "", *(f"- {f['check']}: {one_line(f['problem'].split(chr(10))[0])[:300]}" for f in failed)]
@@ -480,6 +480,8 @@ def run(repo, story, branch, checkout, title, body, test_command, criteria, seco
     if not asked:
         raise GateReadError("story_without_criteria", f"Story #{story} lists no acceptance criteria, so nothing can be checked against it.")
     set_by_repo = _repo_test_command(repo, base)
+    if not set_by_repo and not test_command:
+        raise GateReadError("input_invalid", "Nothing says how to run the tests. Pass test_command, for example [\"npm\", \"test\"], and add a line such as `test_command: npm test` to sdlc.yaml on the default branch, so every run uses the same one.")
     w = {"repo": repo, "story": story, "branch": branch, "head": head, "checkout": where, "local": _git(where, "rev-parse", "HEAD").strip(), "seconds": seconds, "git_settings": _git(where, "config", "--local", "--list"),
          "test_command": set_by_repo or _command(test_command, "test_command"), "repo_command": bool(set_by_repo), "ignored": _ignored(where), "criteria": asked, "evidence": {c["id"]: c for c in criteria}, "shown": []}
 
