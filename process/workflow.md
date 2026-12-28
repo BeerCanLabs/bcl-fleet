@@ -29,7 +29,7 @@ flowchart TD
   B -- complete --> C[Signers sign<br/>current version]
   C --> D[Ready]
   D --> E[Phase planning<br/>PO confirms scope]
-  E --> F[Flo assigns story to Cody<br/>in the current phase]
+  E --> F[Flo assigns stories to Cody,<br/>up to stories.max_parallel at once]
   F --> G[Cody branches, pushes,<br/>opens draft PR 'Closes #story']
   G --> H[CI runs]
   H --> QA[Tessa QA<br/>qa-result]
@@ -83,9 +83,15 @@ flowchart TD
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
    from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is accepted.
-7. **Assign.** Flo assigns one story at a time to Cody. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
-   for both layers. Independent stories (no dependency between them) may be assigned without waiting on each
-   other; a front-end story that consumes an API contract waits until that contract story is done or stubbed
+7. **Assign.** Flo asks the Product Portal which Ready stories may start (`stories_next`,
+   [skills/stories](../skills/stories/)) and wakes Cody once for each, one story in each run. Independent stories
+   start side by side, up to `stories.max_parallel` (default 2, [tunables.md](tunables.md)); a story that needs another
+   one waits until that one is done. A story whose run of Cody was lost is started again once; the second time it waits
+   for a person. Flo asks when a phase starts, when a story becomes Ready, when a run of Cody ends, and each time a story
+   gives its place back. When the phase budget is spent, no story starts ([phases.md](phases.md#budget-caps-spend)).
+   On a factory that runs one Cody at a time, the second run is queued and the stories run one
+   after the other. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
+   for both layers; several runs of Cody are the same role and identity, each with its own story and branch. A front-end story that consumes an API contract waits until that contract story is done or stubbed
    ([frontend.md](frontend.md)). Flo moves the
    story's board card to In Progress once Cody owns it and the branch is pushed
    ([work-online.md](work-online.md)).
@@ -115,7 +121,10 @@ flowchart TD
     with the checklist rows that failed ([ux-verdict.md](ux-verdict.md)). This sits next to Rev's review and does
     not replace it. Whether the verdict is required or advisory is still open, so this step does not change the
     merge gate. When `fleet.uxDesigner` is unset, this step is skipped.
-12. **Send-back loop.** A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
+12. **Send-back loop.** Before each send-back Flo asks whether the story may go on to another round
+    (`stories_next_round`). When the phase budget is spent, or the round that just ended reached
+    `review.round_budget_usd`, the story stops there with its reason, and goes on when the product owner raises the
+    cap. A kept blocker or bug returns the PR to Cody with the findings. Nits are posted as notes and
     never return the PR. An `owner-decision` finding never returns the PR: Cody writes the safe placeholder and
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
     (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).

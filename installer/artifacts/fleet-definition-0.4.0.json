@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.4.0",
-  "bclFleetCommit": "a490f0582f631de69fd721139b02a0a165fce656",
+  "bclFleetCommit": "751235006e73585028980b7da791acafd86de9cc",
   "roles": [
     {
       "role": "flow",
@@ -21,7 +21,12 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.3.0"
+          "version": "0.2.0"
+        },
+        {
+          "id": "stories",
+          "version": "0.1.0",
+          "addon": "fleet"
         },
         {
           "id": "triage",
@@ -72,6 +77,21 @@
       "addons": {
         "fleet": {
           "actions": [
+            {
+              "method": "GET",
+              "path": "/api/products/{product}/stories",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/stories/next",
+              "hold": false
+            },
+            {
+              "method": "POST",
+              "path": "/api/products/{product}/stories/finish",
+              "hold": false
+            },
             {
               "method": "GET",
               "path": "/api/small-work",
