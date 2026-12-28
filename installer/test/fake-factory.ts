@@ -81,6 +81,8 @@ export interface FakeFactoryOptions {
   addonCalls?: boolean;
   /** false: a factory that knows no triggers in the settings; 'refused': this person may not set one. */
   agentTriggers?: boolean | 'refused';
+  /** Teams (agent-factory TSK-725). Absent: 404, like a factory from before them, which also refuses `teams` in a policy. 'refused': this person may not keep teams. */
+  teams?: boolean | 'refused';
   /** How long every request takes, to measure a command against a slow factory. */
   latencyMs?: number;
   /** Requests the factory never answers, as on a stalled connection. */
@@ -171,6 +173,9 @@ export class FakeFactory {
   readonly agents = new Map<string, Agent>();
   /** What GET /agents/:id/action-grants answers for an agent; a factory without approved actions has none (404). */
   actionGrants = new Map<string, unknown>();
+  teams = new Map<string, Record<string, unknown>>();
+  /** Ids of deleted teams, which a factory never uses again. */
+  deletedTeams: string[] = [];
   /** The approved systems; null when this person may not read them. */
   proposedSystems: string[] = [];
   systems: string[] | null = ['github', 'models', 'discord', 'slack', 'teams', 'buzz'];
@@ -555,6 +560,17 @@ export class FakeFactory {
         return this.json(res, 200, { agentId: a.id, managed: true, settings: { soul: a.soul ?? '' }, changed: ['soul'] });
       }
     }
+    // As the factory answers (agent-factory packages/control-plane/src/team-routes.ts).
+    if (path === '/api/v1/teams' && this.opts.teams) {
+      if (this.opts.teams === 'refused') return this.json(res, 403, { error: 'forbidden' });
+      if (method === 'GET') return this.json(res, 200, { teams: [...this.teams.values()] });
+      const id = String(body.id);
+      if (this.teams.has(id)) return this.json(res, 409, { error: 'team_exists' });
+      if (this.deletedTeams.includes(id)) return this.json(res, 409, { error: 'team_id_used' });
+      this.writes.push({ method, path });
+      this.teams.set(id, body);
+      return this.json(res, 201, { team: { ...body, agents: [] } });
+    }
     m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(path);
     if (m && method === 'GET') return this.actionGrants.has(m[1]!) ? this.json(res, 200, this.actionGrants.get(m[1]!)) : this.json(res, 404, { error: 'not_found' });
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
@@ -565,6 +581,9 @@ export class FakeFactory {
       this.beforePolicyWrite?.(a.id);
       const { revision, ...policy } = body;
       if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
+      if (policy.teams !== undefined && !this.opts.teams) return this.json(res, 400, { error: 'unknown policy field teams' });
+      const unknownTeam = (policy.teams as string[] | undefined)?.find((t) => !this.teams.has(t));
+      if (unknownTeam) return this.json(res, 422, { error: 'unknown_team', team: unknownTeam });
       const refused = this.addonsRefusal(a, policy.addons);
       if (refused) return this.json(res, refused.status, { error: refused.error });
       this.writes.push({ method, path });
