@@ -106,7 +106,20 @@ class AttemptsTest(unittest.TestCase):
         failed = [(REV, verdict("send_back", n, pr=6)) for n in range(1, 6)]
         for who in (STRANGER, DEV):
             self.assertEqual(attempts(github([], others=[(6, failed, CODY, "Docs clean-up, no story", who)]))["failed_attempts"], 0)
+        self.assertEqual(attempts(github([], others=[(6, failed, CODY, f"like other/repo#{STORY}, `#{STORY}`", DEV)]))["failed_attempts"], 0, "another repo's number, and code")
+        self.assertEqual(attempts(github([], others=[(6, failed, CODY, f"about #{STORY}", DEV)]))["failed_attempts"], 5, "its text names the story")
         self.assertEqual(attempts(github([], others=[(6, failed, CODY, "I took the line out", CODY)]))["failed_attempts"], 5, "its own text named the story once")
+
+    def test_a_comment_where_the_story_is_only_mentioned_does_not_restart_it(self):
+        for said, stopped in ((f"related to #{STORY}", True), (f"Closes #{STORY}", False)):
+            answers = github(FIVE, others=[(6, [], CODY, said)])
+            answers[f"/repos/{REPO}/issues/6/comments{PAGE}"] = [{"user": DEV, "body": "lgtm", "created_at": "2026-01-01T01:00:00Z"}]
+            self.assertEqual(attempts(answers)["stopped"], stopped, said)
+
+    def test_only_what_github_reads_as_said_counts(self):
+        for before in ("```npm test``` passes", "We now parse <!-- fleet- openers.", "- ```\n  Closes #1\n  ```", "``Closes #1``", "````\n```\nCloses #1\n```\n````", "~~~\nCloses #1\n```\nCloses #2\n~~~", "a ` b"):
+            with self.subTest(before):
+                self.assertEqual(fleet_attempts.stories_of(f"{before}\n\nCloses #{STORY}", REPO), [STORY])
 
     def test_the_story_is_the_one_named_with_closes(self):
         for body in (f"This also fixes #4.\n\nCloses #{STORY}", f"<!-- e.g. Closes #1 -->\nCloses #{STORY}", f"`Closes #1`\n```\nCloses #2\n```\nCloses #{STORY}"):
