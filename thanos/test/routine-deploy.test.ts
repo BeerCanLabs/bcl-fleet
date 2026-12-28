@@ -424,7 +424,7 @@ test('what is sent goes only to a factory over https, is given to the job by nam
       calls.push([cmd, ...args].join(' '));
       const missing = /get-role |triggers describe|service-accounts describe/.test(args.join(' '));
       if (args[0] === 'auth') return { code: 0, stdout: 'me@example.com', stderr: '', missing: false };
-      return missing ? { code: 1, stdout: '', stderr: 'none', missing: false } : { code: 0, stdout: '{}', stderr: '', missing: false };
+      return missing ? { code: 1, stdout: '', stderr: 'NOT_FOUND: Requested entity was not found', missing: false } : { code: 0, stdout: '{}', stderr: '', missing: false };
     };
     const made = await createCicdJob(dir, env, { repo: REPO, allowRealCloud: true, wake }, exec);
     assert.equal(made.status, 'created', JSON.stringify(made));

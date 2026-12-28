@@ -12,7 +12,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
-import { FLEET_TEST_PRODUCT_ID, saveProductEnvironment, thanosAndTessaReadiness } from '../src/setup/thanos-env.ts';
+import { productEnvironmentView, FLEET_TEST_PRODUCT_ID, saveProductEnvironment, thanosAndTessaReadiness } from '../src/setup/thanos-env.ts';
 
 // Thanos and Tessa readiness are checked against the fleet's test product (docs/guided-setup.md, "The fleet's test product").
 const T = FLEET_TEST_PRODUCT_ID;
@@ -116,6 +116,23 @@ test('per-product readiness still lists every product it is given, and one produ
   assert.equal(r.thanos.state, 'not-configured');
   assert.match(r.thanos.detail, /notes: Ready: /);
   assert.match(r.thanos.detail, /shop: Not configured: no environment is recorded/);
+});
+
+test('the number of a Google Cloud project is asked for once in a project, and belongs to no other', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
+  const save = async (product: string, more: object) => (await saveProductEnvironment(stateDir, product, { ...notes, credentialRef: 'gcp-default', ...more }));
+  const number = async (product: string) => (await productEnvironmentView(stateDir, product)).environment!.projectNumber;
+  assert.equal((await save('notes', {})).status, 200);
+  assert.equal(await number('notes'), undefined);
+  assert.equal((await save('notes', { projectNumber: 'notes-project-1' })).status, 400);
+  assert.equal((await save('notes', { projectNumber: '123456789012' })).status, 200);
+  assert.equal((await save('shop', {})).status, 200);
+  assert.equal(await number('shop'), '123456789012', 'the same project');
+  assert.equal((await save('api', { account: 'another-project-2' })).status, 200);
+  assert.equal(await number('api'), undefined);
+  assert.equal((await save('notes', { account: 'another-project-2' })).status, 200);
+  assert.equal(await number('notes'), undefined, 'the number of the project it left is not kept');
+  assert.equal((await save('web', { cloud: 'aws', account: '123456789012', region: 'us-east-1', credentialRef: 'aws-default', projectNumber: '123456789012' })).status, 400);
 });
 
 test('a refused credential is Not reachable, and a check that cannot run is Not checked', async () => {
