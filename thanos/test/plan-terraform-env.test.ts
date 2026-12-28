@@ -28,7 +28,9 @@ before(async () => {
   writeFileSync(src, "import http from 'node:http';\nimport fs from 'node:fs';\nhttp.createServer((req, res) => { req.on('data', () => {}); req.on('end', () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ access_token: '" + MINTED + "', expires_in: 3599, token_type: 'Bearer' })); }); }).listen(0, '127.0.0.1', function () { fs.writeFileSync(process.env.PORTFILE, String(this.address().port)); });\n");
   stub = spawn(process.execPath, [src], { env: { ...process.env, PORTFILE: portFile }, stdio: 'ignore' });
   for (let i = 0; i < 100 && !stubPort; i++) {
-    try { stubPort = Number(readFileSync(portFile, 'utf8')); } catch { await new Promise((r) => setTimeout(r, 50)); }
+    try { stubPort = Number(readFileSync(portFile, 'utf8')); } catch { /* not there yet */ }
+    // The file is empty for a moment before the port is in it, so wait then too.
+    if (!stubPort) await new Promise((r) => setTimeout(r, 50));
   }
   assert.ok(stubPort, 'token stub started');
 });

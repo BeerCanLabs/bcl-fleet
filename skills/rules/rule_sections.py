@@ -55,13 +55,16 @@ def _key(path: tuple) -> tuple:
 
 
 def _fence_after(fence: str | None, line: str) -> str | None:
-    """The code block that is open after this line. As on GitHub, a closing line holds nothing but its marks."""
-    tick = re.match(r"\s*(```+|~~~+)(.*)$", line)
+    """The code block that is open after this line, as its first line's indent and marks. As on GitHub, a closing line holds
+    nothing but its marks and is indented at most 3 more than the first one."""
+    tick = re.match(r"(\s*)(```+|~~~+)(.*)$", line.expandtabs(4))
     if not tick:
         return fence
     if fence is None:
-        return tick.group(1)
-    return None if tick.group(1).startswith(fence) and not tick.group(2).strip() else fence
+        return tick.group(1) + tick.group(2)
+    marks = fence.lstrip()
+    closes = tick.group(2).startswith(marks) and not tick.group(3).strip() and len(tick.group(1)) <= len(fence) - len(marks) + 3
+    return None if closes else fence
 
 
 def left_open(text: str) -> str | None:
@@ -71,7 +74,7 @@ def left_open(text: str) -> str | None:
         if not closed or any(_HEADING.match(line) for line in inside.split("\n")):
             return "a comment is not closed"
     fence = None
-    for line in text.split("\n"):
+    for line in re.split(r"\r\n?|\n", text):
         fence = _fence_after(fence, line)
     return "a code block is not closed" if fence else None
 
@@ -82,7 +85,7 @@ def sections(text: str, file: str = "", markdown: bool = True) -> list[dict]:
     `text` is the section's own lines, markers included, without those of the sections under it. A file that is not
     Markdown is one section.
     """
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = re.split(r"\r\n?|\n", text)
     cuts, fence = [], None
     for i, line in enumerate(lines if markdown else []):
         was, fence = fence, _fence_after(fence, line)

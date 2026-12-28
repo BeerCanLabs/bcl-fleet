@@ -332,10 +332,10 @@ async function main(): Promise<number> {
       const installationId = flag('github-installation-id');
       if (installationId && !/^[0-9]{1,20}$/.test(installationId)) { console.error('--github-installation-id must be numeric'); return 2; }
       const githubApp = appId && keySecret ? { appId, keySecret, ...(installationId ? { installationId } : {}) } : undefined;
-      const wakeFlags = [flag('wake-url'), flag('wake-agent'), flag('wake-token-secret')] as const;
-      const [url, agent, tokenSecret] = wakeFlags;
-      if (wakeFlags.some(Boolean) && !(url && agent && tokenSecret)) { console.error('--wake-url, --wake-agent and --wake-token-secret go together'); return 2; }
-      const wake = url && agent && tokenSecret ? { url, agent, tokenSecret } : undefined;
+      const wakeFlags = [flag('wake-url'), flag('wake-agent'), flag('wake-secret')] as const;
+      const [url, agent, secret] = wakeFlags;
+      if (wakeFlags.some(Boolean) && !(url && agent && secret)) { console.error('--wake-url, --wake-agent and --wake-secret go together'); return 2; }
+      const wake = url && agent && secret ? { url, agent, secret } : undefined;
       const bad = wake && wakeRefProblem(wake);
       if (bad) { console.error(bad); return 2; }
       const job = await createCicdJob(stateDir, env, { repo, branch: flag('branch'), allowRealCloud: flags.get('allow-real-cloud') === true, githubApp, wake });

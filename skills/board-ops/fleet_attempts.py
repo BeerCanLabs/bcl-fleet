@@ -6,6 +6,7 @@ portal/src/review/loop.ts; both run the cases in tests/fixtures/attempts.json.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from fleet_github import GateReadError, may_write, read_all, read_pull, rec, same_login, text
@@ -47,6 +48,31 @@ def count(events: list[dict], limit: int) -> dict:
             recorded = False
     failed = sum(by.values())
     return {"failed_attempts": failed, "limit": limit, "by": by, "stopped": failed >= limit, **({"why": why(by, limit)} if failed >= limit else {})}
+
+
+def _self_check(body: str) -> dict | None:
+    """The record of Cody's last self-check in a pull request's text; people may write below it."""
+    said = re.split(r"<!--\s*fleet-self-check\s*(?=\{)", body)
+    if len(said) == 1:
+        return None
+    whole = re.match(r"(\{.*?\})\s*-->", said[-1])
+    try:
+        return rec(json.loads(whole.group(1))) if whole else {}  # A damaged one is no pass; the next check replaces it.
+    except (ValueError, RecursionError):
+        return {}
+
+
+def self_check_passed(body: str, head: str) -> bool:
+    record = _self_check(body) or {}
+    return record.get("passed") is True and head != "" and record.get("head_sha") == head
+
+
+def not_checked(pull: dict) -> str | None:
+    """Why nobody looks at this pull request yet (process/self-check.md), or None. One without a self-check, such as a
+    person's own, is not held for that; a commit pushed after the check is, until the check has passed for it too."""
+    if pull["draft"]:
+        return "pull_request_is_draft"
+    return None if _self_check(pull["body"]) is None or self_check_passed(pull["body"], pull["head"]) else "self_check_not_current"
 
 
 def _said(body: str) -> str:
@@ -180,7 +206,8 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     if pending:
         events.append(pending)
     alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
-    return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone}
+    waits = not_checked(pull)
+    return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone, **({"not_checked": waits} if waits else {})}
 
 
 def stop_comment(attempts: dict) -> dict:

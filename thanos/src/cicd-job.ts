@@ -33,7 +33,7 @@ export interface CicdJobRecord {
   notes?: string[];
   /** Thanos's GitHub App given to the job by reference (names only). */
   githubApp?: GitHubAppRef;
-  /** The agent a failed deploy starts, and the name of the secret with the token for it. */
+  /** The agent a failed deploy starts, and the name of the secret of its hook. */
   wake?: WakeRef;
   /** The job that builds code nobody has approved, and its identity, which has no deploy permissions. Google Cloud: only with previews. */
   buildJob?: string;
@@ -117,9 +117,9 @@ export function codebuildPolicy(env: EnvironmentRecord, github?: GitHubAppRef, t
       // Read-only; DescribeNetworkInterfaces does not support resource-level permissions.
       { Sid: 'ReadTaskAddress', Effect: 'Allow', Action: ['ec2:DescribeNetworkInterfaces'], Resource: '*' },
       { Sid: 'TaskDefinitions', Effect: 'Allow', Action: ['ecs:DescribeTaskDefinition', 'ecs:RegisterTaskDefinition'], Resource: '*' },
-      // Only the secrets that hold Thanos's GitHub App private key and the token that starts him.
+      // Only the secrets that hold Thanos's GitHub App private key and the secret of the hook that starts him.
       ...(github ? [readSecret('ReadGitHubAppKey', github.keySecret)] : []),
-      ...(wake ? [readSecret('ReadWakeToken', wake.tokenSecret)] : []),
+      ...(wake ? [readSecret('ReadWakeSecret', wake.secret)] : []),
       { Sid: 'PassTaskRole', Effect: 'Allow', Action: ['iam:PassRole'], Resource: 'arn:aws:iam::' + acct + ':role/' + (taskRole ?? n.prefix + '*'), Condition: { StringEquals: { 'iam:PassedToService': 'ecs-tasks.amazonaws.com' } } },
     ],
   };
@@ -138,8 +138,8 @@ const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
-export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-token-secret <secret>';
-const canWake = (w: WakeRef) => `read the secret ${w.tokenSecret} holding the token that starts ${w.agent} when a deploy fails`;
+export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-secret <secret>';
+const canWake = (w: WakeRef) => `read the secret ${w.secret} of the hook that starts ${w.agent} when a deploy fails`;
 
 interface AwsProject { name: string; webhook?: unknown; source?: { type?: string } }
 
@@ -233,7 +233,7 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
         ] : []), ...(wake ? [
           { name: 'THANOS_WAKE_URL', value: factoryAddress(wake.url), type: 'PLAINTEXT' },
           { name: 'THANOS_WAKE_AGENT', value: wake.agent, type: 'PLAINTEXT' },
-          { name: 'THANOS_WAKE_TOKEN', value: wake.tokenSecret, type: 'SECRETS_MANAGER' },
+          { name: 'THANOS_WAKE_SECRET', value: wake.secret, type: 'SECRETS_MANAGER' },
         ] : [])],
       },
       serviceRole: roleArn(n.codebuildRole),
@@ -301,7 +301,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const before = await readCicdJob(stateDir, env.product);
   // A later --create without the GitHub flags keeps what an earlier one gave the job.
   const github = opts.githubApp ?? before?.githubApp;
-  const wake = opts.wake ?? before?.wake;
+  const wake = opts.wake ?? (before?.wake?.secret ? before.wake : undefined);
   const badWake = wake && wakeRefProblem(wake);
   if (badWake) throw new Error(badWake);
   const repo = opts.repo ?? before?.repo;
@@ -361,7 +361,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const spec = join(specDir, 'cloudbuild.yaml');
   await writeFile(spec, gcpCloudBuild(env, tool.sha256, repo, github, wake));
   if (github) await bind("read the secret " + github.keySecret + " holding Thanos's GitHub App private key", ['secrets', 'add-iam-policy-binding', github.keySecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
-  if (wake) await bind(canWake(wake), ['secrets', 'add-iam-policy-binding', wake.tokenSecret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
+  if (wake) await bind(canWake(wake), ['secrets', 'add-iam-policy-binding', wake.secret, '--member', member, '--role', 'roles/secretmanager.secretAccessor', '--format=none']);
   let present = false;
   if (repo) {
     const [owner, name] = repo.split('/');
