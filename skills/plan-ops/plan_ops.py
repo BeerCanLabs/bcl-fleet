@@ -11,9 +11,9 @@ from pathlib import Path
 
 import epic_maps
 import issue_text
-from fleet_github import GateReadError, answer, is_dry, read_file, segment
+from fleet_github import GateReadError, answer, is_dry, read, read_file, rec, segment
 from fleet_markers import is_int
-from fleet_issues import checked, digest, labels_of, read_issue, save
+from fleet_issues import checked, digest, find, keys_of, labels_of, read_issue, save
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "plan-ops"
@@ -70,15 +70,31 @@ def _save_epic(repo, key, title, said, replaces=None, product=None, map_id=None)
     if ids is None:
         return save(repo, "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces)
     # A changed map of an epic gets an id of its own in the portal. The epic's id on the map stays, so it finds the issue that is there.
-    epic = epic_maps.approved_map(ids).get("epic")
-    epic = epic if isinstance(epic, dict) else {}
+    epic = rec(epic_maps.approved_map(ids).get("epic"))
     if not isinstance(epic.get("id"), str) or not epic["id"]:
         raise GateReadError("map_invalid", f"the map {map_id} does not say which epic it is of (epic.id)")
 
     def may_create():
-        if is_int(epic.get("number")) and epic["number"] > 0 and "epic" in labels_of(read_issue(repo, int(epic["number"]))):
+        there = rec(read(f"/repos/{repo}/issues/{int(epic['number'])}", (404,))) if is_int(epic.get("number")) and epic["number"] > 0 else {}
+        if "pull_request" not in there and "epic" in labels_of(there):
             raise GateReadError("epic_known", f"the map {map_id} is of the epic {repo}#{int(epic['number'])}, which is there already. Give Flo that number; no epic is made.")
-    return save(repo, "epic", "fleet-epic", {"product": product, "epic": epic["id"]}, title, said, replaces, may_create=may_create)
+    key = {"product": product, "epic": epic["id"]}
+    if find(repo, "epic", "fleet-epic", key) is None:
+        key = _older_key(repo, product, epic["id"]) or key
+    return save(repo, "epic", "fleet-epic", key, title, said, replaces, may_create=may_create)
+
+
+def _older_key(repo: str, product: str, epic_id: str) -> dict | None:
+    """The record of an epic that plan-ops 0.2.0 saved: its key is the id of the map it was made from, here one of the same epic."""
+    for key in keys_of(repo, "epic", "fleet-epic"):
+        if re.fullmatch(r"epic-\d+", key):
+            try:
+                if rec(epic_maps.approved_map({"product": product, "map": key}).get("epic")).get("id") == epic_id:
+                    return {"key": key}
+            except GateReadError as err:
+                if err.error != "epic_unapproved":
+                    raise  # when the portal is away nobody knows, and a second issue would be worse than a wait
+    return None
 
 
 def _save_story(repo, epic, key, title, said, replaces=None, product=None, map_id=None) -> dict:
@@ -110,7 +126,7 @@ def _hand_over_map(repo, epic, data, part=None, parts=None, replaces=None) -> di
 
 def _tool(fn, *keys):
     def handler(arguments: dict, context: dict) -> str:
-        return answer(fn, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in keys if k in ("repo", "number", "epic", "key", "path")})
+        return answer(fn, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments[k] for k in keys if k in ("repo", "number", "epic", "key", "path", "product_id", "map") and isinstance(arguments.get(k), (str, int))})
     return handler
 
 
