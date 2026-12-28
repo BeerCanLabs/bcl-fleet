@@ -1,6 +1,7 @@
 // In-memory store of ad hoc small-work requests after triage has recorded a product.
 // Size check and start check update the same record.
 
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { KeptFileError, readKeptJson, writeKeptJson } from '../kept-file.ts';
@@ -46,49 +47,77 @@ export class InMemorySmallWorkStore {
     return [...this.requests.values()].map((r) => structuredClone(r));
   }
 
+  /** How many of a person's requests nobody has sized yet. */
+  countUnsized(submittedBy: string): number {
+    let n = 0;
+    for (const r of this.requests.values()) if (r.status === 'triaged' && r.submittedBy === submittedBy) n += 1;
+    return n;
+  }
+
   async listBacklog(): Promise<SmallWorkRequest[]> {
     return (await this.list()).filter((r) => r.inBacklog);
   }
 }
 
+/** What a request's file may be called. The portal makes the ids itself. */
+const FILE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+
 /**
- * Small-work requests kept in <dataDir>/small-work.json, so they survive a portal restart. A change counts only when it
- * is written; if the write fails, the change is undone in memory and the error is thrown.
+ * Small-work requests kept in the data folder, so they survive a portal restart. Each request has a file of its own,
+ * <dataDir>/small-work/<id>.json, so a change costs the same however many there are. <dataDir>/small-work.json holds the
+ * requests from before that; it is read and not changed, and a request's own file comes first. A change counts only when
+ * it is written, and only then seen.
  */
 export class FileSmallWorkStore extends InMemorySmallWorkStore {
-  private readonly file: string;
+  private readonly earlier: string;
+  private readonly folder: string;
 
   constructor(dir: string) {
     super();
-    this.file = join(dir, 'small-work.json');
-    const parsed = readKeptJson(this.file);
-    if (parsed === undefined) return;
-    const requests = (parsed as { requests?: unknown })?.requests;
-    if (!Array.isArray(requests)) throw new KeptFileError(this.file + ' does not hold a list of requests');
-    for (const r of requests as SmallWorkRequest[]) {
-      if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || typeof r.productId !== 'string'
-        || typeof r.status !== 'string' || typeof r.inBacklog !== 'boolean') {
-        throw new KeptFileError(this.file + ' holds an entry that is not a small-work request');
+    this.earlier = join(dir, 'small-work.json');
+    this.folder = join(dir, 'small-work');
+    const parsed = readKeptJson(this.earlier);
+    if (parsed !== undefined) {
+      const requests = (parsed as { requests?: unknown } | null)?.requests;
+      if (!Array.isArray(requests)) throw new KeptFileError(this.earlier + ' does not hold a list of requests');
+      for (const r of requests as SmallWorkRequest[]) {
+        this.check(this.earlier, r);
+        if (this.requests.has(r.id)) throw new KeptFileError(this.earlier + ' lists the request ' + r.id + ' twice');
+        this.requests.set(r.id, structuredClone(r));
       }
-      if (this.requests.has(r.id)) throw new KeptFileError(this.file + ' lists the request ' + r.id + ' twice');
-      this.requests.set(r.id, structuredClone(r));
+    }
+    if (!existsSync(this.folder)) return;
+    const own: SmallWorkRequest[] = [];
+    for (const name of readdirSync(this.folder)) {
+      if (!name.endsWith('.json')) continue; // a temporary file of a write that did not finish
+      const file = join(this.folder, name);
+      const r = readKeptJson(file) as SmallWorkRequest;
+      this.check(file, r);
+      if (r.id + '.json' !== name) throw new KeptFileError(file + ' holds another request');
+      own.push(r);
+    }
+    // In the order they were made, as before.
+    for (const r of own.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))) this.requests.set(r.id, r);
+  }
+
+  private check(file: string, r: SmallWorkRequest): void {
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !r.id || typeof r.productId !== 'string'
+      || typeof r.status !== 'string' || typeof r.inBacklog !== 'boolean') {
+      throw new KeptFileError(file + ' holds an entry that is not a small-work request');
     }
     try {
-      assertNoSecrets(parsed);
+      assertNoSecrets(r);
     } catch (err) {
-      throw new KeptFileError(this.file + ' holds something the portal would not have written: ' + (err as Error).message);
+      throw new KeptFileError(file + ' holds something the portal would not have written: ' + (err as Error).message);
     }
   }
 
   override async put(request: SmallWorkRequest): Promise<SmallWorkRequest> {
-    const before = new Map(this.requests);
-    const stored = await super.put(request);
-    try {
-      writeKeptJson(this.file, { requests: [...this.requests.values()] });
-    } catch (err) {
-      this.requests = before;
-      throw err;
-    }
-    return stored;
+    if (!FILE_ID.test(request.id)) throw new Error('a small-work request id is letters, digits, dash and underscore');
+    // Written before it is seen: nobody is told about a change that was not kept.
+    mkdirSync(this.folder, { recursive: true });
+    if (!existsSync(this.earlier)) writeKeptJson(this.earlier, { requests: [] });
+    writeKeptJson(join(this.folder, request.id + '.json'), request);
+    return super.put(request);
   }
 }

@@ -13,7 +13,8 @@ requires a pull request. Flo's own repos carry a topic with the product's mark, 
 
 A repo without that mark is someone else's until a person proves otherwise: every tool that changes a repo stops before
 it, unless a new issue there, opened by someone with admin permission on the repo, holds the one-time code the portal
-gave out. The tools get only the code's hash. A proven repo gets no workflow, and its branch is protected only when a
+gave out. The tools get only the code's hash. An existing product's repo is registered in the portal only after the same
+check by check_repo_access, for which write permission is enough because it changes nothing. A proven repo gets no workflow, and its branch is protected only when a
 person said yes to that as well (protect_existing).
 
 Every tool is safe to call again: an existing repo, a board with the same title or an identical sdlc.yaml is returned
@@ -225,12 +226,17 @@ def _instant(text: object) -> datetime | None:
     return at if at.tzinfo else None
 
 
-def _prove(repo: str, ownership: object) -> dict:
+def _prove(repo: str, ownership: object, enough: tuple[str, ...] = ("admin",)) -> dict:
     """Who with admin permission on the repo posted the one-time code there. Raises ownership_not_proven otherwise.
+
+    `enough` names the permissions that count. Anything that changes a repo asks for admin; only check_repo_access, which
+    changes nothing, also takes write (GitHub reports the maintain role as write).
 
     The issue must be unedited: someone who may write to the repo can edit an admin's issue, and the author stays the
     admin. Nothing an issue says is passed on, except a code that matches the hash.
     """
+    nobody = f"no one with {' or '.join(enough)} permission on it posted the code in a new issue"
+
     def no(why: str) -> GitHubError:
         return GitHubError("ownership_not_proven", 0, f"It is not proven that {repo} belongs to this product's team, so nothing in it was changed: {why}.")
 
@@ -249,7 +255,7 @@ def _prove(repo: str, ownership: object) -> dict:
             for issue in page.get("nodes") or []:
                 at = _instant(issue.get("createdAt"))
                 if not at or at < since:
-                    raise no("no one with admin permission on it posted the code in a new issue")
+                    raise no(nobody)
                 author = issue.get("author") or {}
                 code = next((c for c in OWNER_CODE.findall(str(issue.get("body") or ""))
                              if hmac.compare_digest(hashlib.sha256(c.encode("ascii")).hexdigest(), want)), None)
@@ -257,15 +263,17 @@ def _prove(repo: str, ownership: object) -> dict:
                 if not code or at > expires or issue.get("lastEditedAt") or author.get("__typename") != "User" or not login:
                     continue
                 status, may = _request("GET", f"/repos/{repo}/collaborators/{urllib.parse.quote(login, safe='')}/permission")
-                if status == 200 and isinstance(may, dict) and may.get("permission") == "admin":
-                    return {"proven": True, "login": login, "issue": int(issue.get("number") or 0), "code": code}
+                if status == 200 and isinstance(may, dict) and may.get("permission") in enough:
+                    return {"proven": True, "login": login, "issue": int(issue.get("number") or 0), "code": code,
+                            # Whoever only wrote is not taken for an admin later.
+                            **({"permission": may["permission"]} if "write" in enough else {})}
             info = page.get("pageInfo") or {}
             if not info.get("hasNextPage"):
                 break
             cursor = info.get("endCursor")
     except GitHubError as err:
         raise err if err.error == "ownership_not_proven" else no("GitHub could not be asked")
-    raise no("no one with admin permission on it posted the code in a new issue")
+    raise no(nobody)
 
 
 def _made_for(info: object, mark: object) -> bool:
@@ -814,6 +822,15 @@ def _protect_existing(arguments: dict, context: dict) -> str:
     return _ok(repo=repo, ownership=proof, protection=_protect_default_branch(repo))
 
 
+def _check_access(arguments: dict, context: dict) -> str:
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    return _ok(repo=repo, ownership=_prove(repo, arguments.get("ownership"), ("admin", "write")))
+
+
 # --- tools --------------------------------------------------------------------------------------------------------
 
 OWNERSHIP_INPUT = {
@@ -905,5 +922,19 @@ def tools() -> list[dict]:
                 "required": ["repo", "confirmed_by", "ownership"],
             },
             "handler": lambda a, c: _run(_protect_existing, a, c),
+        },
+        {
+            "name": "check_repo_access",
+            "description": "Check that someone who may write to an existing product's repo posted the portal's one-time code there. Reads only; it changes nothing. Call it first when the wake holds repoAccess, and do nothing with the repo unless it answers ok.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "repoAccess.repo from the wake, exactly."},
+                    "ownership": {**OWNERSHIP_INPUT, "description": "repoAccess.ownership from the wake, exactly."},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo", "ownership"],
+            },
+            "handler": lambda a, c: _run(_check_access, a, c),
         },
     ]
