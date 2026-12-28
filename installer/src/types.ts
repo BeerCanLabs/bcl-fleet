@@ -26,6 +26,8 @@ export interface FleetRole {
   modelTier: ModelTier;
   github: { required: Record<string, GitHubLevel>; optional: Record<string, GitHubLevel> } | null;
   secretRefs: SecretRef[];
+  /** A webhook that starts the agent, in the factory's own shape. `secretRef` names its signing secret and is never it. */
+  triggers?: Array<{ type: 'webhook'; secretRef: string }>;
   /** Exactly what the agent may call in each add-on, from the skills that declare it. */
   addons?: Record<string, { actions: AddonAction[] }>;
 }

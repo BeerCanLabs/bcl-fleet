@@ -473,6 +473,20 @@ to add-ons. No token for agents is asked for, made or stored.
   `factory fleet upgrade`. `factory fleet status` shows what each agent has.
 - A run that started before the grant does not have it. The agent's next run does.
 
+### Thanos's deploy hook
+
+A failed CI/CD deploy starts Thanos with a signed call to the factory ([thanos-environments.md](../thanos-environments.md), section
+4d). The fleet definition gives him, and no other agent, `triggers: [{type: webhook, secretRef: DEPLOY_HOOK_SECRET}]`. That is the
+name of the signing secret, never the secret.
+
+- **Set by install and upgrade,** as a change of its own after the agents are there. It needs `policy.set`, because it widens who
+  can start him. A Thanos that is already installed gets it on the next upgrade, and one that has it is not written again.
+- **It never fails an install** and does not change the exit code. When the factory does not know the field or refuses it, the report says so and who does
+  what next. (A person without `policy.set` cannot install or upgrade a fleet at all, and is told so before anything is written.) Until it works, a failed deploy is posted on the pull request.
+- **A webhook that somebody else set on him stays.** The report names it.
+- **The secret is a person's to enter,** on his credentials page in the factory. The report, `factory fleet status` and fleet setup
+  in the portal list the steps while it is missing. The install never asks for it, makes it or sees it.
+
 ### Wake lists added by hand
 
 The install writes each agent's `wakeAgents` from the definition. When an upgrade would remove an entry the installer
