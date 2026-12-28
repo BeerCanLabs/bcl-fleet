@@ -425,6 +425,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     none = {"head_sha": pull["head"], "started": 0}
     if pull["state"] != "open":
         return {**none, "outcome": "pull_request_not_open"}
+    waits = fleet_attempts.not_checked(pull)
+    if waits:
+        return {**none, "outcome": waits, "reason": "Cody's self-check has not passed for this commit (process/self-check.md)."}
     if voting and head_sha != pull["head"]:
         raise GateReadError("head_moved", "the head is not the one the jurors reviewed; start a new round")
     if config["juror_count"] == 0:

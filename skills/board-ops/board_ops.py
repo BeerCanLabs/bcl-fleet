@@ -121,7 +121,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "board_ops_attempts",
-            "description": "Counts the story's failed attempts from the records on its pull requests: review send-backs, QA failures and juror errors share one limit. Returns failed_attempts, by kind, and stopped. When stopped is true post comment, start no agent on the story, and leave other stories running.",
+            "description": "Counts the story's failed attempts from the records on its pull requests: review send-backs, QA failures and juror errors share one limit. Returns failed_attempts, by kind, and stopped. When stopped is true post comment, start no agent on the story, and leave other stories running. not_checked says why nobody may review the pull request yet: it is a draft, or someone pushed after Cody's self-check.",
             "parameters": {
                 "type": "object",
                 "properties": {

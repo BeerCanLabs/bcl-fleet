@@ -164,9 +164,10 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
    where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
    Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
-   (`Preview: https://…`), and a visual or browser check.
+   (`Preview: https://…`), and a visual or browser check. When the work is done, Cody's self-check marks the draft ready for
+   review, or keeps it a draft and says why ([self-check.md](self-check.md)).
 9. **CI.** The repo's required checks run on every push. Flo moves the card to In Review when the PR is open
-   for review. A send-back keeps the card In Review.
+   and ready for review. Nobody reviews a draft. A send-back keeps the card In Review.
 
 ## workflow.md: Steps in prose > QA and review [agent]
 
@@ -571,6 +572,36 @@ repo and at 300 fleet repos. The reference budget and the test that checks it li
 Per-team run queues and isolation are a separate concern. A harness may still list registered products when an
 operator asks for a fleet inventory; that path is not on a pull-request, story, or product event.
 
+## self-check.md: Cody checks the work before review [owner]
+
+Cody opens the pull request as a draft on the first push ([work-online.md](work-online.md)). The self-check decides when it
+is ready for review: Cody runs `self_check_ready_for_review` when the story's work is done. The tool makes the checks below itself, reports
+only results it saw, and marks the draft ready only when every one passes. What fails keeps it a draft, with the reason on the
+pull request, and is fixed first, so it costs no QA run and no juror. After a fix round, or any
+other push, Cody runs it again. The pull request is a draft while the check runs, unless the same commit passed before, and becomes ready again only when it passes.
+
+## self-check.md: What is checked [owner]
+
+- `pushed`: the checkout has no change that is not committed, and its commit is the head of the pushed branch.
+- `tests`: the repo's own test command passes: `test_command` in `sdlc.yaml` on the default branch. A repo that sets none has
+  the command Cody names, and the pull request says so.
+- `criteria`: every acceptance criterion of the story, read from its issue, has a check that passes. A story whose criteria cannot all be read stops the check. A criterion whose
+  `verify` is `manual`, `visual` or `doc` names its evidence instead, and the pull request says that nobody ran it.
+- `rules`: a change to `process/` touches no rule that is the owner's ([RULE_OWNERS.md](../docs/RULE_OWNERS.md)).
+
+Cody names the check of each criterion, so the pull request shows it and Rev's jurors judge whether it proves the criterion.
+
+The result is attached to the pull request: the commit, each check, and for each criterion the command or evidence. It
+does not replace CI, Tessa or Rev, who check again on their own. It also names files that git ignores and the tests could use, except
+installed packages. The tests run without the run token and apart from other processes. Where the machine does not allow the
+second, the result says so.
+
+## self-check.md: Nobody reviews a draft [owner]
+
+Tessa, Rev and the jurors start only on a pull request that is ready. When it holds a self-check, that check must have passed for
+the current commit: after a later push, also one with GitHub's "Update branch", they wait, and Flo has Cody run it again. A pull request without a self-check, such as a person's own, does not wait for one. A failed self-check is not one of the
+story's failed attempts ([review-loop.md](review-loop.md#when-a-story-stops)).
+
 ## severity-rubric.md: Severity rubric [owner]
 
 Jurors review a story pull request, or an epic ticket, against this rubric and return findings. Rev merges those
@@ -638,6 +669,14 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 
 Nits have no threshold: they are always notes and never block (hard rule 3).
+
+## tunables.md: Tests of a repo [agent]
+
+Read from `sdlc.yaml` on the repo's default branch, not from the portal, because it belongs to the code.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `test_command` | one command on one line | unset | The repo's full test command, for example `npm test`. Cody's self-check runs it ([self-check.md](self-check.md)). Unset: Cody names the command, and the pull request says so. |
 
 ## work-online.md: Work online [owner]
 
