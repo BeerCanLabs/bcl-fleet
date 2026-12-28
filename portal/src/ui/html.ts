@@ -169,6 +169,15 @@ export function forbiddenPage(company: string): string {
   });
 }
 
+export function tooManyRequestsPage(company: string, message: string): string {
+  return shell({
+    title: 'Try again later',
+    company,
+    isAdmin: false,
+    body: `<h1>Try again later</h1><div class="alert" role="alert">${escapeHtml(message)}</div>`,
+  });
+}
+
 /** Insert the saved wordmark and setup links into the registration page. */
 export function withPortalChrome(html: string, company: string, isAdmin: boolean): string {
   const chrome = `<header class="top" style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:baseline;margin-bottom:1.5rem">

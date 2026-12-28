@@ -3,7 +3,9 @@
 
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
-import { KeptFileError, readKeptJson, writeKeptJson } from '../kept-file.ts';
+import { mkdir } from 'node:fs/promises';
+import { ChangeQueue, writeDataFile } from '../data-folder-write.ts';
+import { KeptFileError, readKeptJson } from '../kept-file.ts';
 import type { SizeCheck } from './size.ts';
 import type { StartCheck } from './start.ts';
 
@@ -46,6 +48,13 @@ export class InMemorySmallWorkStore {
     return [...this.requests.values()].map((r) => structuredClone(r));
   }
 
+  /** How many requests that nobody has sized yet match. */
+  countUnsized(match: (request: SmallWorkRequest) => boolean): number {
+    let n = 0;
+    for (const r of this.requests.values()) if (r.status === 'triaged' && match(r)) n += 1;
+    return n;
+  }
+
   async listBacklog(): Promise<SmallWorkRequest[]> {
     return (await this.list()).filter((r) => r.inBacklog);
   }
@@ -53,13 +62,17 @@ export class InMemorySmallWorkStore {
 
 /**
  * Small-work requests kept in <dataDir>/small-work.json, so they survive a portal restart. A change counts only when it
- * is written; if the write fails, the change is undone in memory and the error is thrown.
+ * is written; if the write fails, the change is undone in memory and the error is thrown. The file holds every request,
+ * so it is written without holding up other people's requests.
  */
 export class FileSmallWorkStore extends InMemorySmallWorkStore {
   private readonly file: string;
+  private readonly dir: string;
+  private readonly writes = new ChangeQueue();
 
   constructor(dir: string) {
     super();
+    this.dir = dir;
     this.file = join(dir, 'small-work.json');
     const parsed = readKeptJson(this.file);
     if (parsed === undefined) return;
@@ -81,14 +94,22 @@ export class FileSmallWorkStore extends InMemorySmallWorkStore {
   }
 
   override async put(request: SmallWorkRequest): Promise<SmallWorkRequest> {
-    const before = new Map(this.requests);
-    const stored = await super.put(request);
-    try {
-      writeKeptJson(this.file, { requests: [...this.requests.values()] });
-    } catch (err) {
-      this.requests = before;
-      throw err;
-    }
-    return stored;
+    const before = this.requests.get(request.id);
+    const mine = structuredClone(request);
+    this.requests.set(mine.id, mine); // seen at once by whoever changes the same request next
+    await this.writes.run(async () => {
+      try {
+        await mkdir(this.dir, { recursive: true });
+        await writeDataFile(this.file, JSON.stringify({ requests: [...this.requests.values()] }, null, 2) + '\n');
+      } catch (err) {
+        // A later change to the same request waits its turn to be written, and stays.
+        if (this.requests.get(mine.id) === mine) {
+          if (before) this.requests.set(mine.id, before);
+          else this.requests.delete(mine.id);
+        }
+        throw err;
+      }
+    });
+    return structuredClone(mine);
   }
 }

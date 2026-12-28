@@ -1,0 +1,203 @@
+// Fair use: one person cannot crowd out the rest, and normal use never meets a limit (docs/portal-sign-in.md, "Fair use").
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AGENT_HEADER, AgentCredentials } from '../src/agent-credential.ts';
+import { InMemoryConfigStore } from '../src/config/store.ts';
+import { AGENT_LIMITS, FairUse, fairUseFromEnv, FairUseSettingsError, PERSON_LIMITS, TooManyRequestsError, type FairUseLimits } from '../src/fair-use.ts';
+import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { createPortal, unconfiguredInspector, type PortalDeps } from '../src/server.ts';
+import { FileSmallWorkStore, InMemorySmallWorkStore, type SmallWorkRequest } from '../src/triage/store.ts';
+import { MAX_UNSIZED_FROM_AGENTS, MAX_UNSIZED_PER_PERSON, recordSizeCheck, submitSmallWork } from '../src/triage/triage.ts';
+import { sessionCookieFor } from './helpers/signed-in.ts';
+
+const TOKEN = 'flow-test-credential-0123456789abcdef';
+const pat = { kind: 'person', id: 'pat' } as const;
+const limits = (requests: number, changes: number, bytes = 1_000_000): FairUseLimits =>
+  ({ requests: { size: requests, perSecond: requests / 60 }, changes: { size: changes, perSecond: changes / 60 }, bytes: { size: bytes, perSecond: bytes / 3_600 } });
+const refusal = (run: () => void): TooManyRequestsError => {
+  try { run(); } catch (err) { assert.ok(err instanceof TooManyRequestsError); return err; }
+  throw new assert.AssertionError({ message: 'it was let through' });
+};
+
+async function portal(extra: Partial<PortalDeps>) {
+  const registry = new InMemoryProductRegistry();
+  await registry.register({ name: 'Shop', repos: ['o/shop'], techLead: 'pat', pm: 'pat' });
+  const server = createPortal({
+    registry, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'x', agentCredentials: new AgentCredentials(`flow=${TOKEN}`), ...extra,
+  });
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (who: string, method: string, path: string, body?: BodyInit) => {
+    const res = await fetch(base + path, { method, redirect: 'manual', headers: who === 'flow' ? { [AGENT_HEADER]: TOKEN } : who ? { cookie: who } : {}, ...(body === undefined ? {} : { body, duplex: 'half' }) } as RequestInit);
+    return { status: res.status, headers: res.headers, text: await res.text() };
+  };
+  return { registry, base, call, signIn: (who: string) => sessionCookieFor(base, who), close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+test('above the limit a person is told to try again later, and when; nobody else notices, and waiting that long is enough', async () => {
+  let now = 1_000_000;
+  const p = await portal({ fairUse: new FairUse({ person: limits(20, 5) }, () => now) });
+  try {
+    const [cookie, lee] = [await p.signIn('pat'), await p.signIn('lee')];
+    for (let i = 0; i < 20; i++) assert.equal((await p.call(cookie, 'GET', '/api/products')).status, 200, `request ${i}`);
+    const no = await p.call(cookie, 'GET', '/api/products');
+    assert.equal(no.status, 429);
+    assert.equal(no.headers.get('retry-after'), '3');
+    assert.deepEqual(JSON.parse(no.text), {
+      error: 'too_many_requests', retryAfterSeconds: 3,
+      errors: ['You have sent the portal too much in a short time, so this request was not carried out. Try again in 3 seconds.'],
+    });
+    const page = await p.call(cookie, 'GET', '/ui/products');
+    assert.deepEqual([page.status, page.headers.get('retry-after')], [429, '3']);
+    assert.match(page.text, /<h1>Try again later<\/h1>.*Try again in 3 seconds\./s);
+    // Another sign-in of the same person is the same person. Another person, an agent, the health check and signing in are not.
+    assert.equal((await p.call(await p.signIn('pat'), 'GET', '/api/products')).status, 429);
+    assert.equal((await p.call(lee, 'GET', '/api/products')).status, 200);
+    assert.equal((await p.call('flow', 'GET', '/api/small-work')).status, 200);
+    for (const path of ['/healthz', '/readyz', '/auth/login', '/ui/flow-client.js']) assert.equal((await p.call(cookie, 'GET', path)).status, 200, path);
+    now += 3_000;
+    assert.equal((await p.call(cookie, 'GET', '/api/products')).status, 200);
+    assert.equal((await p.call(cookie, 'GET', '/api/products')).status, 429);
+  } finally { p.close(); }
+});
+
+test('changes have a limit of their own, and a refused change changes nothing', async () => {
+  const smallWork = new InMemorySmallWorkStore();
+  const p = await portal({ smallWork, fairUse: new FairUse({ person: limits(100, 5), agent: limits(100, 5) }, () => 0) });
+  try {
+    const body = JSON.stringify({ repo: 'o/shop', title: 'A fix' });
+    for (const who of [await p.signIn('pat'), 'flow']) {
+      const before = (await smallWork.list()).length;
+      const seen = await Promise.all(Array.from({ length: 12 }, () => p.call(who, 'POST', '/api/small-work', body)));
+      assert.deepEqual(seen.map((r) => r.status).sort(), [...Array(5).fill(201), ...Array(7).fill(429)]);
+      assert.equal((await smallWork.list()).length, before + 5);
+      assert.equal((await p.call(who, 'GET', '/api/small-work')).status, 200, 'reading goes on');
+    }
+  } finally { p.close(); }
+});
+
+test('what a person sends to be stored is limited too, whether or not a request says its size', async () => {
+  const p = await portal({ fairUse: new FairUse({ person: limits(100, 100, 5_000) }, () => 0) });
+  try {
+    const body = JSON.stringify({ repo: 'o/shop', title: 'A fix', body: 'x'.repeat(1_900) });
+    const stream = () => new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(body)); c.close(); } });
+    for (const [who, send] of [['pat', () => body], ['lee', stream]] as const) {
+      await p.registry.setTeam('shop', [{ id: 'pat', role: 'product_owner' }, { id: 'lee', role: 'tech_lead' }]);
+      const cookie = await p.signIn(who);
+      const seen = [];
+      for (let i = 0; i < 5; i++) seen.push((await p.call(cookie, 'POST', '/api/small-work', send())).status);
+      assert.deepEqual(seen.slice(0, 2), [201, 201], who);
+      assert.deepEqual(seen.slice(3), [429, 429], who);
+      assert.equal((await p.call(cookie, 'GET', '/api/products')).status, 200);
+    }
+  } finally { p.close(); }
+});
+
+test('normal use never reaches the limits', async () => {
+  // A busy hour of one person: a page with its data every 3 seconds, a poll each second, a change every 5 seconds, a PRD
+  // of 30 KB every 3 minutes, and a burst when ten tabs are opened again.
+  let now = 0;
+  const use = new FairUse({}, () => now);
+  for (let s = 0; s < 3_600; s++) {
+    now = s * 1_000;
+    use.take(pat, 'requests');
+    if (s % 3 === 0) for (let i = 0; i < 6; i++) use.take(pat, 'requests');
+    if (s % 5 === 0) { use.take(pat, 'requests'); use.take(pat, 'changes'); use.take(pat, 'bytes', 2_000); }
+    if (s % 180 === 0) { use.take(pat, 'requests'); use.take(pat, 'changes'); use.take(pat, 'bytes', 30_000); }
+    if (s % 600 === 0) for (let i = 0; i < 60; i++) use.take(pat, 'requests');
+  }
+  // One agent for fifty products at once, each run asking twice a second and recording something every five seconds.
+  const flow = { kind: 'agent', id: 'flow' } as const;
+  for (let s = 0; s < 600; s++) {
+    now += 1_000;
+    for (let i = 0; i < 100; i++) use.take(flow, 'requests');
+    for (let i = 0; i < 10; i++) { use.take(flow, 'changes'); use.take(flow, 'bytes', 4_000); }
+  }
+  // The running portal has these limits unless told otherwise. A person clicks through every page of ten products at once.
+  const p = await portal({});
+  try {
+    const cookie = await p.signIn('pat');
+    const pages = Array.from({ length: 10 }, () => ['/ui/products', '/ui/products/shop', '/ui/setup/product', '/portal-api/guided-setup', '/portal-api/products', '/api/products/shop', '/api/products/shop/config']).flat();
+    assert.deepEqual(new Set((await Promise.all(pages.map((path) => p.call(cookie, 'GET', path)))).map((r) => r.status)), new Set([200]));
+    // And they are there: far more than that is refused.
+    let refused = 0;
+    for (let i = 0; i < 14 && !refused; i++) refused = (await Promise.all(Array.from({ length: 50 }, () => p.call(cookie, 'GET', '/api/fleet')))).filter((r) => r.status === 429).length;
+    assert.ok(refused > 0);
+  } finally { p.close(); }
+});
+
+test('a refused use costs nothing, one use larger than the allowance needs a full one, and full allowances are forgotten', () => {
+  let now = 0;
+  const use = new FairUse({ person: limits(60, 60, 3_600) }, () => now);
+  for (let i = 0; i < 60; i++) use.take(pat, 'requests');
+  for (let i = 0; i < 50; i++) assert.equal(refusal(() => use.take(pat, 'requests')).retryAfter, 1);
+  now = 1_000;
+  use.take(pat, 'requests');
+  use.take(pat, 'bytes', 1_000_000);
+  assert.equal(refusal(() => use.take(pat, 'bytes', 10)).retryAfter, 10);
+  assert.match(refusal(() => use.take(pat, 'bytes', 1_000_000)).message, /Try again in 60 minutes\.$/);
+  use.spend(pat, 'changes', 1_000);
+  assert.equal(refusal(() => use.take(pat, 'changes')).retryAfter, 61);
+  // A clock that is set back does not take anything away.
+  now = -10_000_000;
+  assert.equal(refusal(() => use.take(pat, 'changes')).retryAfter, 61);
+  now = 10_000_000;
+  for (let i = 0; i < 5_100; i++) { use.take({ kind: 'person', id: `p${i}` }, 'requests'); now += 1_000; }
+  assert.ok((use as unknown as { left: Map<string, unknown> }).left.size < 5_100);
+});
+
+test('PORTAL_FAIR_USE_FACTOR raises or turns off the limits, and a wrong value is refused', () => {
+  const most = (use: FairUse) => { let n = 0; try { for (;; n++) use.take(pat, 'changes'); } catch { return n; } };
+  assert.ok(Math.abs(most(fairUseFromEnv({})!) - PERSON_LIMITS.changes.size) <= 1);
+  assert.ok(Math.abs(most(fairUseFromEnv({ PORTAL_FAIR_USE_FACTOR: '2' })!) - 2 * PERSON_LIMITS.changes.size) <= 1);
+  assert.equal(fairUseFromEnv({ PORTAL_FAIR_USE_FACTOR: '0' }), null);
+  for (const v of ['-1', 'many', 'Infinity']) assert.throws(() => fairUseFromEnv({ PORTAL_FAIR_USE_FACTOR: v }), FairUseSettingsError);
+  assert.ok(AGENT_LIMITS.requests.size > PERSON_LIMITS.requests.size);
+});
+
+test('a person, and a product\'s agents, can have only so many small-work requests that nobody has sized; sized ones have no cap', async () => {
+  const registry = new InMemoryProductRegistry();
+  await registry.register({ name: 'Shop', repos: ['o/shop'], techLead: 'pat', pm: 'pat' });
+  const store = new InMemorySmallWorkStore();
+  const submit = (submittedBy?: string) => submitSmallWork({ registry, store, submittedBy }, { repo: 'o/shop', title: 'A fix' });
+  const all = await Promise.allSettled(Array.from({ length: MAX_UNSIZED_PER_PERSON + 5 }, () => submit('pat')));
+  assert.equal(all.filter((r) => r.status === 'rejected').length, 5);
+  await assert.rejects(submit('pat'), (err: { code: string; errors: string[] }) => err.code === 'small_work_full' && /200 requests that Archie has not sized yet.*Try again later/.test(err.errors[0]!));
+  await submit('lee');
+  const sized = { scope: 'single-change', effort: 'hours', risk: 'low', rationale: 'one change' } as const;
+  for (const r of await store.list()) await recordSizeCheck(store, r.id, sized);
+  for (let i = 0; i < MAX_UNSIZED_PER_PERSON; i++) await submit('pat');
+  assert.equal((await store.listBacklog()).length, 2 * MAX_UNSIZED_PER_PERSON + 1);
+  for (let i = 0; i < MAX_UNSIZED_FROM_AGENTS; i++) await submit();
+  await assert.rejects(submit(), /This product has 1000 requests/);
+
+  const p = await portal({ smallWork: store });
+  try {
+    const r = await p.call(await p.signIn('pat'), 'POST', '/api/small-work', JSON.stringify({ repo: 'o/shop', title: 'A fix' }));
+    assert.deepEqual([r.status, JSON.parse(r.text).error], [409, 'small_work_full']);
+  } finally { p.close(); }
+});
+
+test('small work saved at the same time is all kept, and a save that fails leaves the request as it was', { skip: process.getuid?.() === 0 ? 'root can write everywhere' : false }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'small-work-'));
+  try {
+    const store = new FileSmallWorkStore(dir);
+    const request = (id: string, title = 'A fix'): SmallWorkRequest => ({ id, repo: 'o/r', title, productId: 'p', productSource: 'registered', status: 'triaged', inBacklog: true, createdAt: '' });
+    await Promise.all(Array.from({ length: 20 }, (_, i) => store.put(request(`r${i}`))));
+    assert.equal((await new FileSmallWorkStore(dir).list()).length, 20);
+    const text = readFileSync(join(dir, 'small-work.json'), 'utf8');
+    chmodSync(dir, 0o500);
+    await assert.rejects(store.put(request('r1', 'Changed')));
+    await assert.rejects(store.put(request('new')));
+    assert.deepEqual([(await store.get('r1'))!.title, await store.get('new')], ['A fix', null]);
+    assert.equal(readFileSync(join(dir, 'small-work.json'), 'utf8'), text);
+    chmodSync(dir, 0o700);
+    await store.put(request('r2', 'Changed'));
+    const again = await new FileSmallWorkStore(dir).list();
+    assert.deepEqual([again.length, again.find((r) => r.id === 'r2')!.title], [20, 'Changed']);
+  } finally { chmodSync(dir, 0o700); rmSync(dir, { recursive: true, force: true }); }
+});

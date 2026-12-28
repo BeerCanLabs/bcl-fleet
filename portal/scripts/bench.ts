@@ -77,7 +77,7 @@ async function measure(count: number): Promise<Row[]> {
   const dir = seed(count);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const env: NodeJS.ProcessEnv = { ...process.env, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: '1' };
+  const env: NodeJS.ProcessEnv = { ...process.env, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: '1', PORTAL_FAIR_USE_FACTOR: '0' };
   for (const k of ['PORTAL_FACTORY_URL', 'PORTAL_PUBLIC_URL', 'NODE_TEST_CONTEXT', 'PORTAL_BASE_PATH', 'ADDON_BASE_PATH']) delete env[k];
   const child = spawn(process.execPath, [serverFile], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   try {

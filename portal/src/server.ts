@@ -84,6 +84,7 @@ import { inlineScripts, sameOriginWrite, securityHeaders } from './security-head
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
 } from './factory-signin.ts';
+import { FairUse, FairUseSettingsError, TooManyRequestsError, fairUseFromEnv, type User } from './fair-use.ts';
 import { checkRepo, isRepoName } from './setup/repo-check.ts';
 import { applyAddonEnv, normalizeBasePath, rewriteDocument, rewriteJson, withBasePath } from './base-path.ts';
 import { FactoryGitHubApps } from './github/factory-installations.ts';
@@ -109,7 +110,7 @@ import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore }
 import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
 import { beforeRepair, repairedLeads, unknownStoredIds } from './setup/team-repair.ts';
 import { newProductPlan } from './admin/plan.ts';
-import { forbiddenPage, withPortalChrome } from './ui/html.ts';
+import { forbiddenPage, tooManyRequestsPage, withPortalChrome } from './ui/html.ts';
 import type { StartCheckModule } from './triage/start.ts';
 
 type CostFn = (...args: never[]) => unknown;
@@ -249,6 +250,8 @@ export interface PortalDeps {
   epicReviews?: EpicReviewStore;
   /** Where request and error entries go. Default: nowhere. The process entrypoint writes them to standard error. */
   log?: (entry: LogEntry) => void;
+  /** How much one person or agent may ask (fair-use.ts). Default: the usual limits. Null: no limits. */
+  fairUse?: FairUse | null;
   /** How long a setup page waits for everything it asks, in milliseconds. */
   setupLimitMs?: number;
   /** How long any other page waits for the factory to say how a run is going, in milliseconds. */
@@ -307,6 +310,9 @@ const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
+/** Who sent a body that does not say its size, so that the size is counted once it is read. */
+const uncounted = new WeakMap<IncomingMessage, (bytes: number) => void>();
+
 async function rawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -318,6 +324,7 @@ async function rawBody(req: IncomingMessage): Promise<string> {
     if (size > MAX_BODY_BYTES) { tooLarge = true; chunks.length = 0; continue; }
     chunks.push(c as Buffer);
   }
+  uncounted.get(req)?.(size);
   if (tooLarge) throw new RequestBodyTooLargeError();
   return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
 }
@@ -1238,6 +1245,18 @@ export function createPortal(deps: PortalDeps) {
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
   const logError = (req: IncomingMessage, err: unknown) =>
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
+  const fairUse = deps.fairUse === undefined ? new FairUse() : deps.fairUse;
+  /** Counts a request against its sender's fair use, or throws TooManyRequestsError. */
+  const countUse = (req: IncomingMessage, who: User): void => {
+    if (!fairUse) return;
+    fairUse.take(who, 'requests');
+    if (req.method === 'GET' || req.method === 'HEAD') return;
+    fairUse.take(who, 'changes');
+    const says = Number(req.headers['content-length']);
+    // A body over the portal's limit is thrown away, so no more than the limit counts.
+    if (Number.isFinite(says)) fairUse.take(who, 'bytes', Math.min(says, MAX_BODY_BYTES));
+    else { fairUse.take(who, 'bytes'); uncounted.set(req, (bytes) => fairUse.spend(who, 'bytes', Math.min(bytes, MAX_BODY_BYTES))); }
+  };
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // Counted from the start of the request, so asking whether the person is a fleet admin is inside it.
@@ -1298,6 +1317,16 @@ export function createPortal(deps: PortalDeps) {
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
           return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        }
+      }
+      if (rule.access !== 'public' && (session || agent)) {
+        try {
+          countUse(req, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) });
+        } catch (err) {
+          if (!(err instanceof TooManyRequestsError)) throw err;
+          const wait = { 'retry-after': String(err.retryAfter), 'cache-control': 'no-store' };
+          if (rule.access === 'page') return html(res, 429, tooManyRequestsPage('', err.message), wait);
+          return send(res, 429, { error: err.code, errors: [err.message], retryAfterSeconds: err.retryAfter }, wait);
         }
       }
       if (session && rule.access !== 'public') {
@@ -3125,7 +3154,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }
       const code = (err as { code?: string }).code;
       if (code === 'lookup_unavailable') return send(res, 503, errorBody(err));
-      if (code === 'item_version_conflict') return send(res, 409, errorBody(err));
+      if (code === 'item_version_conflict' || code === 'small_work_full') return send(res, 409, errorBody(err));
       if (code === 'request_not_found' || code === 'repo_not_registered') return send(res, 404, errorBody(err));
       const status =
         code === 'product_not_found' || code === 'cost_not_found' || code === 'item_not_found' || code === 'grooming_not_found' || code === 'approval_refused' ? 403
@@ -3212,6 +3241,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   let stopping = false;
   const server = createPortal({
     log: writeLog,
+    fairUse: (() => {
+      try {
+        return fairUseFromEnv();
+      } catch (err) {
+        if (!(err instanceof FairUseSettingsError)) throw err;
+        console.error(`The portal did not start: ${err.message}.`);
+        process.exit(1);
+      }
+    })(),
     ready: async () => {
       if (stopping) return false;
       try {
