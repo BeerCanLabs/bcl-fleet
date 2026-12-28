@@ -1,7 +1,7 @@
 // The models and prices an estimate is made from, read from the running factory (modules/cost/README.md, "Where the
 // models and prices come from"). Reads only. An address that cannot be read refuses the estimate and is named: no price
 // is guessed. Shapes: agent-factory `GET /api/v1/models` (`models`, each with `name` and `price`), `/agents/:id/models`
-// (`currentModel`, `approvedModels`), `/registry/subagents` (a list, each with `approvedModels`) and `/ledger` (rows).
+// (`currentModel`, `approvedModels`) and `/registry/subagents` (a list, each with `approvedModels`).
 
 import { rec, type FactoryAnswer } from './factory-client.ts';
 
@@ -40,14 +40,18 @@ export function helperList(answer: FactoryAnswer | null): Map<string, string[]> 
 
 /** What the factory lets a helper run on, in the order it names them: its grant, without models it no longer offers. */
 export function usableModels(granted: string[], offered: Array<Record<string, unknown>>): string[] {
-  const names = new Set(offered.map((m) => m.name));
+  // An admin's list also has people's own subscription models, which no helper may use.
+  const names = new Set(offered.filter((m) => !(m.credentialMode === 'subscription' && m.scope === 'personal')).map((m) => m.name));
   return [...new Set(granted)].filter((m) => names.has(m)).sort();
 }
 
 /** `modules/cost/factory.ts`, FactoryEstimateSource, over the factory's API. One per estimate: each address is read once. */
-export function factoryPrices(readOnce: FactoryRead, now: () => number = Date.now) {
+export function factoryPrices(readOnce: FactoryRead | null, env: Record<string, string | undefined> = process.env) {
   const seen = new Map<string, Promise<FactoryAnswer | null>>();
-  const read = (path: string) => seen.get(path) ?? seen.set(path, readOnce(path)).get(path)!;
+  const read = (path: string) => {
+    if (!readOnce) throw new FactoryPricesError('the portal has no factory authorization for you, so no models or prices could be read and no estimate was made; sign in with the Agent Factory');
+    return seen.get(path) ?? seen.set(path, readOnce(path)).get(path)!;
+  };
   const refuse = (what: string, a: FactoryAnswer | null): never => {
     throw new FactoryPricesError(`${what} could not be read from the factory (${a ? `HTTP ${a.status}${a.status === 401 || a.status === 403 ? ', it was refused' : ''}` : 'it did not answer'}), so no estimate was made`);
   };
@@ -69,18 +73,13 @@ export function factoryPrices(readOnce: FactoryRead, now: () => number = Date.no
         return [{ name: m.name, inputPerMTok, outputPerMTok, cachedInputPerMTok, subscription: m.credentialMode === 'subscription' }];
       });
     },
-    /** The model of its last call in the last day. The ledger only confirms the model, so not being able to read it refuses nothing. */
-    async latestLedgerModel(agentId: string): Promise<string | null> {
-      if (!/^[a-z0-9-]+$/.test(agentId)) return null;
-      const from = new Date(now() - 24 * 60 * 60_000).toISOString().slice(0, 13) + ':00:00.000Z';
-      const a = await read(`/api/v1/ledger?agent=${agentId}&from=${encodeURIComponent(from)}`);
-      const calls = a?.status === 200 && Array.isArray(a.body) ? a.body.map(rec).filter((r) => r.type === 'llm' && typeof r.model === 'string') : [];
-      return (calls.at(-1)?.model as string | undefined) ?? null;
-    },
+    /** Not asked: the ledger would only confirm the model, and one agent's calls of a day are a large read. */
+    async latestLedgerModel(): Promise<undefined> { return undefined; },
     async jurorGrantModels(reviewerAgentId: string): Promise<string[]> {
       const a = await read('/api/v1/registry/subagents');
       const helpers = helperList(a) ?? refuse('the helper list', a);
-      return usableModels(helpers.get(jurorHelperId(reviewerAgentId)) ?? [], await models());
+      const company = env.PORTAL_FLEET_COMPANY?.trim();
+      return usableModels(helpers.get(company ? `${company}-juror` : jurorHelperId(reviewerAgentId)) ?? [], await models());
     },
   };
 }

@@ -14,7 +14,9 @@ import { awsBuildspec, gcpCloudBuild } from '../src/cicd.ts';
 import type { Exec } from '../src/exec.ts';
 import { validateEnvironment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { packTool } from '../src/tool.ts';
+import { testedSince } from '../src/pr-post.ts';
 import { factoryAddress, wakeCommand, wakeThanos } from '../src/wake.ts';
+import { renderEnvironmentComment } from '../../qa/src/environment.ts';
 import { takeTurn, startTesting, type Turn } from '../src/turns.ts';
 import { fileStore } from '../src/shared-store.ts';
 import { switchedOn } from './switched-on.ts';
@@ -446,4 +448,34 @@ test('a waiting deploy takes over from a pull request that is closed or has move
   await startTesting(store, first, 60);
   assert.ok('busy' in await takeTurn(store, { pr: 8, sha: SHA }, { waitMinutes: 0, finished: async () => false }));
   assert.ok('taken' in await takeTurn(store, { pr: 8, sha: SHA }, { waitMinutes: 0, finished }));
+});
+
+test('a waiting deploy goes on once Tessa has posted her result for the version that is up, and nobody else can say so', async () => {
+  const result = { schema: 'qa-result', head_sha: SHA, overall: 'fail', criteria: [] } as unknown as Parameters<typeof renderEnvironmentComment>[0];
+  const body = renderEnvironmentComment(result, 'notes', 'test', 'https://notes.example.com');
+  let comments: object[] = []; let status = 200;
+  const github = createServer((q, r) => { r.writeHead(/issues\/7\/comments\?since=/.test(q.url!) ? status : 404, { 'content-type': 'application/json' }); r.end(JSON.stringify(comments)); });
+  await new Promise<void>((r) => github.listen(0, '127.0.0.1', () => r()));
+  const env = { THANOS_GITHUB_API_URL: `http://127.0.0.1:${(github.address() as { port: number }).port}`, THANOS_GITHUB_TOKEN: 'tok' };
+  try {
+    const store = fileStore(join(mkdtempSync(join(tmpdir(), 'thanos-turn-')), 'turns'));
+    const first = (await takeTurn(store, { pr: 7, sha: SHA }, { waitMinutes: 0 }) as { taken: Turn }).taken;
+    await startTesting(store, first, 60);
+    const next = () => takeTurn(store, { pr: 8, sha: 'd'.repeat(40) }, { waitMinutes: 0, finished: (h, takenAt) => testedSince(REPO, h.pr!, h.sha, takenAt, env) });
+    const later = new Date(Date.now() + 5_000).toISOString(); const earlier = new Date(Date.now() - 60_000).toISOString();
+    const app = { type: 'Bot' };
+    for (const [why, c] of Object.entries({
+      'no comment': [],
+      'a person': [{ body, user: { type: 'User' }, updated_at: later }],
+      'another commit': [{ body: body.replaceAll(SHA, 'e'.repeat(40)), user: app, updated_at: later }],
+      'an earlier test of this commit': [{ body, user: app, updated_at: earlier }],
+      'her result while it was not up yet, so not tested': [{ body: renderEnvironmentComment(result, 'notes', 'test', undefined, 'the last deploy failed'), user: app, updated_at: later }],
+      'an app that quotes her': [{ body: 'She wrote: ' + body, user: app, updated_at: later }],
+    })) { comments = c; assert.ok('busy' in await next(), why); }
+    comments = [{ body, user: app, updated_at: later }];
+    status = 502;
+    assert.ok('busy' in await next(), 'GitHub does not answer');
+    status = 200;
+    assert.ok('taken' in await next());
+  } finally { github.close(); }
 });

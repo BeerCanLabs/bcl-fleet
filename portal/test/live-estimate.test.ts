@@ -9,13 +9,12 @@ import { createPortal, unconfiguredInspector, type PortalDeps } from '../src/ser
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
-import { roleAgentsFrom } from '../src/setup/factory-prices.ts';
+import { factoryPrices, roleAgentsFrom } from '../src/setup/factory-prices.ts';
 import { startFleet } from '../../harness/fleet.ts';
 
 const COMPANY = { PORTAL_FLEET_COMPANY: 'acme' };
 
 type Routes = Record<string, { status?: number; body?: unknown }>;
-const llm = (agentId: string, model: string) => ({ agentId, runId: 'r', type: 'llm', model, costUsd: 0.01, timestamp: '2026-12-28T10:00:00.000Z', seq: 1, prevHash: '', hash: '' });
 const routes = (): Routes => ({
   '/api/v1/models': { body: { models: [
     { name: 'standard', provider: 'p', id: 'p/standard', credentialMode: 'api-key', subscription: false, price: { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.2 } },
@@ -24,7 +23,6 @@ const routes = (): Routes => ({
   ], offered: [], staged: [], default: 'standard', templates: [] } },
   '/api/v1/registry/subagents': { body: [{ id: 'acme-juror', kind: 'subagent', approvedModels: ['gone', 'eco'] }, { id: 'other-juror', approvedModels: ['standard'] }] },
   ...Object.fromEntries(['acme-archie', 'finley', 'acme-flow', 'acme-cody', 'acme-rev', 'acme-tessa', 'acme-thanos'].map((id) => [`/api/v1/agents/${id}/models`, { body: { agentId: id, currentModel: 'standard', approvedModels: ['standard'], models: [], defaultModel: 'standard' } }])),
-  '/api/v1/ledger': { body: [llm('acme-cody', 'eco'), llm('acme-cody', 'standard'), { agentId: 'acme-cody', type: 'action', action: 'X' }] },
 });
 
 async function withPortal(answers: Routes, work: (p: { ask: (as: 'person' | 'no-grant') => Promise<{ status: number; body: any }>; tokens: Set<string>; asked: string[] }) => Promise<void>) {
@@ -69,7 +67,7 @@ test('an estimate uses each agent\'s model and the prices of the factory, read a
     assert.deepEqual([role('coder').agentId, role('coder').model, role('coder').cost_usd], ['acme-cody', 'standard', 0.932]); // 0.19 x $2 + 0.76 x $0.20 + 0.04 x $10
     assert.deepEqual([role('juror-1').model, role('juror-3').model], ['eco', 'eco'], 'the grant, without the model the factory no longer offers');
     assert.match(role('juror-1').sources.priceSource, /names no price for cached input/);
-    assert.match(role('coder').sources.ledgerSource, /last ran standard/, 'its last call, not its first');
+    assert.deepEqual([role('coder').sources.ledgerModel, role('coder').sources.ledgerSource], [null, 'the factory ledger was not asked']);
     assert.deepEqual([...tokens], ['Bearer pat']);
     assert.ok(asked.every((a) => a.startsWith('GET ')), 'it only reads');
     assert.equal(asked.filter((a) => a === 'GET /api/v1/models').length, 1, 'the model list is read once');
@@ -80,7 +78,7 @@ test('without the person\'s own factory authorization there is no estimate, and 
   await withPortal(routes(), async ({ ask, asked }) => {
     const { status, body } = await ask('no-grant');
     assert.ok(status >= 400, String(status));
-    assert.match(body.errors[0], /the model list could not be read from the factory \(HTTP 401, it was refused\), so no estimate was made/);
+    assert.match(body.errors[0], /no factory authorization for you, so no models or prices could be read and no estimate was made; sign in with the Agent Factory/);
     assert.deepEqual(asked, []);
   });
 });
@@ -103,12 +101,14 @@ test('what the factory does not say is named, and no figure is shown', async () 
       assert.equal(body.totalExpectedUsd, undefined);
     });
   }
-  // The ledger only confirms a model, so an estimate does not need it.
-  await withPortal({ ...routes(), '/api/v1/ledger': { status: 403 } }, async ({ ask }) => {
-    const { status, body } = await ask('person');
-    assert.equal(status, 200);
-    assert.match(body.roles[0].sources.ledgerSource, /no recent model sighting/);
-  });
+});
+
+test('jurors are priced from the company\'s helper whatever Rev is called, and never on a person\'s own subscription', async () => {
+  const mine = { name: 'eco', credentialMode: 'subscription', scope: 'personal', price: { inputPerMTok: 0, outputPerMTok: 0 } };
+  const prices = (models: unknown[]) => factoryPrices(async (path) => ({ status: 200, body: path.endsWith('/subagents') ? [{ id: 'acme-juror', approvedModels: ['eco', 'std'] }] : { models } }), COMPANY);
+  assert.deepEqual(await prices([{ name: 'std' }, { name: 'eco' }]).jurorGrantModels('acme-pr-reviewer'), ['eco', 'std']);
+  assert.deepEqual(await prices([{ name: 'std' }, mine]).jurorGrantModels('acme-rev'), ['std']);
+  assert.deepEqual(await prices([{ name: 'std' }, { ...mine, scope: 'factory' }]).jurorGrantModels('acme-rev'), ['eco', 'std']);
 });
 
 test('the agents\' ids come from the company the install names', () => {

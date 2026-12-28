@@ -13,7 +13,7 @@ import { guardedGet, resolveHost, type NetworkPolicy } from './network.ts';
 import { readFromPortal, releaseInPortal } from './portal.ts';
 import { runBrowserChecks } from './runner.ts';
 import { criterionText, parseStory } from './story.ts';
-import { assembleQaResult, type QaCriterion, type QaResult } from './assemble.ts';
+import { assembleQaResult, COMBINED_COMMENT_MARKER, type QaCriterion, type QaResult } from './assemble.ts';
 import { DEFAULT_CHECK_TIMEOUT_SECONDS, DEFAULT_RUN_TIMEOUT_SECONDS } from './types.ts';
 import { assertNoSecrets } from './secrets.ts';
 import type { QaBrowserResult } from './types.ts';
@@ -318,6 +318,9 @@ async function testEnvironment(input: EnvironmentRunInput, stale: string | undef
 
 export function renderEnvironmentComment(result: QaResult, product: string, environment: string | undefined, url: string | undefined, reason?: string): string {
   const lines = [
+    // A deploy job that waits for this environment looks for this line (thanos/src/pr-post.ts, testedSince). A version that
+    // was not tested may still be on its way there, so its result does not free anything.
+    ...(reason ? [] : [`<!-- ${COMBINED_COMMENT_MARKER} ${result.head_sha} -->`]),
     `### Tessa QA on the Thanos-deployed test environment: **${result.overall}**`,
     '',
     `- Product: ${product}${environment ? ', environment ' + environment : ''}`,
