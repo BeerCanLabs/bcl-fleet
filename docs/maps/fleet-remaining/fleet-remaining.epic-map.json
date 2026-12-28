@@ -108,6 +108,17 @@
       "status": "answered"
     },
     {
+      "id": "draft-first",
+      "question": "When does Cody open the pull request?",
+      "why_needed": "The first version of this map conflicted with the owner's rule to work online.",
+      "answer": "As a draft on the first push, as the rule says. Cody's own check decides when it is ready for review.",
+      "owner": "Fleet owner",
+      "status": "answered",
+      "applies_to": [
+        "r4"
+      ]
+    },
+    {
       "id": "live-proof",
       "question": "May the live proof be deployed to the dev site, and at what cost?",
       "why_needed": "Without an answer, finished work would wait at the last step.",
@@ -162,7 +173,7 @@
     },
     {
       "phase": 2,
-      "working": "Phase 2 delivers: Cody checks before opening a PR; Estimates match what was spent; Google Cloud PRs get previews."
+      "working": "Phase 2 delivers: Cody checks before asking for review; Estimates match what was spent; Google Cloud PRs get previews."
     },
     {
       "phase": 3,
@@ -306,7 +317,7 @@
     {
       "id": "r4",
       "demo": 15,
-      "name": "Cody checks before opening a PR",
+      "name": "Cody checks before asking for review",
       "lane_id": "agents",
       "phase": 2,
       "status": "Planned",
@@ -315,16 +326,17 @@
         "C9"
       ],
       "value_statement": "Fewer rounds are needed, so stories finish sooner and cost less.",
-      "demo_line": "Give Cody's check a sample change with a failing test and see no pull request opened.",
+      "demo_line": "Give Cody's check a sample change with a failing test and see the pull request stay a draft.",
       "observable": "Run the check on one sample change with a failing test and an unmet criterion, then on a corrected one.",
       "acceptance_criteria": [
-        "A failing test or unmet criterion is caught before a pull request exists.",
-        "A corrected change opens a pull request with the check's result attached."
+        "A failing test or unmet criterion keeps the pull request a draft.",
+        "A corrected change is marked ready for review, with the check's result attached.",
+        "Jurors never start on a draft."
       ],
       "actions": [
         {
           "id": "r4-a1",
-          "summary": "Run the check on a faulty sample change and assert that no pull request is opened",
+          "summary": "Run the check on a faulty sample change and assert that the pull request stays a draft and no juror starts",
           "driver": "harness-driven",
           "execution": "DETERMINISTIC",
           "surfaces": [
@@ -334,7 +346,7 @@
         },
         {
           "id": "r4-a2",
-          "summary": "Run it on the corrected change and assert that the pull request carries the result",
+          "summary": "Run it on the corrected change and assert that the pull request is ready and carries the result",
           "driver": "harness-driven",
           "execution": "DETERMINISTIC",
           "surfaces": [
@@ -985,7 +997,7 @@
       "from": "r4",
       "to": "m1",
       "label": "Fewer rounds",
-      "intent": "Both pull requests are opened through Cody's own check."
+      "intent": "Both pull requests reach review through Cody's own check."
     },
     {
       "from": "s1",
