@@ -11,6 +11,7 @@ import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInp
 import { FlowRunError, repoExistsText } from './flow-run.ts';
 import { RepoOwnership, provenCheck, sameRepo, type OwnershipCheck } from './repo-ownership.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { REMOVE_SETUP_PERMISSION } from '../github/identities.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
@@ -128,8 +129,8 @@ function onboardingMessage(by: string, name: string): string {
 
 /** What the portal says about a product's default branch, from Flo's onboarding answer. */
 export function branchProtectionText(isProtected: boolean | undefined): string {
-  if (isProtected === undefined) return 'Flo did not say whether the default branch is protected.';
-  return isProtected ? 'The default branch is protected.' : "The default branch is not protected; Flo's answer says why.";
+  if (isProtected === undefined) return 'Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.';
+  return isProtected ? 'The default branch is protected.' : "Warning: an agent could merge its own work. The default branch is not protected; Flo's answer says why.";
 }
 
 function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
@@ -137,6 +138,12 @@ function protectionMessage(yes: { repo: string; confirmedBy: string }): string {
     'with repo, confirmed_by and ownership exactly as in branchProtection, and change no other repo. If the tool answers that the branch is not protected, say the reason it gave. ' +
     'End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "branchProtected": <true|false>, "ownership": <the ownership it returned, unchanged>}}, with protection.protected as branchProtected. ' +
     `If the tool answers ok: false, end with ${STOPPED_ANSWER} instead.`;
+}
+
+function branchCheckMessage(repo: string): string {
+  return ` Call check_default_branch of the onboard-product skill with repo: branchCheck.repo (${repo}). It only reads: change nothing in the repo. ` +
+    'If the branch is not protected, say the reason it gave and carry on; it is a warning, not a reason to stop. ' +
+    'End your final answer with one fenced json block, {"onboarding": {"repo": "<owner/name>", "branchProtected": <protection.protected>}}, and leave branchProtected out if the tool did not answer.';
 }
 
 const NOT_PROVEN_HELP = 'Either GitHub could not be asked, or no one with admin permission on the repo has posted the code in a new issue there. ' +
@@ -359,6 +366,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const ownershipBy = code ? { ownershipBy: by } : {};
     const saidYes = p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
     const yes = p.kind === 'existing' ? saidYes : undefined;
+    const branchCheck = p.kind === 'existing' && !yes && !input.proveOwnership ? p.repos?.[0] : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -370,16 +378,19 @@ export class FactoryFlowRunner implements FlowRunner {
         ...onboarding, mark: this.ownership.mark(p.productId), ...(ownership ? { ownership, protectExisting: Boolean(saidYes) } : {}),
       } } : {}),
       ...(yes ? { branchProtection: { ...yes, ownership } } : {}),
+      ...(branchCheck ? { branchCheck: { repo: branchCheck } } : {}),
       message: onboarding
         ? onboardingMessage(by, p.name)
         : (input.proveOwnership ? `This is about the product ${p.productId}, which is already saved in the Product Portal.`
-          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (yes ? protectionMessage(yes) : ''),
+          : `${by} saved the product ${p.name} in the Product Portal. Onboard it for the fleet.`) + (yes ? protectionMessage(yes) : branchCheck ? branchCheckMessage(branchCheck) : ''),
     };
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, ...ownershipBy } }
-      : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy } } : {};
+      : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy } }
+        : branchCheck ? { purpose: 'onboarding', onboarding: { branchCheck } } : {};
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
     if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
+    if (branchCheck && run.state === 'succeeded') run = await this.finishBranchCheck(p, { ...marks, ...run });
     if (onboarding) {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
@@ -464,7 +475,7 @@ export class FactoryFlowRunner implements FlowRunner {
       return {
         ...run,
         state: 'succeeded',
-        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}. ${branchProtectionText(got.branchProtected)}`,
+        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}. ${got.repoExisted ? '' : `${REMOVE_SETUP_PERMISSION}. `}${branchProtectionText(got.branchProtected)}`,
       };
     }
     const missing = [
@@ -486,6 +497,14 @@ export class FactoryFlowRunner implements FlowRunner {
     // An answer about another repo says nothing about this one.
     if (got.stopped === 'ownership_not_proven' || !proven) return this.notProven(p, repo, run);
     const said = sameRepo(got.repo, repo) ? got.branchProtected : undefined;
+    if (said !== undefined) await this.o.registry.recordBranchProtection(p.productId, said);
+    return { ...run, progress: `${run.progress} ${branchProtectionText(said)}` };
+  }
+
+  /** An existing repo nobody asked to protect: record and show whether it is. Unprotected is a warning, never a failure. */
+  private async finishBranchCheck(p: Product, run: FlowRunRecord): Promise<FlowRunRecord> {
+    const got = run.onboarding?.report ?? onboardingReport(run.result);
+    const said = sameRepo(got.repo, run.onboarding?.branchCheck) ? got.branchProtected : undefined;
     if (said !== undefined) await this.o.registry.recordBranchProtection(p.productId, said);
     return { ...run, progress: `${run.progress} ${branchProtectionText(said)}` };
   }
@@ -541,6 +560,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const next = applyRunState(record, run, flow, this.now());
     if (sameRun(next, record)) return record; // nothing to store
     if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
+    if (product && record.onboarding?.branchCheck && next.state === 'succeeded') return this.finishBranchCheck(product, next);
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return next;
   }

@@ -168,6 +168,23 @@ test('the minimum permissions used are the portal\'s minimum permissions for all
   }
 });
 
+test('Flo\'s app without Administration meets her minimum; with it, status says it is for setup only and how to remove it', async () => {
+  assert.equal(REQUIRED_PERMISSIONS.flow.administration, undefined);
+  await withFactory({ realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await installed(f, e);
+    setPerms(f, 'flow', { ...REQUIRED_PERMISSIONS.flow, administration: 'write' });
+    const held = await run(['status', '--url', f.url], e);
+    assert.match(held.out, /acme-flow: GitHub App has its minimum permissions/);
+    assert.match(held.out, /Flo's GitHub App also holds Administration \(write\), which she needs only while she sets up a repo\..*removes it on GitHub/);
+    setPerms(f, 'flow', REQUIRED_PERMISSIONS.flow);
+    const gone = await run(['status', '--url', f.url], e);
+    assert.match(gone.out, /acme-flow: GitHub App has its minimum permissions/);
+    assert.doesNotMatch(gone.out, /also holds Administration/);
+    assert.equal(gone.code, held.code, 'it is a reminder, not a fault');
+  });
+});
+
 test('Flo\'s app needs Workflows (write), and an app without it is told how GitHub adds it', async () => {
   assert.equal(REQUIRED_PERMISSIONS.flow.workflows, 'write');
   await withFactory({ realKeymasterShapes: true }, async (f) => {

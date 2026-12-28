@@ -70,6 +70,11 @@ default branch. Only after a yes, and with the repo's ownership to check as abov
 `branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
 ownership}`, which adds the ruleset above and changes nothing else.
 
+Without a yes, the wake holds `branchCheck: {repo}` instead, and Flo calls `check_default_branch` `{repo}`. It only reads, so it
+needs no proof of ownership, and answers `protection: {protected, branch, reason}`. An unprotected repo is a warning: the
+portal shows it, and work carries on. Branch protection of the older kind (not a ruleset) does not count, because
+GitHub does not show its approval rule to Flo.
+
 ## How the tools reach GitHub
 
 Each call goes to `$GITHUB_BASE_URL` (the factory's gatekeeper-egress) with `Authorization: Bearer
@@ -81,7 +86,8 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, to create repos, set their topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, only while she sets up a repo: to create it, set its topics and the default branch ruleset.
+  Nothing else she does needs it, so it can be removed on GitHub once the repo is set up. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.

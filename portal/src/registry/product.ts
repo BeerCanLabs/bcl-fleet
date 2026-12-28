@@ -101,6 +101,8 @@ export interface FlowOnboardingReport {
 }
 
 export interface FlowOnboardingRecord {
+  /** The existing repo whose default branch this run was asked to look at, and to change nothing in. */
+  branchCheck?: string;
   /** The person whose one-time code this run checks. */
   ownershipBy?: string;
   planned?: { org: string; repo: string; boardTitle: string };

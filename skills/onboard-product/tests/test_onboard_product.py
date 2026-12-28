@@ -135,7 +135,7 @@ class FakeGitHub:
             if self.not_ready.get(m.group(1)):
                 self.not_ready[m.group(1)] -= 1
                 return 404, {"message": "Branch not found"}
-            return (200, {"name": m.group(2)}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
+            return (200, {"name": m.group(2), "protected": bool(repo.get("older_protection"))}) if m.group(2) in repo["branches"] else (404, {"message": "Branch not found"})
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/sdlc\.yaml$", path)
         if m:
             repo = m.group(1)
@@ -306,7 +306,7 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "protect_default_branch"])
+        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branch", "protect_default_branch"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertIn("README.md", text)
@@ -656,6 +656,25 @@ class OnboardProductSkillTest(unittest.TestCase):
         # Read back later without the yes: it is protected, and nothing is changed.
         self.assertTrue(self.commit(**own)["protection"]["protected"])
         self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+
+    def test_looking_at_an_existing_repo_says_what_is_missing_and_changes_nothing(self):
+        for repo in ("acme/open", "acme/half", "acme/older", "acme/safe"):
+            self.gh.add_repo(repo)
+        rules = onboard_product._ruleset()
+        self.gh.rulesets["acme/safe"] = [rules]
+        self.gh.rulesets["acme/half"] = [{**rules, "rules": [r for r in rules["rules"] if r["type"] != "required_status_checks"]}]
+        self.gh.repos["acme/older"]["older_protection"] = True
+        look = lambda repo: call("check_default_branch", repo=repo)
+        self.assertEqual(look("acme/safe")["protection"], {"protected": True, "branch": "main"})
+        for repo, why in (("acme/open", "a pull request, one approval"), ("acme/half", "does not require the test status check"), ("acme/older", "older branch protection")):
+            out = look(repo)
+            self.assertTrue(out["ok"], out)
+            self.assertFalse(out["protection"]["protected"])
+            self.assertIn(why, out["protection"]["reason"])
+        # Not known is not the same as unprotected.
+        self.assertEqual(look("acme/nowhere")["error"], "repo_not_found")
+        self.assertEqual(look("acme")["error"], "input_invalid")
+        self.assertEqual({c["method"] for c in self.gh.calls}, {"GET"})
 
     def test_protecting_an_existing_repo_needs_the_person_who_said_yes(self):
         self.gh.add_repo("acme/acme-widgets", made=True)

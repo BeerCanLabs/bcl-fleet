@@ -444,7 +444,7 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   const saved = await w.save('boss', { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:boss', techLead: 'user:pat', protectBranch: true });
   assert.deepEqual([saved.status, saved.body.repoQuestion], [201, { kind: 'protect', repo: 'acme/old-shop' }]);
   assert.equal(w.wakes[0]!.branchProtection, undefined);
-  assert.doesNotMatch(w.wakes[0]!.message, /protect/);
+  assert.doesNotMatch(w.wakes[0]!.message, /protect_default_branch|said yes/);
   await w.look('old-shop');
   const code = await codeFor(w, 'pat', 'old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');

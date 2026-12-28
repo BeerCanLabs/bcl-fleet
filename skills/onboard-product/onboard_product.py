@@ -658,6 +658,33 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
     return {"workflow": workflow, "protection": protection}
 
 
+def _check_default_branch(arguments: dict, context: dict) -> str:
+    """Whether a pull request into the default branch needs someone else's approval. Reads only, so it needs no proof of ownership."""
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    status, info = _request("GET", f"/repos/{repo}")
+    branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+    if not branch:
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo} (status {status}), so whether its default branch is protected is not known.", status)
+    ref = urllib.parse.quote(branch, safe="")
+    status, rules = _request("GET", f"/repos/{repo}/rules/branches/{ref}?per_page=100")
+    if status != 200 or not isinstance(rules, list):
+        return _fail("github_failed", f"GitHub did not say which rules {repo} has (status {status}), so whether its default branch is protected is not known.", status)
+    missing = _missing_protection(rules)
+    protection = {"protected": not missing, "branch": branch}
+    if missing:
+        # GitHub shows the approval rule of an older branch protection only to an app that may administer the repo.
+        got, body = _request("GET", f"/repos/{repo}/branches/{ref}")
+        older = got == 200 and isinstance(body, dict) and body.get("protected") is True and not rules
+        protection["reason"] = _scrub(
+            f"{repo} has an older branch protection rule, whose settings Flo cannot read, so it does not count as protected. A ruleset can be read." if older
+            else f"The default branch of {repo} does not require {', '.join(missing)}.")
+    return _ok(repo=repo, protection=protection)
+
+
 def _protect_default_branch(repo: str) -> dict:
     """Protect the default branch and read back what is in force. Says protected only when GitHub shows every rule."""
     branch = ""
@@ -890,6 +917,16 @@ def tools() -> list[dict]:
                 "required": ["repo", "content", "message", "mark"],
             },
             "handler": lambda a, c: _run(_commit_sdlc, a, c),
+        },
+        {
+            "name": "check_default_branch",
+            "description": "Say whether a repo's default branch is protected, and what is missing. Reads only and changes nothing, so it needs no yes and no proof of ownership. Use it when the wake holds branchCheck.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repo": {"type": "string", "description": "branchCheck.repo from the wake, exactly."}, "dryRun": {"type": "boolean"}},
+                "required": ["repo"],
+            },
+            "handler": lambda a, c: _run(_check_default_branch, a, c),
         },
         {
             "name": "protect_default_branch",

@@ -18,7 +18,7 @@ export interface AppIdentityConfig {
 
 /** The most each role's token may be asked for: what process/roles.md and the fleet definition give that role. */
 export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write', workflows: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write' },
@@ -26,6 +26,9 @@ export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'read' },
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
 };
+
+/** What a role may ask for only in an organization token, to set up a repo that does not exist yet. */
+export const SETUP_CEILINGS: Readonly<Record<string, GitHubPermissions>> = { flow: { administration: 'write' } };
 
 const LEVEL: Record<string, number> = { read: 1, write: 2 };
 
@@ -78,7 +81,11 @@ export class StandaloneTokenBroker implements TokenBroker {
   ): Promise<{ token: string; expiresAt: string }> {
     const app = this.apps[identity];
     if (!app) throw new AccessLayerError('identity_unknown', `identity ${identity} is unknown`, 400);
-    const ceiling = app.maxPermissions ?? (Object.hasOwn(ROLE_CEILINGS, identity) ? ROLE_CEILINGS[identity]! : {});
+    const own = (of: Readonly<Record<string, GitHubPermissions>>) => (Object.hasOwn(of, identity) ? of[identity]! : {});
+    const { administration, ...rest } = app.maxPermissions ?? { ...own(ROLE_CEILINGS), ...own(SETUP_CEILINGS) };
+    // Administration could change the rules that stop an agent from merging its own work, so no token for a product's
+    // repo has it, whatever the instance allows: only the organization token that creates a repo.
+    const ceiling: GitHubPermissions = repositories || !administration ? rest : { ...rest, administration };
     for (const [name, level] of Object.entries(permissions)) {
       const most = Object.hasOwn(ceiling, name) ? ceiling[name as keyof GitHubPermissions]! : undefined;
       if (!most || !(LEVEL[level as string]! <= LEVEL[most]!))
