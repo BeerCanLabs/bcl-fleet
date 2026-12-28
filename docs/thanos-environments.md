@@ -600,7 +600,7 @@ keeps the environment while she tests it, and other versions wait.
 - The CI/CD deploy jobs use `deploy ... --take-turn`. They wait up to 120 minutes (`--wait-minutes`), then report on
   the pull request who has the environment. A waiting version whose pull request has moved on or closed gives up,
   and a version under test whose pull request has done so is replaced. So is one that Tessa has reported on: the job looks for
-  a comment of an app, newer than the turn, that begins with her marker for that commit.
+  a comment of an app, newer than the turn, that begins with her marker for that commit. A result that says "Not tested" has none.
   Who goes next is not ordered: it is the first to look after the environment is free.
 - While a version is being deployed nobody can take the environment, not even a newer commit of the same pull request.
   Once it is up, its turn lasts 60 minutes (`--turn-minutes`), and a newer commit of the **same** pull request may

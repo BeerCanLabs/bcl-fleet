@@ -469,6 +469,7 @@ test('a waiting deploy goes on once Tessa has posted her result for the version 
       'a person': [{ body, user: { type: 'User' }, updated_at: later }],
       'another commit': [{ body: body.replaceAll(SHA, 'e'.repeat(40)), user: app, updated_at: later }],
       'an earlier test of this commit': [{ body, user: app, updated_at: earlier }],
+      'her result while it was not up yet, so not tested': [{ body: renderEnvironmentComment(result, 'notes', 'test', undefined, 'the last deploy failed'), user: app, updated_at: later }],
       'an app that quotes her': [{ body: 'She wrote: ' + body, user: app, updated_at: later }],
     })) { comments = c; assert.ok('busy' in await next(), why); }
     comments = [{ body, user: app, updated_at: later }];

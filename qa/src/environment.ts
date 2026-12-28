@@ -318,8 +318,9 @@ async function testEnvironment(input: EnvironmentRunInput, stale: string | undef
 
 export function renderEnvironmentComment(result: QaResult, product: string, environment: string | undefined, url: string | undefined, reason?: string): string {
   const lines = [
-    // A deploy job that waits for this environment looks for this line (thanos/src/pr-post.ts, testedSince).
-    `<!-- ${COMBINED_COMMENT_MARKER} ${result.head_sha} -->`,
+    // A deploy job that waits for this environment looks for this line (thanos/src/pr-post.ts, testedSince). A version that
+    // was not tested may still be on its way there, so its result does not free anything.
+    ...(reason ? [] : [`<!-- ${COMBINED_COMMENT_MARKER} ${result.head_sha} -->`]),
     `### Tessa QA on the Thanos-deployed test environment: **${result.overall}**`,
     '',
     `- Product: ${product}${environment ? ', environment ' + environment : ''}`,
