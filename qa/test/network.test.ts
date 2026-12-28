@@ -132,7 +132,8 @@ test('reading comments carries on after one temporary GitHub error; posting is n
     globalThis.fetch = real;
     if (token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = token;
   });
-  for (const fault of [() => new Response('', { status: 502 }), () => { throw new TypeError('fetch failed'); }]) {
+  const cut = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('[{')); c.error(new TypeError('terminated')); } }));
+  for (const fault of [() => new Response('', { status: 502 }), () => { throw new TypeError('fetch failed'); }, cut]) {
     const sent: string[] = [];
     let faults = 1;
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
@@ -148,4 +149,18 @@ test('reading comments carries on after one temporary GitHub error; posting is n
       assert.equal(sent.length, 1);
     }
   }
+});
+
+test('waiting for the next try ends at the time limit', async (t) => {
+  const real = globalThis.fetch;
+  const token = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = 'not-a-real-token';
+  t.after(() => {
+    globalThis.fetch = real;
+    if (token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = token;
+  });
+  globalThis.fetch = (async () => new Response('', { status: 503 })) as typeof fetch;
+  const started = Date.now();
+  await assert.rejects(githubPoster(300).list('o/r', 1), { name: 'TimeoutError' });
+  assert.ok(Date.now() - started < 900);
 });

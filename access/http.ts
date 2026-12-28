@@ -1,5 +1,6 @@
 // Minimal GitHub HTTP helper. Tokens stay in the Authorization header and are never logged.
 
+import { setTimeout as pause } from 'node:timers/promises';
 import { AccessLayerError } from './errors.ts';
 
 export interface GitHubResponse {
@@ -34,8 +35,7 @@ export async function retrySafe<T extends { status: number }>(send: () => Promis
     } catch (err) {
       if (last || signal.aborted) throw err;
     }
-    await new Promise((ok) => setTimeout(ok, waits[tries]));
-    signal.throwIfAborted();
+    await pause(waits[tries], undefined, { signal }).catch(() => signal.throwIfAborted());
   }
 }
 
@@ -68,7 +68,12 @@ export async function githubJson(
   const answer = async () => {
     const res = await fetchFn(url, { method, headers, body: init.body !== undefined ? JSON.stringify(init.body) : undefined, signal: stop.signal });
     let body: unknown = null;
-    try { body = await res.json(); } catch { /* empty */ }
+    try {
+      body = await res.json();
+    } catch (err) {
+      // Empty or not JSON: no body. A read whose connection dropped part way is a failed try, not an empty answer.
+      if (safe && !(err instanceof SyntaxError)) throw err;
+    }
     return { status: res.status, body };
   };
   try {

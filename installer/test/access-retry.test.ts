@@ -36,6 +36,20 @@ test('a read is sent again after a dropped connection', async (t) => {
   assert.equal(gh.seen.length, 2);
 });
 
+test('a read whose answer stops part way is sent again, and never taken for an empty answer', async (t) => {
+  let cuts = 1;
+  const gh = await standIn(t, (_n, req, res) => {
+    if (cuts-- <= 0) return json(res, 200, { whole: true });
+    res.writeHead(200, { 'content-length': '100' });
+    res.write('{"who', () => req.socket.destroy());
+  });
+  assert.deepEqual((await githubJson(defaultGitHubFetch, `${gh.url}/x`, { token: 't' })).body, { whole: true });
+  assert.equal(gh.seen.length, 2);
+  cuts = 9;
+  await assert.rejects(githubJson(defaultGitHubFetch, `${gh.url}/x`, { token: 't' }));
+  assert.equal(gh.seen.length, 5);
+});
+
 test('a GraphQL query is sent again; a mutation is not', async (t) => {
   const gh = await standIn(t, (n, _q, res) => json(res, n % 2 ? 200 : 502, { data: { n } }));
   assert.deepEqual((await githubGraphql(defaultGitHubFetch, gh.url, 't', 'query($l:String!){organization(login:$l){id}}', {})).data, { n: 1 });

@@ -32,8 +32,13 @@ async function githubFetch(path: string, timeoutMs: number, init: RequestInit = 
   headers.set('x-github-api-version', '2022-11-28');
   const signal = AbortSignal.timeout(timeoutMs);
   const send = () => fetch(`https://api.github.com${path}`, { ...init, headers, signal });
-  // Only a read is sent again: a comment whose answer was lost may have been posted.
-  return (init.method ?? 'GET') === 'GET' ? retrySafe(send, signal) : send();
+  // Only a read is sent again: a comment whose answer was lost may have been posted. Its body is read inside the try,
+  // so a connection that drops part way counts as a failed one.
+  if ((init.method ?? 'GET') !== 'GET') return send();
+  return retrySafe(async () => {
+    const res = await send();
+    return new Response(await res.text(), { status: res.status });
+  }, signal);
 }
 
 export function githubPoster(timeoutMs = GITHUB_TIMEOUT_MS): CommentPoster {
