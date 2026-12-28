@@ -19,4 +19,4 @@ javascript.lang.security.detect-child-process thanos/src/local.ts  # starts Node
 python.lang.correctness.list-modify-while-iterate skills/intent-map/core/derive.py  # a work list read while it grows, on purpose; each demo joins it once, so the loop ends
 python.lang.correctness.common-mistakes.string-concat-in-list skills/review/jurors.py  # one sentence written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/rules/rules.py  # one sentence written over two lines
-python.lang.security.audit.dangerous-subprocess-use-audit skills/self-check/open_checked.py  # runs git and the product's own test command, each an argument list, without a shell
+python.lang.security.audit.dangerous-subprocess-use-audit skills/self-check/open_checked.py  # runs git, the test command and the story's check commands, each an argument list; the only shell text is fixed and passes them on as arguments

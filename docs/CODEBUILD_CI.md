@@ -68,7 +68,7 @@ kind in a scratch copy and checks that the scan fails.
 | Scan | What it reads | What fails |
 |---|---|---|
 | `code` | TypeScript, JavaScript and Python, tests left out | any warning or error of the Semgrep community rules, run by Opengrep |
-| `templates` | every Dockerfile, `infra/`, and the AWS and Google Cloud templates Thanos generates (without data protection, with it, and with a domain and HTTPS), and the copies of them its tests keep | a high or critical misconfiguration (Trivy) |
+| `templates` | every Dockerfile, `infra/`, and the AWS and Google Cloud templates Thanos generates (without data protection, with it, with a domain and HTTPS on AWS, and a preview on Google Cloud), and the copies of them its tests keep | a high or critical misconfiguration (Trivy) |
 | `images` | every Dockerfile's base images | any image not pinned by digest, or a critical flaw with a fix in the operating system packages of the base that ships (Trivy). High ones are printed |
 
 **To accept a finding,** add a line with the reason: `scripts/ci/code-accepted.txt` for code,
