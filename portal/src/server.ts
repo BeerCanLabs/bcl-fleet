@@ -2322,6 +2322,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
         const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
           method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map: parts[3] ?? '', maps, who, body: () => body(req),
+          ...(product ? { costs: runCosts.listByProduct(product.productId) } : {}),
           // An agent that signs off has no sign-in to wake Flo with; it tells her itself (skills/qa).
           ...(product && session && flowRunner.demoChanged ? { tellFlo: async (change) => {
             try {

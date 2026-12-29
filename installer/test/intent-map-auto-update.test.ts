@@ -75,7 +75,7 @@ test('install, upgrade and status report the latest intent map, and Archie ends 
     const first = await cli(['fleet/cli.ts', factory.url], env);
     assert.match(first.out, new RegExp(`Intent Map skill \\(Archie\\): intent-map 3\\.0\\.0 from the intent-map repository at ${src.newer.slice(0, 7)} \\(latest on main, downloaded`), first.out);
     assert.match(first.out, /Intent Map factory package: .*intent-map-3\.0\.0\.tar\.gz/);
-    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: '3.0.0' }, { id: 'plan-ops', version: '0.2.4' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.4' }]);
+    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: '3.0.0' }, { id: 'plan-ops', version: '0.2.4' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.5' }]);
     const up = await cli(['installer/src/cli.ts', 'fleet', 'upgrade', '--url', factory.url, '--yes'], env);
     assert.match(up.out, new RegExp(`Intent Map skill \\(Archie\\): .* at ${src.newer.slice(0, 7)}`), up.out);
     const st = await cli(['installer/src/cli.ts', 'fleet', 'status', '--url', factory.url, '--json'], env);

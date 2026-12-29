@@ -38,3 +38,20 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
    PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
    the story is not Done. See [frontend.md](frontend.md).
+
+## What a product that deploys looks like
+<!-- rule-for: flow, archie, cody, rev, tessa, thanos -->
+
+Thanos's deploy job builds and starts the product the same way every time. A product with `deploy.enabled` therefore has, on its
+default branch, from its first deployable story on:
+
+- **A `Dockerfile` at the root of the repo** that builds the whole product. Its base image is pinned to an exact version.
+- **A server that listens on port 8080**, on every address (`0.0.0.0`).
+- **`GET /health`**, which answers 200 with JSON: `status` is `ok`, and `sha` is the commit that runs, from the variable
+  `BUILD_SHA`. With a database it also has `database`: `reachable`, only when the database answered. When the database does not
+  answer, the status code is 503.
+- **Its database connection from `DB_HOST`, `DB_PORT` (5432 when it is not set), `DB_NAME`, `DB_USER` and `DB_PASSWORD`.**
+  `DB_HOST` can be a folder with a socket file instead of a host name. The product makes the tables it needs itself.
+
+Archie puts these in the acceptance criteria of the first story of a new product that deploys. That story comes before the
+others: they need it. Which part of the deploy uses each one is in [thanos-environments.md](../docs/thanos-environments.md).

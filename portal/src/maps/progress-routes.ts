@@ -4,9 +4,10 @@
 
 import { randomUUID } from 'node:crypto';
 import type { TeamMember } from '../registry/product.ts';
-import type { StoryBoard } from '../stories/board.ts';
+import type { StoryBoard, StoryRecord } from '../stories/board.ts';
 import type { ApprovedMap, StoryAnswer } from '../stories/routes.ts';
 import { storyName } from '../stories/plan.ts';
+import type { RunCost } from '../stories/run-costs.ts';
 import { currentRecords, fromMapOn, placeNow } from './changed-map.ts';
 import { delegationsFor, demosOf, mapProgress, type Delegation, type Signer } from './progress.ts';
 import type { MapProgressStore } from './progress-store.ts';
@@ -24,11 +25,26 @@ export interface DemoRequest {
   maps: ApprovedMap[];
   who: Signer;
   body: () => Promise<unknown>;
+  /** What the product's runs cost so far. Only the team sees it. */
+  costs?: RunCost[];
   /**
    * Wakes Flo, who works on events: work behind a demo may start, or an agent has something to try. Answers why it could
    * not, or null. What was recorded stays recorded either way.
    */
   tellFlo?: (change: DemoChanged) => Promise<string | null>;
+}
+
+/** What a story took: from its first start until it was done, or until now, and what the runs known to be for it cost. */
+export interface StoryTotal { story: string; state: string; started: string; done?: string; costUsd: number; runs: number; /** A run may still spend. */ soFar?: true }
+
+export function storyTotals(stories: StoryRecord[], costs: RunCost[]): StoryTotal[] {
+  return stories.map((s) => {
+    const runs = costs.filter((c) => c.story === s.story);
+    return {
+      story: storyName(s.story), state: s.state, started: s.firstStartedAt ?? s.startedAt, ...(s.state === 'done' ? { done: s.updatedAt } : {}),
+      costUsd: Math.round(runs.reduce((sum, r) => sum + r.costUsd, 0) * 1e6) / 1e6, runs: runs.length, ...(runs.some((r) => r.factory === 'so-far') ? { soFar: true as const } : {}),
+    };
+  });
 }
 
 export interface DemoChanged { id: string; map: string; demo?: string; change: 'signed-off' | 'not-right' | 'taken-back' | 'delegated' | 'asked'; note: string }
@@ -74,6 +90,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
           left_behind: records.left.filter((l) => l.now === map.mapId && states.get(l.story) !== 'done').map((l) => ({ story: storyName(l.story), state: states.get(l.story) ?? 'not_started', reason: l.reason })),
           delegations: records.delegations.filter((d) => d.map === map.mapId && !d.endedAt),
           agents,
+          story_totals: storyTotals(board.list(id).filter((s) => p.demos.some((d) => d.stories.some((x) => x.story === s.story))), req.costs ?? []),
         } : {}),
         may_sign: p.demos.filter((d) => d.interactive && (onTeam || delegationsFor(records, map.mapId, d.demo).some((x) => same(x.to, who)))).map((d) => d.demo),
         on_team: onTeam,

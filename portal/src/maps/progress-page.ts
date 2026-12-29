@@ -19,6 +19,7 @@ const CSS = `
   .waiting { border-left-color: #b45309; } .waiting .state { color: #b45309; }
   .not_started .state { color: #57534e; }
   .quiet { color: #57534e; font-size: 13px; }
+  table { border-collapse: collapse; } th, td { text-align: left; padding: 4px 16px 4px 0; }
   textarea, input, select { font: inherit; width: 100%; box-sizing: border-box; padding: 6px; }
   label { display: block; margin: 8px 0 4px; }
   button { font: inherit; padding: 5px 12px; margin: 6px 8px 0 0; }
@@ -33,6 +34,20 @@ const SCRIPT = `
   var NAMES = { done: 'Done', in_progress: 'In progress', waiting: 'Waiting', not_started: 'Not started' };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
   function when(at) { return at ? new Date(at).toLocaleString() : ''; }
+  function took(from, to) { var m = Math.max(0, Math.round((new Date(to) - new Date(from)) / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+  function totals(list) {
+    var t = el('table'), head = el('tr');
+    ['Story', 'State', 'Started', 'Time taken', 'Cost'].forEach(function (h) { var c = el('th', '', h); c.scope = 'col'; head.appendChild(c); });
+    t.appendChild(head);
+    list.forEach(function (s) {
+      var r = el('tr');
+      [s.story, s.state.replace('_', ' '), when(s.started), s.done ? took(s.started, s.done) : 'Not done yet', s.runs ? '$' + s.costUsd.toFixed(2) + (s.soFar ? ' so far' : '') : 'Not known yet'].forEach(function (v) { r.appendChild(el('td', '', v)); });
+      t.appendChild(r);
+    });
+    root.appendChild(el('h2', '', 'Time and cost of each story'));
+    root.appendChild(t);
+    root.appendChild(el('p', 'quiet', 'The cost is what the agents\' model calls for the story cost. Cloud resources are not in it. The time runs from the first start until the story was done.'));
+  }
   function who(s) { return s.kind === 'agent' ? 'the agent ' + s.id : s.id; }
   // A redraw would take the cursor away, so it waits while somebody is in a field. What is typed elsewhere is kept.
   function typing() { var a = document.activeElement; return Boolean(a && root.contains(a) && /^(TEXTAREA|INPUT)$/.test(a.tagName)); }
@@ -120,6 +135,7 @@ const SCRIPT = `
       root.appendChild(box);
     });
     if (view.on_team) {
+      if (view.story_totals.length) totals(view.story_totals);
       delegated(root, ''); delegate(root, '');
       if (view.left_behind.length) {
         root.appendChild(el('p', '', 'These stories are for a demo of an earlier map that is different now. Work that runs ends its round, and nothing else starts for them until they name a demo of this map:'));
