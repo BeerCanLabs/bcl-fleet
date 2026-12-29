@@ -36,7 +36,7 @@ class ThanosJobsTest(unittest.TestCase):
 
     def test_starts_the_approved_workflow_with_the_portals_records_unchanged(self):
         out = self.ask(START, action="apply", allow_delete=False)
-        self.assertEqual((out["ok"], out["run_id"]), (True, 100))
+        self.assertEqual((out["ok"], out["run_id"], out["url"]), (True, 100, self.fake.page(100)))
         body, = self.fake.sent("POST", "/dispatches")
         self.assertEqual((body["ref"], list(body["inputs"])), ("main", ["request"]))
         self.assertEqual(json.loads(body["inputs"]["request"]), {"action": "apply", "product": "notes", "records": {"environment": ENV, "switch": {"thanos": "on", "deploy": True}, "infrastructure": INFRA}})
@@ -56,7 +56,7 @@ class ThanosJobsTest(unittest.TestCase):
             infra = {**INFRA, "status": "updated" if ok else "failed"}
             run = self.finished({"ok": ok, "records": {"infrastructure": infra, "deployment": None, "cicdJob": None}}, conclusion="success" if ok else "failure")
             out = self.ask(RESULT, run_id=run)
-            self.assertEqual((out["finished"], out["succeeded"], out["recorded"]), (True, ok, ["infrastructure"]))
+            self.assertEqual((out["finished"], out["succeeded"], out["recorded"], out["url"]), (True, ok, ["infrastructure"], self.fake.page(run)))
             self.assertEqual(self.fake.sent("PUT", "/infrastructure/")[-1], infra)
             # Read a second time: it is there already, and is not written again.
             self.kept["infrastructure"]["test"] = infra

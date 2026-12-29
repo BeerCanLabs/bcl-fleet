@@ -16,7 +16,7 @@ from fleet_markers import format_marker, is_int, one_line, parse_qa_result, pars
 DEFAULT_LIMIT = 5
 KINDS = (("review", "review send-back"), ("qa", "QA failure"), ("juror", "juror error"))
 #: GitHub's own closing forms: #1, owner/name#1 and the issue's address.
-_CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https://[^\s/]+/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)([1-9][0-9]*)\b", re.IGNORECASE)
+_CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https:/{2}[^\s/]+/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)([1-9][0-9]*)\b", re.IGNORECASE)
 
 
 def why(by: dict, limit: int) -> str:
