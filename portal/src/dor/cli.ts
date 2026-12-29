@@ -2,6 +2,8 @@
 //          --epic <epic.md> --map <epic-map.yaml> --map-label <epic-map:approved|epic-map:proposed|none> --map-approved-version <n>
 //          --epic-review-outcome <pass_to_approval|send_back> --epic-review-sha256 <hex> --epic-review-author <rev>
 //          --for-review   check that an epic may start its two-pass review (approval and review record not required)
+//                         This tool cannot see the portal's records, so it always asks for the product lens. An epic of an
+//                         approved intent map needs no signature: ask the portal (POST /api/products/:id/ready).
 //          --team <team.yaml>
 // Exit 0 when Ready, 1 when not. Prints errors and warnings; never prints file contents.
 // The epic, the map and the approval (the epic issue's label and the version the product team approved) come from the
