@@ -716,7 +716,7 @@ def _jobs(repo: str, branch: str, straight: bool) -> dict:
             "body": "The Agent Factory gives agents no shell, browser or cloud tools. With these two files Tessa (tests) and Thanos (deploys) "
                     "start a job here instead. Each file only calls the fleet's own workflow; none of this repository's code runs in it, and it "
                     "runs only when it is started by hand or by the agent.\n\nWhat they do and which access they have: "
-                    "https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/agent-ci-jobs.md"})
+                    "docs/agent-ci-jobs.md in BeerCanLabs/bcl-fleet."})
         if opened not in (200, 201) or not isinstance(body, dict) or not body.get("html_url"):
             raise GitHubError("pull_request_not_opened", opened, f"GitHub did not open the pull request (status {opened}{': ' + _message(body) if _message(body) else ''})")
         return answer("pull-request", url=str(body["html_url"]))

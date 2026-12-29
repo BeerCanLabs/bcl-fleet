@@ -12,7 +12,7 @@ const called = (which: keyof typeof WORKFLOWS) => `${FLEET}/.github/workflows/${
 export function agentWorkflow(which: keyof typeof WORKFLOWS): string {
   const name = which === 'tessa' ? 'Tessa' : 'Thanos';
   return `# Started by ${name} on the Agent Factory. The fleet wrote this file; what it does is in the workflow it calls
-# (https://github.com/${FLEET}, docs/agent-ci-jobs.md). It runs none of this repository's code.
+# (${FLEET}, docs/agent-ci-jobs.md). It runs none of this repository's code.
 name: Fleet ${name}
 on:
   workflow_dispatch:

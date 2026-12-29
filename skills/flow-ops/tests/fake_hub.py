@@ -79,7 +79,7 @@ class Hub(FakeGitHub):
             said = self.branches.get(ask.get("ref", "main"), {}).get("/".join(rest[1:]))
             return missing if said is None else {"content": base64.b64encode(said.encode()).decode(), "sha": f"blob{len(said)}"}
         if rest[0] == "commits":
-            return [{"sha": "c" * 40}]
+            return [{"sha": "c" * 40, "html_url": f"https://github.example/{REPO}/commit/{'c' * 40}"}]
         if rest[0] == "git":
             name = urllib.parse.unquote("/".join(rest[3:]))
             return {"object": {"sha": "b" * 40}} if name in self.branches else missing

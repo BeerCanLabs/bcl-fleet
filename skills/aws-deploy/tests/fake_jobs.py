@@ -64,7 +64,8 @@ class FakeJobs:
                 return 403, {"error": "ci_job_start_not_supported"}
             if not any(j["repository"].lower() == m[1].lower() and j["workflow"] == m[2] and j["ref"] == body["ref"] for j in self.jobs):
                 return 403, {"error": "ci_job_not_approved"}
-            return 200, {"workflow_run_id": self.add(status="queued")}
+            run = self.add(status="queued")
+            return 200, {"workflow_run_id": run, "html_url": self.page(run)}
         if file := re.fullmatch(rf"/repos/{REPO}/contents/\.github/workflows/([a-z.-]+)", path):
             text = self.files.get(file[1])
             return (200, {"content": base64.encodebytes(text.encode()).decode()}) if text else (404, {"message": "Not Found"})
@@ -87,8 +88,12 @@ class FakeJobs:
                 return 200, buffer.getvalue()
         return (200, self.github[path]) if method == "GET" and path in self.github else (404, {"message": "Not Found"})
 
+    def page(self, run: int) -> str:
+        return f"https://github.example/{REPO}/actions/runs/{run}"
+
     def add(self, **over) -> int:
-        run = {"id": 100 + len(self.runs), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", "head_sha": "c" * 40, "actor": {"id": 41, "type": "Bot"}, **over}
+        number = 100 + len(self.runs)
+        run = {"id": number, "html_url": self.page(number), "path": f".github/workflows/{self.workflow}", "event": "workflow_dispatch", "head_branch": "main", "status": "completed", "conclusion": "success", "head_sha": "c" * 40, "actor": {"id": 41, "type": "Bot"}, **over}
         self.runs.append(run)
         return run["id"]
 

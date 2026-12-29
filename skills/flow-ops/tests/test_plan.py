@@ -206,7 +206,7 @@ class MapTest(unittest.TestCase):
         hub.files["docs/epic-maps/epic-40.yaml"] = epic_maps.file_text(a_map())
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["label"], hub.labels(), len(got["slices"])), (True, "epic-map:proposed", ["epic-map:proposed"], 3))
-        self.assertIn("c" * 40 + "/docs/epic-maps/epic-40.yaml", hub.comments[EPIC][0]["body"])
+        self.assertIn(f"(https://github.example/{REPO}/blob/{'c' * 40}/docs/epic-maps/epic-40.yaml)", hub.comments[EPIC][0]["body"])
         hub.label(EPIC, "epic-map:approved", PO)
         got = call(hub, "flow_ops_show_map", repo=REPO, epic=EPIC)
         self.assertEqual((got["posted"], got["label"], hub.labels()), (False, "epic-map:approved", ["epic-map:approved"]))

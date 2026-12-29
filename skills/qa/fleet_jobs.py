@@ -135,6 +135,11 @@ def _run(run: dict, workflow: str, branch: str) -> bool:
     return str(run.get("path") or "").split("@")[0] == f".github/workflows/{workflow}" and run.get("event") == "workflow_dispatch" and run.get("head_branch") == branch
 
 
+def _link(run: dict) -> str:
+    """The page of a run, as GitHub names it. The factory refuses a skill with a web address in its code."""
+    return str(run.get("html_url") or "")
+
+
 def _check_file(repo: str, workflow: str, ref: str) -> None:
     """The file must be the fleet's, letter for letter: a changed one could run anything and leave anything as its result."""
     try:
@@ -171,7 +176,7 @@ def start(repo: str, workflow: str, request: dict) -> dict:
     run = answer.get("workflow_run_id")
     if not isinstance(run, int):
         return {"started": True, "run_id": None, "note": "The job started, but GitHub did not name its run. Do not start it again; find it on the repository's Actions page."}
-    return {"started": True, "run_id": run, "url": f"https://github.com/{repo}/actions/runs/{run}", "note": "Started, not finished. Read the result with the result tool."}
+    return {"started": True, "run_id": run, "url": _link(answer), "note": "Started, not finished. Read the result with the result tool."}
 
 
 def result(repo: str, workflow: str, run_id: object, wait_seconds: object, output: str) -> dict:
@@ -189,7 +194,7 @@ def result(repo: str, workflow: str, run_id: object, wait_seconds: object, outpu
         if run.get("status") == "completed" or time.monotonic() >= until:
             break
         time.sleep(min(POLL_SECONDS, max(until - time.monotonic(), 0)))
-    url = f"https://github.com/{repo}/actions/runs/{run_id}"
+    url = _link(run)
     if run.get("status") != "completed":
         return {"finished": False, "url": url}
     _check_file(repo, workflow, str(run.get("head_sha") or ""))

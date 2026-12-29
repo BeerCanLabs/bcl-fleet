@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +27,31 @@ test('the definition names only skills the fleet ships as packages', () => {
   for (const id of named) assert.ok(id === INTENT_MAP_SKILL.id || FLEET_SKILLS.includes(id), `${id} has a package`);
 });
 
+const FACTORY_CHECK = join(REPO_ROOT, 'installer', 'test', 'fixtures', 'factory-skill-check.py');
+
+/** What the factory says against a skill's code, in its own words. It reads the code and runs none of it. */
+function factoryCheck(dir: string): string[] {
+  const run = 'import base64,json,runpy,sys; f=runpy.run_path(sys.argv[1]); m=f["load_yaml"](open(sys.argv[2]+"/skill.yaml",encoding="utf-8").read()); '
+    + 'sys.argv=[sys.argv[1],"--dir",sys.argv[2],"--manifest-b64",base64.b64encode(json.dumps(m).encode()).decode()]; f["main"]()';
+  const out = execFileSync('python3', ['-B', '-c', run, FACTORY_CHECK, dir], { encoding: 'utf8' });
+  const line = out.split('\n').find((l) => l.startsWith('SKILL_CHECK_RESULT='));
+  assert.ok(line, out);
+  const result = JSON.parse(line.slice('SKILL_CHECK_RESULT='.length)) as { passed: boolean; failures: string[] };
+  assert.equal(result.passed, result.failures.length === 0);
+  return result.failures;
+}
+
+test('the factory check refuses a skill with a web address in its code, so the tests below can fail', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'address-skill-'));
+  try {
+    cpSync(skillDir('tally'), dir, { recursive: true });
+    writeFileSync(join(dir, 'more.py'), 'PAGE = "https://github.com/example"\n');
+    assert.deepEqual(factoryCheck(dir), ['hosts: more.py:1 hard-codes github.com']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const id of FLEET_SKILLS) {
   test(`${id}: skills/${id} passes the factory package check, and its fleet description is kept in fleet-skill.yaml`, () => {
     const dir = skillDir(id);
@@ -42,6 +67,10 @@ for (const id of FLEET_SKILLS) {
     for (const f of ['skill.yaml', 'fleet-skill.yaml', `${id.replace(/-/g, '_')}.py`, `tests/test_${id.replace(/-/g, '_')}.py`]) assert.ok(tar.includes(f), `${id} package holds ${f}`);
     // Packing is deterministic: the same folder gives the same bytes.
     assert.deepEqual(packSkillDir(dir), pkg);
+  });
+
+  test(`${id}: the factory's own check of a skill's code finds nothing (no fixed web address, secret or cloud SDK)`, () => {
+    assert.deepEqual(factoryCheck(skillDir(id)), []);
   });
 
   test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, () => {
