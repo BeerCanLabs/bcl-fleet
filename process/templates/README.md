@@ -19,7 +19,7 @@ that Flo and Cody parse; the Markdown body is for people. The header must match 
 2. **Quality of criteria:** each `then` must describe something observable; vague words ("works", "properly",
    "fast", "user-friendly", "etc.") without a measurable value are rejected.
 3. **Signers:** every lens is covered by a signature from a role the product's `dor.signers` configuration requires,
-   on the current `version`, with enough signers per role (`min`).
+   on the current `version`, with enough signers per role (`min`). A story of an [approved intent map](../definition-of-ready.md#stories-of-an-approved-intent-map) needs none.
 4. **Epic gate:** the story's epic uses the epic template with an outcome, its current text has a clean two-pass
    review from Rev, its epic map passes the epic-map validator and is approved at its current version, and the story
    is in a slice of that map ([definition-of-ready.md](../definition-of-ready.md#the-epic-gate)).

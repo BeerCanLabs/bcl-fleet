@@ -445,3 +445,50 @@ test('nobody signs a story of an approved intent map; without that approval, or 
     assert.match((await check({ map: template('epic-map-40.yaml') })).errors.join('\n'), /needs 1 signature/);
   } finally { p.close(); }
 });
+
+test('one approval of a map is for one epic: another epic with the same map still needs signatures, also after a restart and on a changed map', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ready-map-'));
+  let p = await portal(v3(), dir);
+  const unsigned = onMap.replace(/signatures:[\s\S]*?(?=\n---)/, 'signatures: []');
+  const other = (text: string) => text.replaceAll('#40', '#41').replace(/^number: 40$/m, 'number: 41');
+  const check = async (markdown: string, epic: string, more: object = {}) =>
+    ((await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown, epic, ...more }] })).body as unknown as { stories: Array<{ ready: boolean; errors: string[]; warnings: string[] }> }).stories[0]!;
+  const review = async (epic: number, text: string) => assert.equal((await globalThis.fetch(`${p.base}/api/products/widget-shop/epic-reviews/${epic}`, {
+    method: 'PUT', headers: { authorization: 'Bearer rev-test-credential-0123456789abcdef' }, body: JSON.stringify({ outcome: 'pass_to_approval', text_sha256: hashTicketText(text) }),
+  })).status, 200);
+  const refused = (r: { ready: boolean; errors: string[]; warnings: string[] }, map: string) => {
+    assert.equal(r.ready, false);
+    assert.match(r.errors.join('\n'), /needs 1 signature/);
+    assert.match(r.warnings.join('\n'), new RegExp(`the approval of ${map} is for epic #40, so epic #41 and its stories need signatures`));
+  };
+  try {
+    await p.approveMap();
+    await review(41, other(epicMd));
+    // A story that is not Ready for another reason does not take the approval for its epic.
+    assert.equal((await check(unsigned.replace('demo: d1', 'demo: d99'), epicMd)).ready, false);
+    assert.equal(p.locks.get('widget-shop', 'epic-104')!.epicIssue, undefined);
+    assert.deepEqual((await check(unsigned, epicMd)).errors, []);
+    assert.equal(p.locks.get('widget-shop', 'epic-104')!.epicIssue, 40);
+    refused(await check(other(unsigned), other(epicMd)), 'epic-104');
+    refused(await check(other(epicMd), other(epicMd), { map: v3() }), 'epic-104');
+    p.close();
+    p = await portal(v3(), dir);
+    await review(41, other(epicMd));
+    refused(await check(other(unsigned), other(epicMd)), 'epic-104');
+    await p.change(105, { ...v3(), version: 2 });
+    refused(await check(other(unsigned).replace('epic-104', 'epic-105'), other(epicMd)), 'epic-105');
+    assert.deepEqual((await check(unsigned.replace('epic-104', 'epic-105'), epicMd)).errors, []);
+    assert.deepEqual((await check(unsigned, epicMd)).errors, []);
+  } finally { p.close(); }
+});
+
+test('an approved map of the version before (epic-map-v2) still needs signatures', async () => {
+  const v2 = { ...v3(), template: 'epic-map-v2' };
+  const p = await portal(v2);
+  try {
+    await p.approveMap();
+    const unsigned = onMap.replace(/signatures:[\s\S]*?(?=\n---)/, 'signatures: []');
+    const r = ((await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: unsigned, epic: epicMd, map: v2 }] })).body as unknown as Ready).stories[0]!;
+    assert.match(r.errors.join('\n'), /needs 1 signature/);
+  } finally { p.close(); }
+});

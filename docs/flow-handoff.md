@@ -53,7 +53,8 @@ owner decided on December 28, 2026 that this approval is enough for work to star
 - The map is approved before the epic and its stories have issues, so it does not list them. The epic lists its stories,
   and each story names the map's id in the portal (`map`, for example `epic-3`), the demo it is for (`demo`, the demo's
   `id`) and that demo's slice (`slice`, its `lane_id`).
-- Rev's review of the epic is checked as before. Nobody signs the epic or its stories, because the team approved the map
+- Rev's review of the epic is checked as before. Nobody signs the epic or its stories, because the team approved the map.
+  The lock keeps the epic issue that approval is for (`epicIssue`), and another epic cannot use it
   ([definition-of-ready.md](../process/definition-of-ready.md#stories-of-an-approved-intent-map)).
 - A YAML epic map (`epic-map-v1`) approved as a grooming item, and the signatures of its stories, count as before.
 

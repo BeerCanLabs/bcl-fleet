@@ -41,7 +41,7 @@ const SCRIPT = `
     t.appendChild(head);
     list.forEach(function (s) {
       var r = el('tr');
-      [s.story, s.state.replace('_', ' '), when(s.started), s.done ? took(s.started, s.done) : 'Not done yet', s.runs ? '$' + s.costUsd.toFixed(2) + (s.soFar ? ' so far' : '') : 'Not known yet'].forEach(function (v) { r.appendChild(el('td', '', v)); });
+      [s.story, s.state.replace('_', ' '), when(s.started), !s.done ? 'Not done yet' : s.done === s.started ? 'Not known' : took(s.started, s.done), s.runs ? '$' + s.costUsd.toFixed(2) + (s.soFar ? ' so far' : '') : 'Not known yet'].forEach(function (v) { r.appendChild(el('td', '', v)); });
       t.appendChild(r);
     });
     root.appendChild(el('h2', '', 'Time and cost of each story'));

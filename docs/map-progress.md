@@ -32,7 +32,7 @@ Below the demos, the team sees each story of the map with when it started, how l
 is only asked to sign off does not see this.
 
 - **Time:** from its first start until it was done, also when it stopped or was given back in between.
-- **Cost:** the runs that are known to be for that story, as the factory measured them: Cody, Rev and his jurors, Tessa, Thanos
+- **Cost:** the runs for that story, as the factory measured them. A helper's run counts for the story of the run it helped: Cody, Rev and his jurors, Tessa, Thanos
   and Flo. "So far" means that a run may still spend. Cloud resources are not in it, and neither are runs for the whole
   phase or the epic.
 

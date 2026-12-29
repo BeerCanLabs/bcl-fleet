@@ -297,8 +297,8 @@ default branch, from its first deployable story on:
 - **A `Dockerfile` at the root of the repo** that builds the whole product. Its base image is pinned to an exact version.
 - **A server that listens on port 8080**, on every address (`0.0.0.0`).
 - **`GET /health`**, which answers 200 with JSON: `status` is `ok`, and `sha` is the commit that runs, from the variable
-  `BUILD_SHA`. With a database it also has `database`: `reachable`, only when the database answered. When the database does not
-  answer, the status code is 503.
+  `BUILD_SHA`. `database` is `reachable`, only when the database answered; when it does not answer, the status code is 503.
+  Every environment Thanos makes has a database, and a deploy whose health check does not say this counts as failed.
 - **Its database connection from `DB_HOST`, `DB_PORT` (5432 when it is not set), `DB_NAME`, `DB_USER` and `DB_PASSWORD`.**
   `DB_HOST` can be a folder with a socket file instead of a host name. The product makes the tables it needs itself.
 
@@ -336,8 +336,13 @@ Nothing here defines how the product team grooms or collaborates on a map; only 
 
 The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
 `dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
-an answer to each lens, and Rev's clean review of the epic. A story of a map that is not approved, or that is no intent map,
-needs the signatures below.
+an answer to each lens, and Rev's clean review of the epic.
+
+- **What this means:** no person agrees to the exact words of a story, nor to its architecture, security and testability
+  answers, before work starts. Rev and the jurors judge the pull request, and the team signs the demo off.
+- **One approval is for one epic.** The portal keeps the first epic that was Ready with the map. Another epic with the same
+  map, or a later version of it, needs signatures or a map of its own.
+- **Not for** a map that is not approved, an older format (`epic-map-v1`, `epic-map-v2`), or a story whose demo was changed.
 
 ## epic-map.md: Parallel-build naming consistency [agent]
 

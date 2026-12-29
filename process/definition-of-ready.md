@@ -69,8 +69,13 @@ Nothing here defines how the product team grooms or collaborates on a map; only 
 
 The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
 `dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
-an answer to each lens, and Rev's clean review of the epic. A story of a map that is not approved, or that is no intent map,
-needs the signatures below.
+an answer to each lens, and Rev's clean review of the epic.
+
+- **What this means:** no person agrees to the exact words of a story, nor to its architecture, security and testability
+  answers, before work starts. Rev and the jurors judge the pull request, and the team signs the demo off.
+- **One approval is for one epic.** The portal keeps the first epic that was Ready with the map. Another epic with the same
+  map, or a later version of it, needs signatures or a map of its own.
+- **Not for** a map that is not approved, an older format (`epic-map-v1`, `epic-map-v2`), or a story whose demo was changed.
 
 ## The five lenses
 

@@ -333,8 +333,8 @@ default branch, from its first deployable story on:
 - **A `Dockerfile` at the root of the repo** that builds the whole product. Its base image is pinned to an exact version.
 - **A server that listens on port 8080**, on every address (`0.0.0.0`).
 - **`GET /health`**, which answers 200 with JSON: `status` is `ok`, and `sha` is the commit that runs, from the variable
-  `BUILD_SHA`. With a database it also has `database`: `reachable`, only when the database answered. When the database does not
-  answer, the status code is 503.
+  `BUILD_SHA`. `database` is `reachable`, only when the database answered; when it does not answer, the status code is 503.
+  Every environment Thanos makes has a database, and a deploy whose health check does not say this counts as failed.
 - **Its database connection from `DB_HOST`, `DB_PORT` (5432 when it is not set), `DB_NAME`, `DB_USER` and `DB_PASSWORD`.**
   `DB_HOST` can be a folder with a socket file instead of a host name. The product makes the tables it needs itself.
 

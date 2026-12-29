@@ -1257,7 +1257,7 @@ export function createPortal(deps: PortalDeps) {
   const approvedMaps = (productId: string) => {
     const locked = locks.list(productId);
     const data = revisions.dataOf(productId, locked);
-    return locked.flatMap((l, i) => (data[i] === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data: data[i], ...(l.contentHash === undefined ? {} : { contentHash: l.contentHash }) }]));
+    return locked.flatMap((l, i) => (data[i] === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data: data[i], ...(l.contentHash === undefined ? {} : { contentHash: l.contentHash }), ...(l.epicIssue === undefined ? {} : { epicIssue: l.epicIssue }) }]));
   };
   /** What the demos of each approved map that counts now have come to. */
   const progressNow = (productId: string) => {
@@ -3414,6 +3414,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
           approvals, reviews: epicReviews,
           lockedMaps: () => approvedMaps(id),
+          tieEpic: (mapId, epic) => locks.tieEpic(id, mapId, epic),
         });
         return send(res, 200, {
           productId: id,

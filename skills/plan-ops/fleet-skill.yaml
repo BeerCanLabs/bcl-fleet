@@ -1,5 +1,5 @@
 id: plan-ops
-version: 0.2.4
+version: 0.2.5
 summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
 needs:
   access:
@@ -24,7 +24,7 @@ rules:
   - to change a text, read it first, keep what others wrote, and give its text_sha256 as replaces_sha256. text_changed means someone changed it since; read it again
   - a changed map in the old format gets a higher version and is handed over again, on the same epic
   - when Flo says that someone changed the map on its branch, read the file there, take the change over, and hand the map over with a higher version and the file's text_sha256 as replaces_sha256
-  - a changed epic text needs a new review of Rev (process/quality-dial.md), and a changed story voids its signatures
+  - a changed epic text needs a new review of Rev (process/quality-dial.md), and a changed story voids its signatures, where it needs any
 errors: [input_invalid, secret_rejected, map_invalid, map_unreadable, epic_unapproved, epic_known, text_changed, issue_not_saved, comment_not_posted, file_not_found, github_not_configured, github_unreachable, github_failed, incomplete_read, portal_unreachable, addon_calls_not_supported, addon_action_not_granted, agent_not_allowed, addon_address_invalid]
 side_effects: [makes and changes epic and story issues; comments a map on an epic]
 idempotency: an epic is found again by its key, or by its epic.id on a map from the Product Portal, and a story by its epic and key; the same map is handed over once
