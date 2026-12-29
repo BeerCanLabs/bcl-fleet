@@ -99,7 +99,7 @@ def render(arguments: dict, context: dict) -> str:
 
 MAP_PARAM = {
     "type": "object",
-    "properties": {"map": {"description": "The epic map or initiative map as a JSON object (a JSON string is also accepted)."}},
+    "properties": {"map": {"type": "string", "description": "The epic map or initiative map, as JSON text."}},
     "required": ["map"],
 }
 

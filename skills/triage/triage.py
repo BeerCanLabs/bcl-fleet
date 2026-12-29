@@ -93,7 +93,7 @@ def tools() -> list[dict]:
         _tool("triage_submit", "Records a one-story request against one repo. The portal finds the product from the repo. Nothing starts. Flo's.", submit, {
             "repo": {"type": "string", "description": "owner/name"}, "title": {"type": "string"}, "body": {"type": "string"}}, ["repo", "title"]),
         _tool("triage_size_check", "Records Archie's assessment of a request. The portal sizes it with a fixed table and keeps it or sends it to grooming. Archie's.", size_check, {
-            **ID, "scope": {"enum": ["single-change", "multi-change", "cross-repo"]}, "effort": {"enum": ["hours", "days", "weeks"]}, "risk": {"enum": ["low", "medium", "high"]},
+            **ID, "scope": {"type": "string", "enum": ["single-change", "multi-change", "cross-repo"]}, "effort": {"type": "string", "enum": ["hours", "days", "weeks"]}, "risk": {"type": "string", "enum": ["low", "medium", "high"]},
             "rationale": {"type": "string"}, "splitSuggested": {"type": "boolean"}}, ["id", "scope", "effort", "risk", "rationale"]),
         _tool("triage_start", "Runs the start check on a sized request. It starts only when the answer's status is started; refused and waiting are recorded with the reason. Flo's.", start, ID, ["id"]),
     ]
