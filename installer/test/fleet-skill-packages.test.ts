@@ -41,6 +41,20 @@ function factoryCheck(dir: string): string[] {
   return result.failures;
 }
 
+const toolProblems = (dir: string): string[] =>
+  execFileSync('python3', ['-B', join(REPO_ROOT, 'installer', 'test', 'fixtures', 'tool-parameters.py'), dir], { encoding: 'utf8' }).split('\n').filter(Boolean);
+
+test('a tool parameter with several types, with none, or with an unknown word is found', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tools-skill-'));
+  try {
+    writeFileSync(join(dir, 'skill.yaml'), 'entry: odd.py\n');
+    writeFileSync(join(dir, 'odd.py'), 'def tools():\n    return [{"name": "t", "parameters": {"type": "object", "properties": {"a": {"type": ["integer", "string"]}, "b": {"enum": ["x"]}, "c": {"type": "object", "additionalProperties": False}}}}]\n');
+    assert.deepEqual(toolProblems(dir), ["t.a: type is ['integer', 'string']", 't.b: type is None', 't.b: only a string has an enum, of texts that are not empty', 't.c: additionalProperties']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the factory check refuses a skill with a web address in its code, so the tests below can fail', () => {
   const dir = mkdtempSync(join(tmpdir(), 'address-skill-'));
   try {
@@ -73,6 +87,10 @@ for (const id of FLEET_SKILLS) {
     assert.deepEqual(factoryCheck(skillDir(id)), []);
   });
 
+  test(`${id}: every model takes the parameters of its tools`, () => {
+    assert.deepEqual(toolProblems(skillDir(id)), []);
+  });
+
   test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, () => {
     const out = execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: skillDir(id), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     assert.equal(typeof out, 'string');
@@ -101,6 +119,7 @@ test('intent-map: skills/intent-map is the unchanged intent-map repository, and 
     const dir = packer.packDir(join(work, 'intent-map'));
     assert.deepEqual(skillPackageIssues(dir), []);
     assert.equal(readManifest(dir).id, 'intent-map');
+    assert.deepEqual(toolProblems(dir), []);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

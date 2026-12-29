@@ -39,6 +39,7 @@ class GateToolTest(unittest.TestCase):
         question = {"severity": "owner-decision", "file": "a.ts", "line": 3, "finding": "is it public?", "rule": "auth", "change": "require-auth", "safe_placeholder": "require-auth"}
         self.assertEqual(check([question])["findings"], [{"id": "juror-1-1", **question}])
         self.assertEqual(check({"findings": []})["findings"], [])
+        self.assertEqual(check("Here it is:\n```json\n" + json.dumps([question]) + "\n```")["findings"], [{"id": "juror-1-1", **question}], "as text, the way the tool asks for it")
         for bad in ("fine", [{**question, "severity": "major"}], [{**question, "file": "b.ts"}], [{**question, "line": 0}], [{**question, "finding": " "}]):
             self.assertEqual(check(bad)["error"], "model_reply_invalid", bad)
         self.assertEqual(check([], 2)["error"], "model_reply_invalid", "round 2 needs the changed lines")

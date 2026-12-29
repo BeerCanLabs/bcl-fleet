@@ -83,7 +83,8 @@ def _tool(name: str, description: str, handler, properties: dict, required: list
                            "required": ["product_id", *required]}}
 
 
-STORY = {"type": ["integer", "string"], "description": "The story issue's number. With several repos: owner/name#number."}
+#: One type each: some models refuse a tool whose parameter names several (Gemini), and then the whole run fails. The portal takes a number as well.
+STORY = {"type": "string", "description": "The story issue's number, like 12. With several repos: owner/name#number."}
 
 
 def tools() -> list[dict]:

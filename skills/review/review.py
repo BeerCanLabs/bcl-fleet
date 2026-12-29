@@ -57,7 +57,9 @@ def check_findings(arguments: dict, context: dict) -> str:
             raise FindingError("changed_lines is required from round 2 on: the lines changed since the last reviewed head")
         if not all(isinstance(x, dict) for x in [*(changed or []), *kept]):
             raise FindingError("changed_lines and previous_kept must be lists of objects")
-        found, late = scope_later_round(parse_findings(arguments.get("reply"), juror, files, names), int(round_no), changed or [], kept)
+        reply = arguments.get("reply")
+        reply = jurors._json_of(reply) if isinstance(reply, str) else reply
+        found, late = scope_later_round(parse_findings(reply, juror, files, names), int(round_no), changed or [], kept)
     except FindingError as err:
         return json.dumps({"ok": False, "error": "finding_out_of_scope" if str(err).startswith("finding_out_of_scope") else "model_reply_invalid", "reason": str(err)[:500]})
     return json.dumps({"ok": True, "juror": juror, "findings": found, "late_blockers": late}, ensure_ascii=False)
@@ -203,7 +205,7 @@ def tools() -> list[dict]:
                 "properties": {
                     "juror": {"type": "string", "description": "juror-1 to juror-5"},
                     "round": {"type": "integer", "minimum": 1},
-                    "reply": {"description": "The juror's reply: a list of findings, or an object with findings."},
+                    "reply": {"type": "string", "description": "The juror's reply as it came, as text: JSON with a list of findings, or an object with findings."},
                     "changed_files": {"type": "array", "items": {"type": "string"}},
                     "changed_lines": {"type": "array", "items": {"type": "object", "properties": {"file": {"type": "string"}, "line": {"type": "integer"}}, "required": ["file", "line"]}},
                     "previous_kept": {"type": "array", "items": {"type": "object"}, "description": "The findings the last round kept."},
