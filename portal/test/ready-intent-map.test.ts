@@ -237,8 +237,7 @@ test('a story of an earlier approved map counts for the changed one when its dem
       const got = await p.ready(onMap, more);
       assert.deepEqual([got.errors, got.unverified, got.ready], [[], [], true], JSON.stringify(more).slice(0, 80));
     }
-    // The texts below are not the one that was signed, so only what is said about the map matters.
-    const said = async (markdown: string, more: object = {}) => { const r = await p.ready(markdown, more); assert.equal(r.ready, false); return r.errors.filter((e) => !e.startsWith('lens ')); };
+    const said = async (markdown: string, more: object = {}) => { const r = await p.ready(markdown, more); assert.equal(r.ready, r.errors.length === 0); return r.errors.filter((e) => !e.startsWith('lens ')); };
     for (const more of files) assert.deepEqual(await said(onMap.replace('demo: d1', 'demo: d2').replace('slice: slice-1', 'slice: slice-2'), more), ['demo d2 of epic-104 was changed on epic-105, which the team approved after it. Different: demo line']);
     assert.deepEqual(await said(onMap.replace('epic-104', 'epic-105')), [], 'one that names the new map');
     assert.match((await said(onMap.replace('epic-104', 'epic-105'), { map: v3() })).join(), /epic map is not approved/, 'not with the earlier map');
@@ -422,5 +421,27 @@ test('a map made to be slow, as JSON text, is refused quickly', async () => {
       assert.equal((answer.body as unknown as Ready).stories[0]!.ready, false, name);
       assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
     }
+  } finally { p.close(); }
+});
+
+test('nobody signs a story of an approved intent map; without that approval, or on an older kind of map, signatures are asked for', async () => {
+  const p = await portal();
+  try {
+    // The shipped signers: a product owner and a tech lead, two people.
+    assert.equal((await p.call('PUT', '/api/products/widget-shop/config', {})).status, 200);
+    const unsigned = onMap.replace(/signatures:[\s\S]*?(?=\n---)/, 'signatures: []');
+    assert.notEqual(unsigned, onMap);
+    const check = async (more: object) => ((await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: unsigned, epic: epicMd, ...more }] })).body as unknown as Ready).stories[0]!;
+    const before = await check({ map: v3() });
+    assert.equal(before.ready, false);
+    assert.match(before.errors.join('\n'), /needs 1 signature\(s\) from product_owner/);
+    // The request says the map is approved; the portal has no record of it.
+    assert.match((await check({ map: v3(), mapLabel: 'epic-map:approved', mapApprovedVersion: v3().version })).errors.join('\n'), /needs 1 signature/);
+    await p.approveMap();
+    assert.deepEqual([(await check({ map: v3() })).errors, (await check({})).ready], [[], true]);
+    const other = v3();
+    other.demos[0]!.demo_line = 'Something nobody on the team has agreed to show';
+    assert.match((await check({ map: other })).errors.join('\n'), /needs 1 signature/);
+    assert.match((await check({ map: template('epic-map-40.yaml') })).errors.join('\n'), /needs 1 signature/);
   } finally { p.close(); }
 });

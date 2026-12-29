@@ -86,6 +86,9 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
     errors.push(...checkStoryLayer(header));
   }
 
+  // The team approved what the story is for when it approved the intent map, so nobody signs the story again.
+  if (approvedOnItsMap(ctx)) return { ready: errors.length === 0, errors, warnings };
+
   // Signers: every lens the product's Ready rule assigns must be signed by enough people whose
   // signature counts under the same identity rules as a grooming approval (team, role held, current version).
   const version = header.version as number;
@@ -131,6 +134,11 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
     for (const [signer, roles] of roleBySigner) if (roles.size > 1) errors.push(`${signer} signed as ${[...roles].join(' and ')}; product does not allow one person in two roles`);
   }
   return { ready: errors.length === 0, errors, warnings };
+}
+
+/** The epic's map is an intent map, and the product team approved this version of it. */
+function approvedOnItsMap(ctx: EpicContext): boolean {
+  return isIntentMap(ctx.map) && ctx.approval?.label === 'epic-map:approved' && ctx.approval.approved_version === ctx.map.version;
 }
 
 const refNumber = (ref: unknown): number | null => { const m = /^#(\d+)$/.exec(String(ref ?? '')); return m ? Number(m[1]) : null; };
@@ -217,7 +225,7 @@ export function checkEpicReviewRecord(epicRef: string, ctx: EpicContext): string
 }
 
 /**
- * Readiness that starts the epic review: fields, product lens, and a valid map.
+ * Readiness that starts the epic review: fields, a valid map, and the product lens unless the team approved the intent map.
  * Team approval and a clean review come after the review, so they are not required here.
  */
 export function checkEpicReadyForReview(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}): DorResult {
@@ -228,6 +236,7 @@ export function checkEpicReadyForReview(header: Record<string, unknown>, config:
   const placeholders = JSON.stringify(header).match(/<[^<>"]+>/g);
   if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
   errors.push(...checkEpicGate('epic', header, ctx, { requireApproval: false, requireReview: false }));
+  if (approvedOnItsMap(ctx)) return { ready: errors.length === 0, errors, warnings };
   const version = header.version as number;
   const sigs = ((header.signatures as Signature[] | undefined) ?? []).filter((s) => s && s.version === version);
   for (const rule of config.dor.signers) {

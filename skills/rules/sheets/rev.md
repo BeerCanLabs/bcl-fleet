@@ -332,6 +332,13 @@ Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
 
+## definition-of-ready.md: Stories of an approved intent map [owner]
+
+The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
+`dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
+an answer to each lens, and Rev's clean review of the epic. A story of a map that is not approved, or that is no intent map,
+needs the signatures below.
+
 ## epic-map.md: Parallel-build naming consistency [agent]
 
 When an epic map splits work into two or more slices that can run at the same time and later meet at a Merge row,
@@ -807,8 +814,8 @@ appended only when fleet setup turns that add-on on.
 
 ## working-agreement.md: How work starts [agent]
 
-1. A story starts only when it meets the Definition of Ready and every required signer has signed
-   its current version.
+1. A story starts only when it meets the Definition of Ready and the product team approved its intent map, or every
+   required signer has signed the story's current version.
 2. No story is Ready without an approved epic map.
 3. Flo assigns Ready stories. Cody implements one story per pull request.
 

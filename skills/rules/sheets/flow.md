@@ -200,7 +200,8 @@ flowchart TD
     text, and an approved epic map that
    holds the story in a slice). A signature counts only under the same product rules that decide whose grooming
    approval counts: team member, role held, current version. Missing items go back to the author as a single comment listing them.
-4. **Sign.** Every signer the product requires signs the **current version** of the story. Any edit to the goal,
+4. **Sign.** Only for a story that is not of an [intent map the team approved](definition-of-ready.md#stories-of-an-approved-intent-map):
+   every signer the product requires signs the **current version** of the story. Any edit to the goal,
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
 5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the
    [epic gate](definition-of-ready.md#the-epic-gate) says what holds: with an intent map, work goes on from the last approved
@@ -581,8 +582,8 @@ others: they need it. Which part of the deploy uses each one is in [thanos-envir
 
 ## definition-of-ready.md: Definition of Ready [agent]
 
-A story may start only when it passes every **required field** and every **lens** below, and every signer the product
-requires has signed its **current version**. Template: [templates/story.md](templates/story.md); machine-readable
+A story may start only when it passes every **required field** and every **lens** below, and the product team agreed to it: it
+is for a demo of an [intent map the team approved](#stories-of-an-approved-intent-map), or every signer the product requires has signed its **current version**. Template: [templates/story.md](templates/story.md); machine-readable
 form: [templates/story.schema.json](templates/story.schema.json) (checked by `process/templates/validate.mjs`).
 
 ## definition-of-ready.md: Required fields [agent]
@@ -638,6 +639,13 @@ of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
+
+## definition-of-ready.md: Stories of an approved intent map [owner]
+
+The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
+`dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
+an answer to each lens, and Rev's clean review of the epic. A story of a map that is not approved, or that is no intent map,
+needs the signatures below.
 
 ## definition-of-ready.md: The five lenses [agent]
 
@@ -706,8 +714,8 @@ A map label, approved version, review or signature in the request that the porta
 
 ## definition-of-ready.md: Epics [agent]
 
-An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed,
-**and** an epic map that passes the validator. Team approval is not required to start the review. After a clean
+An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed (not with an
+[approved intent map](#stories-of-an-approved-intent-map)), **and** an epic map that passes the validator. Team approval is not required to start the review. After a clean
 two-pass review the epic is passed to the team. An epic is Ready when that review is clean for its current text
 **and** the map is approved by the product team at its current version. Its stories each need their own DoR,
 including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).
@@ -1593,7 +1601,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
-| `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
+| `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. Not asked for a story of an [approved intent map](definition-of-ready.md#stories-of-an-approved-intent-map). |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
 ## tunables.md: Tests of a repo [agent]
@@ -1903,8 +1911,8 @@ appended only when fleet setup turns that add-on on.
 
 ## working-agreement.md: How work starts [agent]
 
-1. A story starts only when it meets the Definition of Ready and every required signer has signed
-   its current version.
+1. A story starts only when it meets the Definition of Ready and the product team approved its intent map, or every
+   required signer has signed the story's current version.
 2. No story is Ready without an approved epic map.
 3. Flo assigns Ready stories. Cody implements one story per pull request.
 

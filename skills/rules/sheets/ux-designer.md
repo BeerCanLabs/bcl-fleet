@@ -163,7 +163,8 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
     text, and an approved epic map that
    holds the story in a slice). A signature counts only under the same product rules that decide whose grooming
    approval counts: team member, role held, current version. Missing items go back to the author as a single comment listing them.
-4. **Sign.** Every signer the product requires signs the **current version** of the story. Any edit to the goal,
+4. **Sign.** Only for a story that is not of an [intent map the team approved](definition-of-ready.md#stories-of-an-approved-intent-map):
+   every signer the product requires signs the **current version** of the story. Any edit to the goal,
    acceptance criteria or scope after signing voids the signatures for the lenses it touches.
 5. **Ready.** The story is Ready. Only Ready stories can enter a phase. If the epic map later changes, the
    [epic gate](definition-of-ready.md#the-epic-gate) says what holds: with an intent map, work goes on from the last approved
@@ -593,8 +594,8 @@ appended only when fleet setup turns that add-on on.
 
 ## working-agreement.md: How work starts [agent]
 
-1. A story starts only when it meets the Definition of Ready and every required signer has signed
-   its current version.
+1. A story starts only when it meets the Definition of Ready and the product team approved its intent map, or every
+   required signer has signed the story's current version.
 2. No story is Ready without an approved epic map.
 3. Flo assigns Ready stories. Cody implements one story per pull request.
 

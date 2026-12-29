@@ -2,8 +2,8 @@
 <!-- rule-for: flow, archie -->
 # Definition of Ready
 
-A story may start only when it passes every **required field** and every **lens** below, and every signer the product
-requires has signed its **current version**. Template: [templates/story.md](templates/story.md); machine-readable
+A story may start only when it passes every **required field** and every **lens** below, and the product team agreed to it: it
+is for a demo of an [intent map the team approved](#stories-of-an-approved-intent-map), or every signer the product requires has signed its **current version**. Template: [templates/story.md](templates/story.md); machine-readable
 form: [templates/story.schema.json](templates/story.schema.json) (checked by `process/templates/validate.mjs`).
 
 ## Required fields
@@ -62,6 +62,15 @@ of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
+
+## Stories of an approved intent map
+<!-- rule-owner: dale -->
+<!-- rule-for: flow, archie, rev -->
+
+The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
+`dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
+an answer to each lens, and Rev's clean review of the epic. A story of a map that is not approved, or that is no intent map,
+needs the signatures below.
 
 ## The five lenses
 
@@ -132,8 +141,8 @@ A map label, approved version, review or signature in the request that the porta
 
 ## Epics
 
-An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed,
-**and** an epic map that passes the validator. Team approval is not required to start the review. After a clean
+An epic may start review when it has an outcome, out-of-scope list, success measure and the product lens signed (not with an
+[approved intent map](#stories-of-an-approved-intent-map)), **and** an epic map that passes the validator. Team approval is not required to start the review. After a clean
 two-pass review the epic is passed to the team. An epic is Ready when that review is clean for its current text
 **and** the map is approved by the product team at its current version. Its stories each need their own DoR,
 including [the epic gate](#the-epic-gate). Template: [templates/epic.md](templates/epic.md).
