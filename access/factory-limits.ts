@@ -10,9 +10,12 @@ const CANNOT = [
 ];
 
 export const AGENT_WORK_LABEL = 'Agents do all of their work on the factory';
-/** `codyBuilds`: the factory has workspaces, and an item of its own says what Cody still needs for one. */
-export const agentWorkDetail = (codyBuilds: boolean): string => `Not ready, and nothing you can set up changes it yet: ${[...(codyBuilds ? [] : [CODY]), ...CANNOT].join('; ')}. `
-  + `${codyBuilds ? '' : 'Building waits for a factory feature, a workspace for coding agents. '}The GitHub work waits for tools in the fleet. `
+/**
+ * `codyBuilds`: the factory has workspaces, and an item of its own says what Cody still needs for one. 'no-repo': it has
+ * them, and no product has a repo yet. 'unknown': the factory did not say.
+ */
+export const agentWorkDetail = (codyBuilds: boolean | 'no-repo' | 'unknown'): string => `Not ready, and nothing you can set up changes it yet: ${[...(codyBuilds ? [] : [CODY]), ...CANNOT].join('; ')}. `
+  + `${codyBuilds === 'no-repo' ? 'Cody can build once a product has a repo. ' : codyBuilds ? '' : 'Building waits for a factory feature, a workspace for coding agents. '}The GitHub work waits for tools in the fleet. `
   + "Until then people do these steps. Rev reviews and approves and Flo merges with tools of their own. A comment of your team on GitHub starts no agent yet, so tell Flo. Her merge check counts only Rev's own approval, not a person's.";
 
 /** Chat a factory can have and the fleet cannot use: nothing in the fleet or the shared runtime reads or answers there. */

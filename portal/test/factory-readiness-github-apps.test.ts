@@ -11,6 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { freePort } from './helpers/free-port.ts';
+import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 
 const PERMS: Record<string, Record<string, string>> = {
   flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', administration: 'write', organization_projects: 'write', workflows: 'write' },
@@ -21,7 +22,7 @@ const PERMS: Record<string, Record<string, string>> = {
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
 const ROLES = Object.keys(PERMS);
-type App = { installedRepos?: string[]; permissions?: Record<string, string>; selection?: string; installed?: boolean };
+type App = { installedRepos?: string[]; permissions?: Record<string, string>; selection?: string; installed?: boolean; org?: string; app?: string };
 type Row = Record<string, unknown>;
 interface Opts {
   company?: string;
@@ -32,6 +33,7 @@ interface Opts {
   listed?: string[];
   apps404?: string[];
   legacyShape?: boolean;
+  fleetOrg?: string;
 }
 
 function allApps(company: string): Record<string, App | null> {
@@ -101,7 +103,7 @@ async function fakeFactory(opts: Opts = {}) {
       const app = apps[id];
       if (opts.legacyShape) return app ? json(200, { repositories: app.installedRepos ?? [], permissions: app.permissions }) : json(404, { error: 'not_found' });
       const owners = app ? [{
-        org: 'acme', installed: app.installed ?? true, repositories: app.installedRepos ?? [],
+        org: app.org ?? 'acme', ...(app.app ? { app: app.app } : {}), installed: app.installed ?? true, repositories: app.installedRepos ?? [],
         ...(app.permissions ? { permissions: app.permissions } : {}),
         ...(app.selection ? { repositorySelection: app.selection } : {}),
       }] : [];
@@ -116,12 +118,15 @@ async function fakeFactory(opts: Opts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string | undefined, admin = true) {
+async function startPortal(factoryUrl: string | undefined, admin = true, org = 'acme') {
+  const adminSettings = new InMemoryAdminSettingsStore();
+  if (org) await adminSettings.put({ company_name: 'Acme', new_product: { github_org: org } }, 'user:pat.po');
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const app = createPortal({
     registry: new InMemoryProductRegistry(),
     configs: new InMemoryConfigStore(),
+    adminSettings,
     apps: [],
     inspector: unconfiguredInspector,
     actor: () => 'user:pat.po',
@@ -144,7 +149,7 @@ async function factorySignIn(base: string): Promise<string> {
   return session;
 }
 
-type Item = { id: string; state: string; detail: string };
+type Item = { id: string; state: string; detail: string; permissions?: Array<{ app: string; permissions: string[]; links: Array<{ label: string; url: string }> }> };
 const close = (...s: Server[]) => Promise.all(s.map((x) => new Promise<void>((r) => x.close(() => r()))));
 
 async function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>) {
@@ -157,7 +162,7 @@ async function withEnv(vars: Record<string, string | undefined>, fn: () => Promi
 async function run(opts: Opts, check: (item: Item, calls: Array<{ method: string; path: string; auth: string }>, text: string) => void, env: Record<string, string> = {}) {
   await withEnv(env, async () => {
     const ff = await fakeFactory(opts);
-    const { app, base } = await startPortal(ff.url);
+    const { app, base } = await startPortal(ff.url, true, opts.fleetOrg ?? 'acme');
     try {
       const cookie = await factorySignIn(base);
       ff.calls.length = 0;
@@ -221,7 +226,32 @@ test('an agent with no GitHub App configured is named not configured', async () 
 test('an app whose only installation is not installed is not configured', async () => {
   await run({ apps: appsWith({ rev: { installedRepos: [], installed: false, permissions: PERMS.rev! } }) }, (item) => {
     assert.equal(item.state, 'not-ready', item.detail);
-    assert.match(item.detail, /Rev \(acme-rev\) not configured: its GitHub App is not installed anywhere/);
+    assert.match(item.detail, /Rev \(acme-rev\) not configured: its GitHub App is not installed on acme/);
+  });
+});
+
+test('only the fleet\'s configured GitHub organization counts for the GitHub Apps item', async () => {
+  await run({ apps: appsWith({ rev: { org: 'someone-else', permissions: PERMS.rev! } }) }, (item) => {
+    assert.equal(item.state, 'not-ready', item.detail);
+    assert.match(item.detail, /Rev \(acme-rev\) not configured: its GitHub App is not installed on acme/);
+  });
+  await run({ fleetOrg: 'ACME' }, (item) => assert.equal(item.state, 'ready', item.detail));
+  await run({ fleetOrg: '' }, (item) => {
+    assert.equal(item.state, 'not-checked', item.detail);
+    assert.match(item.detail, /save the fleet's GitHub organization/);
+  });
+});
+
+test('a missing permission links to the app\'s Permissions & events page and to the installation', async () => {
+  await run({ apps: appsWith({ rev: { app: 'rev-acme', permissions: { ...PERMS.rev!, issues: 'read' } } }) }, (item) => {
+    const help = item.permissions![0]!;
+    assert.equal(help.app, 'rev-acme');
+    assert.deepEqual(help.permissions, ['Issues: Read and write']);
+    assert.deepEqual(help.links.map((l) => l.url), [
+      'https://github.com/organizations/acme/settings/apps/rev-acme/permissions',
+      'https://github.com/organizations/acme/settings/installations',
+      'https://github.com/organizations/acme/settings/apps',
+    ]);
   });
 });
 

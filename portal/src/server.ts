@@ -140,7 +140,8 @@ interface BillingStoreLike {
 }
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion } from './setup/repo-ownership.ts';
-import { FactoryFlowRunner, flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
+import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
+import { GuidedFlowRunner } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
@@ -1219,7 +1220,7 @@ export function createPortal(deps: PortalDeps) {
   const serviceToken = deps.runChecks?.serviceToken;
   // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
-    ? new FactoryFlowRunner({
+    ? new GuidedFlowRunner({
       factoryUrl,
       flowAgentId: flowAgentIdFromEnv(process.env, factoryUrl),
       findInstalled: !agentIdIsExplicit(process.env, 'flow'),
@@ -1905,9 +1906,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             missing: plan.configured ? [] : plan.missing.filter((m) => m.key !== 'name'),
             repoCreation: { allowed: !repoCreationRefusal(settings, admin), message: repoCreationRefusal(settings, admin) },
             choices: setupChoices(products, settings, session.principal, await knownPeople.list(), Boolean(factoryUrl)),
+            githubOrigin: githubWebOrigin(),
             ...(admin ? {
               productCount: products.length, settings, readiness: await readinessFor(settings, session),
-              fleetTestProduct: testProduct ? { productId: testProduct.productId, name: testProduct.name } : null,
+              fleetTestProduct: testProduct ? { productId: testProduct.productId, name: testProduct.name, ready: testProduct.repos.length > 0 } : null,
             } : {}),
           });
         }
@@ -2068,7 +2070,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
             // Account and credential reference are not in the guidelines; only cloud, region and environment are offered.
             const prefill = environment && !environment.recorded ? cloudPrefill(settings.cloud) : null;
-            return { status, body: { product: p, flowRun: p?.flowRun ?? null, repoQuestion: p ? repoQuestion(p) : null, plan, environment, prefill } as Record<string, unknown> };
+            // Flo's setup permission as it stands now, before she is started and after she finished.
+            const going = p?.flowRun && isUnfinished(p.flowRun.state);
+            const org = settings.new_product.github_org;
+            const setup = !going && GITHUB_ORG_RE.test(org) && flowRunner instanceof GuidedFlowRunner
+              ? await onPage(flowRunner.setupPermission({ principal: session.principal, sessionId: session.id }, org).catch(() => null), null) : null;
+            const done = p?.flowRun?.state === 'succeeded' && p.repos.length > 0;
+            const setupPermission = setup && (done ? setup.kind === 'remove' : setup.kind === 'add') ? setup : null;
+            const holdsSetupPermission = setup ? setup.kind === 'remove' : undefined;
+            return { status, body: { product: p, flowRun: p?.flowRun ?? null, repoQuestion: p ? repoQuestion(p) : null, plan, environment, prefill,
+              ...(flowRunner instanceof GuidedFlowRunner ? { setupPermission, ...(holdsSetupPermission !== undefined ? { holdsSetupPermission } : {}) } : {}) } as Record<string, unknown> };
           };
           const idTaken = (p: Product | null) => Boolean(p && !p.fleetTest);
           const takenAnswer = () => ({ status: 409, body: { error: 'fleet_test_product_id_taken', errors: [`A product team's product already uses the id ${FLEET_TEST_PRODUCT_ID}, so the fleet's test product cannot be made with it.`] } });

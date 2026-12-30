@@ -250,13 +250,10 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
    is read again.
 4. **Flo's run is followed on the screen.** After Flo is started, the screen asks the portal again every few seconds and
    shows how far she is. When she ends, it says plainly whether she succeeded or failed, why, and what to do next.
-   - **The reason comes from Flo's tools.** The factory does not keep the final answer of an ordinary run. So each
-     `onboard-product` tool also tells the portal what it did (`POST /api/agent/onboarding-steps`, Flo only, through
-     the factory, which says which run is calling). The portal uses that when the run's result holds no onboarding
-     answer. A failure to tell the portal never fails the tool. The one-time ownership code is kept in memory only.
-     This needs the updated skill and its Portal action from a fleet upgrade.
-   - When a finished run left no answer at all, the portal looks at Flo's GitHub App again. If Administration (write)
-     is missing, that is the reason it gives; otherwise it says that Flo's answer did not reach the portal.
+   - **A run that ends with no answer says so.** The factory does not keep the final answer of an ordinary run. When a
+     finished onboarding run holds no onboarding answer, the portal looks at Flo's GitHub App again. If Administration
+     (write) is missing, that is the reason it gives. Otherwise it says plainly that Flo's run ended without an answer
+     the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin.
    - The note that Thanos still needs the test product's cloud account and credential reference is shown only while no
      environment is recorded.
 5. **Honest wording and a clear primary button.** The item about what the agents cannot do yet says that Cody cannot
