@@ -1,6 +1,7 @@
 // The whole path on stand-ins: a map version is approved, Flo is started once, a pull request is reviewed and gated,
 // takes its turn in the test environment, is deployed and tested, and gives the turn back. The factory and GitHub are
 // local fakes, the cloud is the local one, and the browser and the database are real.
+import { wokenWith } from '../../portal/test/helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -111,7 +112,8 @@ test('approve, start once, review, merge gate, turn, deploy, QA, release', { tim
     assert.equal(go.body.flow.runId, 'run-1', JSON.stringify(go.body));
     await Promise.all([post(`${maps}/go`), post(`${maps}/go`)]);
     assert.equal(factory.starts.length, 1);
-    assert.deepEqual([factory.starts[0]!.input.map.id, factory.starts[0]!.input.map.revision], [MAP, 1]);
+    const told = wokenWith(factory.starts[0]!.input);
+    assert.deepEqual([told.map.id, told.map.revision], [MAP, 1]);
 
     // A round with a kept bug does not merge; the clean one does, at the head it names.
     const jurors = [1, 2, 3];
