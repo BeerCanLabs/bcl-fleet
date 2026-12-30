@@ -42,9 +42,10 @@ const PLACEHOLDER = ['sh', '-c', 'sed -i "s/^Listen .*/Listen $PORT/" conf/httpd
 
 /**
  * `deletable`: an environment with data protection that is about to be removed, or is only being made. Only its deletion
- * protection is off. `newBalancer`: the load balancer is only being made, so it alone is not protected yet.
+ * protection is off. `newBalancer`: the load balancer is only being made, so it alone is not protected yet. `roleLimit`: the
+ * account's limit for roles that Thanos makes.
  */
-export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean } = {}): Record<string, unknown> {
+export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean; roleLimit?: string } = {}): Record<string, unknown> {
   const protect = env.protectData === true;
   const https = awsHttps(env);
   const p = namesOf(env).prefix;
@@ -92,12 +93,15 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean;
         Properties: {
           AssumeRolePolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: 'ecs-tasks.amazonaws.com' }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': env.account }, ArnLike: { 'aws:SourceArn': `arn:aws:ecs:${env.region}:${env.account}:*` } } }] },
           ManagedPolicyArns: ['arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy'],
+          ...(opts.roleLimit ? { PermissionsBoundary: opts.roleLimit } : {}),
           Policies: [{ PolicyName: 'read-db-secret', PolicyDocument: { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['secretsmanager:GetSecretValue'], Resource: { Ref: 'DbSecret' } }] } }],
           Tags: tags,
         },
       },
       TaskDefinition: {
         Type: 'AWS::ECS::TaskDefinition',
+        // AWS lets nobody remove only his own ones, so where Thanos is limited the old ones stay. They cost nothing and hold no secret.
+        ...(opts.roleLimit ? { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' } : {}),
         Properties: {
           Family: p, Cpu: '256', Memory: '512', NetworkMode: 'awsvpc', RequiresCompatibilities: ['FARGATE'], ExecutionRoleArn: { 'Fn::GetAtt': ['TaskExecutionRole', 'Arn'] },
           ContainerDefinitions: [{

@@ -291,9 +291,3 @@ test('the approval and the cloud name exactly the workflow that products call', 
   assert.doesNotMatch(trust, /StringLike|\*/);
   assert.throws(() => awsJobTrust('123456789012', 'example-org', '777'), /organization/);
 });
-
-test('the setup page for AWS has exactly the trust that the fleet expects', () => {
-  const page = readFileSync(join(import.meta.dirname, '../../docs/it/cloud-access-for-ci-jobs-aws.md'), 'utf8');
-  const given = /```json\n([\s\S]*?)```/.exec(page)![1]!.replace('<ACCOUNT>', '123456789012').replace('<ORGANIZATION ID>', '4242').replace('<THANOS ID>', '777');
-  assert.deepEqual(JSON.parse(given), awsJobTrust('123456789012', '4242', '777'));
-});

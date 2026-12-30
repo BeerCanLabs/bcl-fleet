@@ -1,0 +1,283 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  BCL Fleet: lets Thanos's GitHub jobs into this account for one hour at a time, and limits every role he makes.
+  One stack per account. Steps are in cloud-access-for-ci-jobs-aws.md.
+Parameters:
+  OrganizationName: { Type: String, AllowedPattern: '[A-Za-z0-9-]{1,39}', Description: Your GitHub organization }
+  OrganizationId: { Type: String, AllowedPattern: '[0-9]{1,20}', Description: Its number (api.github.com/orgs/NAME) }
+  ThanosId: { Type: String, AllowedPattern: '[0-9]{1,20}', Description: 'The number of your Thanos app''s user (api.github.com/users/APP%5Bbot%5D)' }
+  CreateProvider: { Type: String, AllowedValues: ['yes', 'no'], Description: 'yes when IAM, Identity providers does not list token.actions.githubusercontent.com yet' }
+  HostedZoneId: { Type: String, Default: '', AllowedPattern: '|Z[A-Z0-9]{1,32}', Description: Only for environments with their own domain. The Route 53 zone he may write in }
+  ProtectedSubnets: { Type: CommaDelimitedList, Default: '', Description: 'Subnets of other systems in this account, such as the factory''s own, separated by commas. Thanos can start nothing in them' }
+Conditions:
+  NewProvider: !Equals [!Ref CreateProvider, 'yes']
+  HasProtectedSubnets: !Not [!Equals [!Join ['', !Ref ProtectedSubnets], '']]
+  HasZone: !Not [!Equals [!Ref HostedZoneId, '']]
+Resources:
+  Provider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: NewProvider
+    # Other jobs in this account may come to use it.
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  Boundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: bcl-fleet-boundary
+      Description: The most that a role made by Thanos can ever do, whatever its own policy says.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: ProductsOwn
+            Effect: Allow
+            Action:
+              - ecr:BatchCheckLayerAvailability
+              - ecr:BatchGetImage
+              - ecr:CompleteLayerUpload
+              - ecr:DescribeRepositories
+              - ecr:GetDownloadUrlForLayer
+              - ecr:InitiateLayerUpload
+              - ecr:PutImage
+              - ecr:UploadLayerPart
+              - ecs:DescribeClusters
+              - ecs:DescribeServices
+              - ecs:RegisterTaskDefinition
+              - ecs:UpdateService
+              - codebuild:BatchGetBuilds
+              - codebuild:StartBuild
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+              - secretsmanager:GetSecretValue
+            Resource:
+              - !Sub arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/bcl-*
+              - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:cluster/bcl-*
+              - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service/bcl-*
+              - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task-definition/bcl-*
+              - !Sub arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/bcl-*
+              - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/bcl/bcl-*
+              - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/bcl-*
+              - !Sub arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:bcl-*
+          - Sid: ProductsBuckets
+            Effect: Allow
+            Action: [s3:DeleteObject, s3:GetBucketAcl, s3:GetBucketLocation, s3:GetObject, s3:ListBucket, s3:PutObject]
+            Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
+            Condition: { StringEquals: { 's3:ResourceAccount': !Ref AWS::AccountId } }
+          - Sid: NoNarrowerFormInAws
+            Effect: Allow
+            Action: [ecr:GetAuthorizationToken, ecs:DescribeTaskDefinition, ecs:DescribeTasks, ecs:ListTasks, ec2:DescribeNetworkInterfaces]
+            Resource: '*'
+          - Sid: PassToContainersOnly
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
+            Condition: { StringEquals: { 'iam:PassedToService': ecs-tasks.amazonaws.com } }
+          - !If
+            - HasProtectedSubnets
+            - Sid: NotInProtectedSubnets
+              Effect: Deny
+              Action: ecs:UpdateService
+              Resource: '*'
+              Condition: { 'ForAnyValue:StringEquals': { 'ecs:subnet': !Ref ProtectedSubnets } }
+            - !Ref AWS::NoValue
+  Jobs:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: bcl-fleet-jobs
+      Description: Thanos's GitHub jobs. Only his jobs, only from this organization, one hour at a time.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal: { Federated: !If [NewProvider, !Ref Provider, !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'] }
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:job_workflow_ref': BeerCanLabs/bcl-fleet/.github/workflows/thanos-job.yml@refs/tags/ci-jobs-v1
+                'token.actions.githubusercontent.com:repository_owner_id': !Ref OrganizationId
+                'token.actions.githubusercontent.com:actor_id': !Ref ThanosId
+              StringLike:
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub repo:${OrganizationName}/*
+                  - !Sub repo:${OrganizationName}@${OrganizationId}/*
+      Policies:
+        - PolicyName: product-environments
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ProductsOwn
+                Effect: Allow
+                Action: ['cloudformation:*', 'codebuild:*', 'ecr:*', 'ecs:*', 'elasticloadbalancing:*', 'events:*', 'logs:*', 'rds:*', 'secretsmanager:*']
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/bcl-*
+                  - !Sub arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:cluster/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service-deployment/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service-revision/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task-definition/bcl-*
+                  - !Sub arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:loadbalancer/app/bcl-*
+                  - !Sub arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:listener/app/bcl-*
+                  - !Sub arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:targetgroup/bcl-*
+                  - !Sub arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/bcl-*
+                  - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/bcl/bcl-*
+                  - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/bcl-*
+                  - !Sub arn:${AWS::Partition}:rds:*:${AWS::AccountId}:db:bcl-*
+                  - !Sub arn:${AWS::Partition}:rds:*:${AWS::AccountId}:subgrp:bcl-*
+                  - !Sub arn:${AWS::Partition}:rds:*:${AWS::AccountId}:snapshot:bcl-*
+                  - !Sub arn:${AWS::Partition}:rds:*:${AWS::AccountId}:og:default*
+                  - !Sub arn:${AWS::Partition}:rds:*:${AWS::AccountId}:pg:default*
+                  - !Sub arn:${AWS::Partition}:secretsmanager:*:${AWS::AccountId}:secret:bcl-*
+              - Sid: ProductsBuckets
+                Effect: Allow
+                Action: 's3:*'
+                Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
+                Condition: { StringEquals: { 's3:ResourceAccount': !Ref AWS::AccountId } }
+              - Sid: NewBuckets
+                Effect: Allow
+                Action: s3:CreateBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
+              - Sid: NoNarrowerFormInAws
+                Effect: Allow
+                Action:
+                  - cloudformation:ValidateTemplate
+                  - cloudformation:GetTemplateSummary
+                  - ec2:DescribeAccountAttributes
+                  - ec2:DescribeAddresses
+                  - ec2:DescribeAvailabilityZones
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInternetGateways
+                  - ec2:DescribeIpamPools
+                  - ec2:DescribeNetworkAcls
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeRouteTables
+                  - ec2:DescribeSecurityGroupRules
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeTags
+                  - ec2:DescribeVpcAttribute
+                  - ec2:DescribeVpcEncryptionControls
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeVpnGateways
+                  - ecr:GetAuthorizationToken
+                  - ecs:DescribeTaskDefinition
+                  - ecs:DescribeTasks
+                  - ecs:ListTasks
+                  - elasticloadbalancing:Describe*
+                  - logs:DescribeIndexPolicies
+                  - logs:DescribeLogGroups
+                  - logs:DescribeResourcePolicies
+                  - rds:Describe*
+                  - secretsmanager:GetRandomPassword
+                Resource: '*'
+              - Sid: MakeNetwork
+                Effect: Allow
+                Action: [ec2:CreateVpc, ec2:CreateInternetGateway]
+                Resource: '*'
+              - Sid: MakeInOwnNetwork
+                Effect: Allow
+                Action: [ec2:CreateSubnet, ec2:CreateRouteTable, ec2:CreateSecurityGroup]
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:subnet/*
+                  - !Sub arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:route-table/*
+                  - !Sub arn:${AWS::Partition}:ec2:*:${AWS::AccountId}:security-group/*
+              - Sid: TagWhatIsNew
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: '*'
+                Condition: { StringEquals: { 'ec2:CreateAction': [CreateVpc, CreateInternetGateway, CreateSubnet, CreateRouteTable, CreateSecurityGroup] } }
+              # A network that Thanos did not make cannot be changed. That he starts nothing in it needs ProtectedSubnets below.
+              - Sid: ChangeOwnNetworkOnly
+                Effect: Allow
+                Action: 'ec2:*'
+                Resource: '*'
+                Condition: { StringEquals: { 'aws:ResourceTag/bcl:managed-by': thanos } }
+              - Sid: MakeRolesOnlyWithTheLimit
+                Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:CreateRole, iam:DeleteRolePolicy, iam:DetachRolePolicy, iam:PutRolePermissionsBoundary, iam:PutRolePolicy, iam:UpdateAssumeRolePolicy]
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
+                Condition: { StringEquals: { 'iam:PermissionsBoundary': !Ref Boundary } }
+              - Sid: LookAfterRoles
+                Effect: Allow
+                Action: [iam:DeleteRole, iam:GetRole, iam:GetRolePolicy, iam:ListAttachedRolePolicies, iam:ListRolePolicies, iam:TagRole, iam:UntagRole]
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
+              - Sid: PassRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
+                Condition: { StringEquals: { 'iam:PassedToService': [codebuild.amazonaws.com, ecs-tasks.amazonaws.com, events.amazonaws.com] } }
+              - Sid: SeeTheLimit
+                Effect: Allow
+                Action: iam:GetPolicy
+                Resource: !Ref Boundary
+              - Sid: AwsOwnRoles
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: '*'
+                Condition: { StringEquals: { 'iam:AWSServiceName': [ecs.amazonaws.com, elasticloadbalancing.amazonaws.com, rds.amazonaws.com] } }
+              - Sid: NeverHimself
+                Effect: Deny
+                Action: ['iam:*', 'cloudformation:*']
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-fleet-jobs
+                  - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${AWS::StackName}/*
+              # These take any network and offer no condition for it. Thanos does not use them.
+              - Sid: NoSingleContainers
+                Effect: Deny
+                Action: [ecs:CreateTaskSet, ecs:RunTask, ecs:StartTask]
+                Resource: '*'
+              - !If
+                - HasProtectedSubnets
+                - Sid: NoContainersInProtectedSubnets
+                  Effect: Deny
+                  Action: [ecs:CreateService, ecs:UpdateService]
+                  Resource: '*'
+                  Condition: { 'ForAnyValue:StringEquals': { 'ecs:subnet': !Ref ProtectedSubnets } }
+                - !Ref AWS::NoValue
+              - !If
+                - HasProtectedSubnets
+                - Sid: NoBalancersInProtectedSubnets
+                  Effect: Deny
+                  Action: [elasticloadbalancing:CreateLoadBalancer, elasticloadbalancing:SetSubnets]
+                  Resource: '*'
+                  Condition: { 'ForAnyValue:StringEquals': { 'elasticloadbalancing:Subnet': !Ref ProtectedSubnets } }
+                - !Ref AWS::NoValue
+              - !If
+                - HasZone
+                - Sid: Domain
+                  Effect: Allow
+                  Action: [route53:ChangeResourceRecordSets, route53:GetHostedZone, route53:ListResourceRecordSets]
+                  Resource: !Sub arn:${AWS::Partition}:route53:::hostedzone/${HostedZoneId}
+                - !Ref AWS::NoValue
+              - !If
+                - HasZone
+                - Sid: DomainChange
+                  Effect: Allow
+                  Action: [route53:GetChange, route53:ListHostedZones]
+                  Resource: '*'
+                - !Ref AWS::NoValue
+              - !If
+                - HasZone
+                - Sid: NewCertificate
+                  Effect: Allow
+                  Action: [acm:RequestCertificate, acm:AddTagsToCertificate]
+                  Resource: '*'
+                  Condition: { StringEquals: { 'aws:RequestTag/bcl:managed-by': thanos } }
+                - !Ref AWS::NoValue
+              - !If
+                - HasZone
+                - Sid: OwnCertificate
+                  Effect: Allow
+                  Action: [acm:DescribeCertificate, acm:DeleteCertificate, acm:ListTagsForCertificate, acm:RemoveTagsFromCertificate]
+                  Resource: !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
+                  Condition: { StringEquals: { 'aws:ResourceTag/bcl:managed-by': thanos } }
+                - !Ref AWS::NoValue
+Outputs:
+  Role: { Value: !GetAtt Jobs.Arn }
