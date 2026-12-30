@@ -108,6 +108,7 @@ test('with data protection on, the AWS template has HTTPS only, backups and dele
 });
 
 test('with data protection off, the templates are exactly what they were before HTTPS was added', () => {
+  // Changed since on purpose: the Google connector's size, without which Google refuses it.
   assert.equal(JSON.stringify(awsTemplate(env({ allowedFrom: '203.0.113.7' })), null, 2) + '\n', fixture('aws-unprotected.json'));
   assert.equal(JSON.stringify(awsTemplate(env({ allowedFrom: '203.0.113.7', protectData: false, ...site })), null, 2) + '\n', fixture('aws-unprotected.json'), 'a recorded domain alone changes nothing');
   assert.equal(gcpTerraform(gcp()), fixture('gcp-unprotected.tf'));
