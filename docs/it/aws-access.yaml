@@ -8,8 +8,10 @@ Parameters:
   ThanosId: { Type: String, AllowedPattern: '[0-9]{1,20}', Description: 'The number of your Thanos app''s user (api.github.com/users/APP%5Bbot%5D)' }
   CreateProvider: { Type: String, AllowedValues: ['yes', 'no'], Description: 'yes when IAM, Identity providers does not list token.actions.githubusercontent.com yet' }
   HostedZoneId: { Type: String, Default: '', AllowedPattern: '|Z[A-Z0-9]{1,32}', Description: Only for environments with their own domain. The Route 53 zone he may write in }
+  ProtectedSubnets: { Type: CommaDelimitedList, Default: '', Description: 'Subnets of other systems in this account, such as the factory''s own, separated by commas. Thanos can start nothing in them' }
 Conditions:
   NewProvider: !Equals [!Ref CreateProvider, 'yes']
+  HasProtectedSubnets: !Not [!Equals [!Join ['', !Ref ProtectedSubnets], '']]
   HasZone: !Not [!Equals [!Ref HostedZoneId, '']]
 Resources:
   Provider:
@@ -42,6 +44,7 @@ Resources:
               - ecr:UploadLayerPart
               - ecs:DescribeClusters
               - ecs:DescribeServices
+              - ecs:RegisterTaskDefinition
               - ecs:UpdateService
               - codebuild:BatchGetBuilds
               - codebuild:StartBuild
@@ -53,6 +56,7 @@ Resources:
               - !Sub arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/bcl-*
               - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:cluster/bcl-*
               - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service/bcl-*
+              - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task-definition/bcl-*
               - !Sub arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/bcl-*
               - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/bcl/bcl-*
               - !Sub arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/bcl-*
@@ -61,15 +65,24 @@ Resources:
             Effect: Allow
             Action: [s3:DeleteObject, s3:GetBucketAcl, s3:GetBucketLocation, s3:GetObject, s3:ListBucket, s3:PutObject]
             Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
+            Condition: { StringEquals: { 's3:ResourceAccount': !Ref AWS::AccountId } }
           - Sid: NoNarrowerFormInAws
             Effect: Allow
-            Action: [ecr:GetAuthorizationToken, ecs:DescribeTaskDefinition, ecs:DescribeTasks, ecs:ListTasks, ecs:RegisterTaskDefinition, ec2:DescribeNetworkInterfaces]
+            Action: [ecr:GetAuthorizationToken, ecs:DescribeTaskDefinition, ecs:DescribeTasks, ecs:ListTasks, ec2:DescribeNetworkInterfaces]
             Resource: '*'
           - Sid: PassToContainersOnly
             Effect: Allow
             Action: iam:PassRole
             Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
             Condition: { StringEquals: { 'iam:PassedToService': ecs-tasks.amazonaws.com } }
+          - !If
+            - HasProtectedSubnets
+            - Sid: NotInProtectedSubnets
+              Effect: Deny
+              Action: ecs:UpdateService
+              Resource: '*'
+              Condition: { 'ForAnyValue:StringEquals': { 'ecs:subnet': !Ref ProtectedSubnets } }
+            - !Ref AWS::NoValue
   Jobs:
     Type: AWS::IAM::Role
     Properties:
@@ -106,6 +119,8 @@ Resources:
                   - !Sub arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/bcl-*
                   - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:cluster/bcl-*
                   - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service-deployment/bcl-*
+                  - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service-revision/bcl-*
                   - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task/bcl-*
                   - !Sub arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task-definition/bcl-*
                   - !Sub arn:${AWS::Partition}:elasticloadbalancing:*:${AWS::AccountId}:loadbalancer/app/bcl-*
@@ -124,20 +139,37 @@ Resources:
                 Effect: Allow
                 Action: 's3:*'
                 Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
+                Condition: { StringEquals: { 's3:ResourceAccount': !Ref AWS::AccountId } }
+              - Sid: NewBuckets
+                Effect: Allow
+                Action: s3:CreateBucket
+                Resource: !Sub arn:${AWS::Partition}:s3:::bcl-*
               - Sid: NoNarrowerFormInAws
                 Effect: Allow
                 Action:
                   - cloudformation:ValidateTemplate
                   - cloudformation:GetTemplateSummary
-                  - ec2:Describe*
+                  - ec2:DescribeAccountAttributes
+                  - ec2:DescribeAddresses
+                  - ec2:DescribeAvailabilityZones
+                  - ec2:DescribeInternetGateways
+                  - ec2:DescribeNetworkAcls
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DescribeRouteTables
+                  - ec2:DescribeSecurityGroupRules
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeSubnets
+                  - ec2:DescribeTags
+                  - ec2:DescribeVpcAttribute
+                  - ec2:DescribeVpcs
                   - ecr:GetAuthorizationToken
                   - ecs:DescribeTaskDefinition
                   - ecs:DescribeTasks
                   - ecs:ListTasks
-                  - ecs:RegisterTaskDefinition
-                  - ecs:DeregisterTaskDefinition
                   - elasticloadbalancing:Describe*
+                  - logs:DescribeIndexPolicies
                   - logs:DescribeLogGroups
+                  - logs:DescribeResourcePolicies
                   - rds:Describe*
                   - secretsmanager:GetRandomPassword
                 Resource: '*'
@@ -157,7 +189,7 @@ Resources:
                 Action: ec2:CreateTags
                 Resource: '*'
                 Condition: { StringEquals: { 'ec2:CreateAction': [CreateVpc, CreateInternetGateway, CreateSubnet, CreateRouteTable, CreateSecurityGroup] } }
-              # A network that Thanos did not make, such as the factory's own, stays out of reach.
+              # A network that Thanos did not make cannot be changed. That he starts nothing in it needs ProtectedSubnets below.
               - Sid: ChangeOwnNetworkOnly
                 Effect: Allow
                 Action: 'ec2:*'
@@ -165,12 +197,12 @@ Resources:
                 Condition: { StringEquals: { 'aws:ResourceTag/bcl:managed-by': thanos } }
               - Sid: MakeRolesOnlyWithTheLimit
                 Effect: Allow
-                Action: [iam:AttachRolePolicy, iam:CreateRole, iam:DeleteRolePolicy, iam:DetachRolePolicy, iam:PutRolePermissionsBoundary, iam:PutRolePolicy]
+                Action: [iam:AttachRolePolicy, iam:CreateRole, iam:DeleteRolePolicy, iam:DetachRolePolicy, iam:PutRolePermissionsBoundary, iam:PutRolePolicy, iam:UpdateAssumeRolePolicy]
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
                 Condition: { StringEquals: { 'iam:PermissionsBoundary': !Ref Boundary } }
               - Sid: LookAfterRoles
                 Effect: Allow
-                Action: [iam:DeleteRole, iam:GetRole, iam:GetRolePolicy, iam:ListAttachedRolePolicies, iam:ListRolePolicies, iam:TagRole, iam:UntagRole, iam:UpdateAssumeRolePolicy]
+                Action: [iam:DeleteRole, iam:GetRole, iam:GetRolePolicy, iam:ListAttachedRolePolicies, iam:ListRolePolicies, iam:TagRole, iam:UntagRole]
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-*
               - Sid: PassRoles
                 Effect: Allow
@@ -192,6 +224,27 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/bcl-fleet-jobs
                   - !Sub arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${AWS::StackName}/*
+              # These take any network and offer no condition for it. Thanos does not use them.
+              - Sid: NoSingleContainers
+                Effect: Deny
+                Action: [ecs:CreateTaskSet, ecs:RunTask, ecs:StartTask]
+                Resource: '*'
+              - !If
+                - HasProtectedSubnets
+                - Sid: NoContainersInProtectedSubnets
+                  Effect: Deny
+                  Action: [ecs:CreateService, ecs:UpdateService]
+                  Resource: '*'
+                  Condition: { 'ForAnyValue:StringEquals': { 'ecs:subnet': !Ref ProtectedSubnets } }
+                - !Ref AWS::NoValue
+              - !If
+                - HasProtectedSubnets
+                - Sid: NoBalancersInProtectedSubnets
+                  Effect: Deny
+                  Action: [elasticloadbalancing:CreateLoadBalancer, elasticloadbalancing:SetSubnets]
+                  Resource: '*'
+                  Condition: { 'ForAnyValue:StringEquals': { 'elasticloadbalancing:Subnet': !Ref ProtectedSubnets } }
+                - !Ref AWS::NoValue
               - !If
                 - HasZone
                 - Sid: Domain
@@ -203,8 +256,8 @@ Resources:
                 - HasZone
                 - Sid: DomainChange
                   Effect: Allow
-                  Action: [route53:GetChange]
-                  Resource: !Sub arn:${AWS::Partition}:route53:::change/*
+                  Action: [route53:GetChange, route53:ListHostedZones]
+                  Resource: '*'
                 - !Ref AWS::NoValue
               - !If
                 - HasZone
@@ -218,7 +271,7 @@ Resources:
                 - HasZone
                 - Sid: OwnCertificate
                   Effect: Allow
-                  Action: [acm:DescribeCertificate, acm:DeleteCertificate, acm:ListTagsForCertificate]
+                  Action: [acm:DescribeCertificate, acm:DeleteCertificate, acm:ListTagsForCertificate, acm:RemoveTagsFromCertificate]
                   Resource: !Sub arn:${AWS::Partition}:acm:*:${AWS::AccountId}:certificate/*
                   Condition: { StringEquals: { 'aws:ResourceTag/bcl:managed-by': thanos } }
                 - !Ref AWS::NoValue

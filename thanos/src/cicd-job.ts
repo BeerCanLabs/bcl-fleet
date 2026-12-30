@@ -170,13 +170,15 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
   const role = async (name: string, service: string, source: string, description: string, policyName: string, policy: unknown): Promise<string | undefined> => {
     const trust = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Principal: { Service: service }, Action: 'sts:AssumeRole', Condition: { StringEquals: { 'aws:SourceAccount': env.account }, ArnEquals: { 'aws:SourceArn': source } } }] });
     const exists = (await aws(['iam', 'get-role', '--role-name', name])).code === 0;
+    // A role from before the account had the limit gets it first: without it AWS lets Thanos change nothing about the role.
+    if (exists && limit) {
+      const b = await aws(['iam', 'put-role-permissions-boundary', '--role-name', name, '--permissions-boundary', limit]);
+      if (b.code !== 0) return 'could not limit the role ' + name + ': ' + firstLine(b.stderr);
+    }
     const r = exists
       ? await aws(['iam', 'update-assume-role-policy', '--role-name', name, '--policy-document', trust])
       : await aws(['iam', 'create-role', '--role-name', name, '--assume-role-policy-document', trust, '--description', description, ...(limit ? ['--permissions-boundary', limit] : [])]);
     if (r.code !== 0) return 'could not ' + (exists ? 'update' : 'create') + ' the role ' + name + ': ' + firstLine(r.stderr);
-    // A role from before the account had the limit gets it now; without it its permissions could not be set.
-    const b = exists && limit ? await aws(['iam', 'put-role-permissions-boundary', '--role-name', name, '--permissions-boundary', limit]) : r;
-    if (b.code !== 0) return 'could not limit the role ' + name + ': ' + firstLine(b.stderr);
     const p = await aws(['iam', 'put-role-policy', '--role-name', name, '--policy-name', policyName, '--policy-document', JSON.stringify(policy)]);
     if (p.code !== 0) return 'could not set the permissions of ' + name + ': ' + firstLine(p.stderr);
     steps.push((exists ? 'updated' : 'created') + ' role ' + name);

@@ -21,25 +21,43 @@ Open these addresses in a browser and note the `id` in each. Put in your own nam
   cannot give himself or anybody more access than this file does
 - AWS's trust in GitHub's word, when the account does not have it yet
 
-Everything he may change has a name that starts with `bcl-`, or, for networks, the tag that Thanos gives his own. **He can still
-change anything else in the account whose name starts with `bcl-`**, so look whether something of yours does.
+**Best is an AWS account that holds nothing but the fleet's products.** In an account with other systems, the names keep him apart from
+them: he may change what is called `bcl-...` and the networks he tagged himself. Then do these two things as well:
 
-First look whether **IAM, Identity providers** lists `token.actions.githubusercontent.com`. When it does, say `no` in the last line.
+- **Look for roles that already have such a name.** He could hand one of them to a build or a container. This lists the ones without
+  the limit; it should print nothing, or only roles that Thanos made earlier:
+
+  ```bash
+  for r in $(aws iam list-roles --query "Roles[?starts_with(RoleName, 'bcl-')].RoleName" --output text); do
+    aws iam get-role --role-name "$r" --query "Role.PermissionsBoundary" --output text | grep -q bcl-fleet-boundary || echo "$r"
+  done
+  ```
+
+- **Name the subnets of the other systems** in `ProtectedSubnets`, so that he can start no container or load balancer in them.
+
+Look whether **IAM, Identity providers** lists `token.actions.githubusercontent.com`. When it does, say `no` in the last line.
 Then, with your own values and in the region of your products:
 
 ```bash
 aws cloudformation deploy --stack-name fleet-thanos-access --template-file docs/it/aws-access.yaml \
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides \
-  OrganizationName=<ORGANIZATION> OrganizationId=<ORGANIZATION ID> ThanosId=<THANOS ID> CreateProvider=yes
+  OrganizationName=<ORGANIZATION> OrganizationId=<ORGANIZATION ID> ThanosId=<THANOS ID> \
+  ProtectedSubnets=<SUBNET>,<SUBNET> CreateProvider=yes
 ```
 
-Or in the console: CloudFormation, **Create stack**, upload the file. Two things to know:
+Leave out `ProtectedSubnets` in an account of its own. Or in the console: CloudFormation, **Create stack**, upload the file. Also:
 
-- **Own domains:** add `HostedZoneId=<ZONE>` when environments get their own domain name.
+- **Own domains:** add `HostedZoneId=<ZONE>` when environments get their own domain name. He can change every record in that zone, so
+  give him a zone of its own, such as `test.example.com`.
 - **Secrets for the CI/CD job** (Thanos's GitHub App key and the secret that wakes him) need a name that starts with `bcl-`.
+- **What stays after a destroy:** the old ECS task definitions. AWS cannot limit their removal to his own, so he may not remove any.
 
-**An account that has a `bcl-fleet-jobs` role made by hand:** delete that role first; the stack makes it anew. Then have Thanos run `apply`
-and `cicd-create` for each environment once, so that its roles get the limit.
+**An account that Thanos works in already:**
+
+1. Delete a `bcl-fleet-jobs` role that was made by hand, then create the stack.
+2. Give the limit to each role the list above still shows and that Thanos made, previews included. Without it he can no longer change or
+   remove their environments: `aws iam put-role-permissions-boundary --role-name <ROLE> --permissions-boundary arn:aws:iam::<ACCOUNT>:policy/bcl-fleet-boundary`
+3. Have him run `apply` and `cicd-create` for each environment once.
 
 ## 3. What each condition keeps out
 

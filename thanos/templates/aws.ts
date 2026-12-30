@@ -100,6 +100,8 @@ export function awsTemplate(env: EnvironmentRecord, opts: { deletable?: boolean;
       },
       TaskDefinition: {
         Type: 'AWS::ECS::TaskDefinition',
+        // AWS lets nobody remove only his own ones, so where Thanos is limited the old ones stay. They cost nothing and hold no secret.
+        ...(opts.roleLimit ? { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' } : {}),
         Properties: {
           Family: p, Cpu: '256', Memory: '512', NetworkMode: 'awsvpc', RequiresCompatibilities: ['FARGATE'], ExecutionRoleArn: { 'Fn::GetAtt': ['TaskExecutionRole', 'Arn'] },
           ContainerDefinitions: [{
