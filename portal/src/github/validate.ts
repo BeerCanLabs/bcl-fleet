@@ -17,6 +17,8 @@ export interface InstallationInspector {
   probe(identity: FleetIdentity, repo: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Where the repo owner installs this identity's app, when the inspector knows it. */
   installUrl?(identity: FleetIdentity): Promise<string | undefined>;
+  /** The identity's app on one owner, as the factory names it. */
+  appOn?(identity: FleetIdentity, owner: string): Promise<Record<string, unknown> | undefined>;
 }
 
 export type IdentityStatus =

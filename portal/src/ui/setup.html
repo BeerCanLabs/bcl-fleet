@@ -80,6 +80,11 @@
     .chips{display:flex;flex-wrap:wrap;gap:8px;padding:0 148px 10px 18px}
     .chip{background:transparent;border:1px solid #14b8a6;color:#bff3ea;border-radius:999px;padding:7px 14px;font-size:14px;cursor:pointer;font:inherit}
     .chip:hover{background:rgba(20,184,166,.15)}
+    .chip.primary{background:#14b8a6;color:#04131c;font-weight:600}
+    .chip.primary:hover{background:#2dd4bf}
+    .chip:focus-visible,.step-link:focus-visible{outline:2px solid #fbbf24;outline-offset:2px}
+    .step-link{background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(20,184,166,.5);text-underline-offset:3px}
+    .step-link:hover{text-decoration-color:#14b8a6}
     .mascot{position:absolute;right:-18px;bottom:-22px;width:180px;height:auto;pointer-events:none;z-index:3;filter:drop-shadow(0 12px 24px rgba(0,0,0,0.45));opacity:0;transform:translateY(18px);transition:opacity .45s ease,transform .55s cubic-bezier(.2,1.2,.4,1)}
     body.flow-in .mascot{opacity:1;transform:none}
     @media (max-width:960px){.grid{grid-template-columns:1fr}.mascot{display:none}.chat-stage{padding-right:0;padding-bottom:0}.chips,.answers{padding-right:18px}.top{flex-wrap:wrap;align-items:flex-start;gap:10px 16px;padding:14px 16px}.wrap{padding:24px 16px 80px}h1{font-size:30px}}

@@ -23,7 +23,7 @@
   // Two screens share this chat (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"):
   // fleet setup at /ui/setup for the fleet admin, and product onboarding at /ui/setup/product for a product team.
   var MODE = document.body && document.body.getAttribute && document.body.getAttribute('data-mode') === 'product' ? 'product' : 'fleet';
-  var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
+  var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', READINESS_PAGE = '/ui/setup?readiness=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
   function goTo(path) { location.href = path; }
   var ctx = null;
   var a = freshProduct();
@@ -71,6 +71,7 @@
       var p = el('div', 'link');
       var x = el('a', '', l.label);
       x.href = l.url;
+      if (l.away) { x.setAttribute('target', '_blank'); x.setAttribute('rel', 'noopener noreferrer'); }
       p.appendChild(x);
       b.appendChild(p);
     });
@@ -81,7 +82,10 @@
   function me(text) { clearAsk(); log.appendChild(el('div', 'msg me', text)); scroll(); }
 
   // Structured answers. chips(list) shows buttons; nameField adds a labelled field for one name.
+  // Leaving a step stops following Flo's run on it.
+  var following = 0;
   function clearAnswers() {
+    following += 1;
     chipsEl.textContent = '';
     answersEl.querySelectorAll('.nameform').forEach(function (n) { n.remove(); });
   }
@@ -157,9 +161,28 @@
     card.hidden = false;
     ctx.readiness.forEach(function (r) {
       var li = card.querySelector('[data-fleet="' + r.id + '"]');
-      if (li) li.classList.toggle('done', r.state === 'done' || r.state === 'answered' || r.state === 'ready');
+      if (!li) return;
+      var done = isDone(r);
+      li.classList.toggle('done', done);
+      var b = li.querySelector('button.step-link');
+      if (!b) {
+        var label = li.textContent || r.label;
+        li.textContent = '';
+        b = el('button', 'step-link', label);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          if (busy) return;
+          me(label);
+          Promise.resolve(openStep(r.id)).catch(function () { say('Something went wrong on my side. Pick that again.'); busy = false; });
+        });
+        li.appendChild(b);
+      }
+      b.setAttribute('title', (STATE_TEXT[r.state] || r.state) + ': open this step');
+      b.setAttribute('aria-label', b.textContent + ', ' + (STATE_TEXT[r.state] || r.state));
     });
   }
+  function isDone(r) { return r.state === 'done' || r.state === 'answered' || r.state === 'ready'; }
+  function readinessItem(id) { return (ctx.readiness || []).filter(function (x) { return x.id === id; })[0]; }
   function progress(key) {
     if (!stepEl || !bar) return;
     if (String(key).indexOf('fleet') === 0 || key === 'start' || key === 'readiness') {
@@ -821,6 +844,10 @@
       label: 'Next: create the fleet\'s test product',
       go: function () { return showFleetTestProduct(); },
     },
+    'finish-testproduct': {
+      label: 'Next: finish the fleet\'s test product',
+      go: function () { return showFleetTestProduct(); },
+    },
     model: {
       label: 'Next: choose each agent\'s model',
       text: 'Next, each fleet agent needs an approved model. Picking the models from this chat is coming soon. It isn\'t in the portal yet.',
@@ -834,28 +861,44 @@
     if (needs.indexOf('budget') >= 0) return 'budget';
     // Thanos and Tessa are checked against the fleet's test product, so it comes before the models step.
     if (!ctx.fleetTestProduct && by.thanos && by.thanos.state !== 'ready') return 'testproduct';
+    if (ctx.fleetTestProduct && ctx.fleetTestProduct.ready === false) return 'finish-testproduct';
     if (needs.indexOf('model') >= 0) return 'model';
     return '';
+  }
+  function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
+  function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
+  var letCodyWork = async function () {
+    clearAnswers();
+    var r = await api('POST', '/portal-api/cody-repos', {});
+    say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
+    await refreshContext();
+    showReadiness();
+  };
+  // After Flo set up the fleet's test product: the first pending action, before setting up another product.
+  function pendingAgentAction() {
+    var key = nextSetupStep();
+    if (key && NEXT_STEPS[key].go) return null;
+    for (var i = 0; i < (ctx.readiness || []).length; i++) {
+      var id = ctx.readiness[i].id;
+      if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowAgentJobs(); } };
+      if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
+    }
+    return null;
   }
   function readinessChips() {
     var list = [];
     var nextKey = nextSetupStep();
     if (nextKey) {
       var n = NEXT_STEPS[nextKey];
-      list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
+      var apps = readinessItem('github-apps');
+      var label = nextKey === 'github-apps' && apps && apps.permissions && apps.permissions.length ? 'Next: fix the GitHub App permissions' : n.label;
+      list.push({ label: label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
-    if ((ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; })) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
+    var jobs = hasAgentJobsAction();
+    if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
-    if (ctx.fleetTestProduct) list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
-    if ((ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; })) {
-      list.push({ label: 'Let Cody work in the products\' repos', go: async function () {
-        clearAnswers();
-        var r = await api('POST', '/portal-api/cody-repos', {});
-        say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
-        await refreshContext();
-        showReadiness();
-      } });
-    }
+    if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
+    if (hasCodyAction()) list.push({ label: "Let Cody work in the products' repos", go: letCodyWork });
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.
@@ -863,6 +906,21 @@
     if (ctx.productCount > 0) list.push({ label: "Set up Thanos's environment for a product", go: function () { goTo(THANOS_PAGE); } });
     list.push({ label: 'Check again', go: async function () { await refreshContext(); showReadiness(); } });
     chips(list);
+  }
+  // The one button that leads on from a step that is finished or has nothing of its own to do.
+  function onwardChip() {
+    var key = nextSetupStep();
+    if (key && NEXT_STEPS[key].go) return { label: NEXT_STEPS[key].label, cls: 'primary', go: NEXT_STEPS[key].go };
+    return { label: 'Next: set up a product', cls: 'primary', go: startProduct };
+  }
+  function stepChips(list) {
+    if (!list.some(function (c) { return c.cls === 'primary'; })) {
+      var on = onwardChip();
+      if (!list.some(function (c) { return c.label === on.label; })) list.unshift(on);
+      else list.filter(function (c) { return c.label === on.label; })[0].cls = 'primary';
+    }
+    chips(list);
+    markAsk();
   }
 
   // The entries the readiness list shows, for every product at once (docs/agent-ci-jobs.md).
@@ -905,6 +963,18 @@
     if (typeof url !== 'string' || url.indexOf(o + '/apps/') !== 0) return false;
     return /^\/apps\/[A-Za-z0-9][A-Za-z0-9-]{0,99}\/installations\/new$/.test(url.slice(o.length));
   }
+  // Only GitHub's own settings pages for apps and installations, on the GitHub the portal names.
+  var SETTINGS_PAGE = /^\/(?:organizations\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/)?settings\/(?:apps(?:\/[A-Za-z0-9][A-Za-z0-9-]{0,99}\/permissions)?|installations(?:\/[0-9]+)?)$/;
+  function permissionLinks(h, origin) {
+    var o = origin || (ctx && ctx.githubOrigin) || 'https://github.com';
+    return ((h && h.links) || []).filter(function (l) {
+      return l && typeof l.url === 'string' && l.url.indexOf(o + '/') === 0 && SETTINGS_PAGE.test(l.url.slice(o.length));
+    }).map(function (l) { return { label: l.label, url: l.url, away: true }; });
+  }
+  function sayPermission(h, origin) {
+    if (!h || !h.text) return;
+    say(h.text, { cls: h.kind === 'remove' ? '' : 'warn', links: permissionLinks(h, origin) });
+  }
   async function showGitHubApps() {
     step = 'readiness';
     var r = await api('GET', '/portal-api/github-apps', undefined, true);
@@ -917,6 +987,7 @@
     var org = r.body.org || '';
     if (!rows.length) {
       say(r.body.message || 'I couldn\'t read the fleet agents\' GitHub Apps just now. Try again in a moment.');
+      if (!org && ctx.settings) { stepChips([{ label: 'Save the GitHub organization', cls: 'primary', go: function () { return startFleetConfig(); } }, backToReadiness()]); return; }
       readinessChips();
       return markAsk();
     }
@@ -953,8 +1024,22 @@
     } else if (list.length) {
       say('Pick an agent to create or install its app. On GitHub, approve the app, then choose the repos it may use.');
     }
-    list.push({ label: 'Check again', go: function () { return showGitHubApps(); } });
-    list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
+    rows.forEach(function (row) { sayPermission(row.permission, r.body.githubOrigin); });
+    var finished = rows.every(function (x) { return x.state === 'installed'; });
+    var shown = readinessItem('github-apps');
+    if (shown && isDone(shown) !== finished) await refreshContext();
+    var again = { label: 'Check again', go: function () { return showGitHubApps(); } };
+    if (finished) {
+      list.push(nextSetupStep() !== 'github-apps' ? onwardChip() : { label: 'Next: fleet readiness', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } });
+      list.push(again);
+    } else {
+      if (!list.length) {
+        say(rows.some(function (x) { return x.permission && x.permission.kind === 'add'; }) ? 'Change the permission on GitHub with the links above, accept it, then check again.' : 'Check again in a moment. If this stays, a factory admin looks at the agents named above.');
+        again.cls = 'primary';
+      }
+      list.push(again);
+    }
+    list.push(backToReadiness());
     chips(list);
     markAsk();
   }
@@ -1001,7 +1086,8 @@
     var list = b.choices.map(function (amount) {
       return { label: usd(amount) + ' a month', value: String(amount), go: function () { confirmFleetBudget(amount, b); } };
     });
-    list.push({ label: 'Back to fleet readiness', go: async function () { await refreshContext(); showReadiness(); } });
+    if (typeof b.fleetMonthUsd === 'number' && nextSetupStep() !== 'budget') list.unshift(onwardChip());
+    list.push(backToReadiness());
     chips(list);
     markAsk();
   }
@@ -1024,7 +1110,7 @@
     say(msg, r.status === 200 ? {} : { cls: 'warn' });
     await refreshContext();
     chips([
-      { label: 'Check again', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } },
+      { label: r.status === 200 ? 'Next: fleet readiness' : 'Check again', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } },
       { label: 'See the fleet budget', go: function () { return showFleetBudget(); } },
     ]);
     markAsk();
@@ -1044,12 +1130,60 @@
     else if (report.branchProtected === true) say('The default branch is protected.');
     else if (report.branchProtected === false) say('The default branch is not protected. A person who owns the repo protects it.', { cls: 'warn' });
   }
+  function isGoing(run) { return Boolean(run) && ['queued', 'running', 'stuck'].indexOf(run.state) >= 0; }
+  // Follows a run until it ends or the person moves on. `read` answers the portal's view; `ended` shows the outcome.
+  function followRun(run, read, ended, name) {
+    var mine = ++following;
+    var line = say(run.progress || 'Flo is working on ' + name + '.');
+    var tries = 0;
+    var timer = typeof window !== 'undefined' && window.setTimeout ? window.setTimeout.bind(window) : null;
+    if (!timer) return;
+    var note = say('This screen updates by itself. You can wait here.');
+    var next = function () { timer(tick, tries < 60 ? 3000 : 10000); };
+    var tick = async function () {
+      if (mine !== following) return;
+      tries += 1;
+      var r;
+      try { r = await read(); } catch (e) { r = { status: 0 }; }
+      if (mine !== following) return;
+      if (r.status === 401) return;
+      var now = r.status === 200 && r.body ? r.body.flowRun : null;
+      if (now && !isGoing(now)) {
+        note.remove();
+        line.remove();
+        clearAsk();
+        try { await ended(r.body); } catch (e) { say('Something went wrong on my side. Check again.', { cls: 'warn' }); }
+        return;
+      }
+      if (now && now.progress && line.textContent !== now.progress) { line.textContent = ''; fillMessage(line, now.progress); }
+      if (tries >= 150) { note.textContent = 'Flo is taking longer than usual. Check again in a few minutes.'; return; }
+      next();
+    };
+    next();
+  }
+  // Why a run failed. One recorded before the portal named a missing answer is named here.
+  function failureOf(run) {
+    var o = run.onboarding || {};
+    if (run.state === 'failed' && run.runId && o.planned && o.report && !Object.keys(o.report).length) {
+      return 'Flo\'s run ' + run.runId + ' ended without an answer, so the portal cannot tell whether she created ' + o.planned.repo + ', its board or sdlc.yaml. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.';
+    }
+    return run.failure;
+  }
+  function runHelp(run) { return run && run.onboarding && run.onboarding.permission; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
+    var help = run.onboarding && run.onboarding.permission;
     if (run.state === 'succeeded') {
-      say(run.result || 'Flo finished setting up the fleet\'s test product.');
+      var report = (run.onboarding && run.onboarding.report) || {};
+      say(report.repo ? 'Done. Flo set up the fleet\'s test product: repo ' + report.repo + (report.board ? ', board ' + report.board : '') + (report.sdlcCommit ? ', and sdlc.yaml' : '') + '.'
+        : run.result || 'Flo finished setting up the fleet\'s test product.');
       sayProtection(run);
-    } else if (mayStartFlowAgain(run)) say(run.failure || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
+      if (help && help.kind === 'remove') sayPermission(help);
+      else if (report.repo && run.holdsSetup !== false) {
+        var remove = /Flo's GitHub App also holds Administration[^.]*\.[^.]*\./.exec(run.progress || '');
+        if (remove) say(remove[0]);
+      }
+    } else if (mayStartFlowAgain(run)) say(failureOf(run) || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
   function testProductEnvChip(r) {
@@ -1057,8 +1191,79 @@
     if (env && env.recorded) return null;
     return { label: 'Answer Thanos\'s questions for the fleet\'s test product', cls: 'primary', go: function () { goTo(TEST_PRODUCT_ENV_PAGE); } };
   }
+  // What Flo's GitHub App needs now. A portal on a factory says it as it stands; otherwise the run's own note.
+  function setupHelp(b) {
+    var run = b.flowRun || {};
+    var noted = run.onboarding && run.onboarding.permission;
+    if ('setupPermission' in b) {
+      if (b.setupPermission) return b.setupPermission;
+      // The factory did not say how it stands now: keep what the run saved, with its links.
+      if (b.holdsSetupPermission === undefined) return noted || null;
+      return noted && noted.kind === 'accept' ? noted : null;
+    }
+    return noted || null;
+  }
+  function showTestProductState(b) {
+    var run = b.flowRun || {};
+    var again = { label: 'Check again', go: function () { return showFleetTestProduct(); } };
+    var envChip = testProductEnvChip(b);
+    if (isGoing(run)) {
+      var envNote = null;
+      if (envChip) envNote = say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (b.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
+      var wait = [];
+      if (envChip) wait.push(envChip);
+      again.cls = envChip ? '' : 'primary';
+      wait.push(again, backToReadiness());
+      chips(wait);
+      followRun(run, function () { return api('GET', '/portal-api/fleet-test-product'); }, async function (now) {
+        var ended = (now && now.flowRun && now.flowRun.state) || '';
+        if (envNote && !isGoing({ state: ended })) envNote.remove();
+        await refreshContext();
+        showTestProductState(now);
+      }, 'the fleet\'s test product');
+      return markAsk();
+    }
+    var help = setupHelp(b);
+    var shownRun = run.onboarding ? Object.assign({}, run, { holdsSetup: b.holdsSetupPermission, onboarding: Object.assign({}, run.onboarding, { permission: help }) }) : run;
+    sayFlowRun(shownRun);
+    var list = [];
+    if (b.repoQuestion) list.push({ label: 'Decide about the repo', cls: 'primary', go: function () { goTo(PRODUCT_PAGE + '?repo=' + TEST_PRODUCT_ID); } });
+    if (mayStartFlowAgain(run)) {
+      if (help && help.kind !== 'remove') {
+        sayPermission(help, b.githubOrigin);
+        if (help.kind === 'add') {
+          say('Once you have added the permission and accepted it on GitHub, check again.');
+          again.cls = 'primary';
+          list.push(again);
+          var retry = startFlowAgainChip();
+          retry.cls = '';
+          list.push(retry);
+        } else list.push(startFlowAgainChip(), again);
+      } else {
+        if (run.onboarding && run.onboarding.report && run.onboarding.report.stopped === 'app_cannot_create_repos' && b.holdsSetupPermission === true) {
+          say('Flo\'s GitHub App has Administration now. If you accepted the change on GitHub, start Flo again.');
+        }
+        list.push(startFlowAgainChip(), again);
+      }
+      if (envChip) { envChip.cls = ''; list.push(envChip); }
+    } else {
+      if (envChip) {
+        say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (b.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
+        list.push(envChip);
+      }
+      list.push(again);
+    }
+    list.push(backToReadiness());
+    if (run.state === 'succeeded' && !list.some(function (x) { return x.cls === 'primary'; })) {
+      var pending = pendingAgentAction();
+      if (pending) list.unshift(pending);
+    }
+    stepChips(list);
+  }
   async function showFleetTestProduct() {
     step = 'readiness';
+    progress('readiness');
+    clearAnswers();
     var r = await api('GET', '/portal-api/fleet-test-product');
     if (r.status !== 200 || !r.body) {
       say(r.status === 403 ? 'Only a fleet admin can create the fleet\'s test product.' : (r.body && r.body.errors ? r.body.errors.join(' ') : 'I couldn\'t read the fleet\'s test product just now. Try again in a moment.'), { cls: 'warn' });
@@ -1068,22 +1273,11 @@
     var b = r.body;
     if (b.product) {
       say('The fleet\'s test product is ' + b.product.productId + (b.product.repos && b.product.repos.length ? ', with the repo ' + b.product.repos[0] : '') + '. Thanos and Tessa are checked against it. Product teams don\'t see it in their lists.');
-      sayFlowRun(b.flowRun);
       if (b.environment && b.environment.recorded && b.environment.environment) {
         var c = b.environment.environment;
         say('Thanos environment for the fleet\'s test product: ' + (CLOUD_NAMES[c.cloud] || c.cloud) + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
-      } else {
-        say('No environment is recorded yet for Thanos to create the test product\'s infrastructure. Answer its cloud account and credential reference.' + (b.prefill ? ' Cloud, region and environment come from the saved new-product guidelines.' : ''));
       }
-      var list = [];
-      if (b.repoQuestion) list.push({ label: 'Decide about the repo', cls: 'primary', go: function () { goTo(PRODUCT_PAGE + '?repo=' + TEST_PRODUCT_ID); } });
-      if (mayStartFlowAgain(b.flowRun)) list.push(startFlowAgainChip());
-      var envChip = testProductEnvChip(b);
-      if (envChip) list.push(envChip);
-      list.push({ label: 'Check again', go: function () { return showFleetTestProduct(); } });
-      list.push(backToReadiness());
-      chips(list);
-      return markAsk();
+      return showTestProductState(b);
     }
     var plan = (await api('GET', '/portal-api/new-product/plan?name=' + encodeURIComponent(TEST_PRODUCT_NAME) + '&scope_id=' + TEST_PRODUCT_ID)).body || b.plan || {};
     if (!plan.configured) {
@@ -1101,6 +1295,13 @@
     });
     card.appendChild(dl);
     log.appendChild(card);
+    if (b.setupPermission && b.setupPermission.kind === 'add') {
+      say('Flo can\'t create ' + plan.repo + ' yet.');
+      sayPermission(b.setupPermission, b.githubOrigin);
+      say('Once you have added the permission and accepted it on GitHub, check again.');
+      chips([{ label: 'Check again', cls: 'primary', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
+      return markAsk();
+    }
     say('Create it? Flo then creates the repo ' + plan.repo + ', the board ' + plan.title + ' and the first commit of sdlc.yaml, as for any brand-new product.');
     chips([
       { label: 'Create the fleet\'s test product', cls: 'primary', go: function () { return createFleetTestProduct(); } },
@@ -1115,31 +1316,70 @@
   async function createFleetTestProduct() {
     if (busy) return;
     busy = true;
+    clearAnswers();
     var r = await api('POST', '/portal-api/fleet-test-product', {});
     busy = false;
     if (r.status === 201 || r.status === 200) {
       var p = (r.body && r.body.product) || {};
       var run = (r.body && r.body.flowRun) || {};
-      say(r.status === 201 ? 'Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '. Flo is creating its repo, board and sdlc.yaml.' : 'The fleet\'s test product already exists, so I didn\'t make a second one.');
-      sayFlowRun(run);
-      if (mayStartFlowAgain(run)) {
-        await refreshContext();
-        chips([startFlowAgainChip(), backToReadiness()]);
-        return markAsk();
-      }
-      say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (r.body && r.body.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
+      if (r.status === 201) say('Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '.' + (isGoing(run) ? ' Flo is creating its repo, board and sdlc.yaml.' : ''));
+      else if (isGoing(run)) say('Flo is on it. I\'ll show how it goes here.');
       await refreshContext();
-      var list = [];
-      var envChip = testProductEnvChip(r.body);
-      if (envChip) list.push(envChip);
-      list.push(backToReadiness());
-      chips(list);
-      return markAsk();
+      return showTestProductState(r.body || {});
     }
     var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || (r.status === 403 ? 'Only a fleet admin can create the fleet\'s test product.' : 'Creating the fleet\'s test product didn\'t work. Try again in a moment.');
     say(msg, { cls: 'warn' });
-    chips([{ label: 'Try again', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
+    chips([{ label: 'Try again', cls: 'primary', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
     markAsk();
+  }
+
+  // A step of the checklist: its state, why it is not done, and what to do (docs/guided-setup.md, "Every setup screen shows the next step").
+  var STEP_HELP = {
+    'fleet-config': 'Finish the fleet configuration.',
+    draft: 'Choose the DRAFT drafting table in fleet configuration.',
+    agents: 'The fleet agents run on the factory. When no step here fixes it, a factory admin looks at the agents named above.',
+    finley: 'Chuck Finley comes with the factory. There is nothing to set up for him here; a factory admin checks that he is available.',
+    'github-apps': 'Create, install or fix each agent\'s GitHub App.',
+    'github-org': 'Each agent\'s GitHub App has to be installed on the fleet\'s GitHub organization.',
+    thanos: 'Thanos is checked against the fleet\'s test product and its environment.',
+    tessa: 'Tessa is checked against the fleet\'s test product, once Thanos has deployed its test environment.',
+  };
+  async function openStep(id) {
+    step = 'readiness';
+    progress('readiness');
+    clearAnswers();
+    await refreshContext();
+    var r = readinessItem(id);
+    if (!r) return showReadiness();
+    var done = isDone(r);
+    say(r.label + ': ' + (STATE_TEXT[r.state] || r.state) + '.\n' + (r.detail || ''), done ? {} : { cls: 'warn' });
+    (r.permissions || []).forEach(function (h) { sayPermission(h); });
+    var list = [];
+    var needs = r.needs || [];
+    var own = function (label, go) { list.push({ label: label, cls: done || list.length ? '' : 'primary', go: go }); };
+    if (id === 'fleet-config' || id === 'draft') own(done ? 'Change fleet configuration' : 'Finish fleet configuration', function () {
+      var s = ctx.settings || {};
+      var gap = !done && ctx.newProductConfigured && (id === 'draft' ? !(s.draft && s.draft.drafting_table) : (!(s.repo_creation && s.repo_creation.who) || !(s.thanos && s.thanos.deploys)));
+      return startFleetConfig(gap ? 'missing' : undefined);
+    });
+    if ((id === 'github-apps' || id === 'github-org') && ctx.settings && ctx.settings.new_product && !ctx.settings.new_product.github_org) own('Save the GitHub organization', function () { return startFleetConfig(); });
+    else if (id === 'github-apps' || id === 'github-org') own(done ? 'See the GitHub Apps' : 'Open the GitHub Apps step', function () { return showGitHubApps(); });
+    if (id === 'agents') {
+      if (needs.indexOf('budget') >= 0) own('Set the fleet budget', function () { return showFleetBudget(); });
+      if (needs.indexOf('model') >= 0) own('About the agents\' models', function () { say(NEXT_STEPS.model.text); stepChips([backToReadiness()]); });
+      if (!list.length && done) own('See the fleet budget', function () { return showFleetBudget(); });
+    }
+    if (id === 'thanos' || id === 'tessa') {
+      var t = ctx.fleetTestProduct;
+      if (!t || t.ready === false) own(t ? 'Open the fleet\'s test product' : 'Create the fleet\'s test product', function () { return showFleetTestProduct(); });
+      else if (id === 'thanos') own(done ? 'Change Thanos\'s environment for the test product' : 'Answer Thanos\'s questions for the fleet\'s test product', function () { goTo(TEST_PRODUCT_ENV_PAGE); });
+      else own('See the fleet\'s test product', function () { return showFleetTestProduct(); });
+    }
+    var lead = list.some(function (c) { return c.cls === 'primary'; });
+    say(done ? 'This step is done. Nothing more is needed here.' : (STEP_HELP[id] || 'There is nothing to do for this here.') + (lead ? '' : ' Go on with the next step of setup.'));
+    list.push({ label: 'Check again', go: function () { return openStep(id); } });
+    list.push(backToReadiness());
+    stepChips(list);
   }
 
   function showReadiness() {
@@ -1384,13 +1624,14 @@
       return askProtect();
     }
     (b.apps || []).forEach(function (app) {
+      if (app.permission) return sayPermission(app.permission);
       if (app.permissionHelp) return say(app.permissionHelp);
       if (app.state === 'validated' || !app.installUrl) return;
       say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
     });
     markAsk();
     chips([
-      { label: 'Check again', go: checkRepos },
+      { label: 'Check again', cls: 'primary', go: checkRepos },
       { label: 'Change the repo', go: function () { ask('code'); } },
       { label: 'Continue (Flo checks again at onboarding)', go: function () { return askProtect(); } },
     ]);
@@ -1534,21 +1775,31 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
-      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      var notStarted = run.state === 'failed' && !run.runId;
+      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : notStarted ? '' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
+      var saidRun = null;
+      var outcome = function (x) {
+        saidRun = x;
+        if (x.state === 'succeeded') { say(x.result || 'Flo finished onboarding.'); sayProtection(x); }
+        else if (x.state === 'failed') say(failureOf(x) || 'Flo could not finish onboarding.', { cls: 'warn' });
+        sayPermission(runHelp(x));
+      };
       if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
-      if (run.state === 'succeeded') { say(run.result || 'Flo finished onboarding.'); sayProtection(run); }
-      else if (run.state === 'failed') say(run.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
+      if (run.state === 'succeeded' || run.state === 'failed') outcome(run);
       else if (product.productId && !prove) {
         var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
         var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
         if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
-        if (later.state === 'succeeded') { say(later.result || 'Flo finished onboarding.'); sayProtection(later); }
-        else if (later.state === 'failed') say(later.failure || 'Flo could not finish onboarding.', { cls: 'warn' });
+        if (later.state === 'succeeded' || later.state === 'failed') outcome(later);
+        if (later.state) run = later;
         question = (poll.body && poll.body.repoQuestion) || question;
       }
       clearAnswers();
-      if (question) return askRepo({ id: product.productId, name: a.name, kind: a.kind, then: function () { return afterProductSaved(product.productId, a.name); } }, question);
+      var saved = { id: product.productId, name: a.name, kind: a.kind, then: function () { return afterProductSaved(product.productId, a.name); } };
+      if (question) return askRepo(saved, question);
+      // A factory's onboarding run is followed here before anything else is asked.
+      if (run.onboarding && run.onboarding.planned && (isGoing(run) || (run.state === 'failed' && runHelp(run)))) return showRepoRun(saved, { flowRun: run, product: product }, saidRun === run);
       await afterProductSaved(product.productId, a.name);
       return;
     }
@@ -1565,6 +1816,10 @@
   function repoAnswerProblem(r) { return (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'That didn\'t work. Try again in a moment.'; }
   function repoDone(p) {
     clearAnswers();
+    if (p.id === TEST_PRODUCT_ID && !p.then) {
+      chips([{ label: 'Next: back to fleet setup', cls: 'primary', go: function () { goTo(READINESS_PAGE); } }]);
+      return markAsk();
+    }
     return p.then ? p.then() : undefined;
   }
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
@@ -1674,21 +1929,27 @@
     return showRepoRun(p, r.body);
   }
   // What Flo's run came to, or the way to look again while she works.
-  function showRepoRun(p, b) {
+  function showRepoRun(p, b, alreadySaid) {
     b = b || {};
     var run = b.flowRun || {};
     if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
-      say(run.progress || 'Flo is working on it.');
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];
       if (b.repoQuestion && b.repoQuestion.kind === 'protect') list.push({ label: 'Prove that the repo is yours', go: function () { return askRepo(p, b.repoQuestion); } });
       // A stuck check is not waited for: the server takes a new one, or another repo.
       if (run.state === 'stuck' && b.repoQuestion && b.repoQuestion.kind === 'prove') list.push({ label: 'Try again or use another repo', go: function () { return askRepo(p, b.repoQuestion); } });
+      if (p.then && run.onboarding && run.onboarding.planned) list.push({ label: 'Go on without waiting', go: function () { clearAnswers(); return p.then(); } });
       chips(list);
+      followRun(run, function () { return api('GET', '/portal-api/products/' + encodeURIComponent(p.id)); }, function (now) { return showRepoRun(p, now); }, p.name || p.id);
       return markAsk();
     }
-    if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
-    else say(run.failure || run.progress || 'Flo did not finish.', { cls: 'warn' });
+    var help = runHelp(run);
+    if (!alreadySaid) {
+      if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
+      else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
+      if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
+      else sayPermission(help);
+    }
     if (b.repoQuestion) return askRepo(p, b.repoQuestion);
     if (mayStartFlowAgain(run)) {
       var planned = run.onboarding && run.onboarding.planned && run.onboarding.planned.repo;
@@ -1696,9 +1957,10 @@
         busy = true;
         var r = await repoApi(p, { action: 'retry' });
         busy = false;
-        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return; }
+        if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return showRepoRun(p, b); }
         return showRepoRun(p, r.body);
-      } }].concat(p.kind === 'new' && planned && !(b.product && b.product.repos.length) ? [renameChip(p, { kind: 'other', repo: planned })] : []));
+      } }].concat(p.kind === 'new' && planned && !(b.product && b.product.repos.length) ? [renameChip(p, { kind: 'other', repo: planned })] : [])
+        .concat(p.id === TEST_PRODUCT_ID ? [{ label: 'Back to fleet setup', go: function () { goTo(READINESS_PAGE); } }] : []));
       return markAsk();
     }
     return repoDone(p);
@@ -1770,10 +2032,12 @@
   }
   function endEnv() {
     step = 'saved';
+    var forFleet = ev && ev.product === TEST_PRODUCT_ID;
     ev = null;
     clearAnswers();
     try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
-    if (MODE === 'product') chips([{ label: 'Enable another product', go: startProduct }]);
+    if (forFleet) chips([{ label: 'Next: back to fleet setup', cls: 'primary', go: function () { goTo(READINESS_PAGE); } }]);
+    else if (MODE === 'product') chips([{ label: 'Enable another product', cls: 'primary', go: startProduct }]);
   }
   var laterButton = function () { return { label: 'Set up later', go: envLater }; };
 
@@ -2103,6 +2367,8 @@
     }
     // A link straight to the fleet budget step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
+    // A link straight back to fleet readiness, without starting the fleet configuration questions.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]readiness=1(&|$)/.test(location.search)) return showReadiness();
     // A link straight to the fleet's test product step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
     // From a product's page: what the team still has to say about its repo.

@@ -4,6 +4,8 @@ import type { FleetIdentity } from '../../../access/interface.ts';
 import { HOW_TO_ADD_PERMISSIONS, type IdentityApp, identitiesFor, installLinks } from '../github/identities.ts';
 import { type InstallationInspector, validateRepos } from '../github/validate.ts';
 import type { Deadline } from './shared-reads.ts';
+import { permissionHelp, type PermissionHelp } from './app-permissions.ts';
+import { githubWebOrigin } from './github-urls.ts';
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GH_API = 'https://api.github.com';
@@ -14,6 +16,7 @@ export interface RepoCheckApp {
   reason?: string;
   /** The app is installed and lacks a permission: which one and who adds it where. Installing it again would not help. */
   permissionHelp?: string;
+  permission?: PermissionHelp;
   installUrl?: string;
 }
 
@@ -72,7 +75,10 @@ export async function checkRepo(opts: {
     if (s.state === 'validated') return { identity: s.identity, state: 'validated', installUrl };
     if (s.state === 'not-installed') return { identity: s.identity, state: 'not-installed', installUrl };
     const lacks = /^missing permissions: (.+)$/.exec(s.reason)?.[1];
-    return { identity: s.identity, state: 'failed', reason: s.reason, installUrl, ...(lacks ? { permissionHelp: `${s.identity}'s app is installed and lacks ${lacks}. ${HOW_TO_ADD_PERMISSIONS}.` } : {}) };
+    const owner = repo.split('/')[0]!;
+    const app = lacks && opts.inspector.appOn ? await opts.inspector.appOn(s.identity, owner).catch(() => undefined) : undefined;
+    const help = lacks && app ? permissionHelp('add', s.identity, app, owner, lacks.split(/,\s*/), githubWebOrigin()) : null;
+    return { identity: s.identity, state: 'failed', reason: s.reason, installUrl, ...(lacks ? { permissionHelp: `${s.identity}'s app is installed and lacks ${lacks}. ${HOW_TO_ADD_PERMISSIONS}.` } : {}), ...(help ? { permission: help } : {}) };
   }));
 
   const missing = apps.filter((a) => a.state !== 'validated');

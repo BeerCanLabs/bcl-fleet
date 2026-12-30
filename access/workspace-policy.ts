@@ -37,6 +37,14 @@ export function allowRepositories(repos: readonly string[]): (now: Readonly<Poli
 
 const byHand = (agentId: string, repos: string[]) => `A factory admin, who holds policy.set, can also add ${repos.length === 1 ? 'it' : 'them'} on the factory: in the policy of ${agentId}, workspace.repositories ${JSON.stringify(repos)}`;
 
+/** Whether the factory has the system workspaces carry git on; undefined when it does not say. */
+export async function hasWorkspaces(read: Read): Promise<boolean | undefined> {
+  const systems = await read('/api/v1/systems');
+  const listed = systems?.status === 200 ? rec(systems.body).systems : undefined;
+  if (!Array.isArray(listed)) return systems?.status === 404 ? false : undefined;
+  return listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null));
+}
+
 /** Whether the agent may work in each of `repos`. Reads only. */
 export async function readWorkspace(read: Read, agentId: string, repos: readonly string[]): Promise<WorkspaceAnswer> {
   const [policy, systems] = await Promise.all([read(`/api/v1/agents/${encodeURIComponent(agentId)}/policy?include=revision`), read('/api/v1/systems')]);

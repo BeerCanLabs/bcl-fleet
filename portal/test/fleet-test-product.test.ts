@@ -306,7 +306,7 @@ test('product teams\' lists leave the test product out, and its repo claim still
     assert.doesNotMatch(pageText, /fleet-test-product|Fleet test product/);
     const ctx = await (await fetch(p.base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { productCount: number; fleetTestProduct: { productId: string } | null; choices: { repos: string[] } };
     assert.equal(ctx.productCount, 1);
-    assert.deepEqual(ctx.fleetTestProduct, { productId: 'fleet-test-product', name: 'Fleet test product' });
+    assert.deepEqual(ctx.fleetTestProduct, { productId: 'fleet-test-product', name: 'Fleet test product', ready: true });
     assert.ok(!ctx.choices.repos.includes('example-org/fleet-test-product'));
 
     await assert.rejects(

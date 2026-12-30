@@ -217,6 +217,64 @@ item says "Not ready: all six fleet agents are waiting for the fleet budget." in
 PENDING_BUDGET stops it from running" six times. The agents item also lists what the agents still wait for
 (`needs`: `budget`, `model`).
 
+### Every setup screen shows the next step (intent, December 29, 2026)
+
+A fleet admin who follows fleet setup should always see what to do next, and no screen should end without a way on
+([#266](https://github.com/BeerCanLabs/bcl-fleet/issues/266)).
+
+1. **A missing GitHub permission names the app and links to it.** When an agent's GitHub App lacks a permission, the
+   screen names that app and the permission in GitHub's own words (for example "Administration: Read and write") and
+   gives two links: the app's **Permissions & events** page on GitHub, and the installation on the fleet's organization
+   where an owner accepts the change. Both are built by the portal on GitHub's own web origin (`https://github.com`, or
+   `PORTAL_GITHUB_WEB_URL`) from checked names, and the chat shows no other address as one of them.
+   - **Renamed apps.** The factory keeps the app's name from when it was created, so after a rename on GitHub that name
+     is out of date. The factory reports the app's current name (`currentApp`), owner (`appOwner`) and installation id
+     (`installationId`) from GitHub, and the portal uses those. When the factory does not report the current name, the
+     portal does not show the stored name: the first link opens the organization's list of GitHub Apps, and the screen
+     says to open the agent's app there, then **Permissions & events**. When the change only needs to be accepted, the
+     first link opens the installation, and the next one opens that list. Without an installation id, the accept link
+     opens the organization's list of installed GitHub Apps.
+   - **Checking the permission once.** The fleet's test product step reads Flo's setup permission at most once in one
+     request and uses that answer again. When the factory does not answer, the step keeps the permission and links saved
+     with Flo's run.
+   - **Flo's setup permission is checked before she starts.** Before a brand-new product's run starts, the portal reads
+     Flo's GitHub App on the fleet's organization from the factory. When the factory shows that the app lacks
+     Administration (write), Flo is not woken and the screen says so with the links. When the factory cannot say, Flo
+     starts as before. The fleet's test product step shows this before the admin presses the button.
+   - **Administration stays temporary.** It is still no part of Flo's minimum and does not make the GitHub Apps item not
+     ready. Where the portal says to remove it, it links to the same Permissions & events page.
+   - The factory reports the app's own permissions. A permission that was added but not yet accepted on the
+     installation therefore looks present. When Flo's run then stops with `app_cannot_create_repos`, the screen says to
+     accept the change and links to the installation.
+2. **The Fleet setup checklist is navigation.** Each item in the left checklist is a button that works with a mouse and
+   with the keyboard. Opening one shows that item's status, why it is not done, and what to do about it. An item with
+   no action of its own says so and offers the next step of setup.
+3. **One organization for the GitHub App check.** The readiness GitHub App item checks each agent's app on the fleet's
+   configured GitHub organization only, the same way the GitHub Apps step does. Apps an agent has on other accounts do
+   not count. Before an organization is saved, the item says to save one. After a change on a setup step, the checklist
+   is read again.
+4. **Flo's run is followed on the screen.** After Flo is started, the screen asks the portal again every few seconds and
+   shows how far she is. When she ends, it says plainly whether she succeeded or failed, why, and what to do next.
+   - **A run that ends with no answer says so.** The factory does not keep the final answer of an ordinary run. When a
+     finished onboarding run holds no onboarding answer, the portal looks at Flo's GitHub App again. If Administration
+     (write) is missing, that is the reason it gives. Otherwise it says plainly that Flo's run ended without an answer
+     the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin. When the
+     factory kept a reply from Flo in words, the screen shows that reply.
+   - The note that Thanos still needs the test product's cloud account and credential reference is shown only while no
+     environment is recorded. When a followed run fails, the earlier note is removed.
+   - When the factory's reason for a failed run holds something that looks like a password or key, the portal records the
+     failure with a note that the reason is not shown and can be read in the factory.
+   - A failure found before Flo starts is shown once.
+   - The fleet's test product step shows **Fleet readiness** in the header. After Flo succeeds there, the main button is
+     the first pending setup action, including letting Tessa and Thanos start their CI jobs and letting Cody work in the
+     products' repos.
+   - **Next: back to fleet setup** opens fleet readiness (`/ui/setup?readiness=1`), also after deciding about the fleet's
+     test product's repo. It does not start the fleet configuration questions.
+5. **Honest wording and a clear primary button.** The item about what the agents cannot do yet says that Cody cannot
+   build only when the factory has no workspace for coding agents. When no product has a repo yet, it says that Cody
+   starts once one has. Every fleet setup step has one primary button that leads on. While the fleet's test product
+   exists but has no repo, readiness leads back to it.
+
 ### Readiness next steps (intent, December 22, 2026)
 
 The buttons after the readiness list lead to what the fleet admin needs to do next, in this order: create the

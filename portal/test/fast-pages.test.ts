@@ -346,6 +346,7 @@ const working = (path: string): Response =>
   : path.endsWith('/settings') ? json(200, { settings: { triggers: [{ type: 'webhook', secretRef: 'DEPLOY_HOOK_SECRET' }] } })
   : path.endsWith('/credentials') ? json(200, { credentials: [] })
   : path.endsWith('/policy') ? json(200, { budgetUsd: { perMonth: 10 } })
+  : path === '/api/v1/systems' ? json(200, { systems: [] })
   : path === '/api/v1/spend/budgets' ? json(200, { current: { budgets: { totalMonthUsd: 100 } } })
   : json(404, {});
 const FLEET = { company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1', environment: 'prod' }, new_product: { github_org: 'acme', backlog_tool: 'github' } };
