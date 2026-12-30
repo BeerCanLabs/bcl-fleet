@@ -102,20 +102,21 @@ const NEEDS = 'curl sha256sum cut od tr sed date';
 /**
  * The same start for when the deploy tool did not run, or died before it could say so: only a shell and curl are needed. It
  * does nothing when `done` exists. `build` is how the CI system writes its build id; `sh` escapes a dollar sign for its spec
- * format, for everything that the CI system itself must not fill in.
+ * format, for everything that the CI system itself must not fill in. An agent is given only the message, so the event is in it too.
  */
 export function wakeCommand(o: { done: string; stage: string; build: string; image?: string; product: string; environment: string; repo?: string; sha?: string; sh?: (s: string) => string }): string {
   const esc = o.sh ?? ((s: string) => s);
   // A job started by hand has no image build.
   const key = 'deploy-failed:' + (o.image ? `\${${o.image.slice(1)}:-${o.build}}` : o.build);
-  const at = esc('$(date -u +%Y-%m-%dT%H:%M:%SZ)');
-  const event = `{"type":"deploy-failed","id":"${key}","at":"${at}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
-  const body = `{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Please look into it. The job stopped: ${o.stage}. Build: ${o.build}.${o.repo ? ` Repo: ${o.repo}.` : ''}${o.sha ? ` Commit: ${o.sha}.` : ''}"}`;
+  const event = `{"type":"deploy-failed","id":"${key}","at":"${esc('$at')}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
+  const message = `The CI/CD deploy of ${o.product} to ${o.environment} stopped. Please look into it. The event: ${event}`;
+  const body = `{"source":"cicd-deploy","event":${event},"message":${JSON.stringify(message)}}`;
   return `test -f ${o.done} || {
 missing=
 for t in ${NEEDS}; do command -v ${esc('$t')} > /dev/null || missing="${esc('$missing $t')}"; done
 if [ -n "${esc('$missing')}" ]; then echo "Thanos was not started: this image has no${esc('$missing')}"; else
-body="${body.replaceAll('"', '\\"')}"
+at="${esc('$(date -u +%Y-%m-%dT%H:%M:%SZ)')}"
+body="${body.replace(/[\\"]/g, '\\$&')}"
 ${esc(SIGN)}
 curl -sS -m 20 -o /dev/null -w "starting Thanos: the factory answered HTTP %{http_code} (202: accepted; 200: nobody started, usually because this build was sent before; 401: not the same secret, or no hook)\\n" -X POST "${esc('$THANOS_WAKE_URL')}/api/v1/hooks/${esc('$THANOS_WAKE_AGENT')}" -H "content-type: application/json" -H "x-factory-signature: sha256=${esc('$sign')}" -H "x-github-delivery: ${esc('$(')}printf %s "${key}" | sum)" --data-binary "${esc('$body')}" || true
 fi

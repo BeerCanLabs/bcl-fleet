@@ -38,7 +38,9 @@ const proof = (repo: string) => ({
 
 interface Fake { wakes: Array<Record<string, any>>; run: Record<string, unknown> }
 
-async function setup(wakeState = 'STARTING') {
+const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }];
+
+async function setup(wakeState = 'STARTING', adopted: unknown = CURRENT) {
   const registry = new InMemoryProductRegistry();
   const sessions = new MemorySessionStore();
   const session = sessions.create('user:pat.po', { accessToken: 'tok-1', clientId: 'c', tokenEndpoint: 'http://factory.test/token', resource: 'http://factory.test/api' });
@@ -51,6 +53,7 @@ async function setup(wakeState = 'STARTING') {
       return reply(202, { runId: 'run-1', state: wakeState, ...(wakeState === 'DONE' ? { result: fake.run.result } : {}) });
     }
     if (path === '/api/v1/runs/run-1') return reply(200, fake.run);
+    if (path === '/api/v1/agents/acme-flow/skills' && adopted) return reply(200, { adopted });
     return reply(404, { error: 'not_found' });
   }) as typeof fetch;
   const runner = new FactoryFlowRunner({ factoryUrl: 'http://factory.test', flowAgentId: 'acme-flow', registry, sessions, fetch: fetchImpl, findInstalled: false });
@@ -113,6 +116,29 @@ test('DONE without a structured result: the run is failed and says plainly that 
   assert.deepEqual(product.repos, []);
   assert.equal(product.board, undefined);
   assert.equal(product.flowRun?.state, 'failed');
+});
+
+test('an answer that cannot be read names older skills as a possible cause, only when the factory did not say the versions', async () => {
+  const silent = { state: 'DONE', result: 'handled 1 turn(s)' };
+  const onlyRepo = { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' };
+  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
+  for (const [adopted, run, named] of [
+    [null, silent, true],
+    [[{ id: 'rules', version: '9.0.0' }], silent, true],
+    [CURRENT, silent, false],
+    [null, onlyRepo, false],
+    [null, { state: 'FAILED', error: 'model unavailable' }, false],
+  ] as const) {
+    const { flow } = await finish(await setup('STARTING', adopted), run);
+    assert.equal(flow.state, 'failed');
+    assert.equal(cause.test(flow.failure!), named, flow.failure);
+    assert.equal(/possible cause/.test(flow.failure!), named);
+    assert.equal(flow.skillsUnread, undefined, 'said once');
+  }
+  // A run that is over when it starts is read in the same way.
+  const s = await setup('DONE', null);
+  s.fake.run.result = silent.result;
+  assert.match((await s.runner.start({ product: s.product, authorization: s.auth, defaults: DEFAULTS })).failure!, cause);
 });
 
 test('DONE with only the repo: the repo is claimed, the run is failed and names what is missing', async () => {

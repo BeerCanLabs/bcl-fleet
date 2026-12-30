@@ -30,6 +30,8 @@ export interface ArchieRevisionRecord {
   updatedAt: string;
   /** The intent map skill sent to Archie. */
   intentMap?: ArchieRunRecord['intentMap'];
+  /** The factory did not say which skill versions Archie has (setup/skill-versions.ts). */
+  skillsUnread?: true;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
 }

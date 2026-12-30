@@ -12,7 +12,7 @@ import type { SessionStore } from '../session.ts';
 import { FactoryClient } from '../setup/factory-client.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
-import { adoptedSkills, skillsTooOld } from '../setup/skill-versions.ts';
+import { adoptedSkills, skillsTooOld, skillsUnread } from '../setup/skill-versions.ts';
 import { wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
@@ -39,6 +39,8 @@ export interface ArchieRunRecord {
   intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   submittedAt: string;
   updatedAt: string;
+  /** The factory did not say which skill versions Archie has (setup/skill-versions.ts). */
+  skillsUnread?: true;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
 }
@@ -52,6 +54,8 @@ export interface ArchieStartResult {
   intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
   /** The Archie agent id the portal used, when it looked it up on the factory agent list. */
   agentId?: string;
+  /** The factory did not say which skill versions Archie has. Keep it on the run's record. */
+  skillsUnread?: true;
   /** Keep it on the run's record. */
   watch?: RunWatch;
 }
@@ -267,14 +271,14 @@ export class FactoryArchieRunner {
   /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
   private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string): Promise<ArchieStartResult> {
     return this.attempts.once(scope, async () => {
-      const used: { id: string; skill?: WakeSkill } = { id: '' };
+      const used: { id: string; skill?: WakeSkill; skillsUnread?: true } = { id: '' };
       const result = await this.wakeInner(authorization, input, again, used, scope);
-      const withId = used.id && !result.agentId ? { ...result, agentId: used.id } : result;
+      const withId = { ...result, ...(used.id && !result.agentId ? { agentId: used.id } : {}), ...(used.skillsUnread ? { skillsUnread: true as const } : {}) };
       return used.skill && !withId.intentMap ? { ...withId, intentMap: used.skill.info } : withId;
     });
   }
 
-  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: WakeSkill }, scope: string): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: WakeSkill; skillsUnread?: true }, scope: string): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
@@ -297,6 +301,7 @@ export class FactoryArchieRunner {
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`));
     const old = skillsTooOld('archie', 'Archie', adopted, again);
     if (old) return failed('Archie was not started.', old);
+    if (skillsUnread('archie', adopted)) used.skillsUnread = true;
     if (this.skillInstalled(adopted, skill)) {
       input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, version: skill.info.version, installed: true };
       if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);

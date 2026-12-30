@@ -41,7 +41,9 @@ from fleet_workflows import JOB_FILES
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "onboard-product"
-DOC_FILES = ("fleet-skill.yaml", "SKILL.md", "README.md")
+#: What Flo works from. README.md is for people: it says the same at length, and the factory cuts a result at 20,000
+#: characters without saying so.
+DOC_FILES = ("fleet-skill.yaml",)
 TIMEOUT_SECONDS = 20
 #: Waits between tries when a repo GitHub just made (from a template, asynchronously) is not ready yet.
 RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
@@ -1049,7 +1051,7 @@ def tools() -> list[dict]:
     return [
         {
             "name": "onboard_product_instructions",
-            "description": "Returns the instructions of the fleet's onboard-product skill: its needs, tools, order, rules and errors. Call this before using the skill.",
+            "description": "Returns the instructions of the fleet's onboard-product skill: its needs, tools, order, rules and errors. Call this before using the skill, in the same step as rules_sheet.",
             "parameters": {"type": "object", "properties": {}},
             "handler": instructions,
         },
@@ -1114,7 +1116,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "check_default_branches",
-            "description": "Say for each repo whether merging into its default branch needs someone else's approval (protected: true, false, or null when GitHub does not say), and why not. Reads only and changes nothing, so it needs no yes and no proof of ownership. Use it when the wake holds branchCheck.",
+            "description": "Say for each repo whether merging into its default branch needs someone else's approval (protected: true, false, or null when GitHub does not say), and why not. Reads only and changes nothing, so it needs no yes and no proof of ownership. Use it when the wake holds branchCheck, in the same step as add_fleet_workflows.",
             "parameters": {
                 "type": "object",
                 "properties": {"repos": {"type": "array", "items": {"type": "string"}, "description": "branchCheck.repos from the wake, exactly."}, "dryRun": {"type": "boolean"}},
@@ -1124,7 +1126,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "add_fleet_workflows",
-            "description": "Open a pull request that adds the two small workflow files Tessa and Thanos start their jobs with. It changes nothing on the default branch, opens the pull request once, and answers jobs.state: ready (the files are there), pull-request (url: a person merges it), closed or failed (reason). Use it when the wake holds fleetWorkflows.",
+            "description": "Open a pull request that adds the two small workflow files Tessa and Thanos start their jobs with. It changes nothing on the default branch, opens the pull request once, and answers jobs.state: ready (the files are there), pull-request (url: a person merges it), closed or failed (reason). Use it when the wake holds fleetWorkflows, in the same step as check_default_branches or protect_default_branch, and after check_repo_access said ok when the wake holds repoAccess.",
             "parameters": {
                 "type": "object",
                 "properties": {"repo": {"type": "string", "description": "fleetWorkflows.repo from the wake, exactly."}, "ownership": {**OWNERSHIP_INPUT, "description": "fleetWorkflows.ownership from the wake, exactly. Nothing is offered when it does not prove whose repo it is."}, "registered": {"type": "boolean", "description": "fleetWorkflows.registered from the wake: the repo is registered for this product."}, "dryRun": {"type": "boolean"}},
@@ -1134,7 +1136,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "protect_default_branch",
-            "description": "Protect the default branch of an existing product's repo with the fleet's ruleset, and nothing else. Only when the wake holds branchProtection: a person said yes to it in the Product Portal.",
+            "description": "Protect the default branch of an existing product's repo with the fleet's ruleset, and nothing else. Only when the wake holds branchProtection: a person said yes to it in the Product Portal. Call it in the same step as add_fleet_workflows, and after check_repo_access said ok when the wake holds repoAccess.",
             "parameters": {
                 "type": "object",
                 "properties": {

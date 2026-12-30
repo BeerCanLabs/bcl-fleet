@@ -354,7 +354,9 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "add_fleet_workflows", "protect_default_branch", "check_repo_access"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
-        self.assertIn("README.md", text)
+        self.assertLess(len(text), 18_000, "the factory cuts a result at 20,000 characters without saying so")
+        for t in names[1:]:
+            self.assertIn(t, text)
 
     # --- create_product_repo ---
 

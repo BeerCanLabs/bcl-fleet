@@ -73,6 +73,8 @@ export interface FlowRunRecord {
   purpose?: 'onboarding' | 'map-handoff';
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
+  /** The factory did not say which skill versions Flo has (setup/skill-versions.ts). Gone once her answer could be read. */
+  skillsUnread?: true;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
 }

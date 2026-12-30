@@ -25,6 +25,17 @@ export function adoptedSkills(answer: FactoryAnswer | null): Array<Record<string
   return Array.isArray(adopted) ? adopted.map(rec) : undefined;
 }
 
+/** Whether the factory does not say the version of a skill the agent needs. The agent is started all the same. */
+export function skillsUnread(role: 'flow' | 'archie', adopted: Array<Record<string, unknown>> | undefined): boolean {
+  return Object.keys(NEEDED_SKILLS[role]).some((id) => !(adopted ?? []).some((r) => (r.id ?? r.skillId) === id && VERSION.test(String(r.version))));
+}
+
+/** For an answer the portal cannot read, from an agent whose versions it could not read either. */
+export function maybeOldSkills(role: 'flow' | 'archie', name: string): string {
+  const needed = Object.entries(NEEDED_SKILLS[role]).map(([id, v]) => `${id} ${v}`).join(' and ');
+  return ` A possible cause: the factory did not say which skill versions ${name} has, and with skills older than ${needed} ${name} does not know how to answer. A factory admin can check this and run factory fleet upgrade.`;
+}
+
 /** Why the agent cannot be started yet, or undefined. A factory that does not say which versions it has stops nobody. */
 export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string): string | undefined {
   const old = Object.entries(NEEDED_SKILLS[role]).flatMap(([id, needed]) => {

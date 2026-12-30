@@ -225,6 +225,40 @@ class SheetTest(unittest.TestCase):
                         self.assertEqual(listed[name], rule.split("\n")[0].endswith("[owner]"), name)
                 self.assertEqual({n for n in every if n.startswith("hard-rules.md")} & set(listed), set(), "the hard rules are always read")
 
+    def test_an_event_adds_its_own_rule_and_what_its_events_share(self):
+        shared = "portal-wakes.md: The answer with a map"
+        for agent, events in {"flow": ["product-saved", "phase-start", "demo-changed"], "archie": ["prd-submitted", "map-comments-sent"], "thanos": ["deploy-failed"]}.items():
+            _, every = rules.sections_of(agent)
+            self.assertEqual([n for n in every if n.startswith("portal-wakes.md: ") and n != shared], [f"portal-wakes.md: {e}" for e in events])
+            for event in events:
+                with self.subTest(f"{agent} {event}"):
+                    core, _, names = call("rules_sheet", {"agent": agent, "event": event}).partition("## Your other rules")
+                    self.assertIn(every[f"portal-wakes.md: {event}"], core)
+                    self.assertEqual(every.get(shared, "no such rule") in core, agent == "archie")
+                    self.assertNotIn("Unknown event", core)
+                    self.assertLess(len(core + names), 14_000)
+                    for other in set(events) - {event}:
+                        self.assertNotIn(every[f"portal-wakes.md: {other}"], core)
+                        self.assertIn(other, names)
+
+    def test_an_unknown_event_is_said_and_the_names_are_listed(self):
+        plain = {a: call("rules_sheet", {"agent": a}) for a in ("flow", "archie", "cody")}
+        for agent, event, listed in (
+            ("flow", "product-save", "product-saved, phase-start, demo-changed"),
+            ("flow", "prd-submitted", "product-saved, phase-start, demo-changed"),
+            ("archie", "The answer with a map", "prd-submitted, map-comments-sent"),
+            ("archie", "", "prd-submitted, map-comments-sent"),
+            ("flow", 7, "product-saved, phase-start, demo-changed"),
+            ("flow", ["phase-start"], "product-saved, phase-start, demo-changed"),
+            ("cody", "phase-start", "none"),
+        ):
+            with self.subTest(f"{agent} {event}"):
+                said = call("rules_sheet", {"agent": agent, "event": event})
+                note = re.search(r"## Unknown event\n\n.*\n\n", said).group(0)
+                self.assertIn(f"no rule for the event {json.dumps(str(event))}. The events it has: {listed}.", note)
+                self.assertEqual(said.replace(note, ""), plain[agent], "the rest is what every piece of work gets")
+        self.assertEqual(call("rules_sheet", {"agent": "flow", "event": None}), plain["flow"])
+
     def test_every_rule_can_be_got_by_its_name_and_nothing_is_cut(self):
         for agent in AGENTS:
             whole = (HERE / "sheets" / f"{agent}.md").read_text(encoding="utf-8")

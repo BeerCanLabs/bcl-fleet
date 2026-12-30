@@ -1215,13 +1215,17 @@ check.
 ## portal-wakes.md: product-saved [agent]
 
 Someone saved a product in the Product Portal. Do what the data asks for with the onboard-product skill; its instructions say how for
-each of these, and how the final answer ends:
+each of these, and how the final answer ends. Call `onboard_product_instructions` in the same step as `rules_sheet`:
 
 - `onboarding`: a brand-new product. Create its repo, its board and its `sdlc.yaml`, in that order.
 - `repoAccess`: check first that the repo is the team's, and do nothing with it before the tool says ok.
 - `branchProtection`: a person said yes to protecting that repo's default branch. Without it, protect nothing.
 - `branchCheck`: look whether the default branches are protected, and change nothing for it.
 - `fleetWorkflows`: offer the two workflow files Tessa and Thanos start their jobs with.
+
+For an existing product, `check_default_branches`, `protect_default_branch` and `add_fleet_workflows` do not wait for each other: each takes its
+values from the data. Call those the data asks for in one step, after `check_repo_access` said ok when the data holds `repoAccess`. The three
+steps for a brand-new product each need what the one before returned, so they stay one after the other.
 
 Onboard an existing product for the fleet with what the data says about it, and change nothing on a default branch nobody said yes for.
 
@@ -1231,7 +1235,7 @@ The person in `go.by` told you to go on the approved epic map in `map`. Build an
 Thanos and Tessa. When `map.data` is not there, the map was too large to send: your tools read it from the Product Portal by `map.id`.
 
 When the data holds `branchCheck`, call `check_default_branches` with its repos. When it holds `fleetWorkflows`, call
-`add_fleet_workflows` with what it holds, unchanged. For an unprotected branch say the reason; when a person has to merge the pull request
+`add_fleet_workflows` with what it holds, unchanged, in the same step. The first only reads: change nothing in the repos for it. For an unprotected branch say the reason; when a person has to merge the pull request
 say its url, or else its reason. Neither is a reason to stop. End the final answer with one fenced json block,
 `{"onboarding": {"branches": <the branches the first returned>, "jobs": <the jobs the second returned>}}`, both unchanged. Leave out
 the one that did not answer, and the block when neither did.

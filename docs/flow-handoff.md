@@ -56,7 +56,8 @@ told to use "only the values in onboarding", got no such values, and stopped wit
   `portal/test/short-messages.test.ts` keeps every message like that.
 - **Update the skills before the portal starts anyone.** An agent whose `rules` (or Flo's `onboard-product`) is older than
   `NEEDED_SKILLS` in `portal/src/setup/skill-versions.ts` is not started, and the page names the skill and the version. When the
-  factory does not say which versions an agent has, the agent is started. Order: `factory fleet upgrade`, approve and adopt the two
+  factory does not say which versions an agent has, the agent is started, and when its answer cannot be read the page names older skills
+  as a possible cause. Order: `factory fleet upgrade`, approve and adopt the two
   skills, then the portal; the older portal works with the newer skills.
 - Archie still gets the text of the intent map skill in the data when it is not confirmed that he has the latest one installed
   ([archie-intent-map.md](archie-intent-map.md), section 10). That is the one place where instructions still travel in a wake.
