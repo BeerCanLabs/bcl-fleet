@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { awsJobTrust } from '../src/agent-job.ts';
+import { awsJobTrust } from '../src/agent-workflows.ts';
 import { apply } from '../src/provision.ts';
 import { createCicdJob } from '../src/cicd-job.ts';
 import { validateEnvironment, type EnvironmentRecord } from '../src/record.ts';
