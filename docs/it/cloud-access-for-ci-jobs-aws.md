@@ -29,11 +29,13 @@ them: he may change what is called `bcl-...` and the networks he tagged himself.
 
   ```bash
   for r in $(aws iam list-roles --query "Roles[?starts_with(RoleName, 'bcl-')].RoleName" --output text); do
-    aws iam get-role --role-name "$r" --query "Role.PermissionsBoundary" --output text | grep -q bcl-fleet-boundary || echo "$r"
+    aws iam get-role --role-name "$r" --query "Role.PermissionsBoundary" --output text | grep -q bcl-fleet-boundary || [ "$r" = bcl-fleet-jobs ] || echo "$r"
   done
   ```
 
-- **Name the subnets of the other systems** in `ProtectedSubnets`, so that he can start no container or load balancer in them.
+- **Name every subnet of the other systems' networks** in `ProtectedSubnets`, so that he can start no container or load balancer in
+  them, and update the stack when they get a new one. Not tried in a real account yet: check once, with this role, that
+  `aws ecs create-service` and `aws elbv2 create-load-balancer` in such a subnet are refused.
 
 Look whether **IAM, Identity providers** lists `token.actions.githubusercontent.com`. When it does, say `no` in the last line.
 Then, with your own values and in the region of your products:
@@ -54,10 +56,11 @@ Leave out `ProtectedSubnets` in an account of its own. Or in the console: CloudF
 
 **An account that Thanos works in already:**
 
-1. Delete a `bcl-fleet-jobs` role that was made by hand, then create the stack.
-2. Give the limit to each role the list above still shows and that Thanos made, previews included. Without it he can no longer change or
-   remove their environments: `aws iam put-role-permissions-boundary --role-name <ROLE> --permissions-boundary arn:aws:iam::<ACCOUNT>:policy/bcl-fleet-boundary`
-3. Have him run `apply` and `cicd-create` for each environment once.
+1. Have him remove all previews. Then delete a `bcl-fleet-jobs` role that was made by hand, and create the stack.
+2. Give the limit to each role the list above still shows and that Thanos made, never to `bcl-fleet-jobs` itself. Without it he can no longer
+   change their environments: `aws iam put-role-permissions-boundary --role-name <ROLE> --permissions-boundary arn:aws:iam::<ACCOUNT>:policy/bcl-fleet-boundary`
+3. Have him run `apply` and `cicd-create` for each environment once, also before removing one: an environment from before cannot be
+   removed until then.
 
 ## 3. What each condition keeps out
 

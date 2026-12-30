@@ -152,7 +152,9 @@ Resources:
                   - ec2:DescribeAccountAttributes
                   - ec2:DescribeAddresses
                   - ec2:DescribeAvailabilityZones
+                  - ec2:DescribeInstances
                   - ec2:DescribeInternetGateways
+                  - ec2:DescribeIpamPools
                   - ec2:DescribeNetworkAcls
                   - ec2:DescribeNetworkInterfaces
                   - ec2:DescribeRouteTables
@@ -161,7 +163,9 @@ Resources:
                   - ec2:DescribeSubnets
                   - ec2:DescribeTags
                   - ec2:DescribeVpcAttribute
+                  - ec2:DescribeVpcEncryptionControls
                   - ec2:DescribeVpcs
+                  - ec2:DescribeVpnGateways
                   - ecr:GetAuthorizationToken
                   - ecs:DescribeTaskDefinition
                   - ecs:DescribeTasks
