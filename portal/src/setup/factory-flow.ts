@@ -176,7 +176,9 @@ export function onboardingReport(result: unknown): OnboardingReport {
     // What she was given, quoted back: it names the repo she was to create, and is no answer.
     if (GIVEN_ONLY.some((k) => k in src)) return null;
     const str = (k: string) => typeof src[k] === 'string' && (src[k] as string).trim() ? (src[k] as string).trim() : undefined;
-    const r: OnboardingReport = { repo: str('repo'), board: str('board'), boardUrl: str('boardUrl'), sdlcCommit: str('sdlcCommit') };
+    // A tool's own answer copied in whole holds the same value one level down.
+    const of = (k: string, field: string) => { const v = rec(src[k])[field]; return typeof v === 'string' && v.trim() ? v.trim() : undefined; };
+    const r: OnboardingReport = { repo: str('repo') ?? of('repo', 'fullName'), board: str('board') ?? of('board', 'board'), boardUrl: str('boardUrl') ?? of('board', 'url'), sdlcCommit: str('sdlcCommit') };
     const stopped = str('stopped');
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
