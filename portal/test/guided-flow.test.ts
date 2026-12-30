@@ -181,3 +181,14 @@ test('one request reads Flo\'s setup permission once, and the next request reads
   });
   assert.equal(s.fake.reads, 2);
 });
+
+test('an answer in words that holds something like a secret is not shown, and she is not quoted as saying so', async () => {
+  const s = await setup(WITH);
+  await s.start();
+  const token = 'ghp_' + 'a1B2c3D4e5'.repeat(4);
+  const run = await s.later({ state: 'DONE', result: { reply: `I stopped with the token ${token}` } });
+  assert.equal(run.state, 'failed');
+  assert.match(run.failure!, /What Flo answered is not shown: /);
+  assert.doesNotMatch(run.failure!, /She said/);
+  assert.equal(JSON.stringify(run).includes(token), false);
+});

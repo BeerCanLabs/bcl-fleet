@@ -3,7 +3,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resultTexts } from '../intake/archie-result.ts';
-import { findSecrets } from '../secrets/detect.ts';
+import { isHidden, keptText } from '../secrets/kept.ts';
 import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { flowAppOn, permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { FactoryClient } from './factory-client.ts';
@@ -13,7 +13,6 @@ import { githubWebOrigin } from './github-urls.ts';
 import { pickInstalledAgent } from './installed-agent.ts';
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const noCodes = (text: string): string => text.replace(/fleet-owner-[A-Za-z0-9-]+/g, '(code)');
 /** What Flo said in words when her result holds no onboarding answer; '' when the factory kept only its own summary. */
 function wordsOf(result: string | undefined): string {
   let text = (result ?? '').trim();
@@ -33,7 +32,6 @@ export function permissionReads(): <T>(work: () => T) => T {
   const store: PermissionReads = new WeakMap();
   return (work) => permissionContext.run(store, work);
 }
-const HIDDEN_ERROR = 'The reason the factory gave is not shown: it holds something that looks like a password or key. Read it in the factory.';
 
 /** How far an onboarding run is, from the stages the factory records. */
 export function onboardingStage(run: Record<string, unknown>): string {
@@ -102,7 +100,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
       if (lacking?.kind === 'add') {
         const run: FlowRunRecord = {
           runId: '', state: 'failed', progress: 'Flo was not started.', startedBy: auth.principal, purpose: 'onboarding',
-          failure: `Flo was not started, because her GitHub App${appName(lacking)} does not have Administration (write), which she needs to create ${plan.repo}. Add it on GitHub, accept the change on ${lacking.org}, then start Flo again.`,
+          failure: `Flo was not started, because her GitHub App${appName(lacking)} does not have Administration (write), which she needs to create or set up ${plan.repo}. Add it on GitHub, accept the change on ${lacking.org}, then start Flo again.`,
           onboarding: { planned: { org: plan.org, repo: plan.repo, boardTitle: plan.boardTitle }, report: { stopped: 'app_cannot_create_repos' }, permission: lacking },
         };
         await this.opts.registry.recordFlowRun(p.productId, run);
@@ -131,9 +129,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     if (told.state === 'failed' && told.runId && /^[A-Z_]+$/.test(told.failure ?? '')) {
       const said = rec((await this.factoryRun(told.runId, auth))?.result).error;
       if (typeof said === 'string' && said) {
-        // Checked before it is cut, so the failed run can still be stored.
-        const failure = noCodes(said).slice(0, 500);
-        return { ...told, failure: findSecrets(said).length || findSecrets(failure).length ? HIDDEN_ERROR : failure };
+        return { ...told, failure: keptText(said, 500, 'The reason the factory gave') };
       }
     }
     return told;
@@ -174,7 +170,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     if (help?.kind === 'add') {
       return {
         ...run,
-        failure: `Flo's run ${run.runId} ended without an answer, and her GitHub App${appName(help)} does not have Administration (write), which she needs to create ${planned.repo}. Add it on GitHub, accept the change on ${help.org}, then start Flo again.`,
+        failure: `Flo's run ${run.runId} ended without an answer, and her GitHub App${appName(help)} does not have Administration (write), which she needs to create or set up ${planned.repo}. Add it on GitHub, accept the change on ${help.org}, then start Flo again.`,
         onboarding: { ...o, report: { noAnswer: true, stopped: 'app_cannot_create_repos' }, permission: help },
       };
     }
@@ -182,7 +178,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     return {
       ...run,
       failure: words
-        ? `Flo's run ${run.runId} ended without an onboarding answer the portal can read, so nothing was recorded for ${p.name}. She said: "${words}" Put that right and start Flo again; each step is safe to repeat.`
+        ? `Flo's run ${run.runId} ended without an onboarding answer the portal can read, so nothing was recorded for ${p.name}. ${isHidden(words) ? words : `She said: "${words}"`} Put that right and start Flo again; each step is safe to repeat.`
         : `Flo's run ${run.runId} ended without an answer, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
       onboarding: { ...o, report: { noAnswer: true } },
     };
