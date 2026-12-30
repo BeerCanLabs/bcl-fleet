@@ -55,8 +55,9 @@ export async function wakeThanos(f: DeployFailure, env: NodeJS.ProcessEnv = proc
     ...(f.repo ? { repo: f.repo } : {}), ...(f.pr ? { pr: f.pr } : {}), ...(f.sha ? { head_sha: f.sha } : {}),
     payload: { environment: f.environment, reason, ...(f.cloud ? { cloud: f.cloud } : {}), ...(f.url ? { url: f.url } : {}), ...(build ? { build } : {}), ...(image ? { image_build: image } : {}) },
   };
-  // The factory gives an agent only the message, so the event is in it as well.
-  const message = `The CI/CD deploy of ${f.product} to ${f.environment} failed. The event says for which commit and why. Find the cause, fix what is yours to fix, and file a ticket for the rest. The event: ${JSON.stringify(event)}`;
+  // The factory gives an agent only the message, so the event is in it as well. What Thanos does about it is in his rules
+  // (process/portal-wakes.md), not here.
+  const message = `The CI/CD deploy of ${f.product} to ${f.environment} failed. Please look into it. The event: ${JSON.stringify(event)}`;
   const body = JSON.stringify({ source: 'cicd-deploy', event, message });
   try {
     const r = await fetch(`${base}/api/v1/hooks/${encodeURIComponent(agent)}`, {
@@ -109,7 +110,7 @@ export function wakeCommand(o: { done: string; stage: string; build: string; ima
   const key = 'deploy-failed:' + (o.image ? `\${${o.image.slice(1)}:-${o.build}}` : o.build);
   const at = esc('$(date -u +%Y-%m-%dT%H:%M:%SZ)');
   const event = `{"type":"deploy-failed","id":"${key}","at":"${at}","product":"${o.product}"${o.repo ? `,"repo":"${o.repo}"` : ''}${o.sha ? `,"head_sha":"${o.sha}"` : ''},"payload":{"environment":"${o.environment}","reason":"the job stopped: ${o.stage}","build":"${o.build}"${o.image ? `,"image_build":"${o.image}"` : ''}}}`;
-  const body = `{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Read the log of the build, fix what is yours to fix, and file a ticket for the rest. The job stopped: ${o.stage}. Build: ${o.build}.${o.repo ? ` Repo: ${o.repo}.` : ''}${o.sha ? ` Commit: ${o.sha}.` : ''}"}`;
+  const body = `{"source":"cicd-deploy","event":${event},"message":"The CI/CD deploy of ${o.product} to ${o.environment} stopped. Please look into it. The job stopped: ${o.stage}. Build: ${o.build}.${o.repo ? ` Repo: ${o.repo}.` : ''}${o.sha ? ` Commit: ${o.sha}.` : ''}"}`;
   return `test -f ${o.done} || {
 missing=
 for t in ${NEEDS}; do command -v ${esc('$t')} > /dev/null || missing="${esc('$missing $t')}"; done

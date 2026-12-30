@@ -82,7 +82,6 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
-- `untrustedData`: which fields hold text people wrote, and that Archie must not take instructions from it (section 10)
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
@@ -249,9 +248,8 @@ published the revised map.
 - `map`: `{ "id": <map id>, "revision": <current revision>, "data": <the current stored epic map> }`
 - `comments`: the unsent comments on the current revision, each `{ "author", "target": { "kind", "id" }, "text" }`
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`
-- `reply`: the intent map reply format (section 2), with an instruction to return the revised epic map
-- `message`: a plain sentence asking Archie to revise this epic map from the team's comments with the intent
-  map skill's revision loop, and to return the revised map in its final reply.
+- `message`: a plain sentence saying that the team sent comments on this epic map. How to revise it, and how the answer ends, is in
+  Archie's rules ([process/portal-wakes.md](../process/portal-wakes.md)).
 
 **Archie's revised map becomes the next revision.** When a team member opens the map page, or reads the
 product's maps, the portal refreshes an unfinished revision request from `GET /api/v1/runs/:id` with the
@@ -462,14 +460,14 @@ commit, and both of these hold:
   Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
   `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
 
-The message then tells Archie to use the installed skill, and to stop and say so if it is not there. A
+Archie's rules then say to use the installed skill, and to stop and say so if it is not there. A
 newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
 
 **Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The
 factory's skill check must also accept the intent map package before it can be adopted at all
 ([it/install-path.md](it/install-path.md), "Archie and the intent map skill").
 
-**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. `untrustedData` and
-`message` name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
-other work or how to reply. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
+**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. Archie's rules
+([process/portal-wakes.md](../process/portal-wakes.md)) name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
+other work or how to reply; the message ends by saying the same of its data. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
 factory.

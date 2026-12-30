@@ -251,7 +251,8 @@ test('with a factory, sending comments starts Archie with the map, the comments 
     assert.equal(input.comments[0].author, 'user:pat.po');
     assert.equal(input.skill.id, 'intent-map');
     assert.match(input.skill.instructions, /Revision Loop/);
-    assert.match(input.message, /revision loop/);
+    assert.match(input.message, /revise the map with the intent-map skill/);
+    assert.match(readFileSync(new URL('../../skills/rules/sheets/archie.md', import.meta.url), 'utf8'), /map-comments-sent[\s\S]*revision loop: patch only what the comments change/);
 
     // The portal did not revise the map, and the comment is not marked sent yet.
     assert.equal(p.revisions.stored('pantry-list', 'epic-18').length, 1);

@@ -45,7 +45,7 @@ Education, budgets, and spending money.
 | working-agreement.md | agent | Secrets |
 | roles.md | agent | The six agents and Finley |
 | qa-browser.md | agent | Safety |
-| approval.md, definition-of-done.md, frontend.md, phase-breakdown.md, qa-contract.md, small-work.md, ux-designer-live.md, ux-designer-optional.md, ux-grooming.md, ux-verdict.md, dor.epic.yaml | agent | none |
+| approval.md, definition-of-done.md, frontend.md, phase-breakdown.md, portal-wakes.md, qa-contract.md, small-work.md, ux-designer-live.md, ux-designer-optional.md, ux-grooming.md, ux-verdict.md, dor.epic.yaml | agent | none |
 | approval-comment.md | dale | the whole file |
 | grooming.md, README.md, templates/ | not marked, so Dale's | |
 

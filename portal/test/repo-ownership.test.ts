@@ -542,7 +542,8 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   // Someone who may only write is enough to register the repo, and not to protect it.
   w.post(await codeFor(w, 'pat', 'old-shop'), 'a-writer', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
-  assert.match(w.wakes[0]!.message, /check_repo_access .*first.*onboard the product, and call protect_default_branch/);
+  assert.ok(w.wakes[0]!.repoAccess && w.wakes[0]!.branchProtection);
+  assert.match(readFileSync(SKILL + '/fleet-skill.yaml', 'utf8'), /repoAccess together with branchCheck or branchProtection\. Then check_repo_access comes first/);
   assert.equal((await w.look('old-shop')).product.repos[0], 'acme/old-shop');
   assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
   assert.deepEqual((await w.look('old-shop')).repoQuestion, { kind: 'protect', repo: 'acme/old-shop' });

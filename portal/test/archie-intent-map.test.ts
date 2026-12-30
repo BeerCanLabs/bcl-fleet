@@ -288,7 +288,8 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
     const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/<li><a href="[^"]*maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
     const wake = ff.calls.length;
     await draw(unnumbered('list', 'Keep a list'));
-    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /Leave epic\.number out/);
+    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /prd-submitted/);
+    assert.match(readFileSync(new URL('../../skills/rules/sheets/archie.md', import.meta.url), 'utf8'), /Leave `epic\.number` out while the epic has no issue/);
     assert.deepEqual(await listed(), ['epic-1 Keep a list']);
     await draw(unnumbered('list', 'Keep a list, redrawn'));
     assert.deepEqual(await listed(), ['epic-1 Keep a list, redrawn'], 'nobody approved the first, so it is drawn again');
