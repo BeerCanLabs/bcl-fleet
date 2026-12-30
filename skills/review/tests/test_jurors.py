@@ -38,7 +38,7 @@ def repo(posts=(), green=True, patch=PATCH, since="@@ -4,1 +4,2 @@\n four\n+five
 
 
 def run(answers: dict, juror, models=("model-a", "model-b", "model-c", "model-d"), **arguments):
-    with FakeGitHub(answers, {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(juror, models) as factory:
+    with FakeGitHub(answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(juror, models) as factory:
         got = json.loads(next(t for t in review.tools() if t["name"] == "review_run_jurors")["handler"]({"repo": REPO, "pr": PR, **arguments}, {}))
     return got, factory
 
@@ -148,14 +148,14 @@ class RoundTest(unittest.TestCase):
         self.assertEqual((got["error"], factory.started), ("input_invalid", []))
 
     def test_a_slow_start_is_one_run_and_not_started_again(self):
-        with FakeGitHub(repo(), {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
+        with FakeGitHub(repo(), {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
             factory.start_seconds = 0.6
             got = json.loads(review.run_jurors({"repo": REPO, "pr": PR, "config": {"juror_timeout_seconds": 5}}, {}))
         self.assertEqual((got["outcome"], got["started"], len(factory.started)), ("answered", 3, 3))
 
     def test_a_start_whose_answer_is_lost_is_counted_and_not_made_twice_at_once(self):
         for lost in ("cut", 502, 504):
-            with self.subTest(lost), FakeGitHub(repo(), {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
+            with self.subTest(lost), FakeGitHub(repo(), {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing) as factory:
                 factory.lose_starts = [lost] * 3
                 got = json.loads(review.run_jurors({"repo": REPO, "pr": PR, "config": {"juror_timeout_seconds": 1.5}}, {}))
             self.assertEqual((got["outcome"], got["started"], len(factory.started)), ("answered", 6, 6))

@@ -19,7 +19,7 @@ class GateToolTest(unittest.TestCase):
         shared = json.loads((HERE / "fixtures" / "pin_check.json").read_text(encoding="utf-8"))
         self.assertGreater(len(shared["cases"]), 10)
         for case in shared["cases"]:
-            env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+            env = {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
             with self.subTest(case["name"]), FakeGitHub({**shared["github"], **case["github"]}, env) as github:
                 got = json.loads(call(review, "review_pin_check", {"repo": case["repo"], "pr": case["pr"]}))
                 self.assertEqual(got["ok"], "error" not in case["expect"], got)

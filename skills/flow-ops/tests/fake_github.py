@@ -49,7 +49,7 @@ class FakeGitHub:
     def __enter__(self):
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.saved = dict(os.environ)
-        os.environ.pop("FLEET_REVIEWER_LOGIN", None)
+        os.environ.pop("SDLC_REVIEWER_LOGIN", None)
         os.environ.update({"GITHUB_BASE_URL": self.url, "FACTORY_RUN_TOKEN": RUN_TOKEN, "NO_PROXY": "127.0.0.1", **self.env})
         return self
 

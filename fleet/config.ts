@@ -7,7 +7,7 @@ export interface FleetNameConfig {
   company?: string;
   /** The Product Portal image, pinned by digest, that the install runs at <factory>/fleet (map d11). */
   portalImage?: string;
-  /** The reviewer's GitHub login, set on Flo as FLEET_REVIEWER_LOGIN. */
+  /** The reviewer's GitHub login, set on Flo as SDLC_REVIEWER_LOGIN. */
   reviewerLogin?: string;
   existing_agents?: Partial<Record<'conductor' | 'ops-leader' | 'finops' | 'architect', string>>;
   finops?: { name?: string };

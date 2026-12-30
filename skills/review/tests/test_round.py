@@ -27,7 +27,7 @@ class Live(FakeGitHub):
     """Keeps what is posted, so the next read shows it. `lose` drops the answers to that many writes after they happened."""
 
     def __init__(self, answers, lose=0, drop=0, refuse=None):
-        super().__init__(answers, {"FLEET_REVIEWER_LOGIN": REV["login"]})
+        super().__init__(answers, {"SDLC_REVIEWER_LOGIN": REV["login"]})
         self.used = False
         self.writes, self.lose, self.drop, self.refuse = [], lose, drop, refuse
         self.real = fleet_write.send

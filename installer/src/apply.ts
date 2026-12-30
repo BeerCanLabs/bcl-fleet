@@ -62,7 +62,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     if (created.status !== 200 && created.status !== 201) throw new Error(`create ${w.id} failed (HTTP ${created.status})`);
     if (w.policy) {
       const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/policy`, w.policy);
-      if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status})`);
+      if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status}${errorOf(put.body) ? `, ${safeFactoryError(errorOf(put.body), tokens)}` : ''})`);
     }
     return 'created';
   }
@@ -72,7 +72,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     const body = { ...w.policy, ...(typeof revision === 'string' ? { revision } : {}) };
     const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/policy`, body);
     if (put.status === 409) throw new Error(`policy for ${w.id} changed since the plan; re-run to re-plan`);
-    if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status})`);
+    if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status}${errorOf(put.body) ? `, ${safeFactoryError(errorOf(put.body), tokens)}` : ''})`);
     return 'updated';
   }
   if (w.kind === 'name' && w.name) {

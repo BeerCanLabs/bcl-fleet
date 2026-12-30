@@ -95,7 +95,10 @@ export async function startFactoryDouble(opts: {
         }
         if (req.method === 'GET' && parts[4] === 'policy') return send(res, 200, agent.policy);
         if (req.method === 'PUT' && parts[4] === 'policy') {
-          agent.policy = await body(req) as Record<string, unknown>;
+          const policy = await body(req) as Record<string, unknown>;
+          const odd = Object.keys((policy.env as object | undefined) ?? {}).find((name) => !name.startsWith('SDLC_'));
+          if (odd) return send(res, 400, { error: `env name ${odd} is not allowed: names start with SDLC_` });
+          agent.policy = policy;
           return send(res, 200, agent.policy);
         }
         if (req.method === 'POST' && parts[4] === 'wake') {

@@ -593,7 +593,7 @@ warning before they write. Add the entry again on the factory after the upgrade.
 ### The reviewer's GitHub login
 
 Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
-records an epic review only from a report by it. Each reads `FLEET_REVIEWER_LOGIN` on its own agent, or
+records an epic review only from a report by it. Each reads `SDLC_REVIEWER_LOGIN` on its own agent, or
 `review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
 login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
 

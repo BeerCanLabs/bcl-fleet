@@ -581,6 +581,9 @@ export class FakeFactory {
       this.beforePolicyWrite?.(a.id);
       const { revision, ...policy } = body;
       if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
+      // As the factory does: one env name outside its prefix refuses the whole policy.
+      const oddEnv = Object.keys((policy.env as object | undefined) ?? {}).find((name) => !name.startsWith('SDLC_'));
+      if (oddEnv) return this.json(res, 400, { error: `env name ${oddEnv} is not allowed: names start with SDLC_` });
       if (policy.teams !== undefined && !this.opts.teams) return this.json(res, 400, { error: 'unknown policy field teams' });
       const unknownTeam = (policy.teams as string[] | undefined)?.find((t) => !this.teams.has(t));
       if (unknownTeam) return this.json(res, 422, { error: 'unknown_team', team: unknownTeam });

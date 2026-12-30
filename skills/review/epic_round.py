@@ -76,7 +76,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     default = text(rec(read(f"/repos/{repo}")).get("default_branch"))
     reviewer = reviewer_login(read_settings(repo, default))
     if not reviewer:
-        raise GateReadError("reviewer_identity_not_configured", "Set FLEET_REVIEWER_LOGIN or review.reviewer_login, so the rounds of this epic can be found.")
+        raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so the rounds of this epic can be found.")
     said, is_open = epic_jurors._text_now(repo, epic)
     sha, map_text = epic_jurors._hash(said), _map(repo, epic, default)
     map_sha = hashlib.sha256(map_text.encode("utf-8")).hexdigest()

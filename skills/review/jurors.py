@@ -483,7 +483,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     if not voting:
         reviewer = reviewer_login(settings)
         if not reviewer:
-            raise GateReadError("reviewer_identity_not_configured", "Set FLEET_REVIEWER_LOGIN or review.reviewer_login, so earlier rounds can be found.")
+            raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so earlier rounds can be found.")
         last = _last_reviewed(pull, reviewer)
         round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
         if last and previous_kept is None:

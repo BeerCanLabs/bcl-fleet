@@ -139,7 +139,7 @@ When a person has accepted every late blocker of a head that was sent back for n
 `late_blocker_accepted` with their ids. Flo hands the pull request to Rev again, and Rev counts the same round
 once more without them. On a factory `review_run_round` does that by itself, with no new juror. Nobody has to ask for that, and no step waits for an acceptance.
 
-- **Who counts as the reviewer** is the instance setting `FLEET_REVIEWER_LOGIN`, or `review.reviewer_login` in
+- **Who counts as the reviewer** is the instance setting `SDLC_REVIEWER_LOGIN`, or `review.reviewer_login` in
   `sdlc.yaml` on the default branch, for example `acme-rev[bot]`. With neither, the gate holds.
 - **Required checks** are those named by branch protection, by rulesets and by `required_checks` in that `sdlc.yaml`.
   When none is named, or the rulesets cannot be read, every check on the head has to pass and there has to be one.

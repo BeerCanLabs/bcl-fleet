@@ -62,7 +62,7 @@ def _before(repo: str, epic: int, limit: int) -> tuple[dict | None, dict]:
     """(the record of the last round that gave a verdict, the count of failed attempts), from Rev's reports on the epic."""
     reviewer = reviewer_login(read_settings(repo, text(rec(read(f"/repos/{repo}")).get("default_branch"))))
     if not reviewer:
-        raise GateReadError("reviewer_identity_not_configured", "Set FLEET_REVIEWER_LOGIN or review.reviewer_login, so earlier rounds can be found.")
+        raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so earlier rounds can be found.")
     last, events, team = None, [], {}
     for post in sorted(read_all(f"/repos/{repo}/issues/{epic}/comments"), key=lambda c: text(c.get("created_at"))):
         user, body = rec(post.get("user")), text(post.get("body"))
