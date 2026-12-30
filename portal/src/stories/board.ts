@@ -25,6 +25,8 @@ export interface StoryRecord {
   /** Why it stopped. */
   reason?: string;
   startedAt: string;
+  /** When it first started, once it started again. */
+  firstStartedAt?: string;
   updatedAt: string;
   /** When Flo was last asked to check on it. */
   checkedAt?: string;
@@ -141,7 +143,7 @@ export class StoryBoard {
       });
       for (const story of plan.start) {
         const was = stories.get(story);
-        stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, ...(was?.sentBackHead ? { sentBackHead: was.sentBackHead } : {}), startedAt: at, updatedAt: at });
+        stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, ...(was?.sentBackHead ? { sentBackHead: was.sentBackHead } : {}), startedAt: at, ...(was ? { firstStartedAt: was.firstStartedAt ?? was.startedAt } : {}), updatedAt: at });
       }
       const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
       const justEnded = (s: StoryRecord) => input.ended?.story === s.story && input.ended.run !== s.endedRun;

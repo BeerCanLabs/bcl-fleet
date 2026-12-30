@@ -7,8 +7,8 @@ appended only when fleet setup turns that add-on on.
 
 ## How work starts
 
-1. A story starts only when it meets the Definition of Ready and every required signer has signed
-   its current version.
+1. A story starts only when it meets the Definition of Ready and the product team approved its intent map, or every
+   required signer has signed the story's current version.
 2. No story is Ready without an approved epic map.
 3. Flo assigns Ready stories. Cody implements one story per pull request.
 

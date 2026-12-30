@@ -12,6 +12,6 @@ definition_of_ready:
     - id: epic-scope
       text: "In scope and out of scope listed"
     - id: epic-product-lens
-      text: "The product lens is signed on the current epic version"
+      text: "The product lens is signed on the current epic version, unless the team approved the epic's intent map in the Product Portal"
     - id: epic-map
       text: "The epic has an epic map that passes the validator and is approved by the product team at its current version"

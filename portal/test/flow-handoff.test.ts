@@ -1,4 +1,5 @@
 // Owner approves the map and tells Flo to go; the portal starts Flo in the factory (docs/flow-handoff.md, #105, #29).
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -212,7 +213,7 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     // Save started Flo in the factory, approval started nothing.
     assert.equal(ff.calls.length, 1);
     assert.equal(regBody.flowRun?.runId, 'run-1');
-    const saveInput = (ff.calls[0]!.body as { input: Record<string, unknown> }).input;
+    const saveInput = wokenWith((ff.calls[0]!.body as { input: Record<string, unknown> }).input);
     assert.deepEqual(saveInput.event, { type: 'product-saved', product: 'widget-shop' });
 
     const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
@@ -229,7 +230,7 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     const call = ff.calls[1]!;
     assert.match(call.path, /-flow\/wake$/);
     assert.ok(call.auth.startsWith('tok-'), 'wake uses the signed-in person\'s factory token');
-    const input = (call.body as { input: Record<string, any> }).input;
+    const input = wokenWith((call.body as { input: Record<string, any> }).input);
     assert.equal(input.event.type, 'phase-start');
     assert.equal(input.event.repo, 'example-org/widget-shop');
     assert.equal(input.go.by, 'user:pat.po');
@@ -279,7 +280,7 @@ test('a sign-off wakes Flo in the factory with the person\'s own authorization, 
     const call = ff.calls.at(-1)!;
     assert.match(call.path, /-flow\/wake$/);
     assert.ok(call.auth.startsWith('tok-'));
-    const { input } = call.body as { input: Record<string, any> };
+    const input = wokenWith((call.body as { input: Record<string, any> }).input);
     assert.deepEqual(input.event, { type: 'demo-changed', repo: 'example-org/widget-shop', product: 'widget-shop' });
     assert.deepEqual(input.demo, { map: MAP, demo, change: 'signed-off', note: 'It works.', by: 'user:pat.po' });
   } finally { await closeAll(app, ff.server); }
@@ -518,7 +519,7 @@ test('merge with guided setup: Save of a brand-new product wakes Flo in the fact
     assert.equal(reg.status, 201, await reg.clone().text());
     const wake = ff.calls.find((c) => c.path.endsWith('/wake'));
     assert.ok(wake, 'Save woke Flo in the factory');
-    const input = (wake!.body as { input: Record<string, any> }).input;
+    const input = wokenWith((wake!.body as { input: Record<string, any> }).input);
     assert.equal(input.event.type, 'product-saved');
     assert.equal(input.fleetConfiguration.github_org, 'example-org');
     assert.equal(input.fleetConfiguration.repo_name_rule, '{scope_id}');

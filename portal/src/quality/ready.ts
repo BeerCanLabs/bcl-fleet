@@ -9,6 +9,7 @@ import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
 import { isIntentMap } from '../dor/intent-map.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
+import { approvalIsFor } from '../intake/archie-result.ts';
 import { fromMapOn, placeNow } from '../maps/changed-map.ts';
 import { assertWithinLimits, parseLimitedJson, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
@@ -46,6 +47,8 @@ export interface LockedMap {
   mapId: string;
   /** What was approved. Missing on locks from before it was recorded. */
   contentHash?: string;
+  /** The epic issue its approval is for, once one was Ready with it. */
+  epicIssue?: number;
   data: unknown;
 }
 
@@ -54,6 +57,8 @@ export interface ReadyRecords {
   reviews: EpicReviewStore;
   /** The product's maps approved on their page, in the order they were approved. Asked only for a story of an intent map. */
   lockedMaps?: () => LockedMap[];
+  /** Keeps which epic issue a map's approval is for, and answers with the one that is kept: another request may have been first. */
+  tieEpic?: (mapId: string, epic: number) => number | undefined;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -106,9 +111,22 @@ class ApprovedMaps {
     return this.texts.get(text);
   }
 
-  /** Whether any map of the product with this content is approved: for an epic, which names no map. */
-  any(map: Record<string, unknown>): boolean {
-    return this.all.maps.some((m) => this.says(m.data as object) === this.says(map) && this.valid(m));
+  /** The approved map with this content: for an epic, which names no map. */
+  same(map: Record<string, unknown>): LockedMap | null {
+    return this.all.maps.find((m) => this.says(m.data as object) === this.says(map) && this.valid(m)) ?? null;
+  }
+
+  /**
+   * The epic issue that the approval of this map and of the others of its epic is for: the one the last approved map names, else
+   * the first that was Ready with it, else null. One approval is for one epic, so another epic cannot use it. A tie to the
+   * wrong epic is put right by approving a map that names the right one.
+   */
+  epicOf(mapId: string): number | null {
+    return approvalIsFor(this.all.maps, this.all.maps.find((m) => m.mapId === mapId), (m) => this.valid(m));
+  }
+
+  tie(mapId: string, epic: number): void {
+    this.all.maps.find((m) => m.mapId === mapId)!.epicIssue = epic;
   }
 
   /**
@@ -116,13 +134,13 @@ class ApprovedMaps {
    * epic. The last one counts when the story's demo is the same there. When it is not, the story is checked where it is, and
    * `changed` keeps it from being Ready.
    */
-  forStory(map: Record<string, unknown>, mapId: unknown, demo: unknown): { data: Record<string, unknown>; changed: string | null } | null {
+  forStory(map: Record<string, unknown>, mapId: unknown, demo: unknown): { mapId: string; data: Record<string, unknown>; changed: string | null } | null {
     const line = typeof mapId === 'string' ? fromMapOn(this.all.maps, mapId) : [];
     const [named, last] = [line[0], line.at(-1)];
     if (!named || !last || !this.valid(named) || !this.valid(last) || !line.some((m) => this.says(m.data as object) === this.says(map) && this.valid(m))) return null;
     const known = typeof demo === 'string' && ((named.data as { demos?: Array<{ id?: unknown }> }).demos ?? []).some((d) => d?.id === demo);
     const changed = known ? this.all.placeNow(named.mapId, demo as string).reason ?? null : null;
-    return { data: (known && changed === null ? last : named).data as Record<string, unknown>, changed };
+    return { mapId: named.mapId, data: (known && changed === null ? last : named).data as Record<string, unknown>, changed };
   }
 }
 
@@ -185,7 +203,8 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
   // An intent map is approved on its page, which locks it.
   const onIts = documents.map as unknown as Record<string, unknown>;
   const place = onPage && !isEpic ? approved.forStory(onIts, header?.map, header?.demo) : null;
-  const locked = onPage && isEpic ? (approved.any(onIts) ? onIts : null) : place?.data ?? null;
+  const epicsOwn = onPage && isEpic ? approved.same(onIts) : null;
+  const locked = epicsOwn ? onIts : place?.data ?? null;
   const changed = place?.changed ?? null;
   if (place) documents.map = place.data as never;
   const mapApproved = groomed || locked !== null;
@@ -203,7 +222,18 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     a.memberId === sig.signer && a.role === sig.role && a.version === sig.version
     && a.contentHash !== undefined && a.contentHash === records.approvals.getItem(product.productId, isEpic ? epicItemId(own!) : storyItemId(own!))?.contentHash);
 
-  const found = checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed } }, product);
+  // The team's approval of an intent map is its yes to the work of one epic, so nobody signs that work again.
+  const agreedMap = locked !== null && onIts.template === 'epic-map-v3' && changed === null && epicNumber ? epicsOwn?.mapId ?? place!.mapId : null;
+  let approvedFor = agreedMap === null ? null : approved.epicOf(agreedMap);
+  const check = (agreed: boolean) => checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed, agreed } }, product);
+  let agreed = agreedMap !== null && (approvedFor === null || approvedFor === epicNumber);
+  let found = check(agreed);
+  if (agreedMap !== null && approvedFor === null && found.ready) {
+    approvedFor = records.tieEpic?.(agreedMap, epicNumber!) ?? epicNumber!;
+    approved.tie(agreedMap, approvedFor);
+    if (approvedFor !== epicNumber) found = check(agreed = false);
+  }
+  if (agreedMap !== null && !agreed) found.warnings.push(`the approval of ${agreedMap} is for epic #${approvedFor}, so epic #${epicNumber} and its stories need signatures, or a map of their own`);
   const checked = changed === null ? found : { ...found, ready: false, errors: [...found.errors, changed] };
 
   const unverified: string[] = [];
@@ -224,7 +254,8 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     ctx: {
       ...documents,
       ...(s.epicReview ? { review: s.epicReview } : {}),
-      approval: {
+      agreed,
+      approval: agreed ? approval : {
         label: s.mapLabel === 'epic-map:approved' || s.mapLabel === 'epic-map:proposed' ? s.mapLabel : null,
         approved_version: s.mapApprovedVersion ?? null,
       },

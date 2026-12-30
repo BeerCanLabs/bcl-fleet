@@ -19,6 +19,7 @@ import type { FlowRunner } from '../src/setup/flow-run.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
+import { RunCostStore } from '../src/stories/run-costs.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
 
 const COMMIT = 'c'.repeat(40);
@@ -43,14 +44,14 @@ function map() {
 let now = Date.parse('2026-12-28T10:00:00Z');
 const clock = () => new Date((now += 1000)).toISOString();
 
-async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRunner?: FlowRunner) {
+async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRunner?: FlowRunner, runCosts = new RunCostStore()) {
   const drafts = new DraftStore();
   const registry = new InMemoryProductRegistry();
   await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'tl.lee', pm: 'pat.po', team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'dev.kim', role: 'developer' }] });
   drafts.publishFromArchie({ productId: 'shop', sessionId: 's', actor: 'archie', prdTitle: 'PRD', runId: 'r', initiative: null, epics: [{ epicNumber: 104, json: map() }] });
   const secret = (n: string) => `${n}-test-credential-0123456789abcdef`;
   const server = createPortal({
-    registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester', ...(flowRunner ? { flowRunner } : {}),
+    registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester', runCosts, ...(flowRunner ? { flowRunner } : {}),
     stories: new FileStoryBoard(dir, { now: clock }), locks: new MapLockStore({ dataDir: dir }), revisions: new MapRevisionStore({ dataDir: dir }),
     mapProgress: new MapProgressStore({ dataDir: dir, now: clock }),
     agentCredentials: new AgentCredentials(['flow', 'tessa', 'rev'].map((a) => `${a}=${secret(a)}`).join('\n')),
@@ -592,4 +593,30 @@ test('a story whose text names the new demo while it still runs on the old one e
       assert.deepEqual([next.start, next.waiting.map((w: Body) => w.reason)], [[], ready ? ['waits for the demo "Sign and deliver an event", which is not green yet'] : []]);
     } finally { p.close(); }
   }
+});
+
+test('the team sees what each story took and cost, from its first start; somebody asked to sign off does not', async () => {
+  const costs = new RunCostStore();
+  const p = await portal(undefined, undefined, costs);
+  const totals = async (who = 'pat.po') => (await p.as(who, 'GET', `/api/demos/shop/${MAP}`)).body.story_totals as Body[] | undefined;
+  try {
+    assert.deepEqual(await totals(), []);
+    await p.next([{ story: 11, ...at('d1') }, { story: 13, ...at('d3') }]);
+    const first = (await totals())!.find((s) => s.story === '#11')!;
+    assert.deepEqual([first.state, first.costUsd, first.runs, first.done], ['running', 0, 0, undefined]);
+    const row = (runId: string, story: string, costUsd: number, more: object = {}) => costs.record({ runId, productId: 'shop', story, costUsd, chargedAt: clock(), ...more });
+    await row('r1', '11', 0.25);
+    await row('r2', '11', 0.5, { factory: 'so-far' });
+    await row('r3', '13', 4);
+    await costs.record({ runId: 'r4', productId: 'other', story: '11', costUsd: 9, chargedAt: clock() });
+    // It gives its place back and starts again: the time still counts from the first start.
+    await p.flow('finish', { story: 11, outcome: 'released' });
+    await p.next([{ story: 11, ...at('d1') }]);
+    await p.done(11);
+    const done = (await totals())!.find((s) => s.story === '#11')!;
+    assert.deepEqual([done.state, done.started, done.costUsd, done.runs, done.soFar], ['done', first.started, 0.75, 2, true]);
+    assert.ok(done.done > done.started);
+    await p.as('pat.po', 'POST', `/api/demos/shop/${MAP}/delegations`, { demo: 'd2', to: { kind: 'person', id: 'out.sider' } });
+    assert.equal(await totals('out.sider'), undefined);
+  } finally { p.close(); }
 });

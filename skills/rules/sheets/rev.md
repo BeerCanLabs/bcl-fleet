@@ -289,6 +289,22 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
    PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
    the story is not Done. See [frontend.md](frontend.md).
 
+## definition-of-done.md: What a product that deploys looks like [agent]
+
+Thanos's deploy job builds and starts the product the same way every time. A product with `deploy.enabled` therefore has, on its
+default branch, from its first deployable story on:
+
+- **A `Dockerfile` at the root of the repo** that builds the whole product. Its base image is pinned to an exact version.
+- **A server that listens on port 8080**, on every address (`0.0.0.0`).
+- **`GET /health`**, which answers 200 with JSON: `status` is `ok`, and `sha` is the commit that runs, from the variable
+  `BUILD_SHA`. `database` is `reachable`, only when the database answered; when it does not answer, the status code is 503.
+  Every environment Thanos makes has a database, and a deploy whose health check does not say this counts as failed.
+- **Its database connection from `DB_HOST`, `DB_PORT` (5432 when it is not set), `DB_NAME`, `DB_USER` and `DB_PASSWORD`.**
+  `DB_HOST` can be a folder with a socket file instead of a host name. The product makes the tables it needs itself.
+
+Archie puts these in the acceptance criteria of the first story of a new product that deploys. That story comes before the
+others: they need it. Which part of the deploy uses each one is in [thanos-environments.md](../docs/thanos-environments.md).
+
 ## definition-of-ready.md: The epic gate [owner]
 
 A story is Ready only when **all** of these hold, on top of the fields, lenses and signatures:
@@ -315,6 +331,19 @@ of the epic loses Ready until the product team approves it again.
 Flo re-checks the gate on every `epic-map-changed` and `epic-map-approved` event, and the reference checker applies
 it with the epic, the map and the approval it is given; with none of them, a story is **not** Ready (fail closed).
 Nothing here defines how the product team grooms or collaborates on a map; only that its approval is required.
+
+## definition-of-ready.md: Stories of an approved intent map [owner]
+
+The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
+`dor.signers` says. (Decided by Dale Sackrider, December 29, 2026.) Everything else on this page still holds: the required fields,
+an answer to each lens, and Rev's clean review of the epic.
+
+- **Why:** the team aligns on the intent map, not on the details. Nobody has to agree to the exact words of a story, nor to its
+  architecture, security and testability answers. Rev and the jurors judge the pull request, and the team signs the demo off.
+- **One approval is for one epic:** the one the map names (`epic.number`), or, when it names none, the first epic that was
+  Ready with it. Another epic with the same map, or a later version of it, needs signatures or a map of its own. If the
+  wrong epic came first, the team approves a version of the map that names the right one.
+- **Not for** a map that is not approved, an older format (`epic-map-v1`, `epic-map-v2`), or a story whose demo was changed.
 
 ## epic-map.md: Parallel-build naming consistency [agent]
 
@@ -791,8 +820,8 @@ appended only when fleet setup turns that add-on on.
 
 ## working-agreement.md: How work starts [agent]
 
-1. A story starts only when it meets the Definition of Ready and every required signer has signed
-   its current version.
+1. A story starts only when it meets the Definition of Ready and the product team approved its intent map, or every
+   required signer has signed the story's current version.
 2. No story is Ready without an approved epic map.
 3. Flo assigns Ready stories. Cody implements one story per pull request.
 

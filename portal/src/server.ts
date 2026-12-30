@@ -47,7 +47,7 @@ import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult, epicIdOf, epicNumberIn, saidBy } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, saidBy } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -734,11 +734,11 @@ async function refreshArchieRunOnce(opts: {
       const approved = opts.locks.list(run.productId).flatMap((l) => {
         const n = epicNumberOfMapId(l.mapId);
         const data = opts.revisions.stored(run.productId, l.mapId).find((r) => r.revision === l.revision)?.data;
-        return n === null || l.mapId !== draftMapId(n) || !data ? [] : [{ epicNumber: n, json: data as Record<string, unknown> }];
+        return n === null || l.mapId !== draftMapId(n) || !data ? [] : [{ epicNumber: n, json: data as Record<string, unknown>, data, ...(l.epicIssue === undefined ? {} : { epicIssue: l.epicIssue }) }];
       });
       const map = intentMapFromResult(read.result, {
         maps: [
-          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json), approved: saidBy(a.json) })),
+          ...approved.map((a) => ({ n: a.epicNumber, epicId: epicIdOf(a.json), issue: epicNumberIn(a.json), approved: saidBy(a.json), approvedFor: approvalIsFor(approved, a) })),
           ...(opts.drafts.current(run.productId)?.maps ?? []).filter((m) => !approved.some((a) => a.epicNumber === m.epicNumber)).map((m) => ({ n: m.epicNumber, epicId: epicIdOf(m.json), issue: epicNumberIn(m.json), approved: null })),
         ],
         used: (n) => opts.revisions.has(run.productId, draftMapId(n)) || opts.locks.isLocked(run.productId, draftMapId(n)),
@@ -767,7 +767,7 @@ async function refreshArchieRunOnce(opts: {
         initiative: map.initiative,
         epics: map.epics.map((e) => ({ epicNumber: e.epicNumber, json: e.json })),
         links: map.links,
-        approved,
+        approved: approved.map((a) => ({ epicNumber: a.epicNumber, json: a.json })),
       });
       const locked: string[] = [];
       const store = (mapId: string, data: unknown) => {
@@ -1257,7 +1257,7 @@ export function createPortal(deps: PortalDeps) {
   const approvedMaps = (productId: string) => {
     const locked = locks.list(productId);
     const data = revisions.dataOf(productId, locked);
-    return locked.flatMap((l, i) => (data[i] === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data: data[i], ...(l.contentHash === undefined ? {} : { contentHash: l.contentHash }) }]));
+    return locked.flatMap((l, i) => (data[i] === undefined ? [] : [{ mapId: l.mapId, revision: l.revision, data: data[i], ...(l.contentHash === undefined ? {} : { contentHash: l.contentHash }), ...(l.epicIssue === undefined ? {} : { epicIssue: l.epicIssue }) }]));
   };
   /** What the demos of each approved map that counts now have come to. */
   const progressNow = (productId: string) => {
@@ -2322,6 +2322,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
         const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
           method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map: parts[3] ?? '', maps, who, body: () => body(req),
+          ...(product ? { costs: runCosts.listByProduct(product.productId) } : {}),
           // An agent that signs off has no sign-in to wake Flo with; it tells her itself (skills/qa).
           ...(product && session && flowRunner.demoChanged ? { tellFlo: async (change) => {
             try {
@@ -3413,6 +3414,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
           approvals, reviews: epicReviews,
           lockedMaps: () => approvedMaps(id),
+          tieEpic: (mapId, epic) => locks.tieEpic(id, mapId, epic),
         });
         return send(res, 200, {
           productId: id,

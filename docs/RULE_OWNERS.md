@@ -33,7 +33,7 @@ Education, budgets, and spending money.
 | File | Owner | Dale's sections inside it |
 |---|---|---|
 | hard-rules.md, secrets-rule.md, scale.md, work-online.md, self-check.md, severity-rubric.md, untrusted-text.md | dale | the whole file |
-| definition-of-ready.md | agent | The epic gate; Signers are configurable per product |
+| definition-of-ready.md | agent | The epic gate; Stories of an approved intent map; Signers are configurable per product |
 | epic-map.md | agent | Approval gate |
 | phases.md | agent | When a demo is green; Budget caps spend |
 | quality-dial.md | agent | Rev quality gate; Epic review; Merge gate |

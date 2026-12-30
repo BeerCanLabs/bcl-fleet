@@ -17,6 +17,8 @@ export interface MapLock {
   approvedBy: string;
   role: string;
   lockedAt: string;
+  /** The epic issue whose work this approval is for: the first one that was Ready with it. Not used once an approved map names its epic. */
+  epicIssue?: number;
   flow: FlowRunRecord;
 }
 
@@ -101,6 +103,16 @@ export class MapLockStore {
     this.locks.set(key(productId, mapId), next);
     this.save(productId);
     return structuredClone(next);
+  }
+
+  /** Says which epic issue the approval is for, and returns the one that is kept: the first one said. */
+  tieEpic(productId: string, mapId: string, epicIssue: number): number | undefined {
+    this.load(productId);
+    const found = this.locks.get(key(productId, mapId));
+    if (!found || found.epicIssue !== undefined) return found?.epicIssue;
+    this.locks.set(key(productId, mapId), { ...found, epicIssue });
+    this.save(productId);
+    return epicIssue;
   }
 
   /** What a page view learnt about a lock's run that is still going: kept in memory until the next save. */

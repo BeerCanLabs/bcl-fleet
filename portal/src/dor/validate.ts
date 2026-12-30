@@ -34,6 +34,11 @@ export interface EpicContext {
   /** Product team. Without it, signatures do not count (fail closed). */
   team?: TeamMember[];
   /**
+   * The portal has the team's approval of this epic's intent map, and it is for this epic: nobody signs again. Only the
+   * portal's own Ready check sets it, never a caller's word.
+   */
+  agreed?: boolean;
+  /**
    * Whether the signer gave this approval in the portal. When set, a signature without one does not count. A caller
    * that has no portal records leaves it out.
    */
@@ -85,6 +90,9 @@ export function checkStory(header: Record<string, unknown>, config: ProductConfi
     errors.push(...checkUxGrooming(header, config));
     errors.push(...checkStoryLayer(header));
   }
+
+  // The team approved what the story is for when it approved the intent map, so nobody signs the story again.
+  if (ctx.agreed) return { ready: errors.length === 0, errors, warnings };
 
   // Signers: every lens the product's Ready rule assigns must be signed by enough people whose
   // signature counts under the same identity rules as a grooming approval (team, role held, current version).
@@ -217,7 +225,7 @@ export function checkEpicReviewRecord(epicRef: string, ctx: EpicContext): string
 }
 
 /**
- * Readiness that starts the epic review: fields, product lens, and a valid map.
+ * Readiness that starts the epic review: fields, a valid map, and the product lens unless the team's approval of the map is known.
  * Team approval and a clean review come after the review, so they are not required here.
  */
 export function checkEpicReadyForReview(header: Record<string, unknown>, config: ProductConfig = DEFAULTS, ctx: EpicContext = {}): DorResult {
@@ -228,6 +236,7 @@ export function checkEpicReadyForReview(header: Record<string, unknown>, config:
   const placeholders = JSON.stringify(header).match(/<[^<>"]+>/g);
   if (placeholders) errors.push(`unfilled template placeholders: ${[...new Set(placeholders)].slice(0, 5).join(' ')}`);
   errors.push(...checkEpicGate('epic', header, ctx, { requireApproval: false, requireReview: false }));
+  if (ctx.agreed) return { ready: errors.length === 0, errors, warnings };
   const version = header.version as number;
   const sigs = ((header.signatures as Signature[] | undefined) ?? []).filter((s) => s && s.version === version);
   for (const rule of config.dor.signers) {

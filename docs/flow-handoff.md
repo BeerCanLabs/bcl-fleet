@@ -36,6 +36,20 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".
 
+## What the agent reads
+
+The factory gives an agent created from a configuration only the `message` of a wake's input. Seen on December 30, 2026: Flo was
+told to use "only the values in onboarding", got no such values, and stopped without creating the repo.
+
+- The portal writes the data into the message, as one JSON block after the text, for Flo and for Archie
+  (`portal/src/setup/wake-message.ts`). Beside the message it sends only `event`, `source`, `startKey` and `keepReply`,
+  which the factory and the portal read. Where these docs say that `input` has a field, an agent finds it in that block.
+- A message has at most 200,000 characters. An approved map that is too large for it is named without its content, and
+  Flo's tool reads it from the portal. Anything else that is too large starts nobody, and the page says so.
+- The agent's answer comes back as `reply` in the run's `result`. The portal asks for that with `keepReply: true`, because
+  its wakes have no channel to answer on. A factory that does not know `keepReply` keeps no answer: the portal then sees
+  that the run ended and not what the agent said.
+
 ## Stories of an approved intent map
 
 The map the owner approves on its page is an intent map (`epic-map-v3`), and approval locks that revision. The Ready check
@@ -53,8 +67,11 @@ owner decided on December 28, 2026 that this approval is enough for work to star
 - The map is approved before the epic and its stories have issues, so it does not list them. The epic lists its stories,
   and each story names the map's id in the portal (`map`, for example `epic-3`), the demo it is for (`demo`, the demo's
   `id`) and that demo's slice (`slice`, its `lane_id`).
-- Rev's review of the epic and the signatures are checked as before. A YAML epic map (`epic-map-v1`) approved as a
-  grooming item counts as before.
+- Rev's review of the epic is checked as before. Nobody signs the epic or its stories, because the team approved the map.
+  The approval is for the epic issue the map names (`epic.number`). When it names none, the lock keeps the first epic that
+  was Ready with it (`epicIssue`). Another epic cannot use it
+  ([definition-of-ready.md](../process/definition-of-ready.md#stories-of-an-approved-intent-map)).
+- A YAML epic map (`epic-map-v1`) approved as a grooming item, and the signatures of its stories, count as before.
 
 `GET /api/products/:id/map-approvals/:map` tells Archie and Flo whether a map is approved: `approved`, and when it is not, the
 `reason`. It is approved only when the locked revision is the current one and still says what was approved. The answer also

@@ -26,7 +26,6 @@ function mapErrors(map: IntentMap): string[] {
 export function checkIntentMap(map: IntentMap, epic: Record<string, unknown>, story: Record<string, unknown> | null): string[] {
   const errors = mapErrors(map);
   if (errors.length || !story) return errors;
-  // The signatures cover the story's text, so the story itself says which map it is on.
   if (typeof story.map !== 'string') errors.push('map is missing: the story names the approved epic map it is on, by its id in the portal');
   const ref = typeof story.ref === 'string' ? story.ref : '(none)';
   if (!(Array.isArray(epic.stories) && epic.stories.includes(ref))) errors.push(`story ${ref} is not one of the epic's stories`);

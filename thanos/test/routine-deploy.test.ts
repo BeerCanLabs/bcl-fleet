@@ -35,7 +35,7 @@ const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-p
 // An address of its own on this machine: the port is always 8080, and two runs of this suite may not meet.
 const APP_ADDRESS = `127.${1 + Math.floor(Math.random() * 254)}.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 
-interface Wake { path: string; delivery: string; input: { source: string; event: { id: string; type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } } } }
+interface Wake { path: string; delivery: string; input: { source: string; message: string; event: { id: string; type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } } } }
 /** The runs the factory started. */
 const wakes: Wake[] = [];
 let refused = 0;
@@ -185,6 +185,8 @@ for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, 
     const [w] = wakes;
     assert.deepEqual([w!.path, w!.input.source, w!.delivery], ['/api/v1/hooks/acme-thanos', 'cicd-deploy', createHash('sha256').update(w!.input.event.id).digest('hex')]);
     const e = w!.input.event;
+    // The factory gives Thanos only the message, so it says what the event says.
+    assert.ok(w!.input.message.includes(JSON.stringify(e)), w!.input.message);
     assert.deepEqual([e.type, e.product, e.repo, e.head_sha, e.payload.environment], ['deploy-failed', 'notes', REPO, SHA, 'test']);
     assert.match(e.payload.reason, /database reachable/);
     assert.match(e.payload.build!, /77$/);
@@ -261,6 +263,7 @@ test('AWS: a job started by hand, without an image build, has a key of its own',
   wakes.length = 0;
   await codeBuild(await machine(aws, { fail: '*nodejs.org*' }), true, '');
   assert.deepEqual(wakes.map((w) => w.input.event.id), ['deploy-failed:bcl-notes-test-deploy:77']);
+  assert.match(wakes[0]!.input.message, /The job stopped: [^.]+\. Build: bcl-notes-test-deploy:77\./);
 });
 
 test('text the deployed build answers with does not reach the agent', async () => {

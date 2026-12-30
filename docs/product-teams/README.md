@@ -4,7 +4,7 @@
 - **Tech lead:** sign in, open your product, record the repo (one in v1), and send the install link to the repo owner.
 - **Repo owner:** approve each fleet app's install (one approval per app).
 - **Done when:** every agent shows a green check.
-- Then: write stories with the DoR template and get them signed by your product's DoR signers.
+- Then: give a PRD and approve the intent map that Archie makes of it. Nobody signs the stories of an approved map.
 - If your fleet lists the optional cost module: record the product's cost center, get billing approved on that cost center, then activate. Work starts only while that billing stays approved. After a run finishes, its cost lands on the cost center and the team approves it.
 
 ## Reading the checks
@@ -86,7 +86,8 @@ so anyone on the team can see the state of the work without asking an agent. Det
 Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Tag the story
 `frontend` or `backend`. If the UI needs an API, write the contract story first and point the UI story at it.
 Write each acceptance criterion as Given / When / Then with something a person or a test can see. A front-end
-story names accessibility, a preview, and a visual or browser check. Your signers sign in the portal; a
+story names accessibility, a preview, and a visual or browser check. A story of an
+[approved intent map](../../process/definition-of-ready.md#stories-of-an-approved-intent-map) needs no signature. For any other, your signers sign; a
 change to the goal, criteria or scope after signing needs new signatures. Cody stays one coder for both layers
 ([`process/frontend.md`](../../process/frontend.md)).
 

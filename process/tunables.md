@@ -49,7 +49,7 @@ A phase is one dependency layer of an approved epic map: the longest chain of de
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `dor.template` | string | `story-v1` | Which story template the product uses. |
-| `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. |
+| `dor.signers` | list of `{role, lenses[], min}` | PO: product, design; tech lead: architecture, security, testability | Who signs which lens. Every lens must be covered. Not asked for a story of an [approved intent map](definition-of-ready.md#stories-of-an-approved-intent-map). |
 | `dor.allow_same_person_multiple_roles` | bool | `false` | One person may sign as two roles. |
 
 ## Tests of a repo

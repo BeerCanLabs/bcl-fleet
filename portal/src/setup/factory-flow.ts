@@ -11,13 +11,16 @@ import { findStartedRun, runLookupPath, StartAttempts, unknownStart } from './st
 import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInput } from './flow-run.ts';
 import { FlowRunError, repoExistsText } from './flow-run.ts';
 import { RepoOwnership, provenCheck, sameRepo, type OwnershipCheck } from './repo-ownership.ts';
-import { assertNoSecrets } from '../secrets/detect.ts';
+import { assertNoSecrets, findSecrets } from '../secrets/detect.ts';
+import { keptText } from '../secrets/kept.ts';
 import { REMOVE_SETUP_PERMISSION } from '../github/identities.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
+import { wakeFits, wakeInput } from './wake-message.ts';
+import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flo. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -190,19 +193,25 @@ function jobsReport(v: unknown): AgentJobsReport | undefined {
 
 export type OnboardingReport = FlowOnboardingReport;
 
+/** Fields of the `onboarding` that Flo is given, which her answer never has. */
+const GIVEN_ONLY = ['repoName', 'sdlcYaml', 'mark', 'commitMessage', 'visibility', 'baseBranch'];
+
 /** Flo's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
 export function onboardingReport(result: unknown): OnboardingReport {
   const pick = (v: unknown): OnboardingReport | null => {
     const o = rec(v);
     const inner = rec(o.onboarding);
     const src = Object.keys(inner).length ? inner : o;
+    // What she was given, quoted back: it names the repo she was to create, and is no answer.
+    if (GIVEN_ONLY.some((k) => k in src)) return null;
     const str = (k: string) => typeof src[k] === 'string' && (src[k] as string).trim() ? (src[k] as string).trim() : undefined;
     const r: OnboardingReport = { repo: str('repo'), board: str('board'), boardUrl: str('boardUrl'), sdlcCommit: str('sdlcCommit') };
     const stopped = str('stopped');
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
     const jobs = jobsReport(src.jobs);
-    if (!(r.repo || r.board || r.sdlcCommit || stopped || branches.length || jobs)) return null;
+    // The repo alone is no answer: she was given its name, and may only be quoting it.
+    if (!(r.board || r.sdlcCommit || stopped || branches.length || jobs || typeof src.repoExisted === 'boolean' || typeof src.branchProtected === 'boolean' || Object.keys(rec(src.ownership)).length)) return null;
     for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
     if (branches.length) r.branches = branches;
     if (jobs) r.jobs = jobs;
@@ -215,10 +224,18 @@ export function onboardingReport(result: unknown): OnboardingReport {
     }
     return r;
   };
-  if (result && typeof result === 'object') return pick(result) ?? {};
-  if (typeof result !== 'string' || !result.trim()) return {};
+  const direct = result && typeof result === 'object' ? pick(result) : null;
+  if (direct) return direct;
+  // The factory keeps an agent's answer as `reply` in the run's result.
+  const text = resultTexts(result).join('\n');
+  return text.trim() ? reportIn(text, pick) : {};
+}
+
+/** The last json object in a text that `pick` takes. */
+function reportIn(result: string, pick: (v: unknown) => OnboardingReport | null): OnboardingReport {
   const candidates: string[] = [result];
   for (const m of result.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1]!);
+  candidates.push(...openedJsonBlocks(result));
   const lastBrace = result.lastIndexOf('{"onboarding"');
   if (lastBrace >= 0) candidates.push(result.slice(lastBrace));
   for (const text of candidates.reverse()) {
@@ -258,10 +275,11 @@ function listOf(parts: string[]): string {
   return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** Without any one-time code, whatever shape the answer around it has. */
-const noCodes = (text: string): string => text.replace(/fleet-owner-[A-Za-z0-9-]+/g, '(code)');
-
 const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET', 'HEARTBEAT_LOST']);
+
+/** Flo's report without a field that looks like a secret: the record that would hold it refuses one. */
+const reportOf = (result: unknown): OnboardingReport =>
+  Object.fromEntries(Object.entries(onboardingReport(result)).filter(([, v]) => !findSecrets(v).length));
 
 /** Map a factory run record onto the portal's Flo run record. */
 export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string, now = Date.now()): FlowRunRecord {
@@ -275,14 +293,14 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   delete base.result;
   if (state === 'DONE') {
     const result = run.result;
-    const text = typeof result === 'string' ? result : result && typeof result === 'object' ? JSON.stringify(result) : '';
+    const text = resultTexts(result).join('\n') || (result && typeof result === 'object' ? JSON.stringify(result) : '');
     // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
-    const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: onboardingReport(result) } } : {};
-    return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: noCodes(text).slice(0, 2000) } : {}), ...onboarding };
+    const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: reportOf(result) } } : {};
+    return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: keptText(text, 2000, 'What Flo answered') } : {}), ...onboarding };
   }
   if (END_FAILED.has(state)) {
     const err = typeof run.error === 'string' && run.error ? run.error : state;
-    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: noCodes(err).slice(0, 500) };
+    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: keptText(err, 500, 'The reason the factory gave') };
   }
   if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
   if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };
@@ -325,6 +343,9 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
+    // A map too large for one wake is named without its content: her tool reads the approved map from the portal.
+    if (!wakeFits(input) && rec(input.map).data !== undefined) input = { ...input, map: { ...rec(input.map), data: undefined } };
+    if (!wakeFits(input)) return this.failure(by, 'Flo was not started.', 'What the portal has to tell Flo is more than the factory gives an agent at once (200,000 characters).');
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
       return this.failure(by, 'Flo was not started.',
@@ -342,7 +363,7 @@ export class FactoryFlowRunner implements FlowRunner {
       scope, agentId: flow, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
       send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
-        { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
+        { input: wakeInput({ ...input, startKey: key }) }, { 'idempotency-key': key }),
     });
     if (outcome.kind === 'unknown') {
       return { runId: '', state: 'unknown', progress: unknownStart('Flo', again, outcome.again), startedBy: by, ...extra,
@@ -526,6 +547,8 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const board = got.board && boardOrg && org ? got.board : '';
     const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
+    // Without this the portal cannot tell whether the repo is another team's, so it does not record it.
+    if (repo && got.repoExisted === undefined) return fail(`Flo's run ${id} in the factory did not say whether ${repo} existed before, so nothing was recorded for ${p.name}. Start Flo again; each step is safe to repeat.`);
     if (repo) {
       try {
         await this.o.registry.claimRepo(p.productId, repo);
@@ -711,7 +734,7 @@ export class FactoryFlowRunner implements FlowRunner {
     // What she saw counts, however the rest of the run ended; without an answer the earlier one is no longer sure.
     // A run that was to check a repo first may have stopped there, so its silence says nothing.
     if (record.onboarding?.branchCheck && !record.onboarding.checksRepo && next.state === 'failed') {
-      return this.withoutCode(await this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: onboardingReport(run.result) } }));
+      return this.withoutCode(await this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: reportOf(run.result) } }));
     }
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return this.withoutCode(next); // whatever became of the run, a code in its answer is not kept

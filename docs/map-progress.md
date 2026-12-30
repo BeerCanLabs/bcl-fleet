@@ -26,6 +26,16 @@ changed. `portal/src/maps/progress.ts` holds the rules; the first one that fits 
 A demo stops being done when one of its stories is reopened, a story is added to it or taken away, its checks fail, or the team takes the
 sign-off back. After rework, the checks run again and an interactive demo is tried again.
 
+## What each story took and cost
+
+Below the demos, the team sees each story of the map with when it started, how long it took and what it cost. Somebody who
+is only asked to sign off does not see this.
+
+- **Time:** from its first start until it was done, also when it stopped or was given back in between.
+- **Cost:** the runs for that story, as the factory measured them. A helper's run counts for the story of the run it helped: Cody, Rev and his jurors, Tessa, Thanos
+  and Flo. "So far" means that a run may still spend. Cloud resources are not in it, and neither are runs for the whole
+  phase or the epic.
+
 ## Which demo a story is for
 
 The story's header names the map and the demo ([flow-handoff.md](flow-handoff.md#stories-of-an-approved-intent-map)), and

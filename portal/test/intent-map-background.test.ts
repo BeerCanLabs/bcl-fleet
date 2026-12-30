@@ -1,13 +1,13 @@
 // The running Product Portal updates Intent Map to the latest BeerCanLabs/intent-map main on its own
 // (docs/it/install-path.md, "Intent Map as a core skill, and how it updates automatically"). The portal runs as
 // its own process; the factory and the intent-map source are local. No command is run while the portal runs.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -160,7 +160,7 @@ const submitForm = (base: string, cookie: string, prd: string) =>
     body: new URLSearchParams({ prd }), redirect: 'manual',
   });
 
-const lastWake = (calls: Call[]) => (calls.filter((c) => c.method === 'POST').at(-1)!.body as { input: Record<string, any> }).input;
+const lastWake = (calls: Call[]) => wokenWith((calls.filter((c) => c.method === 'POST').at(-1)!.body as { input: Record<string, any> }).input);
 
 test('a newer intent-map commit that appears while the portal runs is picked up on its own and sent to Archie with the skill files', { timeout: 90_000 }, async () => {
   const src = localSource();
@@ -204,12 +204,13 @@ test('a newer intent-map commit that appears while the portal runs is picked up 
     assert.equal(input.skill.commit, src.newer);
     assert.match(input.skill.instructions, /<!-- newer intent map -->/);
     assert.equal(input.skill.instructions, readFileSync(join(src.dir, 'SKILL.md'), 'utf8'));
-    // The skill's references and CLI travel with SKILL.md as text, and the files the CLI runs travel compressed, all unchanged.
+    // The skill's references travel with SKILL.md, unchanged. Its programs do not: Archie's own tools do their work.
     const files = input.skill.files as Record<string, string>;
-    for (const f of ['references/breakdown-rules.md', 'references/classification.md', 'references/data-contract.md', 'references/lanes-phases-initiatives.md', 'references/visual-spec.md', 'cli/map.py', 'cli/intent-map']) {
+    for (const f of ['references/breakdown-rules.md', 'references/classification.md', 'references/data-contract.md', 'references/lanes-phases-initiatives.md', 'references/visual-spec.md']) {
       assert.equal(files[f], readFileSync(join(src.dir, f), 'utf8'), f + ' is sent unchanged');
     }
     assert.match(files['references/breakdown-rules.md']!, /<!-- newer rules -->/);
+    assert.ok(Object.keys(files).every((f) => f.startsWith('references/')));
     assert.equal(input.skill.filesOmitted, undefined);
     assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024, 'the wake body fits the factory limit');
 
@@ -219,7 +220,7 @@ test('a newer intent-map commit that appears while the portal runs is picked up 
   }
 });
 
-test('a PRD too large to send cli as well still sends SKILL.md and the references, and names the files left out', { timeout: 60_000 }, async () => {
+test('a PRD too large to send the references as well still sends SKILL.md, and names the files left out', { timeout: 60_000 }, async () => {
   const src = localSource();
   const ff = await fakeFactory();
   const port = await freePort();
@@ -242,75 +243,12 @@ test('a PRD too large to send cli as well still sends SKILL.md and the reference
     await waitFor('the portal to start', () => log.includes('portal stub on'));
     const cookie = await factorySignIn(base);
     await register(base, cookie);
-    const res = await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(5600));
+    const res = await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(4700));
     assert.equal(res.status, 303, log);
     const input = lastWake(ff.calls);
-    const files = input.skill.files as Record<string, string>;
-    assert.ok(files['references/breakdown-rules.md'], 'references are kept');
-    assert.ok(Array.isArray(input.skill.filesOmitted) && input.skill.filesOmitted.includes('cli/map.py'), 'cli is left out and named');
-    assert.equal(files['cli/map.py'], undefined);
-    assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024);
-  } finally {
-    await stop(child);
-    await closeAll(ff.server);
-  }
-});
-
-test('Archie is sent the files cli/map.py runs, unchanged and compressed, and can unpack them and run the CLI', { timeout: 60_000 }, async () => {
-  const src = localSource();
-  const ff = await fakeFactory();
-  const port = await freePort();
-  const base = 'http://127.0.0.1:' + port;
-  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'portal-data-'));
-  let log = '';
-  const child = spawn(process.execPath, [SERVER], {
-    cwd: dataDir,
-    env: {
-      ...process.env,
-      PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_FACTORY_URL: ff.url, PORTAL_PUBLIC_URL: base,
-      BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir, BCL_INTENT_MAP_UPDATE: '', PORTAL_INTENT_MAP_CHECK_MINUTES: '0',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  child.stdout!.on('data', (d) => { log += d; });
-  child.stderr!.on('data', (d) => { log += d; });
-  try {
-    await waitFor('the portal to start', () => log.includes('portal stub on'));
-    const cookie = await factorySignIn(base);
-    await register(base, cookie);
-    const res = await submitForm(base, cookie, PRD);
-    assert.equal(res.status, 303, log);
-    const input = lastWake(ff.calls);
-    const archive = input.skill.filesArchive as { format: string; paths: string[]; sha256: string; data: string };
-    assert.equal(archive.format, 'json-map-gzip-base64');
-    const raw = gunzipSync(Buffer.from(archive.data, 'base64'));
-    assert.equal(createHash('sha256').update(raw).digest('hex'), archive.sha256);
-    const unpacked = JSON.parse(raw.toString('utf8')) as Record<string, string>;
-    const expected = execFileSync('git', ['-C', src.dir, 'ls-tree', '-r', '--name-only', src.head, 'core', 'render', 'schemas'], { encoding: 'utf8' }).trim().split('\n').sort();
-    assert.deepEqual(Object.keys(unpacked).sort(), expected);
-    assert.deepEqual([...archive.paths].sort(), expected);
-    for (const f of expected) {
-      const atCommit = execFileSync('git', ['-C', src.dir, 'show', src.head + ':' + f], { encoding: 'utf8' });
-      assert.equal(unpacked[f], atCommit, f + ' is sent unchanged');
-    }
-    assert.match(String(input.message), /skill\.filesArchive/);
-    // Unpack as the message tells Archie to, then run the skill's CLI.
-    const wd = mkdtempSync(join(tmpdir(), 'archie-skill-'));
-    writeFileSync(join(wd, 'SKILL.md'), input.skill.instructions);
-    for (const [f, v] of Object.entries(input.skill.files as Record<string, string>)) {
-      mkdirSync(join(wd, f, '..'), { recursive: true });
-      writeFileSync(join(wd, f), v);
-    }
-    for (const [f, v] of Object.entries(unpacked)) {
-      mkdirSync(join(wd, f, '..'), { recursive: true });
-      writeFileSync(join(wd, f), v);
-    }
-    writeFileSync(join(wd, 'example.json'), execFileSync('git', ['-C', src.dir, 'show', src.head + ':examples/webhook-delivery.json']));
-    assert.match(execFileSync('python3', ['cli/map.py', 'validate', 'example.json'], { cwd: wd, encoding: 'utf8' }), /^OK/);
-    execFileSync('python3', ['cli/map.py', 'render', 'example.json', '--format', 'html', '--theme', 'default', '--out', 'example.html'], { cwd: wd });
-    assert.ok(readFileSync(join(wd, 'example.html'), 'utf8').includes('<svg'), 'the CLI renders the map');
-    assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024, 'the wake body fits the factory limit');
+    assert.equal(input.skill.instructions, readFileSync(join(src.dir, 'SKILL.md'), 'utf8'));
+    assert.deepEqual(input.skill.files, {});
+    assert.ok(input.skill.filesOmitted.includes('references/breakdown-rules.md'), 'the references are left out and named');
   } finally {
     await stop(child);
     await closeAll(ff.server);
@@ -343,7 +281,7 @@ test('a PRD so large that even SKILL.md and the PRD do not fit is not sent, and 
     await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(7000));
     assert.equal(ff.calls.filter((c) => c.method === 'POST' && c.path.includes('-archie/')).length, 0, 'nothing over the factory limit is sent to Archie');
     const runs = readFileSync(join(dataDir, 'archie-runs.json'), 'utf8');
-    assert.match(runs, /too large to send to Archie: the factory accepts at most 256 KiB/);
+    assert.match(runs, /too large to send to Archie: the factory gives an agent at most 200,000 characters/);
   } finally {
     await stop(child);
     await closeAll(ff.server);
