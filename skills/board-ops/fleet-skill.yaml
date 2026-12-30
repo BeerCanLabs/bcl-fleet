@@ -1,5 +1,5 @@
 id: board-ops
-version: 0.7.3
+version: 0.7.4
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:
@@ -23,7 +23,7 @@ rules:
   - 'reason late_blocker_to_fix means a blocker found late is still in this head: the pull request goes back to Cody like any send-back (process/severity-rubric.md). Never ask a person to decide on it and never wait for one'
   - 'reason sent_back_in_the_same_round means that two rounds ran for this head at once and one of them kept a finding: the pull request goes back to Cody like any send-back, and the approval does not count'
   - 'on a pr-comment whose first line is "late blocker: accept", call board_ops_merge_gate. Reason late_blocker_accepted means every late blocker of this head was accepted: hand the pull request to Rev again at once (review-requested). Rev reads the acceptance from GitHub too. Never write that comment yourself'
-  - the reviewer it accepts is FLEET_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
+  - the reviewer it accepts is SDLC_REVIEWER_LOGIN (instance setting) or review.reviewer_login in sdlc.yaml on the default branch; with neither it holds
   - gate every qa-result with flow_ops_record_qa before moving a story to review; it asks board_ops_qa_gate and posts the record of a failure, which the count of failed attempts reads
   - hand a pull request to Tessa or Rev only when it is not a draft. A draft waits for Cody's self-check (process/self-check.md)
   - on every pr-updated, call board_ops_attempts. not_checked self_check_not_current means someone pushed after the self-check, for example with Update branch. Wake Cody to pull and run the self-check on the new commit, unless Cody is still at work on the story. Do the same when Tessa, Rev or flow_ops_record_qa names it. Nobody reviews the pull request before that

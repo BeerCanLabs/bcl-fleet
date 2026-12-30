@@ -1,8 +1,9 @@
-// Who counts as the reviewer: FLEET_REVIEWER_LOGIN on the agent, or review.reviewer_login in a repo's sdlc.yaml.
+// Who counts as the reviewer: SDLC_REVIEWER_LOGIN on the agent, or review.reviewer_login in a repo's sdlc.yaml.
 // Flo needs it for the merge gate and Rev to record an epic review (docs/it/install-path.md, "The reviewer's GitHub login"). The installer only passes on a
 // login it is given; it never works one out.
 
-export const REVIEWER_LOGIN_ENV = 'FLEET_REVIEWER_LOGIN';
+/** The factory takes only names that start with SDLC_ in an agent's policy, and refuses the whole policy for any other. */
+export const REVIEWER_LOGIN_ENV = 'SDLC_REVIEWER_LOGIN';
 
 /** A GitHub user login, or an app's bot login such as acme-rev[bot]. */
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/;

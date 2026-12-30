@@ -36,7 +36,7 @@ def github(posts=(), text=TEXT) -> dict:
 
 
 def run(answers: dict, juror, models=("model-a", "model-b", "model-c", "model-d"), **more):
-    with FakeGitHub(answers, {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(juror, models) as factory:
+    with FakeGitHub(answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(juror, models) as factory:
         got = json.loads(next(t for t in review.tools() if t["name"] == "review_run_epic_jurors")["handler"]({"repo": REPO, "epic": EPIC, **more}, {}))
     return got, factory
 

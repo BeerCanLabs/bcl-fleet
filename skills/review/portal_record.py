@@ -34,7 +34,7 @@ def _posted_record(repo: str, epic: int) -> tuple[dict, bool]:
     settings = read_settings(repo, text(rec(read(f"/repos/{repo}")).get("default_branch")))
     reviewer = reviewer_login(settings)
     if not reviewer:
-        raise GateReadError("reviewer_identity_not_configured", "The epic review was not recorded: nothing names Rev's GitHub login (FLEET_REVIEWER_LOGIN, or review.reviewer_login in sdlc.yaml).")
+        raise GateReadError("reviewer_identity_not_configured", "The epic review was not recorded: nothing names Rev's GitHub login (SDLC_REVIEWER_LOGIN, or review.reviewer_login in sdlc.yaml).")
     posted = [text(c.get("body")) for c in read_all(f"/repos/{repo}/issues/{epic}/comments") if same_login(text(rec(c.get("user")).get("login")), reviewer)]
     latest = next((body for body in reversed(posted) if _RECORD_LIKE.search(body)), None)
     if latest is None:

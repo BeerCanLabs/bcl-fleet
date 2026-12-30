@@ -21,7 +21,7 @@ class GateToolTest(unittest.TestCase):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         self.assertGreater(len(shared["cases"]), 10)
         for case in shared["cases"]:
-            env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+            env = {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
             with self.subTest(case["name"]), FakeGitHub({**shared["github"], **case["github"]}, env) as github:
                 got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": case["pr"]}))
                 self.assertEqual(got["ok"], "error" not in case["expect"], got)
@@ -36,7 +36,7 @@ class GateToolTest(unittest.TestCase):
         path = f"/repos/{case['repo']}/issues/7/comments?per_page=100&page=1"
         failed = lambda n: {"user": {"login": "acme-flo[bot]", "type": "Bot"}, "created_at": f"2026-01-01T00:00:0{n}Z", "body": fleet_attempts.qa_comment(
             {"pr": 7, "story": 1, "head_sha": f"{n:040x}", "criteria": [{"id": "AC1", "criterion": "works", "result": "fail"}]})}
-        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        env = {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
         for failures, reason in ((4, case["expect"]["reason"]), (5, "story_stopped")):
             with FakeGitHub({**github, path: [*github[path], *map(failed, range(failures))]}, env):
                 got = json.loads(call(board_ops, "board_ops_merge_gate", {"repo": case["repo"], "pr": 7}))
@@ -47,7 +47,7 @@ class GateToolTest(unittest.TestCase):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
         github, repo = {**shared["github"], **case["github"]}, f"/repos/{case['repo']}"
-        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        env = {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
         pull, reviews = github[f"{repo}/pulls/7"], f"{repo}/pulls/7/reviews?per_page=100&page=1"
         head, base = pull["head"]["sha"], pull["base"]["ref"]
         said = lambda t: {"content": base64.b64encode(t.encode()).decode()}
@@ -77,7 +77,7 @@ class GateToolTest(unittest.TestCase):
         shared = json.loads((HERE / "fixtures" / "merge_gate.json").read_text(encoding="utf-8"))
         case = next(c for c in shared["cases"] if c["expect"].get("merge") and c["pr"] == 7)
         github, repo, page = {**shared["github"], **case["github"]}, f"/repos/{case['repo']}", "?per_page=100&page=1"
-        env = {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
+        env = {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}
         bot = {"login": "acme-flo[bot]", "type": "Bot"}
         failed = [{"user": bot, "created_at": f"2026-01-01T00:00:0{n}Z", "body": fleet_attempts.qa_comment({"pr": 5, "story": 22, "head_sha": f"{n:040x}", "criteria": []})} for n in range(5)]
         old = {"event": "cross-referenced", "actor": bot, "source": {"issue": {"number": 5, "pull_request": {}, "user": bot, "body": "Closes #22", "repository": {"full_name": case["repo"]}}}}

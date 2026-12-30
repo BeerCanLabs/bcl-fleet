@@ -72,7 +72,7 @@ def merge_case(**change):
     cases = shared("merge_gate.json")
     case = next(c for c in cases["cases"] if c["expect"].get("merge") and c["pr"] == 7)
     answers = {**cases["github"], **case["github"], f"/repos/{case['repo']}": {"allow_merge_commit": True}, **change}
-    return Live(answers, {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}), case["repo"], case["expect"]["head_sha"]
+    return Live(answers, {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {}), case["repo"], case["expect"]["head_sha"]
 
 
 class MergeTest(unittest.TestCase):
@@ -80,7 +80,7 @@ class MergeTest(unittest.TestCase):
         cases = shared("merge_gate.json")
         self.assertGreater(len(cases["cases"]), 10)
         for case in cases["cases"]:
-            live = Live({**cases["github"], **case["github"], f"/repos/{case['repo']}": {}}, {"FLEET_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {})
+            live = Live({**cases["github"], **case["github"], f"/repos/{case['repo']}": {}}, {"SDLC_REVIEWER_LOGIN": case["reviewer"]} if "reviewer" in case else {})
             with self.subTest(case["name"]):
                 got = call(live, "flow_ops_merge", repo=case["repo"], pr=case["pr"])
                 if case["expect"].get("merge"):

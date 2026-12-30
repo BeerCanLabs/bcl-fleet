@@ -180,7 +180,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     settings = read_settings(pull["repo"], pull["default_branch"])
     reviewer = reviewer_login(settings)
     if not reviewer:
-        raise GateReadError("reviewer_identity_not_configured", "Set FLEET_REVIEWER_LOGIN or review.reviewer_login, so the rounds of this pull request can be found.")
+        raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so the rounds of this pull request can be found.")
     if same_login(reviewer, pull["author"]):
         raise GateReadError("author_cannot_approve", "Rev wrote this pull request, so Rev does not review it.")
     none = {"head_sha": pull["head"], "started": 0, "posted": False}

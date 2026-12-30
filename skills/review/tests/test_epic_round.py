@@ -31,7 +31,7 @@ class EpicRoundTest(unittest.TestCase):
             made = {"id": self.posts, "user": REV, "body": body["body"], "created_at": f"2026-02-01T00:{self.posts:02}:00Z", "html_url": "https://github.example/c"}
             self.answers[COMMENTS] = [*self.answers[COMMENTS], made]
             return 201, made
-        with FakeGitHub(self.answers, {"FLEET_REVIEWER_LOGIN": REV["login"]}), FakeFactory(answer) as factory, mock.patch.object(fleet_write, "send", send):
+        with FakeGitHub(self.answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(answer) as factory, mock.patch.object(fleet_write, "send", send):
             got = json.loads(next(t for t in review.tools() if t["name"] == "review_run_epic_round")["handler"]({"repo": REPO, "epic": EPIC, **more}, {}))
         return got, factory
 
@@ -203,7 +203,7 @@ class EpicRoundTest(unittest.TestCase):
         self.answers = github([(REV, record("send_back")), (REV, record("pass_to_approval"))])
         got, factory = self.round(juror())
         self.assertEqual((got["outcome"], got["already_reviewed"], factory.started), ("send_back", True, []))
-        with FakeGitHub(self.answers, {"FLEET_REVIEWER_LOGIN": REV["login"]}):
+        with FakeGitHub(self.answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}):
             self.assertEqual(portal_record._posted_record(REPO, EPIC)[0]["outcome"], "send_back", "the portal gets the same")
         self.answers = github([(REV, record("send_back")), (REV, record("pass_to_approval", n=2))])
         self.assertEqual(self.round(juror())[0]["outcome"], "pass_to_approval", "a later round is a later round")
