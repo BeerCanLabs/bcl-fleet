@@ -40,7 +40,7 @@ async function world() {
     }
     if (path.startsWith('/api/v1/runs/')) {
       const repo = wakes.at(-1)!.onboarding?.repo ?? wakes.at(-1)!.fleetWorkflows.repo;
-      return reply(200, { runId: path.split('/').pop(), state: 'DONE', result: JSON.stringify({ onboarding: { repo, board: 'acme/projects/7', sdlcCommit: 'a'.repeat(40), branchProtected: true, jobs: flo.jobs ?? null } }) });
+      return reply(200, { runId: path.split('/').pop(), state: 'DONE', result: JSON.stringify({ onboarding: { repo, repoExisted: false, board: 'acme/projects/7', sdlcCommit: 'a'.repeat(40), branchProtected: true, jobs: flo.jobs ?? null } }) });
     }
     const id = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path)?.[1];
     if (!id) return reply(404, { error: 'not_found' });

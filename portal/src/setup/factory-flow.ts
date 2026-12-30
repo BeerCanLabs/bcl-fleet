@@ -209,7 +209,8 @@ export function onboardingReport(result: unknown): OnboardingReport {
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
     const jobs = jobsReport(src.jobs);
-    if (!(r.repo || r.board || r.sdlcCommit || stopped || branches.length || jobs)) return null;
+    // The repo alone is no answer: she was given its name, and may only be quoting it.
+    if (!(r.board || r.sdlcCommit || stopped || branches.length || jobs || typeof src.repoExisted === 'boolean' || typeof src.branchProtected === 'boolean' || Object.keys(rec(src.ownership)).length)) return null;
     for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
     if (branches.length) r.branches = branches;
     if (jobs) r.jobs = jobs;
@@ -543,6 +544,8 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const board = got.board && boardOrg && org ? got.board : '';
     const sdlcCommit = got.sdlcCommit && COMMIT_RE.test(got.sdlcCommit) ? got.sdlcCommit : '';
+    // Without this the portal cannot tell whether the repo is another team's, so it does not record it.
+    if (repo && got.repoExisted === undefined) return fail(`Flo's run ${id} in the factory did not say whether ${repo} existed before, so nothing was recorded for ${p.name}. Start Flo again; each step is safe to repeat.`);
     if (repo) {
       try {
         await this.o.registry.claimRepo(p.productId, repo);

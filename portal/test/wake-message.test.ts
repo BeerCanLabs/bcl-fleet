@@ -36,6 +36,11 @@ test('what Flo was given is not taken for her report when she quotes it', () => 
   const quoted = '```json\n' + JSON.stringify({ event: { type: 'product-saved' }, onboarding: given }) + '\n```';
   assert.deepEqual(onboardingReport({ reply: 'I stopped: I have no such tool. I was given:\n' + quoted }), {});
   assert.deepEqual(onboardingReport({ reply: '```json\n' + JSON.stringify(given) + '\n```' }), {});
+  for (const part of [{ repo: given.repo }, { org: given.org, repo: given.repo, boardTitle: 'Shop' }, { onboarding: { repo: given.repo, boardTitle: 'Shop', protectExisting: false } }]) {
+    const said = '```json\n{"onboarding": {"repo": "example-org/shop", "stopped": "repo_exists"}}\n```\n```json\n' + JSON.stringify(part) + '\n```';
+    assert.deepEqual(onboardingReport({ reply: said }), { repo: 'example-org/shop', stopped: 'repo_exists' }, JSON.stringify(part));
+    assert.deepEqual(onboardingReport({ reply: 'I stopped.\n```json\n' + JSON.stringify(part) + '\n```' }), {});
+  }
   const stopped = '```json\n{"onboarding": {"repo": "example-org/shop", "stopped": "repo_exists", "ownership": null}}\n```\n';
   assert.deepEqual(onboardingReport({ reply: stopped + quoted }), { repo: 'example-org/shop', stopped: 'repo_exists' });
 });

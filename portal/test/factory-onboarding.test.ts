@@ -25,7 +25,7 @@ const DEFAULTS: NewProductDefaults = {
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const GOOD = 'Done. Repo, board and sdlc.yaml are in place.\n\n```json\n' +
-  JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA } }) +
+  JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA } }) +
   '\n```\n';
 
 /** The repo was proven to be the team's before (test/repo-ownership.test.ts covers how). */
@@ -114,11 +114,19 @@ test('DONE without a structured result: the run is failed and says plainly that 
 
 test('DONE with only the repo: the repo is claimed, the run is failed and names what is missing', async () => {
   const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes"}}\n```' });
+  const { flow, product } = await finish(s, { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' });
   assert.equal(flow.state, 'failed');
   assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no board was created and sdlc.yaml was not committed for Brand New Notes. The repo example-org/brand-new-notes is recorded. Start Flo again to finish onboarding; each step is safe to repeat.");
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.sdlcCommit, undefined);
+});
+
+test('an answer that does not say whether the repo existed records nothing', async () => {
+  const s = await setup();
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA } }) });
+  assert.equal(flow.state, 'failed');
+  assert.match(flow.failure!, /did not say whether example-org\/brand-new-notes existed before/);
+  assert.deepEqual(product.repos, []);
 });
 
 test('DONE with the repo, board and commit: they are recorded and the run succeeded', async () => {
@@ -140,7 +148,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
 test('whether the default branch is protected is recorded on the product and said plainly', async () => {
   for (const [branchProtected, said] of [[true, /The default branch is protected\.$/], [false, /The default branch is not protected; Flo's answer says why\.$/]] as const) {
     const s = await setup();
-    const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected } }) });
+    const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected } }) });
     assert.equal(flow.state, 'succeeded', flow.failure);
     assert.match(flow.progress, said);
     assert.equal(product.branchProtected, branchProtected);
@@ -148,14 +156,14 @@ test('whether the default branch is protected is recorded on the product and sai
     assert.match(page, branchProtected ? /The default branch was protected/ : /Warning: The default branch was not protected when Flo set the repo up or was asked to protect it, so an agent may be able to merge its own work/);
   }
   const s = await setup();
-  const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected: 'yes' } }) });
+  const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected: 'yes' } }) });
   assert.equal(product.branchProtected, undefined);
   assert.match(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product }), /role="alert">Warning: Nobody has confirmed that the default branch of every repo is protected/);
 });
 
 test('a board in another org than the plan is refused plainly, and nothing is recorded', async () => {
   const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'other-org/projects/7', sdlcCommit: SHA } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'other-org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
   assert.equal(flow.failure, "Flo's run run-1 in the factory reported the board other-org/projects/7, but the board must be in example-org for Brand New Notes, so nothing was recorded. Start Flo again.");
   assert.deepEqual(product.repos, []);
@@ -163,14 +171,14 @@ test('a board in another org than the plan is refused plainly, and nothing is re
 
 test('a malformed commit is not accepted', async () => {
   const s = await setup();
-  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: 'not-a-sha' } }) });
+  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: 'not-a-sha' } }) });
   assert.equal(flow.state, 'failed');
   assert.match(flow.failure!, /but sdlc\.yaml was not committed for Brand New Notes/);
 });
 
 test('a repo other than the planned one is refused plainly, naming both, and is not claimed', async () => {
   const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', board: 'example-org/projects/7', sdlcCommit: SHA } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
   assert.equal(flow.failure, "Flo's run run-1 in the factory reported the repo example-org/someone-elses-repo, but onboarding asked for example-org/brand-new-notes for Brand New Notes, so nothing was recorded. Start Flo again.");
   assert.deepEqual(product.repos, []);
@@ -258,9 +266,9 @@ test('fleet configuration that is not filled in: Flo is not woken and the run sa
 });
 
 test('onboardingReport reads the last json block, a bare object, or an object result', () => {
-  assert.deepEqual(onboardingReport(GOOD), { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA });
-  assert.equal(onboardingReport({ onboarding: { repo: 'a/b' } }).repo, 'a/b');
-  assert.equal(onboardingReport('first ```json\n{"onboarding":{"repo":"a/old"}}\n``` then ```json\n{"onboarding":{"repo":"a/new"}}\n```').repo, 'a/new');
+  assert.deepEqual(onboardingReport(GOOD), { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA, repoExisted: false });
+  assert.equal(onboardingReport({ onboarding: { repo: 'a/b', repoExisted: false } }).repo, 'a/b');
+  assert.equal(onboardingReport('first ```json\n{"onboarding":{"repo":"a/old","repoExisted":false}}\n``` then ```json\n{"onboarding":{"repo":"a/new","repoExisted":false}}\n```').repo, 'a/new');
   assert.equal(onboardingReport('All set: {"onboarding": {"repo": "a/b", "sdlcCommit": "abcdef1"}} Thanks.').sdlcCommit, 'abcdef1');
   assert.deepEqual(onboardingReport('handled 1 turn(s)'), {});
   assert.deepEqual(onboardingReport(undefined), {});
