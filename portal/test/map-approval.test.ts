@@ -167,7 +167,7 @@ test('a member without decision authority is refused, and an authorized role loc
     assert.doesNotMatch(lockedHtml, /id="approve-map"/);
     assert.doesNotMatch(lockedHtml, /id="send-archie"/);
     assert.doesNotMatch(lockedHtml, /id="comment-epic"/);
-    assert.match(lockedHtml, /Select a demo to read it in the sidebar/);
+    assert.match(lockedHtml, /on the map, or choose it here, to read its comments\./, 'a locked map shows its comments and takes no new one');
     assert.match(lockedHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40\/revisions\/1"/);
 
     const go = await fetch(base + '/api/products/widget-shop/maps/epic-40/go', {

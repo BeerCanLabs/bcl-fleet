@@ -213,7 +213,7 @@ test('another team cannot send comments to Archie or read revisions', async () =
   } finally { server.close(); }
 });
 
-test('initiative maps still open the epic map and keep Phase headings', async () => {
+test('initiative maps still open the epic map and take no comments for Archie', async () => {
   const { server, base } = await withPortal('pat.po');
   try {
     await register(base);
@@ -223,9 +223,8 @@ test('initiative maps still open the epic map and keep Phase headings', async ()
     });
     const html = await initiative.text();
     assert.match(html, /href="\/ui\/products\/widget-shop\/maps\/epic-40"/);
-    assert.match(html, /min-width: 1100px/);
-    assert.match(html, /Phase 1/);
-    assert.doesNotMatch(html, /class="phase-title">Layer /);
+    assert.match(html, /class="epic-map-svg" data-kind="initiative-map"/);
+    assert.match(html, />Layer 1</);
     assert.doesNotMatch(html, /Send comments to Archie/);
   } finally { server.close(); }
 });

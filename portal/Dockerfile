@@ -20,11 +20,15 @@ ENV NODE_ENV=production \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 # The portal never runs npm, whose own packages often have known flaws, so the image does not hold it.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+# The intent map skill, which draws the map pages, needs Python and nothing else (docs/archie-intent-map.md, section 11).
+RUN apk add --no-cache python3
 WORKDIR /app
 # Source is owned by root and read-only to the portal user; the portal writes only to ADDON_DATA_DIR and /tmp.
 COPY . .
 COPY --from=deps /app/portal/node_modules /app/portal/node_modules
 RUN mkdir -p /data && chown node:node /data && chmod 0750 /data
+# Stops a build whose image could not draw a map.
+RUN python3 -I -B portal/src/maps/draw-map.py skills/intent-map < skills/intent-map/examples/webhook-delivery.json | grep -q epic-map-svg
 USER node
 VOLUME ["/data"]
 EXPOSE 8080
