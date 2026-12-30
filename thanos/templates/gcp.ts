@@ -84,6 +84,10 @@ resource "google_vpc_access_connector" "connector" {
   region        = "${env.region}"
   ip_cidr_range = "${connectorRange(env)}"
   network       = data.google_compute_network.default.name
+  # Said, because Google refuses a connector without an upper limit. This is the smallest there is.
+  machine_type  = "e2-micro"
+  min_instances = 2
+  max_instances = 3
   depends_on    = [google_project_service.vpcaccess]
 }`}
 

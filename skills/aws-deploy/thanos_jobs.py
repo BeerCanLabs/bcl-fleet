@@ -187,5 +187,5 @@ def tools() -> list[dict]:
         {"name": "thanos_result", "handler": handler(_result),
          "description": "Reads what a job started with thanos_start left, and writes its records to the portal. Call it for every job, also one that failed; the next start does it for one you missed. succeeded is true only when the command worked; finished false means call it again.",
          "parameters": {"type": "object", "required": ["product_id", "run_id"], "properties": {
-             "product_id": product, "run_id": {"type": "integer"}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 60, "description": "Wait up to this long for it to finish."}, "dryRun": _YES}}},
+             "product_id": product, "run_id": {"type": "integer"}, "wait_seconds": {"type": "integer", "minimum": 0, "maximum": 300, "description": "Wait up to this long for it to finish. Use 300: a job takes minutes, and you have few steps in a run."}, "dryRun": _YES}}},
     ]
