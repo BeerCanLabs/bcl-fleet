@@ -12,6 +12,8 @@ export function inlineScripts(page: string): string[] {
 export interface HeaderOptions {
   /** The portal's own scripts, as written in its pages. Only these may run; a script that got into a page any other way may not. */
   scripts: string[];
+  /** Scripts that are sent without the base path in them: the one in the pages the intent map skill draws. */
+  scriptsAsTheyAre?: string[];
   basePath: string;
   /** Where a form may lead besides the portal: GitHub, for creating the fleet agents' apps. */
   formTargets: string[];
@@ -21,7 +23,8 @@ export interface HeaderOptions {
 
 export function securityHeaders(o: HeaderOptions): Record<string, string> {
   // The scripts are hashed as the browser gets them, with the base path in their addresses.
-  const hashes = [...new Set(o.scripts)].map((s) => `'sha256-${createHash('sha256').update(rewriteDocument(s, o.basePath), 'utf8').digest('base64')}'`);
+  const hashes = [...new Set([...o.scripts.map((s) => rewriteDocument(s, o.basePath)), ...(o.scriptsAsTheyAre ?? [])])]
+    .map((s) => `'sha256-${createHash('sha256').update(s, 'utf8').digest('base64')}'`);
   return {
     'content-security-policy': [
       "default-src 'none'",

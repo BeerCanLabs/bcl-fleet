@@ -154,7 +154,7 @@ import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { MapDrawError, skillPageScript } from './maps/draw.ts';
-import { MAP_PAGE_SCRIPT, mapNotDrawnPage, mapPage } from './maps/map-page.ts';
+import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from './maps/map-page.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
@@ -590,7 +590,7 @@ function portalScripts(): string[] {
   // Every page the intent map skill draws carries the same two scripts, the skill's and the portal's. A map drawn in the
   // earlier design carries another, which any map shows. They are read once.
   const map = listCatalogMaps()[0];
-  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(skillPageScript(), MAP_PAGE_SCRIPT);
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(MAP_PAGE_SCRIPT);
   return ownScripts;
 }
 
@@ -1318,7 +1318,7 @@ export function createPortal(deps: PortalDeps) {
   const routes = new WeakMap<IncomingMessage, string>();
   const requestIds = new WeakMap<IncomingMessage, string>();
   const headers = securityHeaders({
-    scripts: portalScripts(), basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
+    scripts: portalScripts(), scriptsAsTheyAre: [skillPageScript()], basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
   });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
@@ -1408,6 +1408,11 @@ export function createPortal(deps: PortalDeps) {
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
         sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+      const notDrawn = (q: IncomingMessage, r: ServerResponse, err: MapDrawError, back: string) => {
+        logError(q, err);
+        const { status, page, headers } = mapNotDrawn(err, back);
+        return html(r, status, page, headers);
+      };
       // A large page is sent compressed, with the base path already in it.
       const sendPage = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]>) => {
         if (page.length < MIN_GZIP_CHARS || !acceptsGzip(req) || headers.location) return sendHtml(r, status, page, headers);
@@ -2425,7 +2430,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
-          if (err instanceof MapDrawError) { logError(req, err); return html(res, 500, mapNotDrawnPage(`/ui/products/${product.productId}/maps`)); }
+          if (err instanceof MapDrawError) return notDrawn(req, res, err, `/ui/products/${product.productId}/maps`);
           throw err;
         }
       }
@@ -2547,8 +2552,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           let page: string | null;
           try { page = await renderDraftMap(product.productId, current, parts[5]); } catch (err) {
             if (!(err instanceof MapDrawError)) throw err;
-            logError(req, err);
-            return html(res, 500, mapNotDrawnPage(`/ui/products/${product.productId}/drafts`));
+            return notDrawn(req, res, err, `/ui/products/${product.productId}/drafts`);
           }
           if (!page) return send(res, 404, { error: 'map_not_found' });
           return html(res, 200, page);
