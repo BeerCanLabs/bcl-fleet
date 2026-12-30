@@ -35,33 +35,57 @@ export interface MapDrawerOptions {
   /** How many pages are kept, and how many are drawn at the same time. */
   keep?: number;
   atOnce?: number;
+  /** How many draws may wait for their turn, and for how long. */
+  maxWaiting?: number;
+  waitMs?: number;
+  /** How long a map that ran out of time is not tried again. */
+  slowMs?: number;
+}
+
+/** The most cards, and the most dependencies, a map is drawn with. No map people read comes near it; the skill's routing gets slow beyond it. */
+export const MAX_MAP_PARTS = 300;
+
+function tooLarge(data: unknown): boolean {
+  const map = (data ?? {}) as Record<string, unknown>;
+  return ['demos', 'epics', 'slices', 'edges'].some((k) => Array.isArray(map[k]) && (map[k] as unknown[]).length > MAX_MAP_PARTS);
 }
 
 export class MapDrawer {
   private readonly kept = new Map<string, Promise<DrawnMap>>();
   private readonly waiting: Array<() => void> = [];
+  /** Maps that ran out of time, and until when they are not tried again. */
+  private readonly slow = new Map<string, number>();
   private drawing = 0;
   private readonly o: Required<MapDrawerOptions>;
 
   constructor(opts: MapDrawerOptions = {}) {
-    this.o = { command: ['python3', '-I', '-B', DRAW, SKILL], timeoutMs: 15_000, maxBytes: 20_000_000, keep: 40, atOnce: 3, ...opts };
+    this.o = { command: ['python3', '-I', '-B', DRAW, SKILL], timeoutMs: 15_000, maxBytes: 20_000_000, keep: 40, atOnce: 3, maxWaiting: 20, waitMs: 10_000, slowMs: 5 * 60_000, ...opts };
   }
 
   /** The same map is drawn once: the page depends on nothing but the map. A failure is not kept. */
   draw(data: unknown): Promise<DrawnMap> {
+    if (tooLarge(data)) return Promise.reject(new MapDrawError(`the map has more than ${MAX_MAP_PARTS} cards or dependencies`, 'map_too_large'));
     const json = JSON.stringify(data);
     const key = createHash('sha256').update(json).digest('hex');
+    const until = this.slow.get(key);
+    if (until !== undefined && until > Date.now()) return Promise.reject(new MapDrawError('the map ran out of time a moment ago', 'map_draw_timeout'));
+    this.slow.delete(key);
     const known = this.kept.get(key);
     const page = known ?? this.run(json);
     this.kept.delete(key);
     this.kept.set(key, page);
-    if (!known) page.catch(() => { if (this.kept.get(key) === page) this.kept.delete(key); });
+    if (!known) page.catch((err: unknown) => {
+      if (this.kept.get(key) === page) this.kept.delete(key);
+      if (!(err instanceof MapDrawError) || err.code !== 'map_draw_timeout') return;
+      this.slow.set(key, Date.now() + this.o.slowMs);
+      if (this.slow.size > 200) this.slow.delete(this.slow.keys().next().value!);
+    });
     while (this.kept.size > this.o.keep) this.kept.delete(this.kept.keys().next().value!);
     return page;
   }
 
   private async run(json: string): Promise<DrawnMap> {
-    if (this.drawing >= this.o.atOnce) await new Promise<void>((go) => this.waiting.push(go));
+    if (this.drawing >= this.o.atOnce) await this.turn();
     else this.drawing++;
     try {
       return await this.python(json);
@@ -70,6 +94,19 @@ export class MapDrawer {
       if (next) next();
       else this.drawing--;
     }
+  }
+
+  private turn(): Promise<void> {
+    const busy = () => new MapDrawError('too many maps are being drawn', 'map_draw_busy');
+    if (this.waiting.length >= this.o.maxWaiting) return Promise.reject(busy());
+    return new Promise((resolve, reject) => {
+      const go = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        this.waiting.splice(this.waiting.indexOf(go), 1);
+        reject(busy());
+      }, this.o.waitMs);
+      this.waiting.push(go);
+    });
   }
 
   private python(json: string): Promise<DrawnMap> {

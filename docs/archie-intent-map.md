@@ -484,13 +484,15 @@ another drawing of it.
 - `portal/src/maps/map-page.ts` puts the portal's own parts around that page: the links back, the revisions, the
   approval, Flo's panels and the comments. Each part stands between `<!--portal-->` and `<!--/portal-->`. Without them
   the page is byte for byte what `cli/map.py render <map> --format html --theme default --out <page>` writes
-  (`portal/test/map-page.test.ts`).
+  (`portal/test/map-page.test.ts`), also when the portal is served under a base path: only its own parts get the path.
 - A comment is about the epic, a demo, a slice or a dependency, as before. Select it on the map, or choose it in the
   comments section under the map. A demo's comments are also at the end of the skill's own panel for it.
 - The renderer gets the map on its input and none of the portal's settings. It has 15 seconds, and the last 40 pages
-  are kept in memory.
+  are kept in memory. A map with more than 300 cards or 300 dependencies is not drawn (422, and the page says so). A map
+  that ran out of time is not tried again for five minutes. Three maps are drawn at once; when 20 more wait, or one has
+  waited 10 seconds, the answer is 503.
 - When the renderer fails, the page says that the map could not be drawn. The portal's log has the code:
-  `python3_missing`, `map_draw_timeout`, `map_page_too_large`, `map_draw_failed` or `map_not_drawn`.
+  `python3_missing`, `map_draw_timeout`, `map_page_too_large`, `map_draw_failed`, `map_too_large`, `map_draw_busy` or `map_not_drawn`.
 - A map with a slice that waits for another, which the portal accepts and the skill refuses (section 9), is drawn by
   the skill too, with the skill's objection above it.
 - A map that does not follow the map rules, such as one stored before them or one from the local stand-in, keeps the

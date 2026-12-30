@@ -6,7 +6,7 @@ import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { normalizeMap, type NormalizedMap } from '../../../packages/map-design-system/src/model.ts';
 import { renderMapHtml, type PageLinks } from '../../../packages/map-design-system/src/render.ts';
 import { esc } from '../../../packages/map-design-system/src/wrap.ts';
-import { MapDrawError, mapDrawer, type MapDrawer } from './draw.ts';
+import { MapDrawError, MAX_MAP_PARTS, mapDrawer, type MapDrawer } from './draw.ts';
 import { PANEL_STYLE, PANELS_HERE, withGoPanel } from './go-panel.ts';
 
 const CSS = `
@@ -82,6 +82,10 @@ export const MAP_PAGE_SCRIPT = `
   var select = document.getElementById('comment-target');
   var comments = [];
   var threads = [];
+  /** Comments being written, by what they are about, so closing a panel loses none. */
+  var unsent = Object.create(null);
+  /** The card whose panel is open. */
+  var shown = '';
 
   function keyOf(target) { return target.kind + ':' + target.id; }
   function optionOf(key) {
@@ -118,11 +122,19 @@ export const MAP_PAGE_SCRIPT = `
       '<button type="submit">Comment</button><p class="pm-error" role="alert" hidden></p></form>');
     threads.push({ key: key, list: box.children[1] });
     var form = box.querySelector('form');
+    var text = form && form.querySelector('textarea');
+    if (form) text.value = unsent[key] || '';
+    if (form) text.addEventListener('input', function () { unsent[key] = text.value; });
     if (form) form.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      var text = form.querySelector('textarea');
-      post(cfg.commentsUrl, { target: target, text: text.value }, form.querySelector('.pm-error'), 'Could not save the comment.', function () {
-        text.value = '';
+      var sent = text.value;
+      post(cfg.commentsUrl, { target: target, text: sent }, form.querySelector('.pm-error'), 'Could not save the comment.', function () {
+        // The same part can be open in the panel and under the map; what was typed since stays.
+        if (unsent[key] === sent) delete unsent[key];
+        all('.pm-thread').forEach(function (other) {
+          var field = other.querySelector('textarea');
+          if (field && other.getAttribute('data-thread-kind') + ':' + other.getAttribute('data-thread-id') === key && field.value === sent) field.value = '';
+        });
         load();
       });
     });
@@ -130,6 +142,10 @@ export const MAP_PAGE_SCRIPT = `
   }
   function setHash(value) {
     if (history.replaceState) history.replaceState(null, '', value ? '#' + value : location.pathname + location.search);
+  }
+  function hashNow() {
+    var id = (location.hash || '').slice(1);
+    try { return decodeURIComponent(id); } catch (e) { return id; }
   }
   function hashOf(key) {
     if (key.indexOf('slice:') === 0) return key;
@@ -159,7 +175,11 @@ export const MAP_PAGE_SCRIPT = `
   /** The skill's own panel for the selected card, with the portal's links and comments added at its end. */
   function onTray() {
     var card = document.querySelector('.map-card.is-selected');
-    if (!tray || tray.hidden || !card) { setHash(''); return; }
+    if (!tray || tray.hidden || !card) {
+      if (shown && hashNow() === shown) setHash('');
+      shown = '';
+      return;
+    }
     if (tray.querySelector('.pm-tray')) return;
     var id = card.getAttribute('data-card-id');
     var part = document.createElement('div');
@@ -178,6 +198,7 @@ export const MAP_PAGE_SCRIPT = `
     }
     tray.appendChild(part);
     if (cfg) { part.appendChild(thread((initiative ? 'epic:' : 'demo:') + id)); fillLists(); }
+    shown = id;
     setHash(id);
   }
 
@@ -186,7 +207,15 @@ export const MAP_PAGE_SCRIPT = `
     var kind = key.slice(0, at);
     var id = key.slice(at + 1);
     var x, y;
-    if (kind === 'demo' || kind === 'epic' || kind === 'slice') {
+    var option = optionOf(key);
+    if (option && option.hasAttribute('data-root')) {
+      // The epic as a whole: after the map's title.
+      var title = svg.querySelector('text');
+      if (!title) return;
+      var line = title.getBBox();
+      x = line.x + line.width + 18;
+      y = line.y + line.height / 2;
+    } else if (kind === 'demo' || kind === 'epic' || kind === 'slice') {
       var within = kind === 'slice' ? all('.lane-band').filter(function (n) { return n.getAttribute('data-lane-id') === id; })[0]
         : cards.filter(function (n) { return n.getAttribute('data-card-id') === id; })[0];
       var shape = within && (within.querySelector('.card-bg') || within.querySelector('rect'));
@@ -247,9 +276,13 @@ export const MAP_PAGE_SCRIPT = `
     select.addEventListener('change', function () { pick(select.value, false); setHash(hashOf(select.value)); });
     pick(select.value, false);
   }
+  function pickEpic() {
+    var root = select && select.querySelector('option[data-root]');
+    if (root) pick(root.value, true);
+  }
   var epicButton = document.getElementById('comment-epic');
   if (epicButton && select) epicButton.addEventListener('click', function () {
-    pick(select.querySelector('option[data-root]').value, true);
+    pickEpic();
   });
   var approve = document.getElementById('approve-map');
   if (approve && approval && approval.approveUrl) approve.addEventListener('click', function () {
@@ -289,10 +322,9 @@ export const MAP_PAGE_SCRIPT = `
   });
 
   function fromHash() {
-    var id = (location.hash || '').slice(1);
-    try { id = decodeURIComponent(id); } catch (e) { return; }
+    var id = hashNow();
     if (!id) return;
-    if (id === 'epic' && epicButton) { epicButton.click(); return; }
+    if (id === 'epic') { pickEpic(); return; }
     if (id.indexOf('slice:') === 0) { pick(id, true); return; }
     if (id.indexOf('dep:') === 0) { pick('dependency:' + id.slice(4), true); return; }
     var card = cards.filter(function (n) { return n.getAttribute('data-card-id') === id; })[0];
@@ -374,7 +406,7 @@ export function aroundSkillPage(page: string, map: NormalizedMap, links: PageLin
   const epics = map.kind === 'initiative-map' && links.epicHrefs && Object.keys(links.epicHrefs).length ? links.epicHrefs : null;
   const boxes = (links.revision ? revisionBox(links.revision) : '') + (links.approval ? approvalBox(links.approval) : '') +
     (epics
-      ? `<section class="pm-box" id="epic-maps"><h2>Epic maps</h2><ul>${map.cards.filter((c) => epics[c.id]).map((c) => `<li><a class="epic-link" href="${esc(epics[c.id]!)}">${esc(c.title)}</a></li>`).join('')}</ul></section>`
+      ? `<section class="pm-box" id="epic-maps"><h2>Epic maps</h2><ul>${map.cards.filter((c) => Object.hasOwn(epics, c.id)).map((c) => `<li><a class="epic-link" href="${esc(epics[c.id]!)}">${esc(c.title)}</a></li>`).join('')}</ul></section>`
       : '');
   const top = `<header class="pm-bar">${crumbs(map, links)}${links.comments ? '<a href="#map-comments-panel">Comments (<span class="pm-comment-count">0</span>)</a>' : ''}</header>${PANELS_HERE}` +
     (refused.length ? note(`The intent map skill's own rules are against this map: ${esc(refused[0]!)}${refused.length > 1 ? ` And ${refused.length - 1} more.` : ''}`) : '') +
@@ -397,8 +429,17 @@ export async function mapPage(data: unknown, links: PageLinks = {}, drawer: MapD
   return aroundSkillPage(drawn.html, normalizeMap(data), links, drawn.refused);
 }
 
-export function mapNotDrawnPage(back: string): string {
-  return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The map could not be drawn</title>' +
-    '<style>body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 3rem auto; padding: 0 1rem; color: #1c1917; }</style></head>' +
-    `<body><h1>The map could not be drawn</h1><p>The map itself is stored and unchanged. Reload this page to try again. If it stays like this, tell a fleet admin: the reason is in the portal's log.</p><p><a href="${esc(back)}">Back</a></p></body></html>\n`;
+/** What is answered when a map cannot be drawn. */
+export function mapNotDrawn(err: MapDrawError, back: string): { status: number; headers: Record<string, string>; page: string } {
+  const [status, title, text] = err.code === 'map_too_large'
+    ? [422, 'The map is too large to draw', `A map is drawn with at most ${MAX_MAP_PARTS} cards and ${MAX_MAP_PARTS} dependencies. The map itself is stored and unchanged. Have Archie split it into smaller maps.`]
+    : err.code === 'map_draw_busy'
+      ? [503, 'The map is not drawn yet', 'The portal is drawing many maps right now. Reload this page in a moment.']
+      : [500, 'The map could not be drawn', "The map itself is stored and unchanged. Try again in a few minutes. If it stays like this, tell a fleet admin: the reason is in the portal's log."];
+  return {
+    status, headers: status === 503 ? { 'retry-after': '10' } : {},
+    page: `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>` +
+      '<style>body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 3rem auto; padding: 0 1rem; color: #1c1917; }</style></head>' +
+      `<body><h1>${title}</h1><p>${text}</p><p><a href="${esc(back)}">Back</a></p></body></html>\n`,
+  };
 }

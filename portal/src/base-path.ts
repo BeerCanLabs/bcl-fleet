@@ -69,9 +69,17 @@ export function cookieWithBase(cookie: string, base: string): string {
   return cookie.replace(/;\s*Path=(\/[^;]*)/i, (_m, p: string) => `; Path=${p === '/' ? base : withBase(p, base)}`);
 }
 
+/** The Portal's parts of a map page. The rest is the page the intent map skill drew, which stays as it is (docs/archie-intent-map.md, section 11). */
+const PORTAL_PART = /<!--portal-->[\s\S]*?<!--\/portal-->/g;
+
 /** Adds the base path to the Portal paths in a page or in browser code. */
 export function rewriteDocument(text: string, base: string): string {
   if (!base) return text;
+  if (text.includes('<!--portal-->')) return text.replace(PORTAL_PART, (part) => rewriteText(part, base));
+  return rewriteText(text, base);
+}
+
+function rewriteText(text: string, base: string): string {
   return text
     // Links to the start page, in a page's attributes only.
     .replace(/\b(href|action|formaction)=(["'])\/(?=[?#]|\2)/g, (_m, a: string, q: string) => `${a}=${q}${base}/`)

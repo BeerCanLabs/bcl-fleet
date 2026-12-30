@@ -9,10 +9,11 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MapDrawer, MapDrawError, mapDrawer, skillPageScript } from '../src/maps/draw.ts';
-import { MAP_PAGE_SCRIPT, mapPage } from '../src/maps/map-page.ts';
+import { MapDrawer, MapDrawError, MAX_MAP_PARTS, mapDrawer, skillPageScript } from '../src/maps/draw.ts';
+import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from '../src/maps/map-page.ts';
 import { withGoPanel } from '../src/maps/go-panel.ts';
-import { inlineScripts } from '../src/security-headers.ts';
+import { inlineScripts, securityHeaders } from '../src/security-headers.ts';
+import { rewriteDocument } from '../src/base-path.ts';
 import { DraftStore } from '../src/intake/drafts.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
@@ -94,6 +95,65 @@ test('the same map is drawn once, a failure is tried again, and only so many are
   await drawer.draw({ n: 4 });
   await drawer.draw({ n: 1 });
   assert.equal(draws(), 7, 'the oldest page was let go');
+});
+
+test('a map too large to draw never starts the renderer, and one that ran out of time is not tried again at once', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'draws-'));
+  const log = join(dir, 'log');
+  writeFileSync(log, '');
+  const code = `import json,sys,time\nd=json.load(sys.stdin)\nopen(${JSON.stringify(log)},"a").write("x")\ntime.sleep(d.get("sleep",0))\nprint(json.dumps({"html": "", "refused": []}))`;
+  const drawer = new MapDrawer({ command: ['python3', '-c', code], timeoutMs: 700, slowMs: 1000 });
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i}` }));
+  for (const map of [{ demos: many(MAX_MAP_PARTS + 1) }, { epics: many(MAX_MAP_PARTS + 1) }, { edges: many(MAX_MAP_PARTS + 1) }])
+    await assert.rejects(drawer.draw(map), (e: MapDrawError) => e.code === 'map_too_large');
+  assert.equal(readFileSync(log, 'utf8'), '');
+  await drawer.draw({ demos: many(MAX_MAP_PARTS), edges: many(MAX_MAP_PARTS) });
+  const timedOut = (e: MapDrawError) => e.code === 'map_draw_timeout';
+  await assert.rejects(drawer.draw({ sleep: 30 }), timedOut);
+  await assert.rejects(drawer.draw({ sleep: 30 }), timedOut);
+  assert.equal(readFileSync(log, 'utf8'), 'xx', 'the second time nothing was started');
+  await new Promise((r) => setTimeout(r, 1100));
+  await assert.rejects(drawer.draw({ sleep: 30 }), timedOut);
+  assert.equal(readFileSync(log, 'utf8'), 'xxx');
+});
+
+test('only so many draws wait, and not for long; the others are told to come back', async () => {
+  const code = 'import json,sys,time; d=json.load(sys.stdin); time.sleep(d["s"]); print(json.dumps({"html": "", "refused": []}))';
+  const busy = (e: MapDrawError) => e.code === 'map_draw_busy';
+  const drawer = new MapDrawer({ command: ['python3', '-c', code], atOnce: 1, maxWaiting: 1, waitMs: 200 });
+  const first = drawer.draw({ s: 1 });
+  const second = assert.rejects(drawer.draw({ s: 0 }), busy);
+  await assert.rejects(drawer.draw({ s: 0.01 }), busy);
+  await second;
+  await first;
+  await drawer.draw({ s: 0 });
+  assert.equal(mapNotDrawn(new MapDrawError('x', 'map_draw_busy'), '/').status, 503);
+  assert.ok(mapNotDrawn(new MapDrawError('x', 'map_draw_busy'), '/').headers['retry-after']);
+  const large = mapNotDrawn(new MapDrawError('x', 'map_too_large'), '/');
+  assert.equal(large.status, 422);
+  assert.match(large.page, /The map is too large to draw/);
+});
+
+test('under a base path only the portal\'s parts get it, and the browser may run both scripts as they are sent', async () => {
+  const map = read(EPIC);
+  map.demos[0].name = '/api/orders';
+  map.shared_contract[0].name = '/api/orders';
+  const page = rewriteDocument(await mapPage(map, allParts('m')), '/fleet');
+  assert.ok(withoutPortal(page) === skillPage(map));
+  assert.ok(page.includes('href="/fleet/ui/products/shop/maps"'));
+  assert.ok(page.includes('"commentsUrl":"/fleet/api/c"'));
+  const csp = securityHeaders({ scripts: [MAP_PAGE_SCRIPT], scriptsAsTheyAre: ['f("/api/x")', skillPageScript()], basePath: '/fleet', formTargets: [], https: false })['content-security-policy']!;
+  for (const s of [...inlineScripts(page), 'f("/api/x")']) assert.ok(csp.includes(createHash('sha256').update(s).digest('base64')));
+});
+
+test('an epic named like something every object has gets no link of its own', async () => {
+  const map = read(INITIATIVE);
+  const was = map.epics[0].id;
+  map.epics[0].id = 'constructor';
+  for (const e of map.edges) { if (e.from === was) e.from = 'constructor'; if (e.to === was) e.to = 'constructor'; }
+  const page = await mapPage(map, { epicHrefs: { [map.epics[1].id]: '/ui/products/shop/maps/epic-2' } });
+  assert.equal(page.match(/<a class="epic-link"/g)!.length, 1);
+  assert.doesNotMatch(page, /native code/);
 });
 
 test('the renderer gets none of the portal\'s settings', async () => {
