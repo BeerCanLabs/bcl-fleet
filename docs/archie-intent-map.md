@@ -94,7 +94,7 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 
 ### 2. What Archie returns
 
-Archie's final reply, which the factory stores as the run's `result`, ends with one fenced `json` block
+Archie's final reply, which the factory stores as the run's `result.reply` because the wake sets `keepReply` ([flow-handoff.md](flow-handoff.md#3-starting-flo-in-the-factory)), ends with one fenced `json` block
 holding the intent map:
 
 ```json
@@ -319,7 +319,7 @@ Not yet run against Archie on a deployed factory.
 - The running portal checks the latest `BeerCanLabs/intent-map` `main` at start and every
   `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5), downloads a newer commit unchanged, and sends it to Archie from
   then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
-- When a large PRD or map leaves less room under the factory's 256 KiB wake body, the portal leaves parts out in
+- When a large PRD or map leaves less room in the wake's `message` (200,000 characters, which holds the PRD or map and the skill) or under the factory's wake body limit, the portal leaves parts out in
   this order and names them in `skill.filesOmitted`: `filesArchive`, then `cli/`, then `references/`. `SKILL.md`
   is always sent, unless Archie has the skill (section 10). If even `SKILL.md` and the PRD do not fit, the portal does not wake Archie and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.

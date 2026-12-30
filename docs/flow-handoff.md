@@ -142,6 +142,20 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
   branch, required checks, board naming rule, columns, board to copy and backlog tool), the same settings
   the local stand-in uses, so the saved configuration drives Flo's onboarding in the factory too.
 
+**What the agent reads and what comes back (intent, December 29, 2026, #268).** The factory's runtime gives the model only
+the wake's `message`, and for an ordinary run it keeps no answer. So every wake the portal sends, to Flo or to Archie,
+does two things:
+
+- `message` ends with the wake's values as one JSON object, under the same names they have in `input` (`event`, `product`,
+  `onboarding`, `repoAccess`, `branchProtection`, `branchCheck`, `fleetWorkflows`, `map`, `demo`, `prd`, `comments` and the
+  rest). The fields stay in `input` too. The one-time ownership code is never among them; only its hash is.
+- `keepReply: true` asks the runtime to store the agent's final answer as `result.reply`. The portal reads that answer.
+
+The factory takes a `message` of at most 200,000 characters. When a go would be longer, `map.data` is left out of
+`message`: Flo's tools read the approved map from the portal by `product.id` and `map.id`. Any other wake that is too long
+is not sent, and the run says why. A finished run whose content the factory hides from the reader (`contentHidden`) is left
+as it was, so that the person who started it can still read its answer.
+
 ### 4. What the portal records
 
 | Factory answer | Recorded state | Shown to the owner |
