@@ -195,7 +195,7 @@ export async function renderPortalMap(opts: {
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
       if (known) {
-        if (known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
+        if (Object.hasOwn(known, epic.id) && known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
         continue;
       }
       let child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');

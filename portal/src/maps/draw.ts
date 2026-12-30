@@ -42,12 +42,16 @@ export interface MapDrawerOptions {
   slowMs?: number;
 }
 
-/** The most cards, and the most dependencies, a map is drawn with. No map people read comes near it; the skill's routing gets slow beyond it. */
-export const MAX_MAP_PARTS = 300;
+/** The most cards, and the most dependencies, a map is drawn with. No map people read comes near them; the skill's routing gets slow beyond them. */
+export const MAX_MAP_CARDS = 150;
+export const MAX_MAP_EDGES = 300;
 
 function tooLarge(data: unknown): boolean {
   const map = (data ?? {}) as Record<string, unknown>;
-  return ['demos', 'epics', 'slices', 'edges'].some((k) => Array.isArray(map[k]) && (map[k] as unknown[]).length > MAX_MAP_PARTS);
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  // An epic-map-v1 keeps its dependencies on its slices.
+  const onSlices = list(map.slices).reduce((n: number, s) => n + list((s as { depends_on?: unknown } | null)?.depends_on).length, 0);
+  return ['demos', 'epics', 'slices'].some((k) => list(map[k]).length > MAX_MAP_CARDS) || list(map.edges).length + onSlices > MAX_MAP_EDGES;
 }
 
 export class MapDrawer {
@@ -59,12 +63,12 @@ export class MapDrawer {
   private readonly o: Required<MapDrawerOptions>;
 
   constructor(opts: MapDrawerOptions = {}) {
-    this.o = { command: ['python3', '-I', '-B', DRAW, SKILL], timeoutMs: 15_000, maxBytes: 20_000_000, keep: 40, atOnce: 3, maxWaiting: 20, waitMs: 10_000, slowMs: 5 * 60_000, ...opts };
+    this.o = { command: ['python3', '-I', '-B', DRAW, SKILL], timeoutMs: 15_000, maxBytes: 20_000_000, keep: 40, atOnce: 3, maxWaiting: 20, waitMs: 10_000, slowMs: 60_000, ...opts };
   }
 
   /** The same map is drawn once: the page depends on nothing but the map. A failure is not kept. */
   draw(data: unknown): Promise<DrawnMap> {
-    if (tooLarge(data)) return Promise.reject(new MapDrawError(`the map has more than ${MAX_MAP_PARTS} cards or dependencies`, 'map_too_large'));
+    if (tooLarge(data)) return Promise.reject(new MapDrawError(`the map has more than ${MAX_MAP_CARDS} cards or ${MAX_MAP_EDGES} dependencies`, 'map_too_large'));
     const json = JSON.stringify(data);
     const key = createHash('sha256').update(json).digest('hex');
     const until = this.slow.get(key);

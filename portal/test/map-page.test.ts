@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MapDrawer, MapDrawError, MAX_MAP_PARTS, mapDrawer, skillPageScript } from '../src/maps/draw.ts';
+import { MapDrawer, MapDrawError, MAX_MAP_CARDS, MAX_MAP_EDGES, mapDrawer, skillPageScript } from '../src/maps/draw.ts';
 import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from '../src/maps/map-page.ts';
 import { withGoPanel } from '../src/maps/go-panel.ts';
 import { inlineScripts, securityHeaders } from '../src/security-headers.ts';
@@ -104,10 +104,10 @@ test('a map too large to draw never starts the renderer, and one that ran out of
   const code = `import json,sys,time\nd=json.load(sys.stdin)\nopen(${JSON.stringify(log)},"a").write("x")\ntime.sleep(d.get("sleep",0))\nprint(json.dumps({"html": "", "refused": []}))`;
   const drawer = new MapDrawer({ command: ['python3', '-c', code], timeoutMs: 700, slowMs: 1000 });
   const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `n${i}` }));
-  for (const map of [{ demos: many(MAX_MAP_PARTS + 1) }, { epics: many(MAX_MAP_PARTS + 1) }, { edges: many(MAX_MAP_PARTS + 1) }])
+  for (const map of [{ demos: many(MAX_MAP_CARDS + 1) }, { epics: many(MAX_MAP_CARDS + 1) }, { edges: many(MAX_MAP_EDGES + 1) }, { slices: [{ depends_on: many(MAX_MAP_EDGES) }, { depends_on: many(1) }] }])
     await assert.rejects(drawer.draw(map), (e: MapDrawError) => e.code === 'map_too_large');
   assert.equal(readFileSync(log, 'utf8'), '');
-  await drawer.draw({ demos: many(MAX_MAP_PARTS), edges: many(MAX_MAP_PARTS) });
+  await drawer.draw({ demos: many(MAX_MAP_CARDS), edges: many(MAX_MAP_EDGES) });
   const timedOut = (e: MapDrawError) => e.code === 'map_draw_timeout';
   await assert.rejects(drawer.draw({ sleep: 30 }), timedOut);
   await assert.rejects(drawer.draw({ sleep: 30 }), timedOut);

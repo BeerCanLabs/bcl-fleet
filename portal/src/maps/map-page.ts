@@ -6,7 +6,7 @@ import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { normalizeMap, type NormalizedMap } from '../../../packages/map-design-system/src/model.ts';
 import { renderMapHtml, type PageLinks } from '../../../packages/map-design-system/src/render.ts';
 import { esc } from '../../../packages/map-design-system/src/wrap.ts';
-import { MapDrawError, MAX_MAP_PARTS, mapDrawer, type MapDrawer } from './draw.ts';
+import { MapDrawError, MAX_MAP_CARDS, MAX_MAP_EDGES, mapDrawer, type MapDrawer } from './draw.ts';
 import { PANEL_STYLE, PANELS_HERE, withGoPanel } from './go-panel.ts';
 
 const CSS = `
@@ -432,7 +432,7 @@ export async function mapPage(data: unknown, links: PageLinks = {}, drawer: MapD
 /** What is answered when a map cannot be drawn. */
 export function mapNotDrawn(err: MapDrawError, back: string): { status: number; headers: Record<string, string>; page: string } {
   const [status, title, text] = err.code === 'map_too_large'
-    ? [422, 'The map is too large to draw', `A map is drawn with at most ${MAX_MAP_PARTS} cards and ${MAX_MAP_PARTS} dependencies. The map itself is stored and unchanged. Have Archie split it into smaller maps.`]
+    ? [422, 'The map is too large to draw', `A map is drawn with at most ${MAX_MAP_CARDS} cards and ${MAX_MAP_EDGES} dependencies. The map itself is stored and unchanged. Have Archie split it into smaller maps.`]
     : err.code === 'map_draw_busy'
       ? [503, 'The map is not drawn yet', 'The portal is drawing many maps right now. Reload this page in a moment.']
       : [500, 'The map could not be drawn', "The map itself is stored and unchanged. Try again in a few minutes. If it stays like this, tell a fleet admin: the reason is in the portal's log."];

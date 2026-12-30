@@ -488,8 +488,8 @@ another drawing of it.
 - A comment is about the epic, a demo, a slice or a dependency, as before. Select it on the map, or choose it in the
   comments section under the map. A demo's comments are also at the end of the skill's own panel for it.
 - The renderer gets the map on its input and none of the portal's settings. It has 15 seconds, and the last 40 pages
-  are kept in memory. A map with more than 300 cards or 300 dependencies is not drawn (422, and the page says so). A map
-  that ran out of time is not tried again for five minutes. Three maps are drawn at once; when 20 more wait, or one has
+  are kept in memory. A map with more than 150 cards or 300 dependencies is not drawn (422, and the page says so). A map
+  that ran out of time is not tried again for a minute. Three maps are drawn at once; when 20 more wait, or one has
   waited 10 seconds, the answer is 503.
 - When the renderer fails, the page says that the map could not be drawn. The portal's log has the code:
   `python3_missing`, `map_draw_timeout`, `map_page_too_large`, `map_draw_failed`, `map_too_large`, `map_draw_busy` or `map_not_drawn`.
