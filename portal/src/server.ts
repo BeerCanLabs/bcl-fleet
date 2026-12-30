@@ -153,6 +153,8 @@ import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, t
 import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
+import { MapDrawError, skillPageScript } from './maps/draw.ts';
+import { MAP_PAGE_SCRIPT, mapNotDrawnPage, mapPage } from './maps/map-page.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
@@ -585,9 +587,10 @@ function loginPage(
 let ownScripts: string[] | undefined;
 function portalScripts(): string[] {
   if (ownScripts) return ownScripts;
-  // Every map page carries the same script, so any map shows it. It is read once.
+  // Every page the intent map skill draws carries the same two scripts, the skill's and the portal's. A map drawn in the
+  // earlier design carries another, which any map shows. They are read once.
   const map = listCatalogMaps()[0];
-  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts);
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(skillPageScript(), MAP_PAGE_SCRIPT);
   return ownScripts;
 }
 
@@ -984,16 +987,16 @@ async function submitPrdToFactoryArchie(opts: {
   return { session, run };
 }
 
-function renderDraftMap(productId: string, draft: DraftRevision, which: string): string | null {
+async function renderDraftMap(productId: string, draft: DraftRevision, which: string): Promise<string | null> {
   if (which === 'initiative') {
     if (!draft.initiative) return null;
-    return renderMapHtml(draft.initiative, undefined, mapLinks(productId, draft, 'initiative'));
+    return mapPage(draft.initiative, mapLinks(productId, draft, 'initiative'));
   }
   const match = /^epic-(\d+)$/.exec(which);
   if (!match) return null;
   const found = draft.maps.find((map) => map.epicNumber === Number(match[1]));
   if (!found) return null;
-  return renderMapHtml(found.json, undefined, mapLinks(productId, draft, 'epic'));
+  return mapPage(found.json, mapLinks(productId, draft, 'epic'));
 }
 
 async function readPrd(req: IncomingMessage): Promise<string> {
@@ -2380,7 +2383,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 404, { error: 'not_found' });
         }
         try {
-          const page = renderPortalMap({
+          const page = await renderPortalMap({
             productId: product.productId,
             mapId,
             actor: session.principal,
@@ -2422,6 +2425,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         } catch (err) {
           const code = (err as { code?: string }).code;
           if (code === 'revision_not_found' || code === 'revision_invalid') return send(res, 404, { error: 'not_found' });
+          if (err instanceof MapDrawError) { logError(req, err); return html(res, 500, mapNotDrawnPage(`/ui/products/${product.productId}/maps`)); }
           throw err;
         }
       }
@@ -2540,7 +2544,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'GET' && parts[3] === 'drafts' && parts[4] === 'maps' && parts[5] && parts.length === 6) {
           const current = drafts.current(product.productId);
           if (!current) return send(res, 404, { error: 'draft_not_found' });
-          const page = renderDraftMap(product.productId, current, parts[5]);
+          let page: string | null;
+          try { page = await renderDraftMap(product.productId, current, parts[5]); } catch (err) {
+            if (!(err instanceof MapDrawError)) throw err;
+            logError(req, err);
+            return html(res, 500, mapNotDrawnPage(`/ui/products/${product.productId}/drafts`));
+          }
           if (!page) return send(res, 404, { error: 'map_not_found' });
           return html(res, 200, page);
         }

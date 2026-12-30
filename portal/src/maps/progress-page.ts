@@ -1,6 +1,7 @@
 // The page of an approved map's demos: what is done, in progress and waiting, and signing one off (docs/map-progress.md).
 // It asks for the states again while it is open, so nobody has to refresh it.
 
+import { PANEL_STYLE } from './go-panel.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapProgress } from './progress.ts';
 
@@ -202,6 +203,6 @@ export function progressLine(p: MapProgress): string {
 
 /** `shown`: the map whose page it is, which may be an earlier one of the epic. */
 export function progressPanel(productId: string, p: MapProgress, shown = p.map): string {
-  return `<section id="map-progress" style="max-width:880px;margin:1rem auto;padding:12px 16px;border:1px solid #d6d3d1;border-radius:8px;font:15px/1.45 system-ui,sans-serif">` +
+  return `<section id="map-progress" class="map-panel" style="${PANEL_STYLE}">` +
     `${shown === p.map ? '' : `The team approved a changed map after this one, ${escapeHtml(p.map)}, and that one counts now: `}${escapeHtml(progressLine(p))}. <a href="/ui/demos/${encodeURIComponent(productId)}/${encodeURIComponent(p.map)}">See each demo, and sign one off</a></section>`;
 }

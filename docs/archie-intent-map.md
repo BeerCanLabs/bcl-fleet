@@ -473,3 +473,27 @@ factory's skill check must also accept the intent map package before it can be a
 `message` name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
 other work or how to reply. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
 factory.
+
+## 11. The map page is the skill's page (intent, December 30, 2026)
+
+**Intent.** The map a team reads and approves in the portal is the page the intent map skill makes for that map, not
+another drawing of it.
+
+- `portal/src/maps/draw.ts` runs the skill's own renderer, in `skills/intent-map`, for every map page: published maps,
+  their revisions, and drafts. It is always the copy in this repository. A copy the portal downloaded for Archie
+  (section 7) is never run here. The portal image holds `python3` for this, and its build stops when the renderer does
+  not work.
+- `portal/src/maps/map-page.ts` puts the portal's own parts around that page: the links back, the revisions, the
+  approval, Flo's panels and the comments. Each part stands between `<!--portal-->` and `<!--/portal-->`. Without them
+  the page is byte for byte what `cli/map.py render <map> --format html --theme default --out <page>` writes
+  (`portal/test/map-page.test.ts`).
+- A comment is about the epic, a demo, a slice or a dependency, as before. Select it on the map, or choose it in the
+  comments section under the map. A demo's comments are also at the end of the skill's own panel for it.
+- The renderer gets the map on its input and none of the portal's settings. It has 15 seconds, and the last 40 pages
+  are kept in memory.
+- When the renderer fails, the page says that the map could not be drawn. The portal's log has the code:
+  `python3_missing`, `map_draw_timeout`, `map_page_too_large`, `map_draw_failed` or `map_not_drawn`.
+- A map with a slice that waits for another, which the portal accepts and the skill refuses (section 9), is drawn by
+  the skill too, with the skill's objection above it.
+- A map that does not follow the map rules, such as one stored before them or one from the local stand-in, keeps the
+  earlier design (`packages/map-design-system`), and the page says so. The `sdlc-map` command still draws that design.
