@@ -192,12 +192,17 @@ function jobsReport(v: unknown): AgentJobsReport | undefined {
 
 export type OnboardingReport = FlowOnboardingReport;
 
+/** Fields of the `onboarding` that Flo is given, which her answer never has. */
+const GIVEN_ONLY = ['repoName', 'sdlcYaml', 'mark', 'commitMessage', 'visibility', 'baseBranch'];
+
 /** Flo's onboarding answer: the last json object in its result that names onboarding (or repo/board/sdlcCommit). */
 export function onboardingReport(result: unknown): OnboardingReport {
   const pick = (v: unknown): OnboardingReport | null => {
     const o = rec(v);
     const inner = rec(o.onboarding);
     const src = Object.keys(inner).length ? inner : o;
+    // What she was given, quoted back: it names the repo she was to create, and is no answer.
+    if (GIVEN_ONLY.some((k) => k in src)) return null;
     const str = (k: string) => typeof src[k] === 'string' && (src[k] as string).trim() ? (src[k] as string).trim() : undefined;
     const r: OnboardingReport = { repo: str('repo'), board: str('board'), boardUrl: str('boardUrl'), sdlcCommit: str('sdlcCommit') };
     const stopped = str('stopped');

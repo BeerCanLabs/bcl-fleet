@@ -30,3 +30,12 @@ test('Flo\'s report is read from the answer the factory keeps in the run\'s resu
   assert.equal(run.onboarding!.report!.repo, 'example-org/shop');
   assert.deepEqual(onboardingReport({ summary: 'handled 1 turn(s)' }), {});
 });
+
+test('what Flo was given is not taken for her report when she quotes it', () => {
+  const given = { org: 'example-org', repoName: 'shop', repo: 'example-org/shop', visibility: 'private', sdlcYaml: 'a: 1', mark: 'm' };
+  const quoted = '```json\n' + JSON.stringify({ event: { type: 'product-saved' }, onboarding: given }) + '\n```';
+  assert.deepEqual(onboardingReport({ reply: 'I stopped: I have no such tool. I was given:\n' + quoted }), {});
+  assert.deepEqual(onboardingReport({ reply: '```json\n' + JSON.stringify(given) + '\n```' }), {});
+  const stopped = '```json\n{"onboarding": {"repo": "example-org/shop", "stopped": "repo_exists", "ownership": null}}\n```\n';
+  assert.deepEqual(onboardingReport({ reply: stopped + quoted }), { repo: 'example-org/shop', stopped: 'repo_exists' });
+});
