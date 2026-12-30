@@ -11,7 +11,8 @@ import { findStartedRun, runLookupPath, StartAttempts, unknownStart } from './st
 import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInput } from './flow-run.ts';
 import { FlowRunError, repoExistsText } from './flow-run.ts';
 import { RepoOwnership, provenCheck, sameRepo, type OwnershipCheck } from './repo-ownership.ts';
-import { assertNoSecrets } from '../secrets/detect.ts';
+import { assertNoSecrets, findSecrets } from '../secrets/detect.ts';
+import { keptText } from '../secrets/kept.ts';
 import { REMOVE_SETUP_PERMISSION } from '../github/identities.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
@@ -19,7 +20,7 @@ import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
 import { wakeFits, wakeInput } from './wake-message.ts';
-import { resultTexts } from '../intake/archie-result.ts';
+import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flo. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -234,6 +235,7 @@ export function onboardingReport(result: unknown): OnboardingReport {
 function reportIn(result: string, pick: (v: unknown) => OnboardingReport | null): OnboardingReport {
   const candidates: string[] = [result];
   for (const m of result.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1]!);
+  candidates.push(...openedJsonBlocks(result));
   const lastBrace = result.lastIndexOf('{"onboarding"');
   if (lastBrace >= 0) candidates.push(result.slice(lastBrace));
   for (const text of candidates.reverse()) {
@@ -273,10 +275,11 @@ function listOf(parts: string[]): string {
   return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** Without any one-time code, whatever shape the answer around it has. */
-const noCodes = (text: string): string => text.replace(/fleet-owner-[A-Za-z0-9-]+/g, '(code)');
-
 const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET', 'HEARTBEAT_LOST']);
+
+/** Flo's report without a field that looks like a secret: the record that would hold it refuses one. */
+const reportOf = (result: unknown): OnboardingReport =>
+  Object.fromEntries(Object.entries(onboardingReport(result)).filter(([, v]) => !findSecrets(v).length));
 
 /** Map a factory run record onto the portal's Flo run record. */
 export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string, now = Date.now()): FlowRunRecord {
@@ -292,12 +295,12 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
     const result = run.result;
     const text = resultTexts(result).join('\n') || (result && typeof result === 'object' ? JSON.stringify(result) : '');
     // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
-    const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: onboardingReport(result) } } : {};
-    return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: noCodes(text).slice(0, 2000) } : {}), ...onboarding };
+    const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: reportOf(result) } } : {};
+    return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: keptText(text, 2000, 'What Flo answered') } : {}), ...onboarding };
   }
   if (END_FAILED.has(state)) {
     const err = typeof run.error === 'string' && run.error ? run.error : state;
-    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: noCodes(err).slice(0, 500) };
+    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: keptText(err, 500, 'The reason the factory gave') };
   }
   if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
   if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };
@@ -731,7 +734,7 @@ export class FactoryFlowRunner implements FlowRunner {
     // What she saw counts, however the rest of the run ended; without an answer the earlier one is no longer sure.
     // A run that was to check a repo first may have stopped there, so its silence says nothing.
     if (record.onboarding?.branchCheck && !record.onboarding.checksRepo && next.state === 'failed') {
-      return this.withoutCode(await this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: onboardingReport(run.result) } }));
+      return this.withoutCode(await this.finishBranchCheck({ ...next, onboarding: { ...next.onboarding, report: reportOf(run.result) } }));
     }
     if (record.purpose === 'onboarding' && product?.branchProtectionYes && next.state === 'succeeded') return this.finishProtection(product, next);
     return this.withoutCode(next); // whatever became of the run, a code in its answer is not kept

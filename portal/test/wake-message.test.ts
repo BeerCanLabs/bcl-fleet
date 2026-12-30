@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyRunState, onboardingReport } from '../src/setup/factory-flow.ts';
 import { WAKE_MESSAGE_LIMIT, wakeFits, wakeInput } from '../src/setup/wake-message.ts';
+import { intentMapFromResult } from '../src/intake/archie-result.ts';
+import { assertNoSecrets } from '../src/secrets/detect.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
 test('everything the agent needs is in the message; beside it is only what the factory and the portal read', () => {
@@ -44,4 +46,34 @@ test('what Flo was given is not taken for her report when she quotes it', () => 
   }
   const stopped = '```json\n{"onboarding": {"repo": "example-org/shop", "stopped": "repo_exists", "ownership": null}}\n```\n';
   assert.deepEqual(onboardingReport({ reply: stopped + quoted }), { repo: 'example-org/shop', stopped: 'repo_exists' });
+});
+
+test('an answer or a failure that holds something like a secret ends the run without showing it, and no part of it is left at the cut', () => {
+  const run = { runId: 'r', state: 'running', progress: '', purpose: 'onboarding' } as never;
+  const block = '\n```json\n{"onboarding": {"repo": "example-org/shop", "stopped": "repo_exists"}}\n```';
+  const token = 'ghp_' + 'a1B2'.repeat(9);
+  for (const said of [`I used https://user:pass@example.com/x.${block}`, 'x'.repeat(1_975) + ' ' + token + block]) {
+    const done = applyRunState(run, { state: 'DONE', result: { reply: said } }, 'acme-flow');
+    assert.equal(done.state, 'succeeded');
+    assert.match(done.result!, /is not shown/);
+    assert.deepEqual(done.onboarding!.report, { repo: 'example-org/shop', stopped: 'repo_exists' });
+    assert.doesNotThrow(() => assertNoSecrets(done));
+    assert.ok(!JSON.stringify(done).includes('ghp_'));
+  }
+  const failed = applyRunState(run, { state: 'FAILED', error: `no access with ${token}` }, 'acme-flow');
+  assert.equal(failed.state, 'failed');
+  assert.match(failed.failure!, /is not shown/);
+  const inReport = applyRunState(run, { state: 'DONE', result: { reply: '```json\n{"onboarding": {"repo": "example-org/shop", "repoExisted": false, "boardUrl": "https://user:pass@example.com/x"}}\n```' } }, 'acme-flow');
+  assert.deepEqual(inReport.onboarding!.report, { repo: 'example-org/shop', repoExisted: false }, 'only the field with the secret is left out');
+  assert.doesNotThrow(() => assertNoSecrets(inReport));
+});
+
+test('an answer that lost its start inside a code block still gives its last block', () => {
+  const lost = 'e: 1\n```\nNow the result:\n\n';
+  const report = '```json\n' + JSON.stringify({ onboarding: { repo: 'example-org/shop', stopped: 'repo_exists' } }, null, 2) + '\n```\nDone.';
+  assert.deepEqual(onboardingReport({ reply: lost + report }), { repo: 'example-org/shop', stopped: 'repo_exists' });
+  const map = '```json\n' + JSON.stringify({ kind: 'initiative-map', epicMaps: [] }, null, 2) + '\n```';
+  for (const after of ['', '\n```json\n{"a": 1}\n```']) {
+    assert.throws(() => intentMapFromResult({ reply: lost + map + after }), (e: Error) => !/holds no intent map JSON block/.test(e.message));
+  }
 });

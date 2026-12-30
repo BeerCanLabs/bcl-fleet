@@ -46,12 +46,30 @@ export function resultTexts(result: unknown): string[] {
   return out;
 }
 
+/**
+ * What each json block of a text holds, found by its opening fence alone. The factory keeps the end of an answer that is too long,
+ * so the first fence left in it may close a block whose start is gone, and pairing fences from there misses every later block.
+ */
+export function openedJsonBlocks(text: string): string[] {
+  return [...text.matchAll(/```json[ \t]*\r?\n/gi)].flatMap((open) => {
+    const from = open.index + open[0].length;
+    const end = text.indexOf('```', from);
+    return end < 0 ? [] : [text.slice(from, end)];
+  });
+}
+
 function jsonBlocks(text: string): unknown[] {
   const blocks: unknown[] = [];
   const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
   let m: RegExpExecArray | null;
   while ((m = fence.exec(text))) {
     try { blocks.push(JSON.parse(m[1]!.trim())); } catch { /* not json */ }
+  }
+  if (!blocks.length) {
+    // The result is asked for at the end of the answer, so the last block comes first.
+    for (const block of openedJsonBlocks(text).reverse()) {
+      try { blocks.push(JSON.parse(block.trim())); } catch { /* not json */ }
+    }
   }
   if (!blocks.length) {
     const t = text.trim();

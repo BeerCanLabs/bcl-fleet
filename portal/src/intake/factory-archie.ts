@@ -16,6 +16,7 @@ import { wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { keptText } from '../secrets/kept.ts';
 import { resolveIntentMap, sameCommit, skillVersion, VENDORED_DIR, vendoredCommit, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
@@ -360,7 +361,7 @@ export class FactoryArchieRunner {
       if (!runId) return failed('Archie was not started.', 'The factory accepted the start but returned no run id.');
       const state = String(b.state ?? '');
       if (ARCHIE_END_FAILED.has(state)) {
-        const err = typeof b.error === 'string' && b.error ? ` ${b.error}` : '';
+        const err = typeof b.error === 'string' && b.error ? ` ${keptText(b.error, 500, 'The reason the factory gave')}` : '';
         return failed(`Archie's run ${runId} in the factory ended ${state}.`, `Archie's run ${runId} in the factory ended ${state}.${err}`, runId);
       }
       const watch = sawState({ runId, state, progress: '' }, state || 'STARTING', this.now());
@@ -394,7 +395,7 @@ export class FactoryArchieRunner {
       ok: true,
       state: String(b.state ?? ''),
       ...(b.result !== undefined ? { result: b.result } : {}),
-      ...(typeof b.error === 'string' ? { error: b.error } : {}),
+      ...(typeof b.error === 'string' ? { error: keptText(b.error, 500, 'The reason the factory gave') } : {}),
     };
   }
 
