@@ -415,11 +415,11 @@ Nothing here defines how the product team grooms or collaborates on a map; only 
 ## definition-of-ready.md: Stories of an approved intent map [owner]
 
 The team's approval of an intent map is enough for its work to start. **Nobody signs its epic or its stories again**, whatever
-`dor.signers` says. (Decided by Dale Sackrider, DECIDED_ON.) Everything else on this page still holds: the required fields,
+`dor.signers` says. (Decided by Dale Sackrider, December 29, 2026.) Everything else on this page still holds: the required fields,
 an answer to each lens, and Rev's clean review of the epic.
 
-- **What this means:** no person agrees to the exact words of a story, nor to its architecture, security and testability
-  answers, before work starts. Rev and the jurors judge the pull request, and the team signs the demo off.
+- **Why:** the team aligns on the intent map, not on the details. Nobody has to agree to the exact words of a story, nor to its
+  architecture, security and testability answers. Rev and the jurors judge the pull request, and the team signs the demo off.
 - **One approval is for one epic:** the one the map names (`epic.number`), or, when it names none, the first epic that was
   Ready with it. Another epic with the same map, or a later version of it, needs signatures or a map of its own. If the
   wrong epic came first, the team approves a version of the map that names the right one.
