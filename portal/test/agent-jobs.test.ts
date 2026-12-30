@@ -4,6 +4,7 @@
 import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -151,7 +152,7 @@ cases('telling Flo to go on a map allows the jobs of a product from before, with
   const go = await w.call('pat', 'POST', `${map}/go`);
   assert.equal(go.status, 200, JSON.stringify(go.body));
   assert.deepEqual(w.wakes[0]!.fleetWorkflows, { repo: 'acme/old-shop', registered: true });
-  assert.match(w.wakes[0]!.message, /Then call add_fleet_workflows/);
+  assert.match(readFileSync(new URL('../../skills/rules/sheets/flow.md', import.meta.url), 'utf8'), /phase-start[\s\S]*When it holds `fleetWorkflows`, call\n`add_fleet_workflows`/);
   assert.deepEqual(w.policies['acme-thanos']!.ciJobs, [entry('acme/old-shop', 'thanos')]);
   // Flo's answer names the real default branch, and the entries follow it.
   await w.call('pat', 'GET', '/portal-api/products/old-shop');

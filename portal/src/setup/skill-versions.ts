@@ -1,0 +1,35 @@
+// The portal starts Flo and Archie with one sentence and the data; the steps are in skills installed on them
+// (docs/flow-handoff.md, "What the agent reads"). An agent with an older skill does not have those steps, so it is not started.
+
+import { rec, type FactoryAnswer } from './factory-client.ts';
+
+/** The first version of each skill that has the steps the portal's messages leave out. */
+export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = {
+  flow: { rules: '0.4.7', 'onboard-product': '0.6.4' },
+  archie: { rules: '0.4.7' },
+};
+
+const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+
+/** Whether a is an older version than b; false when either is not a version. */
+export function olderVersion(a: string, b: string): boolean {
+  const [x, y] = [VERSION.exec(a), VERSION.exec(b)];
+  if (!x || !y) return false;
+  const i = [1, 2, 3].find((n) => Number(x[n]) !== Number(y[n]));
+  return i !== undefined && Number(x[i]) < Number(y[i]);
+}
+
+/** What the factory says the agent adopted, from GET /api/v1/agents/<id>/skills. Undefined when it does not say. */
+export function adoptedSkills(answer: FactoryAnswer | null): Array<Record<string, unknown>> | undefined {
+  const adopted = answer?.status === 200 ? rec(answer.body).adopted : undefined;
+  return Array.isArray(adopted) ? adopted.map(rec) : undefined;
+}
+
+/** Why the agent cannot be started yet, or undefined. A factory that does not say which versions it has stops nobody. */
+export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string): string | undefined {
+  const old = Object.entries(NEEDED_SKILLS[role]).flatMap(([id, needed]) => {
+    const versions = (adopted ?? []).filter((r) => (r.id ?? r.skillId) === id && typeof r.version === 'string').map((r) => String(r.version));
+    return versions.length && versions.every((v) => olderVersion(v, needed)) ? [`${id} ${versions[0]} (needs ${needed})`] : [];
+  });
+  return old.length ? `${name} has older skills than this portal works with: ${old.join(', ')}. A factory admin runs factory fleet upgrade and approves the new versions; then ${again}.` : undefined;
+}
