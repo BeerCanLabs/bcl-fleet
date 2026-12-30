@@ -9,7 +9,7 @@ import { parseFrontMatter, type EpicContext } from '../dor/validate.ts';
 import { isIntentMap } from '../dor/intent-map.ts';
 import { parseEpicMap } from '../epicmap/validate.ts';
 import { epicItemId, itemApproved, mapItemId, storyItemId, storyNumber } from '../grooming/gate.ts';
-import { epicIdOf, epicNumberIn } from '../intake/archie-result.ts';
+import { approvalIsFor } from '../intake/archie-result.ts';
 import { fromMapOn, placeNow } from '../maps/changed-map.ts';
 import { assertWithinLimits, parseLimitedJson, YamlBudget } from '../limited-yaml.ts';
 import type { EpicReviewStore } from './epic-reviews.ts';
@@ -122,11 +122,7 @@ class ApprovedMaps {
    * wrong epic is put right by approving a map that names the right one.
    */
   epicOf(mapId: string): number | null {
-    const mine = this.all.maps.find((m) => m.mapId === mapId);
-    const epic = mine && epicIdOf(mine.data);
-    const line = this.all.maps.filter((m) => m === mine || (epic !== null && epicIdOf(m.data) === epic));
-    const names = line.findLast((m) => epicNumberIn(m.data) !== null && this.valid(m));
-    return names ? epicNumberIn(names.data) : line.find((m) => m.epicIssue !== undefined)?.epicIssue ?? null;
+    return approvalIsFor(this.all.maps, this.all.maps.find((m) => m.mapId === mapId), (m) => this.valid(m));
   }
 
   tie(mapId: string, epic: number): void {

@@ -15,6 +15,7 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { ArchieIntakeStore } from '../src/intake/store.ts';
 import { DraftStore } from '../src/intake/drafts.ts';
 import { ArchieRunStore } from '../src/intake/archie-runs.ts';
+import { MapLockStore } from '../src/maps/lock.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
 import { intentMapFromResult, saidBy } from '../src/intake/archie-result.ts';
@@ -104,6 +105,7 @@ async function startPortal(factoryUrl: string | null, dataDir?: string) {
     drafts: new DraftStore({ dataDir }),
     archieRuns: new ArchieRunStore({ dataDir }),
     revisions: new MapRevisionStore({ dataDir }),
+    locks: new MapLockStore({ dataDir }),
   };
   const app = createPortal({
     registry,
@@ -322,6 +324,13 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
     await draw(unnumbered('list', 'Keep three lists'), unnumbered('print', 'Print it in colour'));
     assert.deepEqual((await listed()).sort(), ['epic-1 Keep a list, redrawn', 'epic-5 Keep two lists', 'epic-6 Keep three lists', 'epic-7 Print it in colour']);
     assert.match(await page(''), /Keep three lists<\/a> · Epic map · proposed change to <a href="[^"]*\/epic-5">/);
+
+    // Once the approval is for an epic issue, a map that names another issue is a change too, which the team can approve.
+    p.locks.tieEpic('pantry-list', 'epic-1', 41);
+    const numbered = (number: number) => { const map = unnumbered('list', 'Keep two lists'); map.epic.number = number; return map; };
+    assert.match(await draw(numbered(41)), /epic-5 is locked by approval/);
+    assert.match(await draw(numbered(40)), /epic-6 is a proposed change to epic-5/);
+    assert.equal((await approve('epic-6')).status, 201);
   } finally {
     await closeAll(p.app, ff.server);
   }

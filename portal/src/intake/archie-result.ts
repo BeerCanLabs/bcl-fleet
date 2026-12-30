@@ -64,8 +64,8 @@ function jsonBlocks(text: string): unknown[] {
 
 /** The maps a product has already. */
 export interface KnownMaps {
-  /** The approved ones in the order they were approved. Each with the id of its epic, the number of the epic's issue when the map says one, and, when the team approved it, what it says (`saidBy`). */
-  maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: string | null }>;
+  /** The approved ones in the order they were approved. Each with the id of its epic, the number of the epic's issue when the map says one, and, when the team approved it, what it says (`saidBy`) and the epic issue its approval is for (`approvalIsFor`). */
+  maps: Array<{ n: number; epicId: string | null; issue: number | null; approved: string | null; approvedFor?: number | null }>;
   /** Whether something was ever kept under this number. */
   used(n: number): boolean;
 }
@@ -83,6 +83,17 @@ export function saidBy(map: Obj): string {
 }
 
 /**
+ * The epic issue that the approval of a map and of the others of its epic is for: the one the last of them names, else the one
+ * kept for the first that was Ready with it, else null. `maps` are the approved ones in the order they were approved.
+ */
+export function approvalIsFor<M extends { data: unknown; epicIssue?: number }>(maps: M[], mine: M | undefined, counts: (m: M) => boolean = () => true): number | null {
+  const epic = mine === undefined ? null : epicIdOf(mine.data);
+  const line = maps.filter((m) => m === mine || (epic !== null && epicIdOf(m.data) === epic));
+  const names = line.findLast((m) => epicNumberIn(m.data) !== null && counts(m));
+  return names ? epicNumberIn(names.data) : line.find((m) => m.epicIssue !== undefined)?.epicIssue ?? null;
+}
+
+/**
  * The number each map is kept under: that of the same epic's map before, by the epic's id or its issue, unless that one is
  * approved and says something else (an approved map cannot change, so the new one is kept beside it); else its own epic's
  * number, unless a map of another epic has it; else the first that was never used.
@@ -93,7 +104,9 @@ function placesOf(maps: Obj[], known?: KnownMaps): number[] {
   const give = (i: number, n: number) => { places.set(i, n); taken.add(n); };
   // Only the last approved map of an epic counts: going back to an earlier one is a change too.
   const replaced = (known?.maps ?? []).filter((m, i, all) => m.approved !== null && m.epicId !== null && all.slice(i + 1).some((x) => x.approved !== null && x.epicId === m.epicId));
-  const same = (m: KnownMaps['maps'][number], map: Obj) => m.approved === null || (!replaced.includes(m) && m.approved === saidBy(map));
+  // Naming another epic than the approval is for is a change as well: the team approves that.
+  const otherEpic = (m: KnownMaps['maps'][number], map: Obj) => typeof m.approvedFor === 'number' && epicNumberIn(map) !== null && epicNumberIn(map) !== m.approvedFor;
+  const same = (m: KnownMaps['maps'][number], map: Obj) => m.approved === null || (!replaced.includes(m) && m.approved === saidBy(map) && !otherEpic(m, map));
   const sameAs = (fits: (m: KnownMaps['maps'][number], map: Obj) => boolean) => maps.forEach((map, i) => {
     const before = places.has(i) ? undefined : known?.maps.find((m) => !taken.has(m.n) && fits(m, map) && same(m, map));
     if (before) give(i, before.n);
