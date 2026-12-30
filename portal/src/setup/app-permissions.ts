@@ -13,7 +13,7 @@ export interface PermissionLink { label: string; url: string }
 export interface PermissionHelp {
   kind: 'add' | 'accept' | 'remove';
   agent: string;
-  /** The app's name as the factory knows it; '' when it gave none. */
+  /** The app's current name on GitHub; '' when the factory did not give it. */
   app: string;
   org: string;
   permissions: string[];
@@ -37,7 +37,8 @@ export function appPages(owner: Record<string, unknown>, org: string, origin: st
   const where = typeof owner.org === 'string' && OWNER.test(owner.org) ? owner.org : org;
   if (!OWNER.test(where)) return null;
   const live = typeof owner.currentApp === 'string' && SLUG.test(owner.currentApp) ? owner.currentApp : '';
-  const app = live || (typeof owner.app === 'string' && SLUG.test(owner.app) ? owner.app : '');
+  // The stored name may be out of date after a rename, so without the current one the organization's list is used.
+  const app = live;
   const by = rec(owner.appOwner);
   const byLogin = typeof by.login === 'string' && OWNER.test(by.login) ? by.login : where;
   const personal = by.type === 'User';
@@ -59,16 +60,24 @@ export function permissionHelp(kind: PermissionHelp['kind'], agent: string, owne
   const app = pages.app ? `${agent}'s GitHub App ${pages.app}` : `${agent}'s GitHub App`;
   const words = permissions.map(permissionWords);
   const list = words.join(', ');
-  const change: PermissionLink = { label: pages.app ? `Open ${pages.app}'s Permissions & events` : `Open ${where}'s GitHub Apps`, url: pages.permissions };
+  const by = rec(owner.appOwner);
+  const byLogin = typeof by.login === 'string' && OWNER.test(by.login) ? by.login : where;
+  const listName = by.type === 'User' ? `${byLogin}'s personal list of GitHub Apps` : `${byLogin}'s list of GitHub Apps`;
+  const change: PermissionLink = pages.current
+    ? { label: `Open ${pages.app}'s Permissions & events`, url: pages.permissions }
+    : { label: `Open ${byLogin}'s GitHub Apps`, url: pages.apps };
   const accept: PermissionLink = { label: `Accept the change on ${where}`, url: pages.accept };
-  const fallback: PermissionLink[] = pages.app && !pages.current ? [{ label: `Not found? Open ${where}'s list of GitHub Apps`, url: pages.apps }] : [];
-  const renamed = fallback.length ? ' If the first link is not found, the app was renamed on GitHub: open it from the list of GitHub Apps.' : '';
+  const find = `open ${listName}, open ${agent}'s app there, then Permissions & events`;
   const text = kind === 'remove'
-    ? `${app} still holds ${list}, which ${agent} needs only while she sets up a repo. When no repo is being set up, set it to No access on the app's Permissions & events page.${renamed}`
+    ? pages.current
+      ? `${app} still holds ${list}, which ${agent} needs only while she sets up a repo. When no repo is being set up, set it to No access on the app's Permissions & events page.`
+      : `${app} still holds ${list}, which ${agent} needs only while she sets up a repo. When no repo is being set up, ${find}. Set it to No access and save.`
     : kind === 'accept'
-      ? `${app} has ${list} on the app, but GitHub still refused. An owner of ${where} accepts the new permission on the installation.${renamed}`
-      : `${app} needs ${list}. Set it on the app's Permissions & events page and save, then accept the change on ${where}.${renamed}`;
-  const links = kind === 'remove' ? [change, ...fallback] : kind === 'accept' ? [accept, change, ...fallback] : [change, accept, ...fallback];
+      ? `${app} has ${list} on the app, but GitHub still refused. An owner of ${where} accepts the new permission on the installation.` + (pages.current ? '' : ` To check the app, ${find}.`)
+      : pages.current
+        ? `${app} needs ${list}. Set it on the app's Permissions & events page and save, then accept the change on ${where}.`
+        : `${app} needs ${list}. Open ${listName}, open ${agent}'s app there, then Permissions & events. Set it there and save, then accept the change on ${where}.`;
+  const links = kind === 'remove' ? [change] : kind === 'accept' ? [accept, change] : [change, accept];
   return { kind, agent, app: pages.app, org: where, permissions: words, text, links };
 }
 

@@ -23,7 +23,7 @@
   // Two screens share this chat (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"):
   // fleet setup at /ui/setup for the fleet admin, and product onboarding at /ui/setup/product for a product team.
   var MODE = document.body && document.body.getAttribute && document.body.getAttribute('data-mode') === 'product' ? 'product' : 'fleet';
-  var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
+  var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', READINESS_PAGE = '/ui/setup?readiness=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
   function goTo(path) { location.href = path; }
   var ctx = null;
   var a = freshProduct();
@@ -865,6 +865,26 @@
     if (needs.indexOf('model') >= 0) return 'model';
     return '';
   }
+  function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
+  function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
+  var letCodyWork = async function () {
+    clearAnswers();
+    var r = await api('POST', '/portal-api/cody-repos', {});
+    say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
+    await refreshContext();
+    showReadiness();
+  };
+  // After Flo set up the fleet's test product: the first pending action, before setting up another product.
+  function pendingAgentAction() {
+    var key = nextSetupStep();
+    if (key && NEXT_STEPS[key].go) return null;
+    for (var i = 0; i < (ctx.readiness || []).length; i++) {
+      var id = ctx.readiness[i].id;
+      if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowAgentJobs(); } };
+      if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
+    }
+    return null;
+  }
   function readinessChips() {
     var list = [];
     var nextKey = nextSetupStep();
@@ -874,18 +894,11 @@
       var label = nextKey === 'github-apps' && apps && apps.permissions && apps.permissions.length ? 'Next: fix the GitHub App permissions' : n.label;
       list.push({ label: label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
-    if ((ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; })) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
+    var jobs = hasAgentJobsAction();
+    if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
-    if ((ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; })) {
-      list.push({ label: 'Let Cody work in the products\' repos', go: async function () {
-        clearAnswers();
-        var r = await api('POST', '/portal-api/cody-repos', {});
-        say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.');
-        await refreshContext();
-        showReadiness();
-      } });
-    }
+    if (hasCodyAction()) list.push({ label: "Let Cody work in the products' repos", go: letCodyWork });
     list.push({ label: 'Set up a product', cls: nextKey ? '' : 'primary', go: startProduct });
     list.push({ label: 'Change fleet configuration', go: startFleetConfig });
     // Thanos's environment is set up per product, so it is offered only once a product exists.
@@ -1184,6 +1197,8 @@
     var noted = run.onboarding && run.onboarding.permission;
     if ('setupPermission' in b) {
       if (b.setupPermission) return b.setupPermission;
+      // The factory did not say how it stands now: keep what the run saved, with its links.
+      if (b.holdsSetupPermission === undefined) return noted || null;
       return noted && noted.kind === 'accept' ? noted : null;
     }
     return noted || null;
@@ -1193,13 +1208,16 @@
     var again = { label: 'Check again', go: function () { return showFleetTestProduct(); } };
     var envChip = testProductEnvChip(b);
     if (isGoing(run)) {
-      if (envChip) say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (b.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
+      var envNote = null;
+      if (envChip) envNote = say('Thanos still needs the test product\'s cloud account and credential reference. Those are not in the guidelines, so you answer them.' + (b.prefill ? ' Cloud, region and environment come from the saved guidelines.' : ''));
       var wait = [];
       if (envChip) wait.push(envChip);
       again.cls = envChip ? '' : 'primary';
       wait.push(again, backToReadiness());
       chips(wait);
       followRun(run, function () { return api('GET', '/portal-api/fleet-test-product'); }, async function (now) {
+        var ended = (now && now.flowRun && now.flowRun.state) || '';
+        if (envNote && !isGoing({ state: ended })) envNote.remove();
         await refreshContext();
         showTestProductState(now);
       }, 'the fleet\'s test product');
@@ -1236,10 +1254,15 @@
       list.push(again);
     }
     list.push(backToReadiness());
+    if (run.state === 'succeeded' && !list.some(function (x) { return x.cls === 'primary'; })) {
+      var pending = pendingAgentAction();
+      if (pending) list.unshift(pending);
+    }
     stepChips(list);
   }
   async function showFleetTestProduct() {
     step = 'readiness';
+    progress('readiness');
     clearAnswers();
     var r = await api('GET', '/portal-api/fleet-test-product');
     if (r.status !== 200 || !r.body) {
@@ -1755,7 +1778,9 @@
       var notStarted = run.state === 'failed' && !run.runId;
       say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : notStarted ? '' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
       var question = r.body && r.body.repoQuestion;
+      var saidRun = null;
       var outcome = function (x) {
+        saidRun = x;
         if (x.state === 'succeeded') { say(x.result || 'Flo finished onboarding.'); sayProtection(x); }
         else if (x.state === 'failed') say(failureOf(x) || 'Flo could not finish onboarding.', { cls: 'warn' });
         sayPermission(runHelp(x));
@@ -1774,7 +1799,7 @@
       var saved = { id: product.productId, name: a.name, kind: a.kind, then: function () { return afterProductSaved(product.productId, a.name); } };
       if (question) return askRepo(saved, question);
       // A factory's onboarding run is followed here before anything else is asked.
-      if (run.onboarding && run.onboarding.planned && (isGoing(run) || (run.state === 'failed' && runHelp(run)))) return showRepoRun(saved, { flowRun: run, product: product });
+      if (run.onboarding && run.onboarding.planned && (isGoing(run) || (run.state === 'failed' && runHelp(run)))) return showRepoRun(saved, { flowRun: run, product: product }, saidRun === run);
       await afterProductSaved(product.productId, a.name);
       return;
     }
@@ -1791,6 +1816,10 @@
   function repoAnswerProblem(r) { return (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'That didn\'t work. Try again in a moment.'; }
   function repoDone(p) {
     clearAnswers();
+    if (p.id === TEST_PRODUCT_ID && !p.then) {
+      chips([{ label: 'Next: back to fleet setup', cls: 'primary', go: function () { goTo(READINESS_PAGE); } }]);
+      return markAsk();
+    }
     return p.then ? p.then() : undefined;
   }
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
@@ -1900,7 +1929,7 @@
     return showRepoRun(p, r.body);
   }
   // What Flo's run came to, or the way to look again while she works.
-  function showRepoRun(p, b) {
+  function showRepoRun(p, b, alreadySaid) {
     b = b || {};
     var run = b.flowRun || {};
     if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
@@ -1915,10 +1944,12 @@
       return markAsk();
     }
     var help = runHelp(run);
-    if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
-    else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
-    if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
-    else sayPermission(help);
+    if (!alreadySaid) {
+      if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
+      else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
+      if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
+      else sayPermission(help);
+    }
     if (b.repoQuestion) return askRepo(p, b.repoQuestion);
     if (mayStartFlowAgain(run)) {
       var planned = run.onboarding && run.onboarding.planned && run.onboarding.planned.repo;
@@ -1929,7 +1960,7 @@
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return showRepoRun(p, b); }
         return showRepoRun(p, r.body);
       } }].concat(p.kind === 'new' && planned && !(b.product && b.product.repos.length) ? [renameChip(p, { kind: 'other', repo: planned })] : [])
-        .concat(p.id === TEST_PRODUCT_ID ? [{ label: 'Back to fleet setup', go: function () { goTo(FLEET_PAGE); } }] : []));
+        .concat(p.id === TEST_PRODUCT_ID ? [{ label: 'Back to fleet setup', go: function () { goTo(READINESS_PAGE); } }] : []));
       return markAsk();
     }
     return repoDone(p);
@@ -2005,7 +2036,7 @@
     ev = null;
     clearAnswers();
     try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
-    if (forFleet) chips([{ label: 'Next: back to fleet setup', cls: 'primary', go: function () { goTo(FLEET_PAGE); } }]);
+    if (forFleet) chips([{ label: 'Next: back to fleet setup', cls: 'primary', go: function () { goTo(READINESS_PAGE); } }]);
     else if (MODE === 'product') chips([{ label: 'Enable another product', cls: 'primary', go: startProduct }]);
   }
   var laterButton = function () { return { label: 'Set up later', go: envLater }; };
@@ -2336,6 +2367,8 @@
     }
     // A link straight to the fleet budget step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
+    // A link straight back to fleet readiness, without starting the fleet configuration questions.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]readiness=1(&|$)/.test(location.search)) return showReadiness();
     // A link straight to the fleet's test product step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
     // From a product's page: what the team still has to say about its repo.

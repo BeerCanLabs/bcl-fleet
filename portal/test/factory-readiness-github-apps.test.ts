@@ -245,12 +245,11 @@ test('only the fleet\'s configured GitHub organization counts for the GitHub App
 test('a missing permission links to the app\'s Permissions & events page and to the installation', async () => {
   await run({ apps: appsWith({ rev: { app: 'rev-acme', permissions: { ...PERMS.rev!, issues: 'read' } } }) }, (item) => {
     const help = item.permissions![0]!;
-    assert.equal(help.app, 'rev-acme');
+    assert.equal(help.app, '');
     assert.deepEqual(help.permissions, ['Issues: Read and write']);
     assert.deepEqual(help.links.map((l) => l.url), [
-      'https://github.com/organizations/acme/settings/apps/rev-acme/permissions',
-      'https://github.com/organizations/acme/settings/installations',
       'https://github.com/organizations/acme/settings/apps',
+      'https://github.com/organizations/acme/settings/installations',
     ]);
   });
 });

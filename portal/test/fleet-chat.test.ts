@@ -92,7 +92,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown> } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown>; intercept?: (path: string, init: RequestInit, response: Response) => Promise<Response> | Response } = {}) {
   const registry = opts.registry ?? new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -144,8 +144,9 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
       const res = await fetch(base + path, { ...init, redirect: 'manual', headers: { ...(init.headers as Record<string, string>), cookie } });
       // The request is not over before its body is here: a compressed one arrives a little after its headers.
       const body = await res.arrayBuffer();
-      if (opts.testProduct && path === '/portal-api/fleet-test-product' && res.ok) return Response.json(opts.testProduct(JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>), { status: res.status });
-      return new Response(body.byteLength ? body : null, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' } });
+      const result = opts.testProduct && path === '/portal-api/fleet-test-product' && res.ok ? Response.json(opts.testProduct(JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>), { status: res.status }) : new Response(body.byteLength ? body : null, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' } });
+      if (opts.intercept) return await opts.intercept(path, init, result);
+      return result;
     } finally { pending -= 1; }
   };
   const store = new Map<string, string>(Object.entries(opts.storedRaw ?? {}));
@@ -1133,4 +1134,130 @@ test('the product page\'s link asks the same question again, and tells someone o
       else assert.equal(c.lastSaid(), "I can't open that product. Only the people on its team can.");
     } finally { c.close(); }
   }
+});
+
+// Review fixes for #266.
+test('when Flo\'s permission cannot be read now, the test product keeps the links saved on her run', async () => {
+  for (const kind of ['add', 'remove'] as const) {
+    const saved = { ...help, kind };
+    const registry = new InMemoryProductRegistry();
+    const c = await startChat({
+      saved: complete, search: '?testproduct=1', registry,
+      flowRun: () => ({
+        runId: 'run-1', state: kind === 'add' ? 'failed' : 'succeeded', progress: 'x', purpose: 'onboarding',
+        onboarding: { planned, report: kind === 'add' ? { stopped: 'app_cannot_create_repos' } : { repo: 'acme/fleet-test-product' }, permission: saved as never },
+      }),
+      testProduct: (b) => ({ ...b, setupPermission: null }),
+    });
+    try {
+      await c.click("Create the fleet's test product");
+      assert.deepEqual(hrefs(c), help.links.slice(0, 2).map((l) => l.url), c.messages().join('\n'));
+    } finally { c.close(); }
+  }
+  // A current answer that Flo holds the permission replaces an old request to add it.
+  const c = await startChat({
+    saved: complete, search: '?testproduct=1',
+    flowRun: () => ({ runId: 'run-1', state: 'failed', progress: 'x', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
+    testProduct: (b) => ({ ...b, setupPermission: null, holdsSetupPermission: true }),
+  });
+  try {
+    await c.click("Create the fleet's test product");
+    assert.deepEqual(hrefs(c), []);
+  } finally { c.close(); }
+});
+
+test('the test product step shows Fleet readiness, and a followed failure removes the earlier Thanos note', async () => {
+  const registry = new InMemoryProductRegistry();
+  const timers: Array<() => unknown> = [];
+  let ended = false;
+  const flowRunner: FlowRunner = {
+    async start(input) {
+      const run: FlowRunRecord = { runId: 'run-1', state: 'running', progress: 'Flo is starting.', startedBy: input.authorization.principal, purpose: 'onboarding', onboarding: { planned } };
+      await registry.recordFlowRun(input.product.productId, run);
+      return run;
+    },
+    async refreshRun(r) { return ended ? { ...r, state: 'failed', failure: 'The model failed.' } : r; },
+  };
+  const c = await startChat({ saved: complete, search: '?testproduct=1', registry, timers, flowRunner });
+  try {
+    assert.equal(c.p.document.getElementById('flow-step')!.textContent, 'Fleet readiness');
+    await c.click("Create the fleet's test product");
+    assert.ok(c.messages().some((m) => /Thanos still needs/.test(m)));
+    ended = true;
+    await timers.shift()!();
+    await c.settle();
+    assert.ok(c.messages().some((m) => m.includes('The model failed.')), c.messages().join('\n'));
+    assert.ok(!c.messages().some((m) => /Thanos still needs/.test(m)), c.messages().join('\n'));
+  } finally { c.close(); }
+});
+
+test('after Flo succeeds, the main button is the first pending readiness action', async () => {
+  for (const pending of ['both', 'cody', 'none'] as const) {
+    const environment = { recorded: true, environment: { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'dev', credentialRef: 'env:THANOS' } };
+    const c = await startChat({
+      saved: complete, search: '?testproduct=1',
+      flowRun: () => ({ runId: 'run-1', state: 'succeeded', progress: 'x', result: 'Done.', purpose: 'onboarding' }),
+      testProduct: (b) => ({ ...b, environment }),
+      intercept: async (path, _init, response) => {
+        if (path !== '/portal-api/guided-setup' || !response.ok) return response;
+        const b = await response.json() as { readiness: Array<{ id: string }>; fleetTestProduct?: unknown };
+        return Response.json({ ...b, fleetTestProduct: undefined, readiness: [
+          { id: 'github-apps', label: 'GitHub Apps', state: 'ready' },
+          ...(pending === 'both' ? [{ id: 'agent-jobs', label: 'CI jobs', state: 'missing', canAllow: true }] : []),
+          ...(pending !== 'none' ? [{ id: 'cody-workspace', label: 'Cody', state: 'missing', needs: ['repos'] }] : []),
+        ] });
+      },
+    });
+    try {
+      await c.click("Create the fleet's test product");
+      const primary = c.chipEls().filter((x) => x.classList.contains('primary')).map((x) => x.textContent);
+      const want = pending === 'both' ? 'Let Tessa and Thanos start their CI jobs' : pending === 'cody' ? "Let Cody work in the products' repos" : 'Next: set up a product';
+      assert.deepEqual(primary, [want], c.chipLabels().join(' | '));
+    } finally { c.close(); }
+  }
+});
+
+test('going back from the test product opens fleet readiness, not the configuration questions', async () => {
+  const direct = await startChat({ search: '?readiness=1' });
+  try {
+    assert.ok(direct.p.log.textContent.includes('Here is where fleet setup stands.'), direct.p.log.textContent);
+  } finally { direct.close(); }
+
+  const registry = new InMemoryProductRegistry();
+  await registry.register({ productId: 'fleet-test-product', fleetTest: true, name: 'Fleet test product', kind: 'existing', repos: ['acme/fleet-test-product'], techLead: 'user:admin', pm: 'user:admin' } as never);
+  await registry.recordFlowRun('fleet-test-product', { runId: 'run-1', state: 'succeeded', progress: 'Flo finished.', startedBy: 'user:admin', purpose: 'onboarding' });
+  const c = await startChat({
+    mode: 'product', saved: complete, search: '?repo=fleet-test-product', registry,
+    intercept: async (path, init, response) => {
+      if (path.endsWith('/repo') && init.method === 'POST') return Response.json({});
+      if (path === '/portal-api/products/fleet-test-product' && response.ok) {
+        const b = await response.json() as Record<string, unknown>;
+        return Response.json({ ...b, repoQuestion: { kind: 'protect', repo: 'acme/fleet-test-product' } });
+      }
+      return response;
+    },
+  });
+  try {
+    await c.click('Leave the repo as it is');
+    assert.deepEqual(c.chipLabels(), ['Next: back to fleet setup'], c.messages().join('\n'));
+    await c.click('Next: back to fleet setup');
+    assert.equal(c.location.href, '/ui/setup?readiness=1');
+  } finally { c.close(); }
+});
+
+test('a new product whose pre-check stops Flo shows that failure once', async () => {
+  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
+  Object.assign(kept.a, { kind: 'new', repos: [], name: 'Notes', scope_id: 'notes', techLead: 'user:admin', pm: 'user:admin' });
+  kept.step = 'recap';
+  const c = await startChat({
+    mode: 'product', saved: complete, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
+    flowRun: () => ({ runId: '', state: 'failed', progress: 'Flo was not started.', failure: 'Flo was not started for this test.', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
+  });
+  try {
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.equal(c.messages().filter((m) => m.includes('Flo was not started for this test.')).length, 1, c.messages().join('\n'));
+    assert.equal(c.messages().filter((m) => m.includes(help.text)).length, 1, c.messages().join('\n'));
+    assert.ok(c.chipLabels().includes('Start Flo again'), c.chipLabels().join(' | '));
+  } finally { c.close(); }
 });

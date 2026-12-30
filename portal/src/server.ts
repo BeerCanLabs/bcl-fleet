@@ -141,7 +141,7 @@ interface BillingStoreLike {
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion } from './setup/repo-ownership.ts';
 import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
-import { GuidedFlowRunner } from './setup/guided-flow.ts';
+import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
@@ -2066,6 +2066,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, 415, { error: 'unsupported_media_type' });
           }
           const plan = chatPlan(settings, { name: FLEET_TEST_PRODUCT_NAME, scope_id: FLEET_TEST_PRODUCT_ID });
+          const permissionsHere = permissionReads();
           const viewOf = async (p: Product | null, status: number) => {
             const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
             // Account and credential reference are not in the guidelines; only cloud, region and environment are offered.
@@ -2086,7 +2087,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method === 'GET') {
             const found = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
             if (idTaken(found)) { const a = takenAnswer(); return send(res, a.status, a.body); }
-            const a = await viewOf(found ? await onPage(withFreshFlowRun(found, session), found) : null, 200);
+            const a = await permissionsHere(async () => viewOf(found ? await onPage(withFreshFlowRun(found, session), found) : null, 200));
             return send(res, a.status, a.body);
           }
           try { await jsonBody(req); } catch (err) {
@@ -2096,7 +2097,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           // Two POSTs at once get the same answer: the second waits for the first instead of registering again.
           const earlier = testProductInFlight;
           if (earlier) { const a = await earlier; return send(res, a.status, a.body); }
-          const work = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+          const work = permissionsHere((async (): Promise<{ status: number; body: Record<string, unknown> }> => {
             const found = await deps.registry.get(FLEET_TEST_PRODUCT_ID);
             if (idTaken(found)) return takenAnswer();
             if (found) {
@@ -2125,7 +2126,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             }, resolveConfig().repos.max_per_product);
             if (done.status !== 201) return done;
             return viewOf(done.body.product as Product, 201);
-          })();
+          }));
           testProductInFlight = work;
           try {
             const a = await work;

@@ -5,7 +5,7 @@ import { agentWorkDetail } from '../../access/factory-limits.ts';
 import { InMemoryProductRegistry, type FlowRunRecord } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { appPages, flowAppOn, permissionHelp } from '../src/setup/app-permissions.ts';
-import { GuidedFlowRunner } from '../src/setup/guided-flow.ts';
+import { GuidedFlowRunner, permissionReads } from '../src/setup/guided-flow.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
 const DEFAULTS: NewProductDefaults = {
@@ -19,14 +19,15 @@ async function setup(permissions: Record<string, string> | null) {
   const registry = new InMemoryProductRegistry();
   const sessions = new MemorySessionStore();
   const session = sessions.create('user:pat.po', { accessToken: 'tok-1', clientId: 'c', tokenEndpoint: 'http://factory.test/token', resource: 'http://factory.test/api' });
-  const fake = { wakes: 0, permissions, run: { runId: 'run-1', state: 'WORKING' } as Record<string, unknown> };
+  const fake = { wakes: 0, permissions, run: { runId: 'run-1', state: 'WORKING' } as Record<string, unknown>, live: {} as Record<string, unknown>, reads: 0 };
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path.endsWith('/wake') && init?.method === 'POST') { fake.wakes += 1; return reply(202, { runId: 'run-1', state: 'STARTING' }); }
     if (path === '/api/v1/runs/run-1') return reply(200, fake.run);
     if (path.endsWith('/github-app/installations') && fake.permissions) {
-      return reply(200, { configured: true, owners: [{ org: 'example-org', app: 'flow-old-name', installed: true, permissions: fake.permissions }] });
+      fake.reads += 1;
+      return reply(200, { configured: true, owners: [{ org: 'example-org', app: 'flow-old-name', installed: true, permissions: fake.permissions, ...fake.live }] });
     }
     return reply(404, { error: 'not_found' });
   }) as typeof fetch;
@@ -41,7 +42,7 @@ async function setup(permissions: Record<string, string> | null) {
     await registry.recordFlowRun(product.productId, flow);
     return flow;
   };
-  return { fake, start, later, registry, product };
+  return { fake, start, later, registry, product, runner, auth, sessions };
 }
 const WITH = { metadata: 'read', administration: 'write' };
 const WITHOUT = { metadata: 'read', contents: 'write' };
@@ -51,7 +52,7 @@ test('Flo is not woken while her GitHub App lacks Administration (write)', async
   const run = await s.start();
   assert.equal(s.fake.wakes, 0);
   assert.equal(run.state, 'failed');
-  assert.match(run.failure!, /Flo was not started, because her GitHub App flow-old-name does not have Administration \(write\)/);
+  assert.match(run.failure!, /Flo was not started, because her GitHub App does not have Administration \(write\)/);
   assert.equal(run.onboarding?.permission?.kind, 'add');
   assert.equal((await s.registry.get(s.product.productId))!.flowRun!.failure, run.failure);
   s.fake.permissions = WITH;
@@ -88,7 +89,7 @@ test('a run without an answer while Administration is missing names that permiss
   await s.start();
   s.fake.permissions = WITHOUT;
   const run = await s.later({ state: 'DONE', result: NO_ANSWER });
-  assert.match(run.failure!, /ended without an answer, and her GitHub App flow-old-name does not have Administration/);
+  assert.match(run.failure!, /ended without an answer, and her GitHub App does not have Administration/);
   assert.equal(run.onboarding?.permission?.kind, 'add');
 });
 
@@ -102,11 +103,12 @@ test('a refusal while the app holds Administration asks to accept it on the inst
 
 test('after onboarding, removing the temporary Administration links to the app', async () => {
   const s = await setup(WITH);
+  s.fake.live = { currentApp: 'flow-new' };
   await s.start();
   const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
   assert.equal(run.state, 'succeeded', run.failure);
   assert.equal(run.onboarding?.permission?.kind, 'remove');
-  assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/apps/flow-old-name/permissions');
+  assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/apps/flow-new/permissions');
 });
 
 test('a failed factory run shows the error it stored', async () => {
@@ -130,4 +132,52 @@ test('Cody is said to be unable to build only when the factory has no workspaces
   assert.doesNotMatch(agentWorkDetail('no-repo'), /Building waits for a factory feature/);
   assert.match(agentWorkDetail('no-repo'), /Cody can build once a product has a repo/);
   assert.doesNotMatch(agentWorkDetail('unknown'), /Building waits for a factory feature/);
+});
+
+test('without the current app name, permission help leads to the organization\'s list and does not use the stored name', () => {
+  for (const kind of ['add', 'remove', 'accept'] as const) {
+    const h = permissionHelp(kind, 'Flo', { org: 'BeerCanLabs', app: 'flow-agent-factory-c33a' }, 'BeerCanLabs', ['administration:write'], 'https://github.com')!;
+    const apps = 'https://github.com/organizations/BeerCanLabs/settings/apps';
+    assert.equal(h.app, '');
+    assert.equal(JSON.stringify(h).includes('flow-agent-factory-c33a'), false);
+    assert.equal(h.links[kind === 'accept' ? 1 : 0]!.url, apps);
+    assert.equal(h.links[kind === 'accept' ? 1 : 0]!.label, "Open BeerCanLabs's GitHub Apps");
+    assert.match(h.text, /open BeerCanLabs's list of GitHub Apps, open Flo's app there, then Permissions & events/i);
+    assert.doesNotMatch(h.text, /first link/);
+    if (kind === 'accept') assert.equal(h.links[0]!.url, 'https://github.com/organizations/BeerCanLabs/settings/installations');
+  }
+  const live = permissionHelp('add', 'Flo', { org: 'acme', app: 'old', currentApp: 'flow-new', appOwner: { login: 'pat', type: 'User' }, installationId: 42 }, 'acme', ['administration:write'], 'https://github.com')!;
+  assert.deepEqual(live.links.map((l) => l.url), ['https://github.com/settings/apps/flow-new/permissions', 'https://github.com/organizations/acme/settings/installations/42']);
+});
+
+test('a failed factory run whose error looks like a secret is recorded as failed without the secret', async () => {
+  const s = await setup(WITH);
+  await s.start();
+  const token = 'ghp_' + 'a1B2c3D4e5'.repeat(4);
+  const run = await s.later({ state: 'FAILED', result: { error: `GitHub refused the token ${token}` } });
+  assert.equal(run.state, 'failed');
+  assert.equal(run.failure, 'The reason the factory gave is not shown: it holds something that looks like a password or key. Read it in the factory.');
+  const saved = (await s.registry.get(s.product.productId))!.flowRun!;
+  assert.equal(saved.state, 'failed');
+  assert.equal(JSON.stringify(saved).includes(token), false);
+});
+
+test('one request reads Flo\'s setup permission once, and the next request reads it again', async () => {
+  const s = await setup(WITH);
+  await s.start();
+  const request = permissionReads();
+  s.fake.run = { runId: 'run-1', state: 'DONE', result: block({ stopped: 'app_cannot_create_repos' }) };
+  s.fake.reads = 0;
+  await request(async () => {
+    const saved = (await s.registry.get(s.product.productId))!;
+    const run = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
+    assert.equal(run.onboarding?.permission?.kind, 'accept');
+    assert.equal((await s.runner.setupPermission(s.auth, 'example-org'))?.kind, 'remove');
+    assert.equal(s.fake.reads, 1);
+  });
+  s.fake.permissions = WITHOUT;
+  await permissionReads()(async () => {
+    assert.equal((await s.runner.setupPermission(s.auth, 'example-org'))?.kind, 'add');
+  });
+  assert.equal(s.fake.reads, 2);
 });

@@ -228,10 +228,15 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
    where an owner accepts the change. Both are built by the portal on GitHub's own web origin (`https://github.com`, or
    `PORTAL_GITHUB_WEB_URL`) from checked names, and the chat shows no other address as one of them.
    - **Renamed apps.** The factory keeps the app's name from when it was created, so after a rename on GitHub that name
-     is out of date. When the factory reports the app's current name, owner or installation id, the portal uses those.
-     Otherwise the direct link uses the name the factory has, and beside it is a link to the organization's list of
-     GitHub Apps, which always works: the screen says to use that list when the direct link is not found. Without an
-     installation id, the accept link opens the organization's list of installed GitHub Apps.
+     is out of date. The factory reports the app's current name (`currentApp`), owner (`appOwner`) and installation id
+     (`installationId`) from GitHub, and the portal uses those. When the factory does not report the current name, the
+     portal does not show the stored name: the first link opens the organization's list of GitHub Apps, and the screen
+     says to open the agent's app there, then **Permissions & events**. When the change only needs to be accepted, the
+     first link opens the installation, and the next one opens that list. Without an installation id, the accept link
+     opens the organization's list of installed GitHub Apps.
+   - **Checking the permission once.** The fleet's test product step reads Flo's setup permission at most once in one
+     request and uses that answer again. When the factory does not answer, the step keeps the permission and links saved
+     with Flo's run.
    - **Flo's setup permission is checked before she starts.** Before a brand-new product's run starts, the portal reads
      Flo's GitHub App on the fleet's organization from the factory. When the factory shows that the app lacks
      Administration (write), Flo is not woken and the screen says so with the links. When the factory cannot say, Flo
@@ -256,7 +261,15 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
      the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin. When the
      factory kept a reply from Flo in words, the screen shows that reply.
    - The note that Thanos still needs the test product's cloud account and credential reference is shown only while no
-     environment is recorded.
+     environment is recorded. When a followed run fails, the earlier note is removed.
+   - When the factory's reason for a failed run holds something that looks like a password or key, the portal records the
+     failure with a note that the reason is not shown and can be read in the factory.
+   - A failure found before Flo starts is shown once.
+   - The fleet's test product step shows **Fleet readiness** in the header. After Flo succeeds there, the main button is
+     the first pending setup action, including letting Tessa and Thanos start their CI jobs and letting Cody work in the
+     products' repos.
+   - **Next: back to fleet setup** opens fleet readiness (`/ui/setup?readiness=1`), also after deciding about the fleet's
+     test product's repo. It does not start the fleet configuration questions.
 5. **Honest wording and a clear primary button.** The item about what the agents cannot do yet says that Cody cannot
    build only when the factory has no workspace for coding agents. When no product has a repo yet, it says that Cody
    starts once one has. Every fleet setup step has one primary button that leads on. While the fleet's test product

@@ -1,7 +1,9 @@
 // What the setup screens need from Flo's factory runs (docs/guided-setup.md, "Every setup screen shows the next step"):
 // her setup permission is checked before she is woken, and a run that ends without an answer says so.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { resultTexts } from '../intake/archie-result.ts';
+import { findSecrets } from '../secrets/detect.ts';
 import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { flowAppOn, permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { FactoryClient } from './factory-client.ts';
@@ -23,6 +25,15 @@ function wordsOf(result: string | undefined): string {
   return text.length > 400 ? text.slice(0, 400) + '…' : text;
 }
 const appName = (h: PermissionHelp | null) => (h?.app ? ` ${h.app}` : '');
+
+type PermissionReads = WeakMap<object, Map<string, Promise<ReturnType<typeof flowAppOn>>>>;
+const permissionContext = new AsyncLocalStorage<PermissionReads>();
+/** One request's reads of Flo's setup permission: each is made once and used again by the same request. */
+export function permissionReads(): <T>(work: () => T) => T {
+  const store: PermissionReads = new WeakMap();
+  return (work) => permissionContext.run(store, work);
+}
+const HIDDEN_ERROR = 'The reason the factory gave is not shown: it holds something that looks like a password or key. Read it in the factory.';
 
 /** How far an onboarding run is, from the stages the factory records. */
 export function onboardingStage(run: Record<string, unknown>): string {
@@ -47,17 +58,30 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
    * Flo's setup permission on `org`, from the factory: 'add' when her app lacks it, 'remove' when it holds it. Null when
    * the factory cannot say.
    */
+  private async readFlowApp(auth: FlowRunAuthorization, org: string): Promise<ReturnType<typeof flowAppOn>> {
+    const grant = this.reader.readerGrant(auth);
+    if (!grant) return null;
+    let flow = this.flowAgentId;
+    if (this.opts.findInstalled ?? true) {
+      const pick = pickInstalledAgent('flow', flow, await this.reader.read(auth.sessionId, grant, '/api/v1/registry/agents'));
+      if (pick.kind === 'ambiguous') return null;
+      flow = pick.id;
+    }
+    return flowAppOn(await this.reader.read(auth.sessionId, grant, `/api/v1/keymaster/agents/${encodeURIComponent(flow)}/github-app/installations`), org);
+  }
+
   async setupPermission(auth: FlowRunAuthorization, org: string, refused = false): Promise<PermissionHelp | null> {
     try {
-      const grant = this.reader.readerGrant(auth);
-      if (!grant) return null;
-      let flow = this.flowAgentId;
-      if (this.opts.findInstalled ?? true) {
-        const pick = pickInstalledAgent('flow', flow, await this.reader.read(auth.sessionId, grant, '/api/v1/registry/agents'));
-        if (pick.kind === 'ambiguous') return null;
-        flow = pick.id;
-      }
-      const app = flowAppOn(await this.reader.read(auth.sessionId, grant, `/api/v1/keymaster/agents/${encodeURIComponent(flow)}/github-app/installations`), org);
+      const store = permissionContext.getStore();
+      let reading: Promise<ReturnType<typeof flowAppOn>>;
+      if (store) {
+        let mine = store.get(this);
+        if (!mine) { mine = new Map(); store.set(this, mine); }
+        const key = JSON.stringify([auth.principal, auth.sessionId, Boolean(auth.service), org]);
+        reading = mine.get(key) ?? this.readFlowApp(auth, org);
+        mine.set(key, reading);
+      } else reading = this.readFlowApp(auth, org);
+      const app = await reading;
       if (!app) return null;
       const origin = githubWebOrigin();
       if (app.missing?.length) return permissionHelp('add', 'Flo', app.owner, org, app.missing, origin);
@@ -106,7 +130,11 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     // A run the factory failed keeps its reason in result.error.
     if (told.state === 'failed' && told.runId && /^[A-Z_]+$/.test(told.failure ?? '')) {
       const said = rec((await this.factoryRun(told.runId, auth))?.result).error;
-      if (typeof said === 'string' && said) return { ...told, failure: noCodes(said).slice(0, 500) };
+      if (typeof said === 'string' && said) {
+        // Checked before it is cut, so the failed run can still be stored.
+        const failure = noCodes(said).slice(0, 500);
+        return { ...told, failure: findSecrets(said).length || findSecrets(failure).length ? HIDDEN_ERROR : failure };
+      }
     }
     return told;
   }
