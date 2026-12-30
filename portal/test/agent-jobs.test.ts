@@ -1,6 +1,7 @@
 // Tessa's and Thanos's CI jobs in the factory's policy (docs/agent-ci-jobs.md), and the repos Cody may work in: written as part of adding a product when the
 // person may set policy, otherwise shown in fleet setup and written there for every product at once. The real portal, with a
 // fake factory whose policy answers are like agent-factory's (whole replacement, with a revision).
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -34,7 +35,7 @@ async function world() {
     if (path === '/api/v1/whoami') return reply(200, { actor: who.replace('tok-', 'user:'), roles: [] });
     if (path === '/api/v1/registry/agents') return reply(200, AGENTS);
     if (path.endsWith('/wake')) {
-      wakes.push(JSON.parse(String(init!.body)).input);
+      wakes.push(wokenWith(JSON.parse(String(init!.body)).input));
       return reply(202, { runId: `run-${wakes.length}`, state: 'STARTING' });
     }
     if (path.startsWith('/api/v1/runs/')) {

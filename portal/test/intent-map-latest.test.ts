@@ -1,5 +1,6 @@
 // Archie always gets the latest intent map skill, the short wake when Archie has the skill, and untrusted text named as data
 // (docs/archie-intent-map.md, section 10). The intent-map repository and the factory are local fakes.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,7 +36,7 @@ function runner(o: { env: NodeJS.ProcessEnv; skills?: unknown; updater?: IntentM
   const fetchFake = (async (input: unknown, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     if (path === '/api/v1/agents/acme-archie/skills') return o.skills ? Response.json(o.skills) : Response.json({}, { status: 403 });
-    wakes.push(JSON.parse(String(init!.body)));
+    wakes.push({ input: wokenWith(JSON.parse(String(init!.body)).input) });
     return Response.json({ runId: 'run-1', state: 'STARTING' }, { status: 202 });
   }) as typeof fetch;
   const sessions = new MemorySessionStore();
@@ -115,7 +116,6 @@ test('a 5 KB PRD makes a small wake when Archie has the same skill, and the file
     for (const { input } of a.wakes) {
       assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit, version: VERSION, installed: true }, name);
       assert.match(input.message, /Use the intent-map skill installed on you, version 3\.0\.0[\s\S]*If you do not have that skill, stop and say so/);
-      assert.doesNotMatch(input.message, /filesArchive/);
     }
     assert.equal(a.wakes[0].input.prd, PRD_5K);
     sizes.small = size(a.wakes[0]);
@@ -124,7 +124,7 @@ test('a 5 KB PRD makes a small wake when Archie has the same skill, and the file
     const a = runner({ env, skills, resolve: asLatest });
     await a.start(PRD_5K);
     const { skill } = a.wakes[0].input;
-    assert.ok(skill.instructions && skill.files['cli/map.py'] && skill.filesArchive, name);
+    assert.ok(skill.instructions && skill.files['references/data-contract.md'], name);
     assert.equal(skill.installed, undefined);
     sizes.full = size(a.wakes[0]);
   }

@@ -1,5 +1,6 @@
 // Submitting a PRD starts Archie in the factory with the intent map skill; Archie's intent map becomes a
 // draft map revision the owner reviews (docs/archie-intent-map.md, gap 11). The factory here is a local fake.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -218,7 +219,7 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
     const call = wakes.at(-1)!;
     assert.match(call.path, /\/api\/v1\/agents\/[^/]*-archie\/wake$/);
     assert.ok(call.auth.startsWith('tok-'), 'wake uses the signed-in person factory token');
-    const input = (call.body as { input: Record<string, any> }).input;
+    const input = wokenWith((call.body as { input: Record<string, any> }).input);
     assert.deepEqual(input.event, { type: 'prd-submitted', product: 'pantry-list' });
     assert.equal(input.prd.trim(), PRD.trim());
     assert.equal(input.skill.id, 'intent-map');

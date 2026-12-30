@@ -381,9 +381,8 @@ check to accept the unchanged skill, which is a change in `BeerCanLabs/intent-ma
 factory admin's approval. The fleet does not change either.
 
 **How Archie gets the skill without the catalog.** The Product Portal sends the intent map skill to Archie with
-each PRD and with each "Send comments to Archie": `SKILL.md`, its `references/` and `cli/`, and the files
-`cli/map.py` runs (`core/`, `render/`, `schemas/`), unchanged and compressed, within the factory's 256 KiB wake
-body ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not depend on the factory catalog.
+each PRD and with each "Send comments to Archie": `SKILL.md` and its `references/`, unchanged, within
+the 200,000 characters the factory gives an agent ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not depend on the factory catalog.
 
 **How it updates automatically.**
 

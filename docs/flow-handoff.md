@@ -36,6 +36,19 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".
 
+## What the agent reads
+
+The factory gives an agent created from a configuration only the `message` of a wake's input. Seen on December 30, 2026: Flo was
+told to use "only the values in onboarding", got no such values, and stopped without creating the repo.
+
+- The portal writes the data into the message, as one JSON block after the text, for Flo and for Archie
+  (`portal/src/setup/wake-message.ts`). Beside the message it sends only `event`, `source` and `startKey`, which the factory
+  and the portal read. Where these docs say that `input` has a field, an agent finds it in that block.
+- A message has at most 200,000 characters. An approved map that is too large for it is named without its content, and
+  Flo's tool reads it from the portal. Anything else that is too large starts nobody, and the page says so.
+- The agent's answer comes back as `reply` in the run's `result`. This needs a factory that keeps the answer of a run
+  that has no one to reply to; without it, the portal sees that the run ended and not what the agent said.
+
 ## Stories of an approved intent map
 
 The map the owner approves on its page is an intent map (`epic-map-v3`), and approval locks that revision. The Ready check

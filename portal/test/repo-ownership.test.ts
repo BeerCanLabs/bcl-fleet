@@ -1,6 +1,7 @@
 // Who may create product repos, and what happens when a new product's repo already exists (docs/guided-setup.md, "Who
 // may create product repos" and "When a new product's repo already exists"). The real portal, with a fake factory. Flo
 // is played by her real onboard-product tools, given exactly what the wake holds, against a GitHub kept in this file.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -153,7 +154,7 @@ async function world(who?: string, registry = new InMemoryProductRegistry()) {
     const path = new URL(String(url)).pathname;
     const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path.endsWith('/wake')) {
-      const wake = (JSON.parse(String(init!.body)) as { input: Record<string, any> }).input;
+      const wake = wokenWith((JSON.parse(String(init!.body)) as { input: Record<string, any> }).input);
       wakes.push(wake);
       if (flo.silent) return reply(504, {});
       const runId = `run-${wakes.length}`;

@@ -75,7 +75,7 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 **On `main` since [PR #130](https://github.com/BeerCanLabs/bcl-fleet/pull/130).** The lookup is in `portal/src/setup/installed-agent.ts`, used by the Archie runner (`portal/src/intake/factory-archie.ts`) before a submitted PRD wakes Archie; the Archie run records the id that was woken. Run on December 20, 2026 at 7:07 PM MST: the portal ran as its own process against a local factory fake on `127.0.0.1` whose agents are registered as `acme-*`, with no `PORTAL_*` id or company set, and a person signed in through the fake's factory sign-in. On `main` at `987705a`, saving Pantry List, submitting its PRD and **Tell Flo to go** woke `127-flow`, `127-archie` and `127-flow`, and the fake answered 404 each time ("Flo (127-flow) is not installed on the factory."). On #130 the portal read the agent list three times and woke `acme-flow`, `acme-archie` and `acme-flow`, and the fake answered 202 each time. The product page names the Archie that was woken (`acme-archie`). Not yet run on a deployed factory.
 
 
-**What Archie is given** (`input`):
+**What Archie is given** (in `input.message`, see [flow-handoff.md](flow-handoff.md#what-the-agent-reads)):
 
 - `event`: `{ "type": "prd-submitted", "product": <product id> }`
 - `source`: `"product-portal"`
@@ -240,7 +240,7 @@ the factory is never asked.
 The portal does not change the map on this path, and the comments are not marked sent until Archie has
 published the revised map.
 
-**What Archie is given** (`input`):
+**What Archie is given** (in `input.message`, see [flow-handoff.md](flow-handoff.md#what-the-agent-reads)):
 
 - `event`: `{ "type": "map-comments-sent", "product": <product id>, "map": <map id>, "revision": <current revision> }`
 - `source`: `"product-portal"`
@@ -313,14 +313,14 @@ Not yet run against Archie on a deployed factory.
 - The install gives Archie `intent-map` 3.0.0 from `BeerCanLabs/intent-map`, not the fleet's `epic-map`
   ([install-path.md](it/install-path.md), "Archie and the intent map skill").
 - The skill travels to Archie with each PRD and each comment send, so Archie has it even when it is not adopted
-  on Archie in the factory. The portal sends `SKILL.md` in `skill.instructions`, `references/` and `cli/` in
-  `skill.files`, and `core/`, `render/` and `schemas/` unchanged and compressed in `skill.filesArchive`, with
-  `skill.commit` naming the intent-map commit. `message` tells Archie how to unpack the archive.
+  on Archie in the factory. The portal sends `SKILL.md` in `skill.instructions` and `references/` in
+  `skill.files`, with `skill.commit` naming the intent-map commit. The skill's programs are not sent, because Archie
+  cannot run a file he is given as text: the tools of the installed skill check and draw his maps.
 - The running portal checks the latest `BeerCanLabs/intent-map` `main` at start and every
   `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5), downloads a newer commit unchanged, and sends it to Archie from
   then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
-- When a large PRD or map leaves less room under the factory's 256 KiB wake body, the portal leaves parts out in
-  this order and names them in `skill.filesOmitted`: `filesArchive`, then `cli/`, then `references/`. `SKILL.md`
+- When a large PRD or map leaves less room under the 200,000 characters an agent is given, the portal leaves
+  `references/` out and names its files in `skill.filesOmitted`. `SKILL.md`
   is always sent, unless Archie has the skill (section 10). If even `SKILL.md` and the PRD do not fit, the portal does not wake Archie and records the
   Archie run as failed, saying the PRD and the intent map skill are too large to send.
 - The Archie run records the intent map commit and version sent.

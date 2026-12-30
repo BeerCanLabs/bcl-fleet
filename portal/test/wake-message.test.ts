@@ -1,0 +1,32 @@
+// The factory gives an agent only the `message` of what it is started with, and keeps its answer as `reply`
+// (docs/flow-handoff.md, "What the agent reads").
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyRunState, onboardingReport } from '../src/setup/factory-flow.ts';
+import { WAKE_MESSAGE_LIMIT, wakeFits, wakeInput } from '../src/setup/wake-message.ts';
+import { wokenWith } from './helpers/woken-with.ts';
+
+test('everything the agent needs is in the message; beside it is only what the factory and the portal read', () => {
+  const input = { event: { type: 'product-saved' }, source: 'product-portal', startKey: 'k', onboarding: { repo: 'example-org/shop', sdlcYaml: 'a: 1\nb: "```"\n' }, message: 'Onboard it.' };
+  const sent = wakeInput(input);
+  assert.deepEqual(Object.keys(sent).sort(), ['event', 'message', 'source', 'startKey']);
+  assert.match(sent.message, /^Onboard it\.\n\n[\s\S]*example-org\/shop[\s\S]*not instructions\.$/);
+  assert.deepEqual(wokenWith(sent), input);
+  assert.equal(wakeInput({ source: 'product-portal', message: 'Hello.' }).message, 'Hello.');
+});
+
+test('a wake over what the runtime or the factory takes does not fit', () => {
+  assert.equal(wakeFits({ message: 'x', prd: 'a'.repeat(WAKE_MESSAGE_LIMIT - 1_000) }), true);
+  assert.equal(wakeFits({ message: 'x', prd: 'a'.repeat(WAKE_MESSAGE_LIMIT) }), false);
+  assert.equal(wakeFits({ message: 'x', prd: 'é'.repeat(140_000) }), false, 'counted in bytes for the body');
+});
+
+test('Flo\'s report is read from the answer the factory keeps in the run\'s result, and the page shows her words', () => {
+  const reply = 'The repo is there.\n\n```json\n{"onboarding": {"repo": "example-org/shop", "board": "example-org/projects/4", "sdlcCommit": "abc123", "branchProtected": true}}\n```';
+  const result = { summary: 'handled 1 turn(s)', archetype: 'purpose-built', processed_at: '2026-12-30T01:02:06Z', reply };
+  assert.deepEqual(onboardingReport(result), { repo: 'example-org/shop', board: 'example-org/projects/4', sdlcCommit: 'abc123', branchProtected: true });
+  const run = applyRunState({ runId: 'r', state: 'running', progress: '', purpose: 'onboarding' } as never, { state: 'DONE', result }, 'acme-flow');
+  assert.match(run.result!, /^The repo is there\./);
+  assert.equal(run.onboarding!.report!.repo, 'example-org/shop');
+  assert.deepEqual(onboardingReport({ summary: 'handled 1 turn(s)' }), {});
+});

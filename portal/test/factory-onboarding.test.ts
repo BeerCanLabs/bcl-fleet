@@ -1,6 +1,7 @@
 // #202, #203: Save of a brand-new product wakes Flo in the factory with everything the onboard-product skill needs, and
 // the portal reports onboarding as succeeded only when Flo's result names the repo, the board and the sdlc.yaml commit.
 // The factory is a fake fetch; no real factory, GitHub or token is used.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
@@ -44,7 +45,7 @@ async function setup(wakeState = 'STARTING') {
     const path = new URL(String(url)).pathname;
     const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path.endsWith('/wake') && init?.method === 'POST') {
-      fake.wakes.push(JSON.parse(String(init.body)));
+      fake.wakes.push({ input: wokenWith(JSON.parse(String(init.body)).input) });
       return reply(202, { runId: 'run-1', state: wakeState, ...(wakeState === 'DONE' ? { result: fake.run.result } : {}) });
     }
     if (path === '/api/v1/runs/run-1') return reply(200, fake.run);

@@ -4,7 +4,6 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
 import { join, relative } from 'node:path';
 import type { IntentMapUpdater } from './intent-map-updater.ts';
 import type { FlowRunState, Product } from '../registry/product.ts';
@@ -13,6 +12,7 @@ import type { FactoryGrant, SessionStore } from '../session.ts';
 import { FactoryClient } from '../setup/factory-client.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
+import { wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -93,16 +93,6 @@ export interface RevisionRequest {
   authorization: FlowRunAuthorization;
 }
 
-/** The factory accepts a wake body of up to 256 KiB (MAX_BODY, factory packages/control-plane/src/app.ts). */
-export const FACTORY_WAKE_BODY_LIMIT = 256 * 1024;
-/** Room kept under the limit for JSON the factory or a proxy may add. */
-const WAKE_BODY_MARGIN = 8 * 1024;
-
-/** The folders whose files are sent as text in skill.files. */
-const SKILL_FILE_GROUPS = [['references'], ['cli']];
-/** The folders cli/map.py runs; sent unchanged, compressed, in skill.filesArchive. */
-const SKILL_RUNTIME_DIRS = ['core', 'render', 'schemas'];
-
 function textFilesUnder(dir: string, root: string, out: Record<string, string>): void {
   for (const name of readdirSync(dir).sort()) {
     if (name === '__pycache__' || name === '.DS_Store' || name.endsWith('.pyc')) continue;
@@ -112,58 +102,12 @@ function textFilesUnder(dir: string, root: string, out: Record<string, string>):
   }
 }
 
-/** The skill's references and CLI, unchanged, from one copy of the skill, as groups left out from the end. */
-export function intentMapSkillFiles(dir: string): Array<Record<string, string>> {
-  return SKILL_FILE_GROUPS.map((group) => {
-    const out: Record<string, string> = {};
-    for (const g of group) {
-      try { textFilesUnder(join(dir, g), dir, out); } catch { /* a copy without this folder sends what it has */ }
-    }
-    return out;
-  });
+/** The skill's references, unchanged. Its programs are not sent: a model cannot run a file it is given as text. */
+export function intentMapSkillFiles(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try { textFilesUnder(join(dir, 'references'), dir, out); } catch { /* a copy without this folder sends what it has */ }
+  return out;
 }
-
-export interface IntentMapFilesArchive {
-  format: 'json-map-gzip-base64';
-  paths: string[];
-  /** SHA-256, hex, of the JSON object (path to text) before gzip. */
-  sha256: string;
-  /** base64 of the gzip of that JSON object. */
-  data: string;
-}
-
-/**
- * The files cli/map.py runs (core/, render/, schemas/), unchanged, compressed so they fit the factory's wake body
- * with SKILL.md (docs/archie-intent-map.md, section 1). Undefined when the copy has none of them.
- */
-export function intentMapFilesArchive(dir: string): { archive: IntentMapFilesArchive; paths: string[] } | undefined {
-  const files: Record<string, string> = {};
-  for (const g of SKILL_RUNTIME_DIRS) {
-    try { textFilesUnder(join(dir, g), dir, files); } catch { /* a copy without this folder sends what it has */ }
-  }
-  const paths = Object.keys(files).sort();
-  if (!paths.length) return undefined;
-  const sorted: Record<string, string> = {};
-  for (const k of paths) sorted[k] = files[k]!;
-  const raw = Buffer.from(JSON.stringify(sorted), 'utf8');
-  return {
-    archive: {
-      format: 'json-map-gzip-base64', paths, sha256: createHash('sha256').update(raw).digest('hex'),
-      data: gzipSync(raw, { level: 9 }).toString('base64'),
-    },
-    paths,
-  };
-}
-
-export const FILES_ARCHIVE_INSTRUCTION =
-  ' The files cli/map.py runs (core/, render/ and schemas/) are in skill.filesArchive, unchanged and compressed:' +
-  ' skill.filesArchive.data is the base64 of the gzip of a JSON object mapping each path to that file text.' +
-  ' Before using the skill, make a folder, write skill.instructions to SKILL.md and each entry of skill.files to its path there,' +
-  ' save skill.filesArchive to filesArchive.json there, and in that folder run: python3 -c \'import base64, gzip, json, os;' +
-  ' a = json.load(open("filesArchive.json"));' +
-  ' [ (os.makedirs(os.path.dirname(p) or ".", exist_ok=True), open(p, "w", encoding="utf-8").write(t))' +
-  ' for p, t in json.loads(gzip.decompress(base64.b64decode(a["data"]))).items() ]\'.' +
-  ' Then python3 cli/map.py can classify, derive, validate, convert and render maps.';
 
 /** The skill one wake uses. */
 interface WakeSkill { text: string; dir: string; info: NonNullable<ArchieStartResult['intentMap']> }
@@ -184,7 +128,7 @@ function untrustedData(fields: string[], what: string): { untrustedData: { field
 }
 
 export const WAKE_TOO_LARGE =
-  'The PRD and the intent map skill are too large to send to Archie: the factory accepts at most 256 KiB.';
+  'The PRD and the intent map skill are too large to send to Archie: the factory gives an agent at most 200,000 characters.';
 
 export interface FactoryArchieOptions {
   factoryUrl: string;
@@ -338,38 +282,17 @@ export class FactoryArchieRunner {
   }
 
   /**
-   * Adds the skill's references and CLI to input.skill.files, and the files the CLI runs to input.skill.filesArchive,
-   * all unchanged. While the wake body would be over the factory's limit, leaves parts out in this order: the archive,
-   * cli/, references/. Names every file left out in skill.filesOmitted. Returns false when even SKILL.md and the PRD
-   * do not fit.
+   * Adds the skill's references to input.skill.files, unchanged. When that is too much for one wake, leaves them out and names
+   * them in skill.filesOmitted. Returns false when even SKILL.md and the PRD do not fit.
    */
   private fitSkillFiles(input: Record<string, unknown>, dir: string): boolean {
     const skill = input.skill as Record<string, unknown>;
-    const baseMessage = String(input.message ?? '');
-    let groups: Array<Record<string, string>> = [];
-    try { groups = intentMapSkillFiles(dir); } catch { groups = []; }
-    let runtime: { archive: IntentMapFilesArchive; paths: string[] } | undefined;
-    try { runtime = intentMapFilesArchive(dir); } catch { runtime = undefined; }
-    const limit = FACTORY_WAKE_BODY_LIMIT - WAKE_BODY_MARGIN;
-    const size = () => Buffer.byteLength(JSON.stringify({ input }), 'utf8');
-    // level 3: archive, references and cli; 2: references and cli; 1: references; 0: SKILL.md only.
-    for (let level = 3; level >= 0; level--) {
-      const keepGroups = level >= 2 ? 2 : level;
-      const files = Object.assign({}, ...groups.slice(0, keepGroups)) as Record<string, string>;
-      const omitted = groups.slice(keepGroups).flatMap((g) => Object.keys(g));
-      skill.files = files;
-      const withArchive = level === 3 && runtime !== undefined;
-      if (withArchive) skill.filesArchive = runtime!.archive;
-      else {
-        delete skill.filesArchive;
-        if (runtime) omitted.push(...runtime.paths);
-      }
-      if (omitted.length) skill.filesOmitted = omitted.sort();
-      else delete skill.filesOmitted;
-      input.message = baseMessage + (withArchive ? FILES_ARCHIVE_INSTRUCTION : '');
-      if (size() <= limit) return true;
-    }
-    return size() <= FACTORY_WAKE_BODY_LIMIT;
+    const files = intentMapSkillFiles(dir);
+    skill.files = files;
+    if (wakeFits(input)) return true;
+    skill.files = {};
+    skill.filesOmitted = Object.keys(files).sort();
+    return wakeFits(input);
   }
 
   /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
@@ -405,6 +328,7 @@ export class FactoryArchieRunner {
     if (await this.skillInstalled(auth, grant, archie, skill)) {
       input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, version: skill.info.version, installed: true };
       input.message = `${String(input.message)}${installedSkillInstruction(skill)}`;
+      if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);
     } else {
       input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, instructions: skill.text };
       if (!this.fitSkillFiles(input, skill.dir)) return failed('Archie was not started.', WAKE_TOO_LARGE);
@@ -413,7 +337,7 @@ export class FactoryArchieRunner {
       scope, agentId: archie, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
       send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
-        { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
+        { input: wakeInput({ ...input, startKey: key }) }, { 'idempotency-key': key }),
     });
     if (outcome.kind === 'unknown') {
       return {

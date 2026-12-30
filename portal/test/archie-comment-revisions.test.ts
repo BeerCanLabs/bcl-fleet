@@ -1,6 +1,7 @@
 // "Send comments to Archie" starts Archie in the factory with the current epic map, the team's comments and the
 // intent map skill; Archie's revised map becomes the next revision (docs/archie-intent-map.md, section 6, gap 11).
 // The factory here is a local fake.
+import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
@@ -239,7 +240,7 @@ test('with a factory, sending comments starts Archie with the map, the comments 
     const call = wakes(ff).at(-1)!;
     assert.match(call.path, /\/api\/v1\/agents\/[^/]*-archie\/wake$/);
     assert.ok(call.auth.startsWith('tok-'), 'wake uses the signed-in person factory token');
-    const input = (call.body as { input: Record<string, any> }).input;
+    const input = wokenWith((call.body as { input: Record<string, any> }).input);
     assert.deepEqual(input.event, { type: 'map-comments-sent', product: 'pantry-list', map: 'epic-18', revision: 1 });
     assert.equal(input.map.id, 'epic-18');
     assert.equal(input.map.revision, 1);

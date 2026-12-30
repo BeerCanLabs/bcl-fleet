@@ -18,6 +18,8 @@ import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
+import { wakeFits, wakeInput } from './wake-message.ts';
+import { resultTexts } from '../intake/archie-result.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flo. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -215,8 +217,15 @@ export function onboardingReport(result: unknown): OnboardingReport {
     }
     return r;
   };
-  if (result && typeof result === 'object') return pick(result) ?? {};
-  if (typeof result !== 'string' || !result.trim()) return {};
+  const direct = result && typeof result === 'object' ? pick(result) : null;
+  if (direct) return direct;
+  // The factory keeps an agent's answer as `reply` in the run's result.
+  const text = resultTexts(result).join('\n');
+  return text.trim() ? reportIn(text, pick) : {};
+}
+
+/** The last json object in a text that `pick` takes. */
+function reportIn(result: string, pick: (v: unknown) => OnboardingReport | null): OnboardingReport {
   const candidates: string[] = [result];
   for (const m of result.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1]!);
   const lastBrace = result.lastIndexOf('{"onboarding"');
@@ -275,7 +284,7 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   delete base.result;
   if (state === 'DONE') {
     const result = run.result;
-    const text = typeof result === 'string' ? result : result && typeof result === 'object' ? JSON.stringify(result) : '';
+    const text = resultTexts(result).join('\n') || (result && typeof result === 'object' ? JSON.stringify(result) : '');
     // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
     const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: onboardingReport(result) } } : {};
     return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: noCodes(text).slice(0, 2000) } : {}), ...onboarding };
@@ -325,6 +334,9 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
+    // A map too large for one wake is named without its content: her tool reads the approved map from the portal.
+    if (!wakeFits(input) && rec(input.map).data !== undefined) input = { ...input, map: { ...rec(input.map), data: undefined } };
+    if (!wakeFits(input)) return this.failure(by, 'Flo was not started.', 'What the portal has to tell Flo is more than the factory gives an agent at once (200,000 characters).');
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
       return this.failure(by, 'Flo was not started.',
@@ -342,7 +354,7 @@ export class FactoryFlowRunner implements FlowRunner {
       scope, agentId: flow, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
       send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
-        { input: { ...input, startKey: key } }, { 'idempotency-key': key }),
+        { input: wakeInput({ ...input, startKey: key }) }, { 'idempotency-key': key }),
     });
     if (outcome.kind === 'unknown') {
       return { runId: '', state: 'unknown', progress: unknownStart('Flo', again, outcome.again), startedBy: by, ...extra,
