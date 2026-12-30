@@ -469,7 +469,7 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flo t
     const reg = await fetch(`${base}/portal-api/products`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po' }) });
     assert.equal(reg.status, 201);
     const beforePage = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
-    const beforeBox = beforePage.match(/<div class="approval-box"[\s\S]*?<\/div>/)?.[0] ?? '';
+    const beforeBox = beforePage.match(/<section class="pm-box approval-box"[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.match(beforeBox, /Then a team member whose role holds decision authority tells Flo to go/);
     assert.doesNotMatch(beforeBox, /hands the map to Flo/);
     const approve = await fetch(`${base}/api/products/widget-shop/maps/${MAP}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
@@ -480,7 +480,8 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flo t
     assert.equal(ff.calls.filter((c) => c.method === 'POST').length, before);
     const page = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(page, /id="flow-go"/);
-    assert.doesNotMatch(page, /hands the map to Flo\./);
+    // A demo of this map has these words in its name, so only the portal's own parts are looked at.
+    assert.doesNotMatch((page.match(/<!--portal-->[\s\S]*?<!--\/portal-->/g) ?? []).join(''), /hands the map to Flo\./);
   } finally { await closeAll(app, ff.server); }
 });
 

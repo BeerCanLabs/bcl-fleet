@@ -1,10 +1,11 @@
 // Portal pages that host the interactive maps and the team comment loop.
 
-import { renderMapHtml, type PageLinks } from '../../../packages/map-design-system/src/render.ts';
+import type { PageLinks } from '../../../packages/map-design-system/src/render.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
 import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
+import { mapPage } from './map-page.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
 import { changesMap, listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
 import type { MapProgress } from './progress.ts';
@@ -107,7 +108,7 @@ function lockedData(data: unknown, lock: MapLock | null): unknown {
   return next;
 }
 
-export function renderPortalMap(opts: {
+export async function renderPortalMap(opts: {
   productId: string;
   mapId: string;
   actor: string;
@@ -117,7 +118,7 @@ export function renderPortalMap(opts: {
   locks?: MapLockStore;
   team?: TeamMember[];
   authorityRoles?: string[];
-}): string | null {
+}): Promise<string | null> {
   const found = resolveProductMap({ productId: opts.productId, mapId: opts.mapId, drafts: opts.drafts });
   if (!found) return null;
   const revisions = opts.revisions ?? new MapRevisionStore();
@@ -194,7 +195,7 @@ export function renderPortalMap(opts: {
     for (const epic of raw.epics ?? []) {
       if (!epic.id) continue;
       if (known) {
-        if (known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
+        if (Object.hasOwn(known, epic.id) && known[epic.id]) epicHrefs[epic.id] = `/ui/products/${opts.productId}/maps/${known[epic.id]}`;
         continue;
       }
       let child = String(epic.epic_map ?? '').replace(/\.json$/i, '') || (epic.number ? `epic-${epic.number}` : '');
@@ -216,7 +217,7 @@ export function renderPortalMap(opts: {
       links.initiativeTitle = parent.map.title;
     }
   }
-  return renderMapHtml(data, undefined, links);
+  return mapPage(data, links);
 }
 
 export function catalogMapOrNull(mapId: string): CatalogMap | null {

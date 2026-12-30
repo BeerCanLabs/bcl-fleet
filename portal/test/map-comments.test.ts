@@ -222,15 +222,17 @@ test('portal serves the interactive epic map to a signed-in team member', async 
     assert.match(html, /map-comments/);
     assert.match(html, /\/api\/products\/widget-shop\/maps\/epic-40\/comments/);
     assert.match(html, /Comment on this epic/);
-    assert.match(html, /position: sticky/);
+    assert.match(html, /<section id="detail-panel" class="detail-panel"/, 'the skill\'s own side panel');
+    for (const target of ['epic:bcl-fleet-40-engagement-loop', 'demo:el-review', 'slice:review', 'dependency:el-intake-&gt;el-review'])
+      assert.ok(html.includes(`<option value="${target}"`), `${target} can be commented on`);
 
     const initiative = await fetch(base + '/ui/products/widget-shop/maps/initiative', {
       headers: { cookie },
     });
     const initHtml = await initiative.text();
     assert.match(initHtml, /href="\/ui\/products\/widget-shop\/maps\/epic-40"/);
-    assert.match(initHtml, /min-width: 1100px/);
-    assert.match(initHtml, /Phase 1/);
+    assert.match(initHtml, /class="epic-map-svg" data-kind="initiative-map"/);
+    assert.match(initHtml, />Layer 1</, 'the skill\'s heading');
   } finally { server.close(); }
 });
 

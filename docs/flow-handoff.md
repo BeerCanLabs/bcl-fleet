@@ -49,6 +49,18 @@ told to use "only the values in onboarding", got no such values, and stopped wit
 - The agent's answer comes back as `reply` in the run's `result`. The portal asks for that with `keepReply: true`, because
   its wakes have no channel to answer on. A factory that does not know `keepReply` keeps no answer: the portal then sees
   that the run ended and not what the agent said.
+- **The text is one plain sentence about what happened; the steps are in the agent's skills.** What to do with each `event.type`, and how
+  the answer ends, is in [process/portal-wakes.md](../process/portal-wakes.md), which `rules_sheet` gives with `event`, and in the
+  onboard-product skill. A factory may check a wake's text as a person's input. On December 30, 2026 a content filter stopped Flo's
+  onboarding because the message held her tool calls and answer format, which read like a prompt attack; the plain sentence passed.
+  `portal/test/short-messages.test.ts` keeps every message like that.
+- **Update the skills before the portal starts anyone.** An agent whose `rules` (or Flo's `onboard-product`) is older than
+  `NEEDED_SKILLS` in `portal/src/setup/skill-versions.ts` is not started, and the page names the skill and the version. When the
+  factory does not say which versions an agent has, the agent is started, and when its answer cannot be read the page names older skills
+  as a possible cause. Order: `factory fleet upgrade`, approve and adopt the two
+  skills, then the portal; the older portal works with the newer skills.
+- Archie still gets the text of the intent map skill in the data when it is not confirmed that he has the latest one installed
+  ([archie-intent-map.md](archie-intent-map.md), section 10). That is the one place where instructions still travel in a wake.
 
 ## Stories of an approved intent map
 

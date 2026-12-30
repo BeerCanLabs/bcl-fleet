@@ -34,8 +34,8 @@ them: he may change what is called `bcl-...` and the networks he tagged himself.
   ```
 
 - **Name every subnet of the other systems' networks** in `ProtectedSubnets`, so that he can start no container or load balancer in
-  them, and update the stack when they get a new one. Not tried in a real account yet: check once, with this role, that
-  `aws ecs create-service` and `aws elbv2 create-load-balancer` in such a subnet are refused.
+  them, and update the stack when they get a new one. Not tried in a real account yet: check once, with a temporary role that has the same allow and deny statements, that
+  `aws ecs create-service` and `aws elbv2 create-load-balancer` in such a subnet are refused with an explicit deny.
 
 Look whether **IAM, Identity providers** lists `token.actions.githubusercontent.com`. When it does, say `no` in the last line.
 Then, with your own values and in the region of your products:

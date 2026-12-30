@@ -251,7 +251,8 @@ test('with a factory, sending comments starts Archie with the map, the comments 
     assert.equal(input.comments[0].author, 'user:pat.po');
     assert.equal(input.skill.id, 'intent-map');
     assert.match(input.skill.instructions, /Revision Loop/);
-    assert.match(input.message, /revision loop/);
+    assert.match(input.message, /revise the map with the intent-map skill/);
+    assert.match(readFileSync(new URL('../../skills/rules/sheets/archie.md', import.meta.url), 'utf8'), /map-comments-sent[\s\S]*revision loop: patch only what the comments change/);
 
     // The portal did not revise the map, and the comment is not marked sent yet.
     assert.equal(p.revisions.stored('pantry-list', 'epic-18').length, 1);
@@ -319,7 +320,7 @@ test('a revision run that fails, or returns no map for this epic, publishes noth
     runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
     ff.runs.set(runId, { runId, state: 'DONE', result: { reply: 'I could not revise the map.' } });
     page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
-    assert.match(page, /finished without a valid intent map: the result holds no intent map JSON block/);
+    assert.match(page, /finished without a valid intent map: the result holds no intent map JSON block\.<\/p><p [^>]*>A possible cause: the factory did not say which skill versions Archie has/);
 
     sent = await sendToArchie(p.base, cookie);
     assert.equal(sent.status, 202);

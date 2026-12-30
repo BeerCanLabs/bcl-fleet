@@ -4,6 +4,7 @@
 import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
@@ -23,6 +24,7 @@ const DEFAULTS: NewProductDefaults = {
   backlog_tool: 'github',
 };
 
+const ONBOARD_SKILL = readFileSync(new URL('../../skills/onboard-product/fleet-skill.yaml', import.meta.url), 'utf8');
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const GOOD = 'Done. Repo, board and sdlc.yaml are in place.\n\n```json\n' +
   JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA } }) +
@@ -36,7 +38,9 @@ const proof = (repo: string) => ({
 
 interface Fake { wakes: Array<Record<string, any>>; run: Record<string, unknown> }
 
-async function setup(wakeState = 'STARTING') {
+const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }];
+
+async function setup(wakeState = 'STARTING', adopted: unknown = CURRENT) {
   const registry = new InMemoryProductRegistry();
   const sessions = new MemorySessionStore();
   const session = sessions.create('user:pat.po', { accessToken: 'tok-1', clientId: 'c', tokenEndpoint: 'http://factory.test/token', resource: 'http://factory.test/api' });
@@ -49,6 +53,7 @@ async function setup(wakeState = 'STARTING') {
       return reply(202, { runId: 'run-1', state: wakeState, ...(wakeState === 'DONE' ? { result: fake.run.result } : {}) });
     }
     if (path === '/api/v1/runs/run-1') return reply(200, fake.run);
+    if (path === '/api/v1/agents/acme-flow/skills' && adopted) return reply(200, { adopted });
     return reply(404, { error: 'not_found' });
   }) as typeof fetch;
   const runner = new FactoryFlowRunner({ factoryUrl: 'http://factory.test', flowAgentId: 'acme-flow', registry, sessions, fetch: fetchImpl, findInstalled: false });
@@ -68,7 +73,7 @@ async function finish(s: Awaited<ReturnType<typeof setup>>, run: Record<string, 
   return { flow, product: (await s.registry.get(s.product.productId))! };
 }
 
-test('the wake input carries the onboarding Flo needs, computed from fleet configuration, and the message names the skill and its order', async () => {
+test('the wake input carries the onboarding Flo needs, computed from fleet configuration, and the message names the skill, which has the order', async () => {
   const s = await setup();
   await s.runner.start({ product: s.product, authorization: s.auth, defaults: DEFAULTS });
   const input = s.fake.wakes[0]!.input as Record<string, any>;
@@ -96,8 +101,9 @@ test('the wake input carries the onboarding Flo needs, computed from fleet confi
   assert.equal(doc.product.backlog.board, SDLC_BOARD_PLACEHOLDER);
   assert.equal(doc.product.scope_id, 'brand-new-notes');
   assert.match(input.message, /onboard-product skill/);
-  assert.match(input.message, /create_product_repo \(.*base_branch: baseBranch, mark, ownership\).*then create_linked_board.*then commit_sdlc_yaml/);
-  assert.match(input.message, /"onboarding": \{"repo"/);
+  assert.equal(input.message, 'user:pat.po saved the brand-new product Brand New Notes in the Product Portal. Please onboard it for the fleet with the onboard-product skill.');
+  const { order } = parse(ONBOARD_SKILL) as { order: string[] };
+  assert.match(order.join('\n'), /^create_product_repo with .*base_branch onboarding\.baseBranch, and onboarding\.mark and onboarding\.ownership.*\ncreate_linked_board with .*\ncommit_sdlc_yaml with .*\nend the final answer with one fenced json block \{"onboarding": \{"repo"/);
   assert.equal(input.fleetConfiguration.github_org, 'example-org');
 });
 
@@ -110,6 +116,29 @@ test('DONE without a structured result: the run is failed and says plainly that 
   assert.deepEqual(product.repos, []);
   assert.equal(product.board, undefined);
   assert.equal(product.flowRun?.state, 'failed');
+});
+
+test('an answer that cannot be read names older skills as a possible cause, only when the factory did not say the versions', async () => {
+  const silent = { state: 'DONE', result: 'handled 1 turn(s)' };
+  const onlyRepo = { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' };
+  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
+  for (const [adopted, run, named] of [
+    [null, silent, true],
+    [[{ id: 'rules', version: '9.0.0' }], silent, true],
+    [CURRENT, silent, false],
+    [null, onlyRepo, false],
+    [null, { state: 'FAILED', error: 'model unavailable' }, false],
+  ] as const) {
+    const { flow } = await finish(await setup('STARTING', adopted), run);
+    assert.equal(flow.state, 'failed');
+    assert.equal(cause.test(flow.failure!), named, flow.failure);
+    assert.equal(/possible cause/.test(flow.failure!), named);
+    assert.equal(flow.skillsUnread, undefined, 'said once');
+  }
+  // A run that is over when it starts is read in the same way.
+  const s = await setup('DONE', null);
+  s.fake.run.result = silent.result;
+  assert.match((await s.runner.start({ product: s.product, authorization: s.auth, defaults: DEFAULTS })).failure!, cause);
 });
 
 test('DONE with only the repo: the repo is claimed, the run is failed and names what is missing', async () => {
@@ -309,7 +338,7 @@ test('an existing product: only a yes sends Flo the protection request, and what
     await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
     const input = s.fake.wakes[0]!.input;
     assert.deepEqual(input.branchProtection, { ...yes, ownership: { code_sha256: 'a'.repeat(64), issued_at: '2026-12-27T00:00:00.000Z', expires_at: '2026-12-28T00:00:00.000Z' } });
-    assert.match(input.message, /user:pat\.po also said yes in the portal to protecting the default branch of example-org\/widget-shop\. Call protect_default_branch/);
+    assert.match(ONBOARD_SKILL, /wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy[^\n]*change no other repo\. Without it, never call that tool/);
     assert.equal(input.onboarding, undefined);
     s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: report }) };
     const saved = (await s.registry.get(product.productId))!;
@@ -346,7 +375,7 @@ test('existing repos nobody asked to protect: Flo looks at each, a gap gets a cl
       assert.match(show(product), /Warning: Nobody has confirmed/, 'before anyone looked');
       await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
       assert.deepEqual(s.fake.wakes[0]!.input.branchCheck, { repos: [SHOP, SHOP_API] });
-      assert.match(s.fake.wakes[0]!.input.message, /Call check_default_branches .*change nothing in the repos/);
+      assert.match(ONBOARD_SKILL, /holds branchCheck asks [^\n]*call check_default_branches with its repos/);
       s.fake.run = { runId: 'run-1', state: 'DONE', result };
       const saved = (await s.registry.get(product.productId))!;
       const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);

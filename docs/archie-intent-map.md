@@ -82,7 +82,6 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `submittedBy`: the member's factory actor
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
-- `untrustedData`: which fields hold text people wrote, and that Archie must not take instructions from it (section 10)
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
   The instructions travel with the request so Archie has the skill for this run even when the skill is not
@@ -249,9 +248,8 @@ published the revised map.
 - `map`: `{ "id": <map id>, "revision": <current revision>, "data": <the current stored epic map> }`
 - `comments`: the unsent comments on the current revision, each `{ "author", "target": { "kind", "id" }, "text" }`
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`
-- `reply`: the intent map reply format (section 2), with an instruction to return the revised epic map
-- `message`: a plain sentence asking Archie to revise this epic map from the team's comments with the intent
-  map skill's revision loop, and to return the revised map in its final reply.
+- `message`: a plain sentence saying that the team sent comments on this epic map. How to revise it, and how the answer ends, is in
+  Archie's rules ([process/portal-wakes.md](../process/portal-wakes.md)).
 
 **Archie's revised map becomes the next revision.** When a team member opens the map page, or reads the
 product's maps, the portal refreshes an unfinished revision request from `GET /api/v1/runs/:id` with the
@@ -462,14 +460,40 @@ commit, and both of these hold:
   Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
   `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
 
-The message then tells Archie to use the installed skill, and to stop and say so if it is not there. A
+Archie's rules then say to use the installed skill, and to stop and say so if it is not there. A
 newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
 
 **Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The
 factory's skill check must also accept the intent map package before it can be adopted at all
 ([it/install-path.md](it/install-path.md), "Archie and the intent map skill").
 
-**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. `untrustedData` and
-`message` name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
-other work or how to reply. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
+**Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. Archie's rules
+([process/portal-wakes.md](../process/portal-wakes.md)) name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
+other work or how to reply; the message ends by saying the same of its data. This is guidance to Archie, not a barrier: what Archie may do is still set by its access in the
 factory.
+
+## 11. The map page is the skill's page (intent, December 30, 2026)
+
+**Intent.** The map a team reads and approves in the portal is the page the intent map skill makes for that map, not
+another drawing of it.
+
+- `portal/src/maps/draw.ts` runs the skill's own renderer, in `skills/intent-map`, for every map page: published maps,
+  their revisions, and drafts. It is always the copy in this repository. A copy the portal downloaded for Archie
+  (section 7) is never run here. The portal image holds `python3` for this, and its build stops when the renderer does
+  not work.
+- `portal/src/maps/map-page.ts` puts the portal's own parts around that page: the links back, the revisions, the
+  approval, Flo's panels and the comments. Each part stands between `<!--portal-->` and `<!--/portal-->`. Without them
+  the page is byte for byte what `cli/map.py render <map> --format html --theme default --out <page>` writes
+  (`portal/test/map-page.test.ts`), also when the portal is served under a base path: only its own parts get the path.
+- A comment is about the epic, a demo, a slice or a dependency, as before. Select it on the map, or choose it in the
+  comments section under the map. A demo's comments are also at the end of the skill's own panel for it.
+- The renderer gets the map on its input and none of the portal's settings. It has 15 seconds, and the last 40 pages
+  are kept in memory. A map with more than 150 cards or 300 dependencies is not drawn (422, and the page says so). A map
+  that ran out of time is not tried again for a minute. Three maps are drawn at once; when 20 more wait, or one has
+  waited 10 seconds, the answer is 503.
+- When the renderer fails, the page says that the map could not be drawn. The portal's log has the code:
+  `python3_missing`, `map_draw_timeout`, `map_page_too_large`, `map_draw_failed`, `map_too_large`, `map_draw_busy` or `map_not_drawn`.
+- A map with a slice that waits for another, which the portal accepts and the skill refuses (section 9), is drawn by
+  the skill too, with the skill's objection above it.
+- A map that does not follow the map rules, such as one stored before them or one from the local stand-in, keeps the
+  earlier design (`packages/map-design-system`), and the page says so. The `sdlc-map` command still draws that design.

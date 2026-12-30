@@ -288,7 +288,8 @@ test('a second PRD of a product gives a map of its own, and the approved map sta
     const listed = async () => [...(await (await fetch(p.base + '/ui/products/pantry-list/maps', { headers: { cookie } })).text()).matchAll(/<li><a href="[^"]*maps\/(epic-\d+)">([^<]*)</g)].map((m) => `${m[1]} ${m[2]}`);
     const wake = ff.calls.length;
     await draw(unnumbered('list', 'Keep a list'));
-    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /Leave epic\.number out/);
+    assert.match(JSON.stringify(ff.calls.slice(wake).find((c) => /-archie\/wake$/.test(c.path))!.body), /prd-submitted/);
+    assert.match(readFileSync(new URL('../../skills/rules/sheets/archie.md', import.meta.url), 'utf8'), /Leave `epic\.number` out while the epic has no issue/);
     assert.deepEqual(await listed(), ['epic-1 Keep a list']);
     await draw(unnumbered('list', 'Keep a list, redrawn'));
     assert.deepEqual(await listed(), ['epic-1 Keep a list, redrawn'], 'nobody approved the first, so it is drawn again');
@@ -474,7 +475,7 @@ test('an unreachable factory is recorded as a failed start', async () => {
 
 for (const [name, finish, pattern] of [
   ['a failed run', { state: 'FAILED', error: 'model unavailable' }, /ended FAILED\. model unavailable/],
-  ['a finished run without a map', { state: 'DONE', result: { reply: 'Sorry, I cannot help with that.' } }, /finished without a valid intent map: the result holds no intent map/],
+  ['a finished run without a map', { state: 'DONE', result: { reply: 'Sorry, I cannot help with that.' } }, /finished without a valid intent map: the result holds no intent map JSON block\. A possible cause: the factory did not say which skill versions Archie has, and with skills older than rules \d+\.\d+\.\d+ Archie does not know how to answer\./],
   ['a finished run with an invalid map', { state: 'DONE', result: { reply: '```json\n{"intentMap":{"initiative":null,"epics":[{"kind":"epic-map","version":1}]}}\n```' } }, /finished without a valid intent map: epic map 1 is not valid/],
 ] as Array<[string, Record<string, unknown>, RegExp]>) {
   test(name + ' is recorded as failed and publishes no map', async () => {

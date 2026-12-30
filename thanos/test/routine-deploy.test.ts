@@ -233,6 +233,9 @@ test('AWS: a merge whose image does not build starts Thanos; a pull request that
   assert.equal(wakes.length, 1);
 });
 
+/** The event as Thanos reads it: the factory gives an agent only the message. */
+const inMessage = (w: (typeof wakes)[number]): Record<string, any> => JSON.parse(w.input.message.split(' The event: ')[1]!);
+
 test('AWS: a failure after the build is known names its commit and pull request, whatever step it is', async () => {
   for (const fail of ['"aws s3 cp"*untrusted-builds*', '"aws s3 cp"*deployments*']) {
     wakes.length = 0; health = good;
@@ -263,7 +266,8 @@ test('AWS: a job started by hand, without an image build, has a key of its own',
   wakes.length = 0;
   await codeBuild(await machine(aws, { fail: '*nodejs.org*' }), true, '');
   assert.deepEqual(wakes.map((w) => w.input.event.id), ['deploy-failed:bcl-notes-test-deploy:77']);
-  assert.match(wakes[0]!.input.message, /The job stopped: [^.]+\. Build: bcl-notes-test-deploy:77\./);
+  assert.deepEqual(inMessage(wakes[0]!), wakes[0]!.input.event);
+  assert.equal(inMessage(wakes[0]!).payload.build, 'bcl-notes-test-deploy:77');
 });
 
 test('text the deployed build answers with does not reach the agent', async () => {
@@ -283,7 +287,13 @@ for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, 
       const r = await job(m);
       assert.notEqual(r.code, 0);
       assert.equal(wakes.length, 1, r.out);
-      assert.match(wakes[0]!.input.event.payload.reason, /ended without a result/);
+      const e = inMessage(wakes[0]!);
+      assert.deepEqual(wakes[0]!.input.event, e);
+      assert.match(e.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+      assert.deepEqual([e.type, e.product, e.repo, e.payload.environment], ['deploy-failed', 'notes', REPO, 'test']);
+      assert.ok(cloud === 'AWS' ? e.payload.image_build === BUILD_ID : e.head_sha === SHA, 'the build of the image, or the commit');
+      assert.match(e.payload.build, /77$/);
+      assert.match(e.payload.reason, /ended without a result/);
       assert.match(r.out, /the factory answered HTTP 401/);
     } finally { answer = 202; }
   });
