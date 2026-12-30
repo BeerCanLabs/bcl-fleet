@@ -1,6 +1,7 @@
 // What the setup screens need from Flo's factory runs (docs/guided-setup.md, "Every setup screen shows the next step"):
 // her setup permission is checked before she is woken, and a run that ends without an answer says so.
 
+import { resultTexts } from '../intake/archie-result.ts';
 import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { flowAppOn, permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { FactoryClient } from './factory-client.ts';
@@ -11,6 +12,16 @@ import { pickInstalledAgent } from './installed-agent.ts';
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const noCodes = (text: string): string => text.replace(/fleet-owner-[A-Za-z0-9-]+/g, '(code)');
+/** What Flo said in words when her result holds no onboarding answer; '' when the factory kept only its own summary. */
+function wordsOf(result: string | undefined): string {
+  let text = (result ?? '').trim();
+  if (text.startsWith('{')) {
+    try { text = resultTexts(JSON.parse(text)).join('\n').trim(); } catch { text = ''; }
+  }
+  if (!text || /^handled \d+ turn\(s\)$/.test(text) || /"repoName"|"sdlcYaml"/.test(text)) return '';
+  text = text.replace(/\s+/g, ' ');
+  return text.length > 400 ? text.slice(0, 400) + '…' : text;
+}
 const appName = (h: PermissionHelp | null) => (h?.app ? ` ${h.app}` : '');
 
 /** How far an onboarding run is, from the stages the factory records. */
@@ -139,9 +150,12 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
         onboarding: { ...o, report: { noAnswer: true, stopped: 'app_cannot_create_repos' }, permission: help },
       };
     }
+    const words = wordsOf(run.result);
     return {
       ...run,
-      failure: `Flo's run ${run.runId} ended without an answer, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
+      failure: words
+        ? `Flo's run ${run.runId} ended without an onboarding answer the portal can read, so nothing was recorded for ${p.name}. She said: "${words}" Put that right and start Flo again; each step is safe to repeat.`
+        : `Flo's run ${run.runId} ended without an answer, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
       onboarding: { ...o, report: { noAnswer: true } },
     };
   }

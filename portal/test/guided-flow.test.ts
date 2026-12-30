@@ -76,6 +76,13 @@ test('a run that ends without an answer says so plainly', async () => {
   assert.match(run.failure!, /give this run id to a factory admin/);
 });
 
+test('a reply in words without an onboarding answer is shown', async () => {
+  const s = await setup(WITH);
+  await s.start();
+  const run = await s.later({ state: 'DONE', result: { ...NO_ANSWER, reply: 'GitHub refused to create the board.' } });
+  assert.match(run.failure!, /She said: "GitHub refused to create the board\."/);
+});
+
 test('a run without an answer while Administration is missing names that permission', async () => {
   const s = await setup(WITH);
   await s.start();
@@ -96,7 +103,7 @@ test('a refusal while the app holds Administration asks to accept it on the inst
 test('after onboarding, removing the temporary Administration links to the app', async () => {
   const s = await setup(WITH);
   await s.start();
-  const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
+  const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
   assert.equal(run.state, 'succeeded', run.failure);
   assert.equal(run.onboarding?.permission?.kind, 'remove');
   assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/apps/flow-old-name/permissions');

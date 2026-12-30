@@ -253,7 +253,8 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
    - **A run that ends with no answer says so.** The factory does not keep the final answer of an ordinary run. When a
      finished onboarding run holds no onboarding answer, the portal looks at Flo's GitHub App again. If Administration
      (write) is missing, that is the reason it gives. Otherwise it says plainly that Flo's run ended without an answer
-     the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin.
+     the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin. When the
+     factory kept a reply from Flo in words, the screen shows that reply.
    - The note that Thanos still needs the test product's cloud account and credential reference is shown only while no
      environment is recorded.
 5. **Honest wording and a clear primary button.** The item about what the agents cannot do yet says that Cody cannot

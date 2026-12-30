@@ -870,7 +870,9 @@
     var nextKey = nextSetupStep();
     if (nextKey) {
       var n = NEXT_STEPS[nextKey];
-      list.push({ label: n.label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
+      var apps = readinessItem('github-apps');
+      var label = nextKey === 'github-apps' && apps && apps.permissions && apps.permissions.length ? 'Next: fix the GitHub App permissions' : n.label;
+      list.push({ label: label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
     if ((ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; })) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -1136,6 +1138,7 @@
       if (now && !isGoing(now)) {
         note.remove();
         line.remove();
+        clearAsk();
         try { await ended(r.body); } catch (e) { say('Something went wrong on my side. Check again.', { cls: 'warn' }); }
         return;
       }
