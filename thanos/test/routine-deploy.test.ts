@@ -35,7 +35,7 @@ const gcp = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-p
 // An address of its own on this machine: the port is always 8080, and two runs of this suite may not meet.
 const APP_ADDRESS = `127.${1 + Math.floor(Math.random() * 254)}.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 
-interface Wake { path: string; delivery: string; input: { source: string; event: { id: string; type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } } } }
+interface Wake { path: string; delivery: string; input: { source: string; message: string; event: { id: string; type: string; product: string; repo?: string; pr?: number; head_sha?: string; payload: { environment: string; reason: string; build?: string; image_build?: string } } } }
 /** The runs the factory started. */
 const wakes: Wake[] = [];
 let refused = 0;
