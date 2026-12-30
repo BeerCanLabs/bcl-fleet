@@ -140,6 +140,7 @@ interface BillingStoreLike {
 }
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion } from './setup/repo-ownership.ts';
+import { maybeOldSkills } from './setup/skill-versions.ts';
 import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
 import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
@@ -811,7 +812,7 @@ async function refreshArchieRunOnce(opts: {
         ...run,
         state: 'failed',
         progress: 'Archie\'s run ' + id + ' finished without a valid intent map: ' + reason + '.',
-        failure: 'Archie\'s run ' + id + ' finished without a valid intent map: ' + reason + '.',
+        failure: 'Archie\'s run ' + id + ' finished without a valid intent map: ' + reason + '.' + (run.skillsUnread && err instanceof IntentMapResultError ? maybeOldSkills('archie', 'Archie') : ''),
       };
     }
   } else if (ARCHIE_END_FAILED.has(read.state)) {
@@ -929,7 +930,7 @@ async function refreshArchieRevisionOnce(opts: {
         ...record,
         state: 'failed',
         progress: `Archie's run ${id} finished without a valid intent map: ${reason}.`,
-        failure: `Archie's run ${id} finished without a valid intent map: ${reason}.` + again,
+        failure: `Archie's run ${id} finished without a valid intent map: ${reason}.` + (record.skillsUnread && err instanceof IntentMapResultError ? maybeOldSkills('archie', 'Archie') : '') + again,
       };
     }
   } else if (ARCHIE_END_FAILED.has(read.state)) {
@@ -980,6 +981,7 @@ async function submitPrdToFactoryArchie(opts: {
     ...(started.failure ? { failure: started.failure } : {}),
     ...(started.intentMap ? { intentMap: started.intentMap } : {}),
     ...(started.watch ? { watch: started.watch } : {}),
+    ...(started.skillsUnread ? { skillsUnread: true as const } : {}),
     submittedAt: now,
     updatedAt: now,
   });
@@ -3177,6 +3179,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               progress: started.progress,
               ...(started.failure ? { failure: started.failure } : {}),
               ...(started.watch ? { watch: started.watch } : {}),
+              ...(started.skillsUnread ? { skillsUnread: true as const } : {}),
               ...(started.intentMap ? { intentMap: started.intentMap } : {}),
               sentAt: now,
               updatedAt: now,

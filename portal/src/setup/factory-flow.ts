@@ -19,7 +19,7 @@ import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
-import { adoptedSkills, skillsTooOld } from './skill-versions.ts';
+import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
 import { wakeFits, wakeInput } from './wake-message.ts';
 import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
 
@@ -262,11 +262,14 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   if (current.state === 'stuck' && current.watch?.factoryState === state) return { ...current, watch: base.watch };
   delete base.failure;
   delete base.result;
+  if (END_FAILED.has(state)) delete base.skillsUnread;
   if (state === 'DONE') {
     const result = run.result;
     const text = resultTexts(result).join('\n') || (result && typeof result === 'object' ? JSON.stringify(result) : '');
     // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
     const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: reportOf(result) } } : {};
+    // Only an answer that was asked for and cannot be read may come from older skills.
+    if (Object.keys(onboarding.onboarding?.report ?? { none: 1 }).length) delete base.skillsUnread;
     return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: keptText(text, 2000, 'What Flo answered') } : {}), ...onboarding };
   }
   if (END_FAILED.has(state)) {
@@ -276,6 +279,14 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
   if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };
   return { ...base, state: 'running', progress: `Flo is running in the factory (run ${id}, ${state}) on ${flow}.` };
+}
+
+/** An ended run that still has the mark gave no answer the portal can read: say what may be the cause. */
+function nameOldSkills(run: FlowRunRecord): FlowRunRecord {
+  if (!run.skillsUnread || (run.state !== 'succeeded' && run.state !== 'failed')) return run;
+  const { skillsUnread: _, ...rest } = run;
+  const why = maybeOldSkills('flow', 'Flo');
+  return rest.failure ? { ...rest, failure: rest.failure + why } : { ...rest, progress: rest.progress + why };
 }
 
 export class FactoryFlowRunner implements FlowRunner {
@@ -330,8 +341,10 @@ export class FactoryFlowRunner implements FlowRunner {
       }
       flow = pick.id;
     }
-    const old = skillsTooOld('flow', 'Flo', adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(flow)}/skills`)), again);
+    const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(flow)}/skills`));
+    const old = skillsTooOld('flow', 'Flo', adopted, again);
     if (old) return this.failure(by, 'Flo was not started.', old);
+    if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
     const outcome = await this.attempts.start({
       scope, agentId: flow, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
@@ -443,6 +456,7 @@ export class FactoryFlowRunner implements FlowRunner {
       run = { ...marks, ...run };
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
     }
+    run = nameOldSkills(run);
     await this.noteJobs(run);
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
@@ -642,7 +656,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const marks: Partial<FlowRunRecord> = { purpose: 'map-handoff', ...look.mark };
     const run = await this.wake(input.authorization, payload, 'go', `go:${p.productId}:${input.mapId}:r${input.revision}`, marks);
     if (run.state !== 'succeeded') return run;
-    const done = await this.finishBranchCheck({ ...marks, ...run });
+    const done = nameOldSkills(await this.finishBranchCheck({ ...marks, ...run }));
     await this.noteJobs(done);
     return done;
   }
@@ -660,7 +674,7 @@ export class FactoryFlowRunner implements FlowRunner {
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
   async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
-    const next = await this.refreshed(record, auth, product);
+    const next = nameOldSkills(await this.refreshed(record, auth, product));
     if (next !== record) await this.noteJobs(next);
     return next;
   }

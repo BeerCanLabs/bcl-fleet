@@ -10,7 +10,7 @@ import { InMemoryProductRegistry, type Product } from '../src/registry/product.t
 import { MemorySessionStore } from '../src/session.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { RepoOwnership } from '../src/setup/repo-ownership.ts';
-import { NEEDED_SKILLS, olderVersion } from '../src/setup/skill-versions.ts';
+import { NEEDED_SKILLS, olderVersion, skillsUnread } from '../src/setup/skill-versions.ts';
 import { wakeCommand, wakeThanos } from '../../thanos/src/wake.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
@@ -80,9 +80,14 @@ async function everyMessage(): Promise<Array<{ event: string; agent: string; mes
   globalThis.fetch = (async (_: unknown, init: RequestInit) => { body = String(init.body); return Response.json({}, { status: 202 }); }) as typeof fetch;
   try { await wakeThanos({ product: 'shop', environment: 'test', reason: 'boom' } as never, { THANOS_WAKE_URL: 'https://f.test', THANOS_WAKE_AGENT: 'acme-thanos', THANOS_WAKE_SECRET: 'not-a-real-one' }); }
   finally { globalThis.fetch = was; }
-  out.push({ event: 'deploy-failed', agent: 'thanos', message: JSON.parse(body).message.split(' The event: ')[0] });
+  // The event is in the message, so its type is read from there, as Thanos reads it.
+  const sent = (json: string) => {
+    const [message, event] = JSON.parse(json).message.split(' The event: ');
+    out.push({ event: JSON.parse(event).type, agent: 'thanos', message });
+  };
+  sent(body);
   const shell = wakeCommand({ done: '/tmp/done', stage: 'build', build: 'b1', product: 'shop', environment: 'test' });
-  out.push({ event: 'deploy-failed', agent: 'thanos', message: /\\"message\\":\\"(.*?)\\"\}/.exec(shell)![1]! });
+  sent(execFileSync('sh', ['-c', `${shell.match(/^(?:at|body)=.*$/gm)!.join('\n')}\nprintf %s "$body"`], { encoding: 'utf8' }));
   return out;
 }
 
@@ -113,6 +118,9 @@ test('an agent with older skills is not started, and the page says what to do; a
     const f = factory(adopted);
     const go = await f.flo.takeOverApprovedMap({ product: PRODUCT, mapId: 'epic-1', revision: 1, authorization: f.auth } as never);
     const prd = await f.archie.start({ product: PRODUCT, prd: 'A shop.', authorization: f.auth });
+    const said = Boolean(adopted?.every((r) => 'version' in r));
+    assert.equal(prd.skillsUnread, starts && !said ? true : undefined, 'the run keeps that its versions were not said');
+    assert.equal(skillsUnread('flow', adopted as never), !said);
     assert.equal(f.wakes.length, starts ? 2 : 0);
     if (starts) continue;
     assert.equal(go.failure, 'Flo has older skills than this portal works with: rules 0.4.6 (needs 0.4.7). A factory admin runs factory fleet upgrade and approves the new versions; then tell Flo to go.');

@@ -119,7 +119,7 @@ test('a 5 KB PRD makes a small wake when Archie has the same skill, and the file
     await a.revise();
     for (const { input } of a.wakes) {
       assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit, version: VERSION, installed: true }, name);
-      assert.match(ARCHIE_RULES, /`installed: true` means the one installed on you, at that version; if you do not have it, stop\s+and say so/);
+      assert.match(ARCHIE_RULES, /`installed: true` means the one installed on you, at that version and commit; if you do not have it, stop\s+and say so/);
     }
     assert.equal(a.wakes[0].input.prd, PRD_5K);
     sizes.small = size(a.wakes[0]);

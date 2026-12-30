@@ -320,7 +320,7 @@ test('a revision run that fails, or returns no map for this epic, publishes noth
     runId = ((await sent.json()) as { archieRevision: { runId: string } }).archieRevision.runId;
     ff.runs.set(runId, { runId, state: 'DONE', result: { reply: 'I could not revise the map.' } });
     page = await (await fetch(p.base + PAGE, { headers: { cookie } })).text();
-    assert.match(page, /finished without a valid intent map: the result holds no intent map JSON block/);
+    assert.match(page, /finished without a valid intent map: the result holds no intent map JSON block\.<\/p><p [^>]*>A possible cause: the factory did not say which skill versions Archie has/);
 
     sent = await sendToArchie(p.base, cookie);
     assert.equal(sent.status, 202);
