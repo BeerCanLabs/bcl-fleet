@@ -12,6 +12,7 @@ import { run, type Exec, type ExecResult } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
 import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
+import { roleLimit } from './role-limit.ts';
 import { packTool, type PackedTool } from './tool.ts';
 import { sinkOf } from './results.ts';
 import { previewSettings } from './previews.ts';
@@ -157,6 +158,9 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
   const arn = (service: string, rest: string) => `arn:aws:${service}:${env.region}:${env.account}:${rest}`;
   const roleArn = (role: string) => `arn:aws:iam::${env.account}:role/${role}`;
   const failed = (detail: string): CicdResult => ({ status: 'failed', detail, steps });
+  const limit = await roleLimit(env.account, aws);
+  const outside = limit && [github?.keySecret, wake?.secret].find((s) => s && !/^(arn:aws:secretsmanager:[^:]*:[^:]*:secret:)?bcl-/.test(s));
+  if (outside) return failed(`the secret ${outside} has to have a name that starts with bcl-: in this account a job can read no other`);
 
   const project = async (name: string): Promise<AwsProject | undefined> => {
     const r = await aws(['codebuild', 'batch-get-projects', '--names', name, '--output', 'json']);
@@ -168,8 +172,11 @@ async function createAwsJobs(stateDir: string, env: EnvironmentRecord, opts: { r
     const exists = (await aws(['iam', 'get-role', '--role-name', name])).code === 0;
     const r = exists
       ? await aws(['iam', 'update-assume-role-policy', '--role-name', name, '--policy-document', trust])
-      : await aws(['iam', 'create-role', '--role-name', name, '--assume-role-policy-document', trust, '--description', description]);
+      : await aws(['iam', 'create-role', '--role-name', name, '--assume-role-policy-document', trust, '--description', description, ...(limit ? ['--permissions-boundary', limit] : [])]);
     if (r.code !== 0) return 'could not ' + (exists ? 'update' : 'create') + ' the role ' + name + ': ' + firstLine(r.stderr);
+    // A role from before the account had the limit gets it now; without it its permissions could not be set.
+    const b = exists && limit ? await aws(['iam', 'put-role-permissions-boundary', '--role-name', name, '--permissions-boundary', limit]) : r;
+    if (b.code !== 0) return 'could not limit the role ' + name + ': ' + firstLine(b.stderr);
     const p = await aws(['iam', 'put-role-policy', '--role-name', name, '--policy-name', policyName, '--policy-document', JSON.stringify(policy)]);
     if (p.code !== 0) return 'could not set the permissions of ' + name + ': ' + firstLine(p.stderr);
     steps.push((exists ? 'updated' : 'created') + ' role ' + name);

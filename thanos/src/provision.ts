@@ -8,6 +8,7 @@ import { run, runUnscrubbedStdout, type Exec, type ExecResult } from './exec.ts'
 import { localApply, localAssertOwner, localDestroy, localPlan, LOCAL_RESOURCES } from './local.ts';
 import { assertOwner, readBucket, readRunService, readStack, type Cli, type Owner } from './ownership.ts';
 import { awsHttps, clearRecords, earlierNames, inboundProblem, namesOf, readEnvironment, readInfra, withNames, writeInfra, type EnvironmentRecord, type InfraRecord, type InfraStatus, type ResourceNames } from './record.ts';
+import { roleLimit } from './role-limit.ts';
 import { scrub } from './secrets.ts';
 import { assertMayCreate } from './switch.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
@@ -94,7 +95,7 @@ function firstLine(s: string): string {
   return (err >= 0 ? lines.slice(err, err + 2).join(' ') : lines.slice(-1)[0] ?? '').slice(0, 300);
 }
 
-export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean } = {}): Promise<string | undefined> {
+export async function writeTemplates(stateDir: string, env: EnvironmentRecord, opts: { deletable?: boolean; newBalancer?: boolean; roleLimit?: string } = {}): Promise<string | undefined> {
   const dir = workDir(stateDir, env);
   await mkdir(dir, { recursive: true });
   if (env.cloud === 'aws') {
@@ -373,8 +374,9 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
       // AWS cannot clean up after a failed create what is already protected from deletion, so that comes in a second step.
       const making = !stack || stack.status === 'REVIEW_IN_PROGRESS' || neverWorked(stack.status, before);
       const first = deletable || !env.protectData ? undefined : making ? { deletable: true } : https && !stack?.https ? { newBalancer: true } : undefined;
+      const limit = await roleLimit(env.account, aws);
       const deployStack = async (opts: { deletable?: boolean; newBalancer?: boolean }) => {
-        const templateFile = await writeTemplates(stateDir, wanted, opts);
+        const templateFile = await writeTemplates(stateDir, wanted, { ...opts, roleLimit: limit });
         const r = await aws(['cloudformation', 'deploy', '--stack-name', name, '--template-file', templateFile!, '--capabilities', 'CAPABILITY_IAM', '--no-fail-on-empty-changeset', '--tags', `bcl:owner=${env.product}/${env.environment}`], { timeoutMs: 3_600_000 });
         if (r.code !== 0) throw new Error(r.timedOut ? `CloudFormation is still working on stack ${name} after an hour; run apply again when it has finished` : `CloudFormation deploy failed: ${firstLine(r.stderr || r.stdout)}`);
       };

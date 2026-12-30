@@ -12,49 +12,46 @@ Open these addresses in a browser and note the `id` in each. Put in your own nam
 - Your organization: `https://api.github.com/orgs/<ORGANIZATION>`
 - Your Thanos: `https://api.github.com/users/<THANOS-APP>%5Bbot%5D`, where `<THANOS-APP>` is the last part of his GitHub App's address
 
-## 2. Tell AWS to accept GitHub's word
+## 2. Create the access
 
-IAM, Identity providers, **Add provider**: type OpenID Connect, URL `https://token.actions.githubusercontent.com`, audience
-`sts.amazonaws.com`. When it is in the list already, leave it.
+[aws-access.yaml](aws-access.yaml) makes everything in one stack:
 
-## 3. Make the role
+- the role `bcl-fleet-jobs`, which only your Thanos's GitHub jobs can use, one hour at a time
+- the limit `bcl-fleet-boundary`: the most that any role made by Thanos can ever do. AWS refuses him a role without it, so he
+  cannot give himself or anybody more access than this file does
+- AWS's trust in GitHub's word, when the account does not have it yet
 
-IAM, Roles, **Create role**, **Custom trust policy**. Paste this and change the three marked values:
+Everything he may change has a name that starts with `bcl-`, or, for networks, the tag that Thanos gives his own. **He can still
+change anything else in the account whose name starts with `bcl-`**, so look whether something of yours does.
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Action": "sts:AssumeRoleWithWebIdentity",
-    "Principal": { "Federated": "arn:aws:iam::<ACCOUNT>:oidc-provider/token.actions.githubusercontent.com" },
-    "Condition": { "StringEquals": {
-      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-      "token.actions.githubusercontent.com:job_workflow_ref": "BeerCanLabs/bcl-fleet/.github/workflows/thanos-job.yml@refs/tags/ci-jobs-v1",
-      "token.actions.githubusercontent.com:repository_owner_id": "<ORGANIZATION ID>",
-      "token.actions.githubusercontent.com:actor_id": "<THANOS ID>"
-    } }
-  }]
-}
+First look whether **IAM, Identity providers** lists `token.actions.githubusercontent.com`. When it does, say `no` in the last line.
+Then, with your own values and in the region of your products:
+
+```bash
+aws cloudformation deploy --stack-name fleet-thanos-access --template-file docs/it/aws-access.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --parameter-overrides \
+  OrganizationName=<ORGANIZATION> OrganizationId=<ORGANIZATION ID> ThanosId=<THANOS ID> CreateProvider=yes
 ```
 
-Keep all four lines and `StringEquals`. Each one keeps somebody out.
+Or in the console: CloudFormation, **Create stack**, upload the file. Two things to know:
 
-If AWS refuses the policy because it does not test `sub`, add this beside `StringEquals`, with your organization's name and number:
+- **Own domains:** add `HostedZoneId=<ZONE>` when environments get their own domain name.
+- **Secrets for the CI/CD job** (Thanos's GitHub App key and the secret that wakes him) need a name that starts with `bcl-`.
 
-```text
-"StringLike": { "token.actions.githubusercontent.com:sub": ["repo:<ORGANIZATION>/*", "repo:<ORGANIZATION>@<ORGANIZATION ID>/*"] }
-```
+**An account that has a `bcl-fleet-jobs` role made by hand:** delete that role first; the stack makes it anew. Then have Thanos run `apply`
+and `cicd-create` for each environment once, so that its roles get the limit.
 
-- **Permissions:** the same policies as the role that Thanos uses now.
-- **Name:** exactly `bcl-fleet-jobs`; the fleet looks for this name. **Maximum session duration:** 1 hour.
+## 3. What each condition keeps out
+
+The role checks four things about a job, all exactly: it is for AWS, it is Thanos's job file at the tag `ci-jobs-v1`, it runs in your
+organization, and Thanos started it. Never remove one and never put `*` in it.
 
 ## 4. Check it
 
-1. IAM, Roles, `bcl-fleet-jobs`, **Trust relationships**: the four conditions, and no `*` in them.
+1. IAM, Roles, `bcl-fleet-jobs`, **Trust relationships**: the four conditions under `StringEquals`, with your numbers.
 2. Let Thanos start one `check` for a product. In the job's log on GitHub, step "AWS access for one hour", compare **GitHub's claims about this job** with the
    four values. When AWS refuses, the differing one is the reason. Not confirmed yet: that `actor_id` is the number from step 1, and the form
    of `job_workflow_ref` for a tag. Correct the role only to a value that is as exact; never remove a condition or put `*` in it.
 3. After the first job that got in: CloudTrail, Event history, event name `AssumeRoleWithWebIdentity`. Each one names one of your repositories.
 
-**To stop it at once:** delete the role. A job that runs keeps its access for at most an hour.
+**To stop it at once:** delete the role or the stack. A job that runs keeps its access for at most an hour.
