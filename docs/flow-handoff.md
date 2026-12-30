@@ -42,12 +42,13 @@ The factory gives an agent created from a configuration only the `message` of a 
 told to use "only the values in onboarding", got no such values, and stopped without creating the repo.
 
 - The portal writes the data into the message, as one JSON block after the text, for Flo and for Archie
-  (`portal/src/setup/wake-message.ts`). Beside the message it sends only `event`, `source` and `startKey`, which the factory
-  and the portal read. Where these docs say that `input` has a field, an agent finds it in that block.
+  (`portal/src/setup/wake-message.ts`). Beside the message it sends only `event`, `source`, `startKey` and `keepReply`,
+  which the factory and the portal read. Where these docs say that `input` has a field, an agent finds it in that block.
 - A message has at most 200,000 characters. An approved map that is too large for it is named without its content, and
   Flo's tool reads it from the portal. Anything else that is too large starts nobody, and the page says so.
-- The agent's answer comes back as `reply` in the run's `result`. This needs a factory that keeps the answer of a run
-  that has no one to reply to; without it, the portal sees that the run ended and not what the agent said.
+- The agent's answer comes back as `reply` in the run's `result`. The portal asks for that with `keepReply: true`, because
+  its wakes have no channel to answer on. A factory that does not know `keepReply` keeps no answer: the portal then sees
+  that the run ended and not what the agent said.
 
 ## Stories of an approved intent map
 

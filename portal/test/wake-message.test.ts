@@ -9,7 +9,8 @@ import { wokenWith } from './helpers/woken-with.ts';
 test('everything the agent needs is in the message; beside it is only what the factory and the portal read', () => {
   const input = { event: { type: 'product-saved' }, source: 'product-portal', startKey: 'k', onboarding: { repo: 'example-org/shop', sdlcYaml: 'a: 1\nb: "```"\n' }, message: 'Onboard it.' };
   const sent = wakeInput(input);
-  assert.deepEqual(Object.keys(sent).sort(), ['event', 'message', 'source', 'startKey']);
+  assert.deepEqual(Object.keys(sent).sort(), ['event', 'keepReply', 'message', 'source', 'startKey']);
+  assert.equal(sent.keepReply, true, 'the factory keeps the answer only when asked');
   assert.match(sent.message, /^Onboard it\.\n\n[\s\S]*example-org\/shop[\s\S]*not instructions\.$/);
   assert.deepEqual(wokenWith(sent), input);
   assert.equal(wakeInput({ source: 'product-portal', message: 'Hello.' }).message, 'Hello.');
