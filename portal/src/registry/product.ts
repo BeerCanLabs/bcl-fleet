@@ -1,4 +1,5 @@
 import type { RunWatch } from '../fleet/run-watch.ts';
+import type { PermissionHelp } from '../setup/app-permissions.ts';
 import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -106,6 +107,8 @@ export interface FlowOnboardingReport {
   jobs?: AgentJobsReport;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
+  /** The run ended and its result held no onboarding answer. */
+  noAnswer?: true;
   /** What the tool read on GitHub about the one-time code. Dropped once the portal has checked it. */
   ownership?: { login: string; issue: number; code: string; permission?: 'write' };
 }
@@ -124,6 +127,8 @@ export interface FlowOnboardingRecord {
   checksRepo?: string;
   planned?: { org: string; repo: string; boardTitle: string };
   report?: FlowOnboardingReport;
+  /** What to change on Flo's GitHub App, with links to GitHub. */
+  permission?: PermissionHelp;
 }
 
 export interface Product extends RegistrationInput {

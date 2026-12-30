@@ -92,6 +92,7 @@ export class FactoryGitHubApps {
     return {
       installation: async (identity, repo) => installationFrom(await read(identity), repo),
       installUrl: async (identity) => installUrlFrom(await read(identity)),
+      appOn: async (identity, owner) => ownersOf(await read(identity)).find((o) => String(o.org ?? '').toLowerCase() === owner.toLowerCase()),
       // The factory read the installation from GitHub itself (it lists the repositories the installation covers).
       probe: async () => ({ ok: true as const }),
     };

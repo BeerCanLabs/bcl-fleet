@@ -15,7 +15,8 @@ import type { Product } from '../registry/product.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { readSideBySide, SIDE_BY_SIDE_ROLES } from '../../../access/side-by-side.ts';
-import { readWorkspace } from '../../../access/workspace-policy.ts';
+import { hasWorkspaces, readWorkspace } from '../../../access/workspace-policy.ts';
+import { permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { agentWorkDetail, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -124,6 +125,10 @@ export interface FleetAppRow {
   detail: string;
   /** GitHub's install page for the app, when the factory named it for this organization. */
   installUrl?: string;
+  /** The app's name as the factory knows it. */
+  app?: string;
+  /** What to change on the app, with links to GitHub. */
+  permission?: PermissionHelp;
 }
 
 function appRow(r: AppRead, org: string, github: string): FleetAppRow {
@@ -141,16 +146,19 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const want = org.toLowerCase();
   const here = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === want);
   const link = here.map((o) => githubInstallUrl(o.installUrl, github)).find(Boolean);
-  const withLink = link ? { installUrl: link } : {};
+  const named = here.map((o) => (typeof o.app === 'string' ? o.app : '')).find((s) => /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/.test(s));
+  const withLink = { ...(link ? { installUrl: link } : {}), ...(named ? { app: named } : {}) };
   const installed = here.filter((o) => o.installed === true);
   if (!installed.length) return { ...base, state: 'not-installed', detail: `Its GitHub App is not installed on ${org} yet.`, ...withLink };
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
   const setup = holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : '';
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink };
+  const owner = installed[0]!;
+  const help = (h: PermissionHelp | null) => (h ? { permission: h } : {});
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink, ...(setup ? help(permissionHelp('remove', r.name, owner, org, ['administration:write'], github)) : {}) };
 }
 
 export class FactoryReadiness {
@@ -180,7 +188,7 @@ export class FactoryReadiness {
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
   async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string }): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
-    const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: agentWorkDetail(false) };
+    const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: agentWorkDetail('unknown') };
     const grant = session?.factoryGrant;
     if (!session || !grant) {
       const why = 'the portal has no factory authorization for you; sign in with the Agent Factory to check the factory.';
@@ -215,20 +223,23 @@ export class FactoryReadiness {
     const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const thanos = this.pick('thanos', rows);
     const tessa = this.pick('tessa', rows);
-    const [apps, agents, jurors, deployHook, sideBySide, workspace, agentJobs] = await Promise.all([
+    const [apps, agents, jurors, deployHook, sideBySide, workspace, agentJobs, workspaces] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
       revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
       this.sideBySide(rows, call),
       this.workspace(rows, call, repos),
       jobs && tessa.id && thanos.id ? agentJobsItem(call, { tessa: tessa.id, thanos: thanos.id }, jobs.products, jobs.branch) : undefined,
+      hasWorkspaces(call),
     ]);
+    const codyBuilds = workspace?.state === 'ready' || workspace?.needs?.includes('repos') ? true
+      : workspaces === undefined ? 'unknown' as const : workspaces ? (repos.length ? true : 'no-repo' as const) : false;
     // The chats a team chose are routes of every fleet agent, so one agent's policy shows them.
     const policy = revFound ? await call(`/api/v1/agents/${encodeURIComponent(rev.id!)}/policy?include=revision`) : null;
     const routes = rec(policy?.body).routes;
     const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps), jurors, work: workspace?.state === 'ready' || workspace?.needs?.includes('repos') ? { ...work, detail: agentWorkDetail(true) } : work, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(agentJobs ? { agentJobs } : {}), ...(sideBySide ? { sideBySide } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps, org), jurors, work: { ...work, detail: agentWorkDetail(codyBuilds) }, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(agentJobs ? { agentJobs } : {}), ...(sideBySide ? { sideBySide } : {}),
       ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };
@@ -448,7 +459,10 @@ export class FactoryReadiness {
    * Each of the six fleet agents' GitHub App, from the factory's installations read, compared with that agent's
    * minimum permissions (docs/guided-setup.md, "Readiness checks each fleet agent's GitHub App from the factory").
    */
-  private githubApps(reads: AppRead[]): ReadinessItem {
+  private githubApps(reads: AppRead[], org = ''): ReadinessItem {
+    if (!org) return { id: 'github-apps', label: GITHUB_APPS_LABEL, state: 'not-checked', detail: "Not checked yet: save the fleet's GitHub organization in fleet configuration first. Each agent's GitHub App is checked there.", gap: GITHUB_APPS_GAP };
+    const github = githubWebOrigin(this.env);
+    const helps: PermissionHelp[] = [];
     const results: Array<{ name: string; id: string; result: AppResult; reason: string }> = [];
     for (const { role, name, id, ambiguous, listed, answer: a } of reads) {
       if (ambiguous) {
@@ -470,10 +484,18 @@ export class FactoryReadiness {
       let installs: Array<Record<string, string> | undefined>;
       if (Array.isArray(b.owners)) {
         if (b.configured === false) { results.push({ name, id, result: 'not-configured', reason: 'no GitHub App is configured' }); continue; }
-        const owners = b.owners.map(rec).filter((o) => o.installed !== false);
-        if (!owners.length) { results.push({ name, id, result: 'not-configured', reason: b.configured === true ? 'its GitHub App is not installed anywhere' : 'no GitHub App is configured' }); continue; }
+        // Only the fleet's own organization counts, as on the GitHub Apps step.
+        const owners = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === org.toLowerCase() && o.installed === true);
+        if (!owners.length) { results.push({ name, id, result: 'not-configured', reason: b.configured === true ? `its GitHub App is not installed on ${org}` : 'no GitHub App is configured' }); continue; }
         installs = owners.map((o) => permsOf(o.permissions));
+        const lacks = missingAcross(role, installs.filter((x): x is Record<string, string> => x !== undefined));
+        const h = lacks.length ? permissionHelp('add', name, owners[0]!, org, lacks, github) : null;
+        if (h) helps.push(h);
       } else if (Array.isArray(b.repositories) || Array.isArray(b.installedRepos)) {
+        const listed = (Array.isArray(b.repositories) ? b.repositories : b.installedRepos) as unknown[];
+        if (listed.length && !listed.some((x) => String(typeof x === 'string' ? x : rec(x).fullName ?? rec(x).full_name ?? '').toLowerCase().startsWith(org.toLowerCase() + '/'))) {
+          results.push({ name, id, result: 'not-configured', reason: `its GitHub App is not installed on ${org}` }); continue;
+        }
         installs = [permsOf(b.permissions)];
       } else {
         unknown("the factory's answer for its GitHub App was not understood");
@@ -501,6 +523,7 @@ export class FactoryReadiness {
       state: onlyUnknown ? 'not-checked' : 'not-ready',
       detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${bad.some((r) => r.result === 'missing') ? ` ${HOW_TO_ADD_PERMISSIONS}.` : ''}${meets.length ? ` The other ${meets.length} of six have their minimum permissions.` : ''}`,
       gap: GITHUB_APPS_GAP,
+      ...(helps.length ? { permissions: helps } : {}),
     };
   }
 

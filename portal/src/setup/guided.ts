@@ -4,6 +4,7 @@
 // from the real checks in thanos-env.ts.
 
 import type { IdentityApp } from '../github/identities.ts';
+import type { PermissionHelp } from './app-permissions.ts';
 import { DRAFT_SETTING_ANSWERS, type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
 
 export interface KnownProduct {
@@ -67,6 +68,8 @@ export interface ReadinessItem {
   needs?: Array<'budget' | 'model' | 'repos'>;
   /** For the CI jobs item: entries are missing that the chat can write (POST /portal-api/agent-jobs). */
   canAllow?: true;
+  /** For the GitHub Apps item: each app's missing permissions, with links to GitHub. */
+  permissions?: PermissionHelp[];
 }
 
 /** The readiness label for the GitHub organization access check. */
