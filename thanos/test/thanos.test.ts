@@ -71,6 +71,8 @@ test('AWS and GCP templates describe networking, a database, an image store and 
   const gcp = gcpTerraform(envOf({ product: 'shop', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' }));
   for (const r of ['google_sql_database_instance', 'google_vpc_access_connector', 'google_artifact_registry_repository', 'google_cloud_run_v2_service', 'google_secret_manager_secret']) assert.ok(gcp.includes(r), r);
   assert.ok(gcp.includes('/cloudsql/${google_sql_database_instance.db.connection_name}'));
+  // Google refuses a connector without an upper limit; Terraform's own check does not see that.
+  assert.match(gcp, /"google_vpc_access_connector" "connector" \{[^}]*machine_type\s+= "e2-micro"\n\s+min_instances = 2\n\s+max_instances = 3\n/);
   assert.ok(!/password\s*=\s*"[^r]/.test(gcp), 'no literal password');
 });
 

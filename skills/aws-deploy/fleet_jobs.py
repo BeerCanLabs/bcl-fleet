@@ -28,7 +28,8 @@ TIMEOUT_SECONDS = 130
 MAX_REQUEST = 60_000
 MAX_DOWNLOAD = 9 * 1024 * 1024
 MAX_RESULT = 4 * 1024 * 1024
-MAX_WAIT_SECONDS = 60
+# An agent has six steps in a run, and creating a database takes about ten minutes: a start and four of these cover twenty.
+MAX_WAIT_SECONDS = 300
 POLL_SECONDS = 10
 SHOWN = 12_000
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}")

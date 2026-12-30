@@ -94,6 +94,10 @@ resource "google_vpc_access_connector" "connector" {
   region        = "us-central1"
   ip_cidr_range = "10.43.127.64/28"
   network       = data.google_compute_network.default.name
+  # Said, because Google refuses a connector without an upper limit.
+  machine_type  = "e2-micro"
+  min_instances = 2
+  max_instances = 3
   depends_on    = [google_project_service.vpcaccess]
 }
 

@@ -157,6 +157,15 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertEqual(out["error"], "no_result")
         self.assertIn("started again", out["reason"])
 
+    def test_four_reads_of_a_job_wait_long_enough_for_a_new_database(self):
+        run, now = self.fake.add(status="in_progress"), [0.0]
+        with mock.patch.object(fleet_jobs.time, "monotonic", side_effect=lambda: now[0]), mock.patch.object(fleet_jobs.time, "sleep", side_effect=lambda s: now.__setitem__(0, now[0] + s)):
+            for _ in range(4):
+                self.assertIs(self.ask(RESULT, run_id=run, wait_seconds=300)["finished"], False)
+            self.assertEqual(now[0], 1200)
+            self.ask(RESULT, run_id=run, wait_seconds=9999)
+        self.assertEqual(now[0], 1500)
+
     def test_a_portal_that_refuses_a_record_is_an_error(self):
         self.fake.portal[("PUT", f"{BASE}/infrastructure/test")] = (400, {"error": "record_invalid", "errors": ["not a record"]})
         out = self.ask(RESULT, run_id=self.finished({"records": {"infrastructure": {"x": 1}, "deployment": {"sha": "b"}}}))
