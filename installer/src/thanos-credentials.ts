@@ -46,7 +46,7 @@ export function checkThanosCloudCredentials(definition: FleetDefinition, company
     if (!declared) {
       return {
         ...base, state: 'not-declared',
-        detail: `${id} does not declare ${c.name} on the factory, so the value cannot be stored in Keymaster for him and the factory harness does not deliver it; the factory API has no route that declares a secret on an agent created from a configuration`,
+        detail: `${id} does not declare ${c.name} on the factory, so the value cannot be stored in Keymaster for him and the factory harness does not deliver it; his deploy skill declares it, so upgrade the factory to an agent-factory that reads the credentials of adopted skills`,
       };
     }
     const present = (live.secrets[id] ?? []).includes(c.name) || entry?.status === 'present';
@@ -54,8 +54,14 @@ export function checkThanosCloudCredentials(definition: FleetDefinition, company
     if (!present && !listed?.ok) {
       return { ...base, state: 'unconfirmed', detail: `${id} declares ${c.name}, but Keymaster did not answer which credentials it holds for him, so whether the value is stored is not known` };
     }
+    // His record names the secrets his compute is given: a value stored some other way is listed but not delivered.
+    if (present && !declaredByRecord && agent.declaredSecrets !== undefined) {
+      return { ...base, state: 'declared-missing', detail: `Keymaster holds a value named ${c.name}, but it has not been stored for ${id}, so the factory harness does not deliver it; a factory admin stores it for him` };
+    }
     if (present) return { ...base, state: 'declared-stored', detail: `${id} declares ${c.name} and Keymaster holds its value; the factory harness delivers it into his runs as ${c.name}, where thanos check reads it for ${reference}` };
-    return { ...base, state: 'declared-missing', detail: `${id} declares ${c.name}, but no value is stored in Keymaster for him; until a person with credentials.agent.set stores it, his runs do not start, because a declared secret that is missing stops the run` };
+    return { ...base, state: 'declared-missing', detail: declaredByRecord
+      ? `${id} declares ${c.name}, but no value is stored in Keymaster for him; until a person with credentials.agent.set stores it, his runs do not start, because a declared secret that is missing stops the run`
+      : `${id} declares ${c.name}, but no value is stored in Keymaster for him; a factory admin stores it, and the factory then redeploys him with it. His runs start without it` };
   });
   const openSteps = checks.filter((c) => c.state === 'not-declared' || c.state === 'declared-missing').map((c) => `${c.name} (${c.reference}): ${c.detail}`);
   return { agentId: id, factoryCloud: cloud, checks, openSteps };

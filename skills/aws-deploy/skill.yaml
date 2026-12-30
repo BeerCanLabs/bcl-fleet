@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; aws_deploy.py serves it to the agent.
 spec: 1
 id: aws-deploy
-version: 0.0.9
+version: 0.0.10
 name: AWS Deploy
 description: "Deploy a merged head SHA to an AWS target the adopter declares, then report health."
 language: python
@@ -10,6 +10,10 @@ entry: aws_deploy
 # What this skill calls in the Product Portal, through the factory. The install grants exactly these.
 requires:
   routes: [github, "addon:fleet"]
+  # Optional to the fleet: a factory admin may store it in Keymaster. Runs start without it.
+  credentials:
+    - name: AWS_ROLE
+      description: "AWS cloud credential for keymaster:<thanos>/aws-role"
 actions:
   - id: read_environment
     route: addon:fleet

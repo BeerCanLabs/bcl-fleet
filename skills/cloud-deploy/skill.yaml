@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; cloud_deploy.py serves it to the agent.
 spec: 1
 id: cloud-deploy
-version: 0.1.8
+version: 0.1.9
 name: Cloud Deploy
 description: "Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP."
 language: python
@@ -10,6 +10,10 @@ entry: cloud_deploy
 # What this skill calls in the Product Portal, through the factory. The install grants exactly these.
 requires:
   routes: [github, "addon:fleet"]
+  # Optional to the fleet: a factory admin may store it in Keymaster. Runs start without it.
+  credentials:
+    - name: GCP
+      description: "GCP cloud credential for keymaster:<thanos>/gcp"
 actions:
   - id: read_environment
     route: addon:fleet

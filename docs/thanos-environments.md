@@ -1458,3 +1458,17 @@ adds the EC and Ed25519 keys. Of these 17 tests in the three files, 5 fail on `7
 The suites, run one after another after `npm ci`, as user id 1000, on `d132eca` between 8:53 PM and 8:58 PM MST:
 Thanos 48 of 48, installer 150 of 150, fleet 73 of 73, QA 30 of 30, portal 748 of 748, and the installer, portal
 and QA typechecks passed.
+
+## Declaring Thanos's cloud credential on a real factory (December 29, 2026)
+
+This closes the gap "Still open" under "Thanos's cloud credential declared for the factory harness": the fleet's
+agents are created from a configuration, so the `secretRefs` in the fleet definition declared nothing on the factory.
+
+- `aws-deploy` 0.0.10 declares `AWS_ROLE` and `cloud-deploy` 0.1.9 declares `GCP` in `requires.credentials`
+  (fleet 0.43.0).
+- It needs an agent-factory that reads the credentials of adopted skills (agent-factory GAP-569). An older factory
+  accepts the manifest and ignores the declaration, so status still says "not declared".
+- Declaring the name delivers nothing and stops no run. A factory admin stores the value
+  (`POST /api/v1/keymaster/agents/<thanos>/credentials/AWS_ROLE`); the factory then adds it to Thanos's secrets and
+  redeploys him. A value stored under that name some other way is not delivered until an admin stores it for him.
+

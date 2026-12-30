@@ -69,7 +69,7 @@ test('install on a factory in AWS reports that Thanos does not declare AWS_ROLE,
     const { out } = await oneCommand(f.url, env());
     assert.match(out, /Thanos cloud credentials in Keymaster \(factory in AWS\)/);
     assert.match(out, /not declared\s+acme-thanos\s+AWS_ROLE\s+keymaster:acme-thanos\/aws-role/);
-    assert.match(out, /no route that declares a secret on an agent created from a configuration/);
+    assert.match(out, /upgrade the factory to an agent-factory that reads the credentials of adopted skills/);
     assert.doesNotMatch(out, /acme-thanos\s+GCP\s/);
     assert.equal(f.writes.filter((w) => w.path.includes('keymaster')).length, 0);
   });
@@ -109,6 +109,35 @@ test('status: declared and stored, declared but not stored, and not declared', a
     assert.equal(payload.thanosCloudCredentials.checks[0].state, 'declared-stored');
     assert.equal(payload.thanosCloudCredentials.checks[0].name, 'AWS_ROLE');
   });
+});
+
+test('status: a credential only Thanos\'s skill declares stops no run, and a value not stored for him is not delivered', async () => {
+  await withFactory({ cloudProviders: AWS, realKeymasterShapes: true }, async (f) => {
+    const e = env();
+    await oneCommand(f.url, e);
+    const t = thanos(f)!;
+
+    // The factory lists the skill's declaration; his record gains the name only once a value is stored for him.
+    t.requires = [];
+    t.missingCredentials = ['AWS_ROLE'];
+    let s = await status(f.url, e);
+    assert.match(s.out, /declared, not stored\s+acme-thanos\s+AWS_ROLE/);
+    assert.match(s.out, /His runs start without it/);
+    assert.doesNotMatch(s.out, /his runs do not start/);
+
+    t.missingCredentials = [];
+    t.credentials = [...t.credentials, 'AWS_ROLE'];
+    s = await status(f.url, e);
+    assert.match(s.out, /declared, not stored\s+acme-thanos\s+AWS_ROLE/);
+    assert.match(s.out, /it has not been stored for acme-thanos/);
+  });
+});
+
+test('each deploy skill declares the cloud credential of its cloud', async () => {
+  const { readFileSync } = await import('node:fs');
+  const skill = (id: string) => readFileSync(new URL(`../../skills/${id}/skill.yaml`, import.meta.url), 'utf8');
+  assert.match(skill('aws-deploy'), /credentials:\n\s+- name: AWS_ROLE\n/);
+  assert.match(skill('cloud-deploy'), /credentials:\n\s+- name: GCP\n/);
 });
 
 test('status when the factory cloud is unknown reports both cloud credentials', async () => {
