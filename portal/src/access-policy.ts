@@ -2,6 +2,7 @@
 // against this table before any handler runs. An address that is not in the table is answered 404, so a new route does
 // nothing until someone decides here who may use it.
 
+import { AI_PAGE_PATH } from './ai-access.ts';
 import type { FleetAgent } from './agent-assertion.ts';
 import { SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
@@ -54,6 +55,24 @@ export interface RouteRule {
   adminOnly?: string;
   /** The factory is asked again who the person is before this decision is taken. */
   confirm?: true;
+  /**
+   * What a person's own AI may do here (docs/portal-sign-in.md, "What your AI may do"). Not said: see `aiMay`.
+   */
+  ai?: AiMay;
+}
+
+/** May; only when the person told it to, said in the call and recorded; or only the person themselves. */
+export type AiMay = 'may' | 'when told' | 'person only';
+
+/**
+ * What a person's own AI may do at an address, on top of what the person may. Without a word in the table it may read
+ * and do ordinary work, and may take a decision (`confirm`) only when told to. Pages are for people in a browser: every
+ * action on one has a call of its own.
+ */
+export function aiMay(rule: RouteRule, method: string): AiMay {
+  if (rule.ai) return rule.ai;
+  if (rule.access === 'page') return 'person only';
+  return rule.confirm && method !== 'GET' && method !== 'HEAD' ? 'when told' : 'may';
 }
 
 const repair = 'list or repair products with typed team names';
@@ -66,6 +85,9 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/auth/factory/start', access: 'public' },
   { methods: 'GET', path: '/auth/callback', access: 'public' },
   { methods: 'POST', path: '/auth/logout', access: 'public' },
+  // A person's AI asks for a code, and then for its token. Neither says anything about the portal or its people.
+  { methods: 'POST', path: '/api/ai/sign-in', access: 'public' },
+  { methods: 'POST', path: '/api/ai/token', access: 'public' },
   { methods: 'GET', path: '/ui/flow-client.js', access: 'public' },
   { methods: 'GET', path: '/ui/flow-mascot.webp', access: 'public' },
 
@@ -83,6 +105,14 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET POST', path: '/ui/products/:id/github', access: 'page', confirm: true },
   { methods: 'POST', path: '/ui/products/:id/team', access: 'page', confirm: true },
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
+
+  // A person's own AI: approved, seen and ended by the person in their browser.
+  { methods: 'GET', path: AI_PAGE_PATH, access: 'page' },
+  { methods: 'POST', path: `${AI_PAGE_PATH}/decide`, access: 'page', confirm: true },
+  { methods: 'POST', path: `${AI_PAGE_PATH}/end`, access: 'page' },
+  { methods: 'GET', path: '/api/ai/access', access: 'session' },
+  { methods: 'POST', path: '/api/ai/end', access: 'session' },
+  { methods: 'GET', path: '/api/ai/approvals', access: 'session' },
 
   // Fleet.
   { methods: 'GET', path: '/api/fleet', access: 'session' },
@@ -102,7 +132,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: ['archie'], handler: 'the request\'s product' },
   { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product' },
   { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: ['flow'], unregistered: true },
-  { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true },
+  { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true, ai: 'when told' },
   { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: ['flow', 'archie'], handler: 'the product that claims the repo' },
   { methods: 'POST', path: '/api/runs/start', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
   { methods: 'POST', path: '/api/runs/finish', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
@@ -199,7 +229,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/portal-api/products', access: 'session' },
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/github', access: 'member' },
-  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true },
+  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true, ai: 'may' },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
   { methods: 'GET POST', path: '/portal-api/products/:product/chat', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },

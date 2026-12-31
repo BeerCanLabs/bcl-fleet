@@ -101,6 +101,60 @@ and the sign-in page says sign-in is not configured.
   manager and tech lead named at registration, and the recorded owner, count only when they are on the team, except that
   the recorded owner keeps access while the team has no product owner.
 
+### Your AI signs in as you
+
+A person can let their own AI, from any vendor, use the portal as them. The AI needs no more than to call an address.
+Root [AGENTS.md](../AGENTS.md) tells an AI how.
+
+1. The AI asks for a code: `POST /api/ai/sign-in` with `{"name": "what it calls itself"}`. No sign-in is needed. The answer
+   has `device_code` (only the AI keeps it), `user_code` such as `KTRX-9QHM`, `verification_uri`,
+   `verification_uri_complete` (the link with the code in it), `expires_in` (600 seconds) and `interval` (5 seconds).
+2. The AI shows the person the link and the code. The person opens the link, signs in to the portal as usual, sees the code
+   and what the AI calls itself, and presses **Approve** or **Refuse**. The page says what is allowed, that the portal can't
+   check the name, and to refuse a code their own AI did not show them.
+3. The AI asks for its token: `POST /api/ai/token` with `{"device_code": "…"}`, waiting `interval` seconds between two
+   questions. Until the person decided the answer is 400 with `error`: `authorization_pending`, or `slow_down` when it asks
+   too often. `access_denied` means refused, `expired_token` means run out, used or unknown. Then once 200 with
+   `access_token`, `token_type` (`Bearer`), `expires_in`, `person` and `ends_at`.
+4. It sends the token with every call, in `Authorization: Bearer …` or in `X-Portal-Agent-Token: …`. The factory's front door
+   removes `Authorization` from requests to an add-on, so with a portal on a factory only the second one arrives.
+
+**What it is.** The token is the portal's own. It stands for the person's portal session on the server; the AI never gets
+the factory's or GitHub's token, a password or a cookie. A request with it is judged as that person's in every way: the same
+products, the same team rules, a fleet admin only if they are one. A cookie on the same request does not count.
+
+**When it ends.** After 8 hours, or with the person's session if that ends sooner (12 hours after they signed in). At once when the person presses
+**End now**, signs out of the browser they approved it in, is no longer known to the factory (asked before every decision,
+and otherwise every five minutes), or when the portal restarts. While it lasts every page of the portal says "An AI agent
+acts for you until 6:00 PM" with **End now**, in any browser where the person is signed in. The AI does not keep that browser
+signed in: an hour without use ends it there as before. `/ui/ai` lists who acts for the person and what they told it to
+approve. `GET /api/ai/access` says the same to the AI, and `POST /api/ai/end` lets it end itself.
+
+**What your AI may do.** `ai` in the access table says so for each address, and `aiMay` in `portal/src/access-policy.ts`
+gives the rule for the rest:
+
+- *may*: reading, and ordinary work such as registering a product, adding the agents to its repos or sending a PRD.
+- *when told*: every approval and every change of a team or a setting. An AI gives an approval only when told to. The call
+  must carry `"toldByPerson"` in its JSON body: what the person told the AI to approve, in 10 to 500 characters. Without it
+  the answer is 403 `person_must_tell`. The portal writes down the person, their AI, those words, the call and the time in
+  `ai-approvals.jsonl` in the data folder before it carries the call out, and the answer after it. If it can't write, nothing
+  is approved. The portal can't know whether the person really said it. That is why the record exists and the person sees it.
+- *person only*: letting an AI in, creating and installing GitHub Apps and signing in to GitHub. Every page is for a person
+  in a browser too; what a page does has a call of its own. The answer is 403 `person_only`, with the link for the person
+  in `url`.
+
+**Against misuse.** Codes work for ten minutes and once. Whoever opens a code first is the only one who can decide it. The
+form works only from the portal's own page, for that person's session and that request. Codes and tokens are kept in memory,
+tokens and device codes only as SHA-256 hashes, and none is logged. A person can enter 20 wrong codes in ten minutes; the
+portal hands out 60 new codes a minute in all; at most 5 AIs act for one person, and a sixth ends the first. An AI counts
+against the person's fair use.
+
+A login in front of the factory that only a browser can pass, such as an access proxy, stops an AI too. Whoever runs it has
+to let calls to the portal's `/api` and `/portal-api` through to the portal, which checks each of them.
+
+Code: `portal/src/ai-access.ts`, `portal/src/ai-records.ts`, `portal/src/ui/ai-access.ts`. Tests:
+`portal/test/ai-access.test.ts`.
+
 ### Fair use
 
 One signed-in person, or a script running as them, cannot crowd out everyone else. Each person has an allowance that fills

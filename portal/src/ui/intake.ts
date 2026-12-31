@@ -64,7 +64,7 @@ const PAGE_CSS = `
   .history{margin:0;padding-left:1.2rem;color:#c5dde6}
 `;
 
-function shell(opts: { title: string; company: string; principal: string; isAdmin: boolean; body: string }): string {
+export function shell(opts: { title: string; company: string; principal: string; isAdmin: boolean; body: string }): string {
   return `<!doctype html>
 <html lang="en">
 <head>

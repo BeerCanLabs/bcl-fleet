@@ -86,9 +86,12 @@ import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, repoClaimedText, repoNameProblem, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
-  MemorySessionStore, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  MemorySessionStore, actUnder, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
   sessionLimitsFromEnv,
 } from './session.ts';
+import { AI_ACCESS_MS, AI_PAGE_PATH, AiAccessDesk, aiTokenOf, cleanCode, type AiAccess } from './ai-access.ts';
+import { AiRecords } from './ai-records.ts';
+import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
 import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
@@ -156,7 +159,7 @@ import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
 import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
-import { matchRoute } from './access-policy.ts';
+import { aiMay, matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, installedFleetAgents, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
@@ -223,6 +226,10 @@ export interface PortalDeps {
   /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
   sessions?: SessionStore;
+  /** Codes and tokens of people's own AIs. Default: a new one. */
+  aiAccess?: AiAccessDesk;
+  /** What people told their AI to approve. Default: in memory. */
+  aiRecords?: AiRecords;
   settings?: FleetSettingsStore;
   fetch?: typeof fetch;
   /** Fleet admin settings store (#64). Default: in memory. */
@@ -370,7 +377,12 @@ const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
+/** A body that was read before its handler, for a call of a person's AI. */
+const readBodies = new WeakMap<IncomingMessage, string>();
+
 async function rawBody(req: IncomingMessage): Promise<string> {
+  const read = readBodies.get(req);
+  if (read !== undefined) return read;
   const chunks: Buffer[] = [];
   let size = 0;
   let tooLarge = false;
@@ -574,6 +586,16 @@ function safeReturnTo(value: string | null): string {
     return '/ui/setup';
   }
 }
+/** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
+const AI_CHECK_MS = 5 * 60_000;
+const AI_TOKEN_ANSWERS: Record<string, string> = {
+  authorization_pending: 'The person has not decided yet. Ask again after the interval.',
+  slow_down: 'You ask too often. Wait for the interval, then ask again.',
+  access_denied: 'The person refused, or ended this. Do not ask again unless they tell you to.',
+  expired_token: 'This code ran out, was used, or is not known. Start again with POST /api/ai/sign-in.',
+};
+/** What an AI and its person see of an access. Never a token. */
+const aiView = (a: AiAccess) => ({ id: a.id, person: a.person, name: a.name, started_at: new Date(a.startedAt).toISOString(), ends_at: new Date(a.endsAt).toISOString() });
 /** How long a setup page waits for everything it asks. */
 const SETUP_LIMIT_MS = 8_000;
 /** How long any other page waits for the factory to say how a run is going. */
@@ -627,7 +649,7 @@ function portalScripts(): string[] {
   // Every page the intent map skill draws carries the same two scripts, the skill's and the portal's. A map drawn in the
   // earlier design carries another, which any map shows. They are read once.
   const map = listCatalogMaps()[0];
-  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(MAP_PAGE_SCRIPT, TALK_SCRIPT);
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(MAP_PAGE_SCRIPT, TALK_SCRIPT, LOCAL_TIME_SCRIPT);
   return ownScripts;
 }
 
@@ -1311,7 +1333,16 @@ export function createPortal(deps: PortalDeps) {
     if (!s.factoryGrant || !factorySignIn) return;
     await Promise.race([factorySignIn.revoke(s.factoryGrant), new Promise((resolve) => { setTimeout(resolve, 2_000).unref(); })]);
   };
-  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { void revokeGrant(s); };
+  // A person's own AI acts under their session: it ends with it, and keeps it while the person is not in the browser.
+  const aiAccess = deps.aiAccess ?? new AiAccessDesk();
+  const aiRecords = deps.aiRecords ?? new AiRecords();
+  aiAccess.onHold = (id, until) => sessions.hold?.(id, until);
+  const endSession = (s: PortalSession): Promise<void> => {
+    aiAccess.endSession(s.id);
+    sessions.delete(s.id);
+    return revokeGrant(s);
+  };
+  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { aiAccess.endSession(s.id); void revokeGrant(s); };
   // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
   // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
   // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
@@ -1577,6 +1608,16 @@ export function createPortal(deps: PortalDeps) {
   const productLock = new ProductLock();
   const REPO_BUSY = 'The product\'s repo is being set up on GitHub now, so nothing was changed. Try again in a few minutes.';
   const publicOrigin = originOrNone(publicBase);
+  /** The portal's address as people open it. Without a set one (development) it is the one that was asked. */
+  const portalAddress = (req: IncomingMessage): string => publicBase || `http://${/^[\w.:[\]-]+$/.test(req.headers.host ?? '') ? req.headers.host : 'localhost'}${normalizeBasePath(deps.basePath)}`;
+  /** Where the person does what an AI may not do for them. */
+  const personLink = (req: IncomingMessage, url: URL): string => {
+    const p = url.pathname;
+    const product = /^\/ui\/products\/[^/]+(?:\/github)?/.exec(p)?.[0];
+    const path = p === GITHUB_APP_START_PATH || p === GITHUB_APP_CALLBACK_PATH ? '/ui/setup?apps=1' : p === GITHUB_REPO_CALLBACK_PATH ? '/ui/products'
+      : req.method === 'GET' ? p + url.search : p.startsWith(`${AI_PAGE_PATH}/`) ? AI_PAGE_PATH : product ?? p;
+    return portalAddress(req) + path;
+  };
   const basePath = normalizeBasePath(deps.basePath);
   const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
   const flowClientGzip = gzipSync(flowClient);
@@ -1672,12 +1713,16 @@ export function createPortal(deps: PortalDeps) {
       // On a factory the factory says which agent is calling. Such a request is that agent's and nobody else's: a person's
       // sign-in on the same request is not looked at, so an agent never passes for a person or a fleet admin.
       const caller = await agentAssertions?.callerOf(req) ?? null;
-      const session = caller ? null : sessionFromRequest(sessions, req);
+      // A person's own AI: the request is judged as that person's, whatever cookie is on it.
+      const aiToken = caller ? null : aiTokenOf(req);
+      const ai = aiToken ? aiAccess.find(aiToken) : null;
+      if (ai) actUnder(req, ai.sessionId);
+      const session = caller || (aiToken && !ai) ? null : sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(withNotice(page, teamsNotice), session.principal) : page), headers);
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withActsForYou(withSignOut(withNotice(page, teamsNotice), session.principal), actsForYouLine(aiAccess.list(session.principal), req.method === 'GET' ? url.pathname + url.search : '/ui/setup')) : page), headers);
       /** For a fleet admin: new products are paused, or Flo and Archie can remember now (docs/factory-teams.md). */
       let teamsNotice = '';
       const notDrawn = (q: IncomingMessage, r: ServerResponse, err: MapDrawError, back: string) => {
@@ -1701,6 +1746,12 @@ export function createPortal(deps: PortalDeps) {
       routes.set(req, rule.path);
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
         return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
+      }
+      if (aiToken && rule.access !== 'public') {
+        if (!session) return send(res, 401, { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] });
+        if (aiMay(rule, req.method ?? '') === 'person only') {
+          return send(res, 403, { error: 'person_only', errors: ['Only the person can do this, in their own browser. Give them the link.'], url: personLink(req, url) });
+        }
       }
       if (caller?.kind === 'invalid') return send(res, 401, { error: 'agent_assertion_invalid' });
       if (caller?.kind === 'other') return send(res, 403, { error: 'agent_not_in_fleet', errors: ['this agent is not one of the fleet\'s'] });
@@ -1727,18 +1778,22 @@ export function createPortal(deps: PortalDeps) {
         }
       }
       if (session && rule.access !== 'public') {
-        sessions.touch?.(session.id);
+        // An AI's requests do not keep the person signed in in their browser.
+        if (!ai) sessions.touch?.(session.id);
+        const askAgain = Boolean(ai && aiAccess.checkDue(ai.id, AI_CHECK_MS));
         // Decisions and admin changes are taken only for someone the factory still knows as this person.
-        const person = rule.confirm && req.method !== 'GET' ? await confirmPerson(session) : 'same';
+        const decision = rule.confirm && req.method !== 'GET';
+        const person = decision || askAgain ? await confirmPerson(session) : 'same';
+        if (person === 'same' && ai) aiAccess.checked(ai.id);
         if (person === 'ended') {
-          sessions.delete(session.id);
-          void revokeGrant(session);
+          void endSession(session);
+          if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
           const cookie = clearSessionCookie();
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
           return send(res, 401, { error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
         }
-        if (person === 'unknown') {
+        if (person === 'unknown' && decision) {
           return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
         }
       }
@@ -1774,6 +1829,19 @@ export function createPortal(deps: PortalDeps) {
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
       if (agent && params.product) await heard(params.product, { map: params.map, epics: [Number(params.epic)] });
       if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
+      if (ai && session && aiMay(rule, req.method ?? '') === 'when told') {
+        // Read here, so that what the handler sees is the same call without the AI's word that it was told to.
+        const text = await rawBody(req);
+        const { toldByPerson, ...rest } = (text ? parseJsonBody(text) : {}) as Record<string, unknown>;
+        const told = typeof toldByPerson === 'string' ? toldByPerson.replace(/[\p{C}\s]+/gu, ' ').trim() : '';
+        if (told.length < 10 || told.length > 500) {
+          return send(res, 403, { error: 'person_must_tell', errors: ['This is the person\'s decision. Show them what would be approved and ask. When they tell you to in their own words, send the same call again with "toldByPerson" in the JSON body: what they told you to approve, in 10 to 500 characters.'] });
+        }
+        readBodies.set(req, Object.keys(rest).length ? JSON.stringify(rest) : '');
+        // Without a record nothing is approved: an error here ends the request.
+        const record = aiRecords.begin({ person: session.principal, ai: ai.name, told, call: `${req.method} ${url.pathname}`, ...(params.product ?? params.id ? { product: params.product ?? params.id } : {}) });
+        res.once('finish', () => { try { aiRecords.finish(record, res.statusCode); } catch (err) { logError(req, err); } });
+      }
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
       // Who is on the team and what the approval rule says are read again after the wait, just before the change.
@@ -2051,6 +2119,50 @@ export function createPortal(deps: PortalDeps) {
           resolved: resolveConfig(latest?.overrides ?? {}),
         });
       }
+      if (url.pathname === '/api/ai/sign-in') {
+        const asked = aiAccess.start((await jsonBody(req) as { name?: unknown }).name);
+        if (!asked) return send(res, 429, { error: 'too_many_requests', errors: ['Too many sign-ins were started just now. Try again in a minute.'], retryAfterSeconds: 60 }, { 'retry-after': '60', 'cache-control': 'no-store' });
+        const page = portalAddress(req) + AI_PAGE_PATH;
+        return send(res, 200, {
+          device_code: asked.deviceCode, user_code: asked.userCode, verification_uri: page,
+          verification_uri_complete: `${page}?code=${asked.userCode}`, expires_in: asked.expiresIn, interval: asked.interval,
+        }, { 'cache-control': 'no-store' });
+      }
+      if (url.pathname === '/api/ai/token') {
+        const got = aiAccess.collect((await jsonBody(req) as { device_code?: unknown }).device_code);
+        if ('error' in got) return send(res, 400, { error: got.error, errors: [AI_TOKEN_ANSWERS[got.error]] }, { 'cache-control': 'no-store' });
+        return send(res, 200, { access_token: got.token, token_type: 'Bearer', expires_in: Math.floor((got.access.endsAt - Date.now()) / 1000), ...aiView(got.access) }, { 'cache-control': 'no-store' });
+      }
+      if (url.pathname === '/api/ai/access' && session) return send(res, 200, { person: session.principal, ...(ai ? { you: aiView(ai) } : {}), acting: aiAccess.list(session.principal).map(aiView) });
+      if (url.pathname === '/api/ai/approvals' && session) return send(res, 200, { approvals: aiRecords.list((e) => e.person === session.principal) });
+      if (url.pathname === '/api/ai/end' && session) {
+        // An AI ends only itself; the person ends one, or all of them.
+        const { id } = await jsonBody(req) as { id?: unknown };
+        return send(res, 200, { ended: aiAccess.end(session.principal, ai ? ai.id : typeof id === 'string' ? id : undefined) });
+      }
+      if ((url.pathname === AI_PAGE_PATH || url.pathname.startsWith(`${AI_PAGE_PATH}/`)) && session) {
+        const person = { company: settings.company_name, principal: session.principal, isAdmin: admin };
+        const sessionEndsAt = sessions.endsAt?.(session.id) ?? Date.now() + AI_ACCESS_MS;
+        const yours = (status: number, ok?: boolean, text = '') => html(res, status, yourAiPage({ ...person, list: aiAccess.list(session.principal), approvals: aiRecords.list((e) => e.person === session.principal).slice(0, 20), ...(text ? { said: { ok: ok!, text } } : {}) }));
+        const notThere = (why: 'unknown' | 'too-many') => (why === 'too-many'
+          ? yours(429, false, 'Too many wrong codes. Wait ten minutes, then ask your AI for a new one.')
+          : yours(404, false, 'This code does not work. It was used already, it ran out after ten minutes, somebody else opened it first, or it was mistyped. Ask your AI for a new one.'));
+        if (req.method === 'GET') {
+          if (!url.searchParams.has('code')) return yours(200);
+          const asked = aiAccess.look(cleanCode(url.searchParams.get('code')), { id: session.id, principal: session.principal });
+          return typeof asked === 'string' ? notThere(asked) : html(res, 200, askPage({ ...person, asked, endsAt: Math.min(Date.now() + AI_ACCESS_MS, sessionEndsAt) }));
+        }
+        const form = new URLSearchParams(await rawBody(req));
+        if (url.pathname === `${AI_PAGE_PATH}/end`) {
+          aiAccess.end(session.principal, form.get('id') || undefined);
+          return redirect(res, safeReturnTo(form.get('back')));
+        }
+        const decision = form.get('decision');
+        if (decision !== 'approve' && decision !== 'refuse') return yours(400, false, 'Press Approve or Refuse.');
+        const done = aiAccess.decide({ code: cleanCode(form.get('code')), proof: form.get('proof') ?? '', approve: decision === 'approve', by: { id: session.id, principal: session.principal }, sessionEndsAt });
+        if (done === 'unknown' || done === 'too-many') return notThere(done);
+        return done === 'refused' ? yours(200, true, 'Refused. The AI got nothing.') : yours(200, true, `Approved. Go back to your AI: “${done.name}” acts for you now.`);
+      }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
         const error = url.searchParams.get('error') === 'signin_failed'
           ? 'Sign-in did not complete. Try again.' : undefined;
@@ -2103,10 +2215,7 @@ export function createPortal(deps: PortalDeps) {
         return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id, publicOrigin.startsWith('https:')) });
       }
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
-        if (session) {
-          sessions.delete(session.id);
-          await revokeGrant(session);
-        }
+        if (session) await endSession(session);
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
@@ -4460,6 +4569,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
+    aiRecords: new AiRecords({ dataDir }),
     knownFleet: new KnownFleetStore(dataDir),
     // Local development (no factory): every signed-in person is a fleet admin. Pointed at a factory: a fleet admin
     // is a factory admin, or a person named in PORTAL_FLEET_ADMINS (docs/guided-setup.md, "Fleet admin check").
