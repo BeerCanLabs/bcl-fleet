@@ -24,10 +24,9 @@ Docs are split by audience. **Product teams never see the IT docs.**
 3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
    Multiple repos per product are deferred.
 4. **Portal generates an install link** that opens GitHub's install flow for the fleet's agent apps on that repo.
-   An organization owner can approve each install. By default a repository admin can also approve an app on the
-   repos they administer, unless the app has organization permissions or the organization turned that off; see
-   "Who can approve a GitHub App install" in [it/README.md](it/README.md). Separate apps mean **one install approval per app**; the portal
-   shows one link and one status per app.
+   An organization owner installs each app once. After that an admin of a repo adds it to the apps, unless the
+   organization turned that off; see "A new repo does not need an organization owner" in [it/README.md](it/README.md). The portal
+   shows one link and one status per app, or does it with one GitHub authorization ([github-repo-setup.md](github-repo-setup.md)).
 5. **Portal validates access** and shows a **green check per agent identity**. For each app it checks that the app's
    installation covers the repo, then mints a minimal scoped token (metadata read on that repo only) through
    `access/` and makes one read call. The portal never stores a secret or a token: validation runs through the

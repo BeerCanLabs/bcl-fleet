@@ -48,7 +48,7 @@ export function expandRule(rule: string, { scope_id, name }: { scope_id: string;
 }
 
 function repoNameFromRule(rule: string, ids: { scope_id: string; name: string }): string {
-  return expandRule(rule, ids).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+  return expandRule(rule, ids).toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
 }
 
 /** Plan the repo, board and cloud defaults for a brand-new product, or name every missing setting. */

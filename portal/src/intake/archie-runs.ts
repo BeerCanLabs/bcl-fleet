@@ -79,12 +79,19 @@ export class ArchieRunStore {
   }
 }
 
-/** Which intent map a run was given, so a map can be traced to its version, and whether it was the latest. */
+const UPGRADE = 'A factory admin installs it with factory fleet upgrade.';
+
+/** Which intent map skill Archie had for a run, so a map can be traced to its version, and whether a newer one existed. */
 export function intentMapLine(info: ArchieRunRecord['intentMap']): string {
   if (!info) return '';
-  return `Intent map ${info.version}, commit ${info.commit}${info.upToDate
-    ? ' (the latest when the run started).'
-    : '. This may be an older copy: the latest could not be confirmed when the run started.'}`;
+  const { newest } = info;
+  if (!info.version) {
+    return `The factory did not say which version of the intent map skill Archie has.${newest ? ` The newest is ${newest.version}. ${UPGRADE}` : ''}`;
+  }
+  const had = `Intent map ${info.version}${info.commit ? `, commit ${info.commit}` : ''}`;
+  if (info.upToDate) return `${had} (the latest when the run started).`;
+  if (newest) return `${had}. A newer one exists: ${newest.version}. ${UPGRADE}`;
+  return `${had}. This may be an older copy: the latest could not be confirmed when the run started.`;
 }
 
 export function publicArchieRun(run: ArchieRunRecord) {

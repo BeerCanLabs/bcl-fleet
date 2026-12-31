@@ -16,7 +16,11 @@ from render.html import render_html  # noqa: E402
 data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 checked = check_map(data)
 view = checked.get("view")
+refused = [] if checked["ok"] else checked["errors"]
+if refused and (data.get("approval") or {}).get("state") == "approved":
+    # The team approves a map in the portal, so what the skill asks of the author before an approval is not said against it.
+    refused = check_map({**data, "approval": {**data["approval"], "state": "proposed"}})["errors"]
 if view is None:
     # The portal accepts slices that wait for each other (docs/archie-intent-map.md, section 9); the skill draws them too.
     view = data if data.get("kind") == "initiative-map" else normalize_epic_map(data)[0]
-json.dump({"html": render_html(view, theme="default"), "refused": [] if checked["ok"] else checked["errors"]}, sys.stdout)
+json.dump({"html": render_html(view, theme="default"), "refused": refused}, sys.stdout)

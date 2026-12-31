@@ -224,7 +224,7 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
     assert.equal(input.prd.trim(), PRD.trim());
     assert.equal(input.skill.id, 'intent-map');
     assert.equal(input.skill.source, 'BeerCanLabs/intent-map');
-    assert.match(input.skill.instructions, /Intent Map/);
+    assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true }, 'the skill is named; its text is not sent');
     assert.equal(input.submittedBy, 'user:pat.po');
     assert.equal(p.drafts.history('pantry-list').length, 0, 'the portal does not draft the map itself');
 
@@ -475,7 +475,7 @@ test('an unreachable factory is recorded as a failed start', async () => {
 
 for (const [name, finish, pattern] of [
   ['a failed run', { state: 'FAILED', error: 'model unavailable' }, /ended FAILED\. model unavailable/],
-  ['a finished run without a map', { state: 'DONE', result: { reply: 'Sorry, I cannot help with that.' } }, /finished without a valid intent map: the result holds no intent map JSON block\. A possible cause: the factory did not say which skill versions Archie has, and with skills older than rules \d+\.\d+\.\d+ Archie does not know how to answer\./],
+  ['a finished run without a map', { state: 'DONE', result: { reply: 'Sorry, I cannot help with that.' } }, /finished without a valid intent map: the result holds no intent map JSON block\. A possible cause: the factory did not say which skill versions Archie has, and with skills older than rules \d+\.\d+\.\d+ and plan-ops \d+\.\d+\.\d+ Archie does not know how to answer\./],
   ['a finished run with an invalid map', { state: 'DONE', result: { reply: '```json\n{"intentMap":{"initiative":null,"epics":[{"kind":"epic-map","version":1}]}}\n```' } }, /finished without a valid intent map: epic map 1 is not valid/],
 ] as Array<[string, Record<string, unknown>, RegExp]>) {
   test(name + ' is recorded as failed and publishes no map', async () => {

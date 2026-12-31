@@ -9,7 +9,6 @@ import { parse } from 'yaml';
 import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
 import { productPage } from '../src/ui/intake.ts';
-import { REMOVE_SETUP_PERMISSION } from '../src/github/identities.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
@@ -38,7 +37,7 @@ const proof = (repo: string) => ({
 
 interface Fake { wakes: Array<Record<string, any>>; run: Record<string, unknown> }
 
-const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }];
+const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }, { id: 'flow-ops', version: '9.0.0' }];
 
 async function setup(wakeState = 'STARTING', adopted: unknown = CURRENT) {
   const registry = new InMemoryProductRegistry();
@@ -121,7 +120,7 @@ test('DONE without a structured result: the run is failed and says plainly that 
 test('an answer that cannot be read names older skills as a possible cause, only when the factory did not say the versions', async () => {
   const silent = { state: 'DONE', result: 'handled 1 turn(s)' };
   const onlyRepo = { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' };
-  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
+  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ and flow-ops \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
   for (const [adopted, run, named] of [
     [null, silent, true],
     [[{ id: 'rules', version: '9.0.0' }], silent, true],
@@ -163,7 +162,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
   assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. "
-    + `${REMOVE_SETUP_PERMISSION}. Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
+    + `Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.board, 'example-org/projects/7');
   assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');

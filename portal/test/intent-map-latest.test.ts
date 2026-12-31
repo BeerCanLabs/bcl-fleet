@@ -1,13 +1,13 @@
-// Archie always gets the latest intent map skill, the short wake when Archie has the skill, and untrusted text named as data
+// Archie uses his installed intent map skill, the page says when a newer one exists, and untrusted text is named as data
 // (docs/archie-intent-map.md, section 10). The intent-map repository and the factory are local fakes.
 import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VENDORED_DIR, type IntentMapResolution } from '../../fleet/intent-map-source.ts';
+import { packageVersion, VENDORED_DIR, vendoredCommitTime, type IntentMapResolution } from '../../fleet/intent-map-source.ts';
 import { FactoryArchieRunner } from '../src/intake/factory-archie.ts';
 import { intentMapLine } from '../src/intake/archie-runs.ts';
 import { revisionPanel } from '../src/maps/revision-panel.ts';
@@ -59,81 +59,83 @@ function runner(o: { env: NodeJS.ProcessEnv; skills?: unknown; updater?: IntentM
   };
 }
 
-test('a new commit on main is used by the very next Archie run, and each run records its exact commit', async () => {
+const asRecord = (r: object) => ({ sessionId: 's', productId: 'p', submittedBy: 'u', runner: 'factory' as const, archieAgentId: 'a', submittedAt: '', updatedAt: '', runId: '', state: 'running' as const, progress: '', ...r });
+
+test('Archie starts with the version he has, and the run and both pages say when a newer one exists', async () => {
   const s = source();
-  const a = runner({ env: s.env });
-  assert.deepEqual((await a.start()).intentMap, { commit: s.newer, version: '3.0.0', copy: 'downloaded', upToDate: true });
-  appendFileSync(join(s.dir, 'SKILL.md'), '\nThe newest rule.\n');
-  s.git('commit', '-q', '-am', 'newest');
-  const newest = s.git('rev-parse', 'HEAD');
-  const next = await a.start('Another PRD.');
-  assert.equal(next.intentMap!.commit, newest);
-  assert.match(a.wakes[1].input.skill.instructions, /The newest rule/);
-  assert.equal(a.wakes[1].input.skill.commit, newest);
-  assert.match(intentMapLine(next.intentMap), new RegExp(`commit ${newest} \\(the latest when the run started\\)`));
+  const has = (version: string, commit?: string) => ({ adopted: [{ id: 'intent-map', version, ...(commit ? { commit } : {}) }] });
+  const old = await runner({ env: s.env, skills: has('3.0.0', 'f'.repeat(40)) }).start();
+  assert.equal(old.state, 'running', 'an older skill does not stop him');
+  const newest = old.intentMap!.newest!;
+  assert.equal(newest.commit, s.newer);
+  assert.deepEqual(old.intentMap, { version: '3.0.0', commit: 'f'.repeat(40), upToDate: false, newest });
+  const older = new RegExp(`Intent map 3\\.0\\.0, commit f{40}\\. A newer one exists: ${newest.version.replaceAll('.', '\\.')}\\. A factory admin installs it with factory fleet upgrade\\.`);
+  assert.match(archieRunCard('p', asRecord(old)), older);
+  assert.match(revisionPanel({ ...asRecord(old), id: 'r', mapId: 'epic-1', fromRevision: 1, sentBy: 'u', commentIds: [], sentAt: '' }), older);
+
+  const latest = await runner({ env: s.env, skills: has(newest.version) }).start();
+  assert.deepEqual(latest.intentMap, { version: newest.version, upToDate: true });
+  assert.equal(intentMapLine(latest.intentMap), `Intent map ${newest.version} (the latest when the run started).`);
+
+  for (const skills of [undefined, { adopted: [{ id: 'intent-map' }] }]) {
+    const unsaid = await runner({ env: s.env, skills }).start();
+    assert.equal(unsaid.state, 'running', 'a factory that does not say the version stops nobody');
+    assert.equal(intentMapLine(unsaid.intentMap), `The factory did not say which version of the intent map skill Archie has. The newest is ${newest.version}. A factory admin installs it with factory fleet upgrade.`);
+  }
 });
 
-test('when the source cannot be reached the last good copy is used, and the run and its card say it may be older', async () => {
-  const s = source();
-  await runner({ env: s.env }).start();
-  const a = runner({ env: { ...s.env, BCL_INTENT_MAP_SOURCE: '/nowhere' }, skills: { adopted: [{ id: 'intent-map', version: '3.0.0', commit: s.newer }] } });
-  const r = await a.start();
-  assert.equal(r.state, 'running');
-  assert.deepEqual([r.intentMap!.commit, r.intentMap!.upToDate], [s.newer, false]);
-  assert.ok(a.wakes[0].input.skill.instructions, 'the files are sent when the latest is not confirmed');
-  const record = { sessionId: 's', productId: 'p', submittedBy: 'u', runner: 'factory' as const, archieAgentId: 'a', submittedAt: '', updatedAt: '', ...r };
-  assert.match(archieRunCard('p', record), new RegExp(`commit ${s.newer}\\. This may be an older copy: the latest could not be confirmed`));
-  assert.match(revisionPanel({ ...record, id: 'r', mapId: 'epic-1', fromRevision: 1, sentBy: 'u', commentIds: [], sentAt: '' }), /This may be an older copy/);
-  const held = runner({ env: s.env, updater: { latest: () => ({ copy: { commit: s.newer, version: '3.0.0', dir: s.dir, origin: 'downloaded' }, upToDate: true, vendoredCommit: '', checked: true }) } as unknown as IntentMapUpdater, resolve: async () => { throw new Error('down'); } });
-  assert.equal((await held.start()).intentMap!.upToDate, false);
+test('Archie without the intent map skill is not started, and the page says what to do', async () => {
+  for (const adopted of [[], [{ id: 'epic-map', version: '0.2.0' }]]) {
+    const a = runner({ env: vendoredEnv, skills: { adopted, available: [{ id: 'intent-map', version: '3.0.0' }] } });
+    const r = await a.start();
+    assert.equal(r.state, 'failed');
+    assert.match(r.failure!, /^Archie \(acme-archie\) has no intent-map skill on the factory, .*runs factory fleet upgrade and approves intent-map in the skill catalog; then submit the PRD again\.$/);
+    assert.match((await a.revise()).failure!, /no intent-map skill/);
+    assert.equal(a.wakes.length, 0);
+  }
 });
 
-const VERSION = '3.0.0';
+test('when the newest cannot be looked up he still starts, and the page says it is not confirmed', async () => {
+  const skills = { adopted: [{ id: 'intent-map', version: '3.20990101.1' }] };
+  const down = await runner({ env: {}, skills, resolve: async () => { throw new Error('down'); } }).start();
+  assert.equal(down.state, 'running');
+  assert.equal(intentMapLine(down.intentMap), 'Intent map 3.20990101.1. This may be an older copy: the latest could not be confirmed when the run started.');
+  // The background check has no answer yet: the start does not look for itself.
+  const early = runner({ env: {}, skills, updater: { latest: () => undefined } as unknown as IntentMapUpdater, resolve: async () => assert.fail('the start does not wait for a lookup') });
+  assert.equal((await early.start()).intentMap!.upToDate, undefined);
+  assert.match(intentMapLine({ version: '3.0.0', commit: 'c'.repeat(40), copy: 'downloaded', upToDate: true }), /the latest when the run started/, 'an earlier record still reads');
+});
+
 const vendoredEnv = { BCL_INTENT_MAP_UPDATE: 'off' };
-const latest = 'c'.repeat(40);
-/** The vendored files as the latest main. */
-const asLatest = async (): Promise<IntentMapResolution> => ({ copy: { commit: latest, version: VERSION, dir: VENDORED_DIR, origin: 'vendored' }, latest, upToDate: true, vendoredCommit: latest, checked: true });
+const newestVersion = packageVersion(vendoredCommitTime(VENDORED_DIR)!, 1);
 const size = (wake: unknown) => Buffer.byteLength(JSON.stringify(wake), 'utf8');
 const PRD_5K = 'A household keeps its pantry list. '.repeat(143).slice(0, 5_000);
 
-test('a 5 KB PRD makes a small wake when Archie has the same skill, and the files are sent otherwise', async (t) => {
-  const adopted = (rows: unknown) => ({ agentId: 'acme-archie', adopted: rows });
-  const row = { id: 'intent-map', version: VERSION };
-  const commit = latest;
-  const small: Array<[string, unknown, NodeJS.ProcessEnv]> = [
-    ['the factory names the commit', adopted([{ ...row, commit }]), {}],
-    ['the deployment names the commit', adopted([{ skillId: 'intent-map', version: VERSION }]), { PORTAL_ARCHIE_SKILL_COMMIT: commit }],
-  ];
-  const full: Array<[string, unknown, NodeJS.ProcessEnv]> = [
-    ['the adopted skills cannot be read', undefined, { PORTAL_ARCHIE_SKILL_COMMIT: commit }],
-    ['the skill is not adopted', adopted([]), { PORTAL_ARCHIE_SKILL_COMMIT: commit }],
-    ['another version is adopted', adopted([{ ...row, version: '2.9.0', commit }]), {}],
-    ['another commit of the same version', adopted([{ ...row, commit: 'f'.repeat(40) }]), { PORTAL_ARCHIE_SKILL_COMMIT: commit }],
-    ['the commit is not known', adopted([row]), {}],
-    ['the skill is only available, not adopted', { available: [{ ...row, commit }] }, {}],
-  ];
-  const sizes = { small: 0, full: 0 };
-  for (const [name, skills, env] of small) {
-    const a = runner({ env, skills, resolve: asLatest });
+test('no wake holds the skill\'s text, whatever the factory says of it, so a 5 KB PRD makes a small one', async (t) => {
+  const phrases = ['SKILL.md', ...readdirSync(join(VENDORED_DIR, 'references')).map((f) => 'references/' + f)]
+    .map((f) => readFileSync(join(VENDORED_DIR, f), 'utf8').split('\n').filter((l) => l.length > 60)).flat();
+  assert.ok(phrases.length > 100);
+  const row = { id: 'intent-map', version: newestVersion };
+  let most = 0;
+  for (const skills of [undefined, { adopted: [row] }, { adopted: [{ ...row, version: '3.0.0' }] }, { adopted: [{ skillId: 'intent-map' }] }]) {
+    const a = runner({ env: vendoredEnv, skills });
     await a.start(PRD_5K);
     await a.revise();
-    for (const { input } of a.wakes) {
-      assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit, version: VERSION, installed: true }, name);
-      assert.match(ARCHIE_RULES, /`installed: true` means the one installed on you, at that version and commit; if you do not have it, stop\s+and say so/);
+    assert.equal(a.wakes.length, 2);
+    for (const [i, { input }] of a.wakes.entries()) {
+      const { version, ...skill } = input.skill;
+      assert.deepEqual(skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true });
+      assert.equal(version, (skills?.adopted[0] as { version?: string } | undefined)?.version);
+      const said = a.sent[i]!;
+      assert.equal(phrases.find((p) => said.includes(p)), undefined);
     }
     assert.equal(a.wakes[0].input.prd, PRD_5K);
-    sizes.small = size(a.wakes[0]);
+    most = Math.max(most, size(a.wakes[0]));
   }
-  for (const [name, skills, env] of full) {
-    const a = runner({ env, skills, resolve: asLatest });
-    await a.start(PRD_5K);
-    const { skill } = a.wakes[0].input;
-    assert.ok(skill.instructions && skill.files['references/data-contract.md'], name);
-    assert.equal(skill.installed, undefined);
-    sizes.full = size(a.wakes[0]);
-  }
-  t.diagnostic(`wake for a 5 KB PRD: ${sizes.full} bytes with the files, ${sizes.small} bytes without`);
-  assert.ok(sizes.small < 8_000, `${sizes.small} bytes`);
+  const text = Buffer.byteLength(readFileSync(join(VENDORED_DIR, 'SKILL.md')));
+  t.diagnostic(`wake for a 5 KB PRD: ${most} bytes; SKILL.md alone is ${text} bytes`);
+  assert.ok(most < 7_000, `${most} bytes`);
+  assert.match(ARCHIE_RULES, /Use the intent-map skill installed on you;[\s\S]*If you do not have it, stop and say so/);
 });
 
 test('the PRD, the comments and the map are sent unchanged, and Archie\'s rules and the message name them as data', async () => {

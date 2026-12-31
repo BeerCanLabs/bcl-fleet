@@ -37,7 +37,7 @@
       "mergeBarOpacity": 0.1
     },
     "badges": {
-      "INTERACTIVE": {
+      "USER_FACING": {
         "fill": "#7c2d12",
         "ink": "#fff7ed",
         "border": "#7c2d12",
@@ -48,7 +48,7 @@
         "selectedDot": "#fed7aa",
         "icon": "eye"
       },
-      "DETERMINISTIC": {
+      "SYSTEM": {
         "fill": "#134e4a",
         "ink": "#f0fdfa",
         "border": "#134e4a",
@@ -68,6 +68,23 @@
         "fill": "#fef3c7",
         "ink": "#92400e",
         "border": "#b45309"
+      }
+    },
+    "completion": {
+      "fill": "#166534",
+      "ink": "#FFFFFF",
+      "border": "#FFFFFF"
+    },
+    "progress": {
+      "inProgress": {
+        "fill": "#1E40AF",
+        "ink": "#FFFFFF",
+        "border": "#FFFFFF"
+      },
+      "waiting": {
+        "fill": "#6B21A8",
+        "ink": "#FFFFFF",
+        "border": "#FFFFFF"
       }
     }
   },

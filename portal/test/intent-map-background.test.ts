@@ -162,7 +162,7 @@ const submitForm = (base: string, cookie: string, prd: string) =>
 
 const lastWake = (calls: Call[]) => wokenWith((calls.filter((c) => c.method === 'POST').at(-1)!.body as { input: Record<string, any> }).input);
 
-test('a newer intent-map commit that appears while the portal runs is picked up on its own and sent to Archie with the skill files', { timeout: 90_000 }, async () => {
+test('a newer intent-map commit that appears while the portal runs is picked up on its own, and the Archie run names it; its text is not sent', { timeout: 90_000 }, async () => {
   const src = localSource();
   const ff = await fakeFactory();
   const port = await freePort();
@@ -191,8 +191,9 @@ test('a newer intent-map commit that appears while the portal runs is picked up 
     let res = await submitForm(base, cookie, PRD);
     assert.equal(res.status, 303, log);
     let input = lastWake(ff.calls);
-    assert.equal(input.skill.commit, src.head);
-    assert.doesNotMatch(input.skill.instructions, /newer intent map/);
+    const newest = () => (Object.values(JSON.parse(readFileSync(join(dataDir, 'archie-runs.json'), 'utf8'))).flat(2) as any[]).at(-1);
+    assert.match(JSON.stringify(newest()), new RegExp(`"newest":\\{"version":"3\\.[0-9.]+","commit":"${src.head}"`));
+    assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true });
 
     // A newer commit lands on intent-map main while the portal runs. Nothing is run by anyone.
     execFileSync('git', ['-C', src.dir, 'reset', '-q', '--hard', src.newer]);
@@ -201,61 +202,16 @@ test('a newer intent-map commit that appears while the portal runs is picked up 
     res = await submitForm(base, cookie, PRD);
     assert.equal(res.status, 303, log);
     input = lastWake(ff.calls);
-    assert.equal(input.skill.commit, src.newer);
-    assert.match(input.skill.instructions, /<!-- newer intent map -->/);
-    assert.equal(input.skill.instructions, readFileSync(join(src.dir, 'SKILL.md'), 'utf8'));
-    // The skill's references travel with SKILL.md, unchanged. Its programs do not: Archie's own tools do their work.
-    const files = input.skill.files as Record<string, string>;
-    for (const f of ['references/breakdown-rules.md', 'references/classification.md', 'references/data-contract.md', 'references/lanes-phases-initiatives.md', 'references/visual-spec.md']) {
-      assert.equal(files[f], readFileSync(join(src.dir, f), 'utf8'), f + ' is sent unchanged');
-    }
-    assert.match(files['references/breakdown-rules.md']!, /<!-- newer rules -->/);
-    assert.ok(Object.keys(files).every((f) => f.startsWith('references/')));
-    assert.equal(input.skill.filesOmitted, undefined);
-    assert.ok(Buffer.byteLength(JSON.stringify({ input })) <= 256 * 1024, 'the wake body fits the factory limit');
-
+    assert.match(JSON.stringify(newest()), new RegExp(`"commit":"${src.newer}"`));
+    assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true });
+    assert.doesNotMatch(JSON.stringify(input), /newer intent map|newer rules/);
   } finally {
     await stop(child);
     await closeAll(ff.server);
   }
 });
 
-test('a PRD too large to send the references as well still sends SKILL.md, and names the files left out', { timeout: 60_000 }, async () => {
-  const src = localSource();
-  const ff = await fakeFactory();
-  const port = await freePort();
-  const base = 'http://127.0.0.1:' + port;
-  const home = mkdtempSync(join(tmpdir(), 'intent-map-home-'));
-  const dataDir = mkdtempSync(join(tmpdir(), 'portal-data-'));
-  let log = '';
-  const child = spawn(process.execPath, [SERVER], {
-    cwd: dataDir,
-    env: {
-      ...process.env,
-      PORTAL_PORT: String(port), PORTAL_DATA_DIR: dataDir, PORTAL_FACTORY_URL: ff.url, PORTAL_PUBLIC_URL: base,
-      BCL_FLEET_HOME: home, BCL_INTENT_MAP_SOURCE: src.dir, BCL_INTENT_MAP_UPDATE: '', PORTAL_INTENT_MAP_CHECK_MINUTES: '0',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  child.stdout!.on('data', (d) => { log += d; });
-  child.stderr!.on('data', (d) => { log += d; });
-  try {
-    await waitFor('the portal to start', () => log.includes('portal stub on'));
-    const cookie = await factorySignIn(base);
-    await register(base, cookie);
-    const res = await submitForm(base, cookie, PRD + '\n' + 'More detail about the pantry list. '.repeat(4700));
-    assert.equal(res.status, 303, log);
-    const input = lastWake(ff.calls);
-    assert.equal(input.skill.instructions, readFileSync(join(src.dir, 'SKILL.md'), 'utf8'));
-    assert.deepEqual(input.skill.files, {});
-    assert.ok(input.skill.filesOmitted.includes('references/breakdown-rules.md'), 'the references are left out and named');
-  } finally {
-    await stop(child);
-    await closeAll(ff.server);
-  }
-});
-
-test('a PRD so large that even SKILL.md and the PRD do not fit is not sent, and the Archie run says why', { timeout: 60_000 }, async () => {
+test('a PRD too large for the factory is not sent, and the Archie run says why', { timeout: 60_000 }, async () => {
   const src = localSource();
   const ff = await fakeFactory();
   const port = await freePort();

@@ -344,17 +344,18 @@ Map as a core skill for planning with Archie, and that it should update automati
   fleet's `epic-map`. Flo keeps `epic-map` for the epic map gate.
 - The fleet ships the whole intent map skill, unchanged except for the patch named in `skills/intent-map/SOURCE.md`, as a core skill, and keeps it at the latest `main` of
   `BeerCanLabs/intent-map` on its own.
-- Archie has the skill even when the factory's skill catalog does not hold `intent-map`.
+- The skill's text is never sent in a message; Archie uses the one adopted on him (December 31, 2026).
 
 **Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
-unchanged except for that patch, vendored at the latest `main` when it was synced (`1525ddb`, December 20, 2026).
+unchanged except for that patch, vendored at the latest `main` when it was synced (`1dbb0c6`, December 30, 2026).
 `skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
-latest `main`. The skill's own version, `3.0.0`, is recorded in its `adapters/github-issues/skill.yaml`.
+latest `main`. The skill's own label, `3.0.0`, is in its `adapters/github-issues/skill.yaml`. It does not change with each commit, so the
+package's version is made from the commit ([archie-intent-map.md](../archie-intent-map.md), section 10).
 The factory skill package for `intent-map` is built from this copy by `node scripts/pack-intent-map.mjs`.
 
 **How the install gives Archie the skill.**
 
-- The fleet definition lists `intent-map` 3.0.0 as Archie's skill. A definition saved by an earlier install that
+- The fleet definition lists `intent-map`, at the version of the vendored commit, as Archie's skill. A definition saved by an earlier install that
   lists `epic-map` for Archie is read with `intent-map` for Archie, the way Thanos's skill is chosen again for the
   factory's cloud, so running the one command again on a factory installed earlier moves Archie to `intent-map`.
   The installer never removes a skill, so an `epic-map` adoption left from an earlier install stays on Archie until
@@ -368,7 +369,8 @@ The factory skill package for `intent-map` is built from this copy by `node scri
 - The install reads an agent's adopted skills from the factory's answer to `GET /api/v1/agents/<id>/skills`, which a
   real factory gives as `{ agentId, adopted, requests, revoked, available }`, and plans an adoption only for a skill
   the agent does not have.
-- The install, upgrade and status print one line naming the intent map skill in use, its commit, and whether it is
+- The install does not replace a newer `intent-map` on Archie with an older copy when the latest cannot be read.
+- The install, upgrade and status print one line naming the intent map skill in use, its version, commit and upstream label, and whether it is
   the latest on `main`.
 
 **The factory catalog, checked December 21, 2026 at about 6:15 PM MST (read only).** The deployed factory's skill
@@ -380,16 +382,15 @@ deployed factory today, Archie's `intent-map` adoption is an open step. Register
 check to accept the unchanged skill, which is a change in `BeerCanLabs/intent-map` or in the factory's check, and a
 factory admin's approval. The fleet does not change either.
 
-**How Archie gets the skill without the catalog.** The Product Portal sends the intent map skill to Archie with
-each PRD and with each "Send comments to Archie": `SKILL.md` and its `references/`, unchanged, within
-the 200,000 characters the factory gives an agent ([archie-intent-map.md](../archie-intent-map.md), section 7). That does not depend on the factory catalog.
+**Until the skill is adopted, the portal does not start Archie.** The page says to run `factory fleet upgrade` and approve `intent-map` in the
+skill catalog. Before December 31, 2026 the portal sent him the skill's text instead ([archie-intent-map.md](../archie-intent-map.md), section 10).
 
 **How it updates automatically.**
 
 1. The running Product Portal, when a factory is configured, checks the latest `main` of
    `BeerCanLabs/intent-map` at start and every `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5). When `main` has a
-   newer commit, it downloads that commit unchanged into the fleet's local state folder and sends it to Archie
-   from then on, and logs the update.
+   newer commit, it downloads that commit into the fleet's local state folder, logs it, and says on the product page when
+   Archie's version is older. It does not change what Archie has: `factory fleet upgrade` does, after a factory admin's approval.
 2. The install, upgrade and status look up the latest `main` the same way and use it for the line they print and
    for the factory package they build.
 3. `node scripts/sync-intent-map.mjs` updates the vendored copy in the repository when someone runs it.
@@ -726,21 +727,21 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write, administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
 | Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
 
-**Flo's app and Administration (write).** Administration would let Flo change the rules that stop an agent from merging its
-own work, so she holds it only while she sets up a repo.
+**Flo's app and Administration (write).** It is one of Flo's normal permissions and her app keeps it (the owner's decision,
+2026-12-31). An organization owner accepts it once, with the app's other permissions. With it Flo creates a new product's
+repo, sets its topics and protects its default branch. It also allows changing a repo's settings and the rules that stop an
+agent from merging its own work. How a new repo gets the agents is in [github-repo-setup.md](../github-repo-setup.md).
 
-- **On a factory**, Flo's token has every permission her app has, so the right lasts as long as the app holds it, and only
-  a person can take it away. A new app starts with it. Once the repo is set up, the person who manages the app removes
-  it on GitHub under **Permissions & events**; nobody has to accept a removal. Before the next brand-new product, that person adds it again and
-  an owner of the organization accepts. The run that set up the repo, the installer's `status` and the portal's
-  GitHub Apps step say so for as long as the app holds it. Without it everything else works, and creating a repo stops with a plain reason.
+- **On a factory**, Flo's token has every permission her app has. An app without Administration is reported by the
+  installer's `status` and the portal's GitHub Apps step like any missing permission, and creating a repo stops with a
+  plain reason. Everything else works.
 - **On any other harness**, `access/` gives it only to the token that creates a repo, ends that token right after, and
   refuses it for every token of a product's repo.
 

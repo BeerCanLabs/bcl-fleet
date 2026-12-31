@@ -211,7 +211,9 @@ flowchart TD
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
    at start and that value is on the phase issue; otherwise Flo reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
-   from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
+   from each agent's live factory model and the factory model list ([cost.md](cost.md)). When the owner set a time box, the
+   owner confirms the list ([phases.md](phases.md#planning-before-demo-after)). Without one nobody confirms it: the team agreed on the work when it approved
+   the map, and starting the phase is the go. The list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is green.
 
 ## workflow.md: Steps in prose > Building [agent]
@@ -1050,7 +1052,7 @@ Decided by Dale Sackrider, December 28, 2026.
 
 - **A demo that needs no person** (DETERMINISTIC on the map) is green when its stories are Done and its own checks have
   passed. Nobody has to accept it.
-- **A demo that needs a person** (INTERACTIVE) is green only when that interaction has taken place and was signed off,
+- **A demo that needs a person** (INTERACTIVE; newer maps say User-facing) is green only when that interaction has taken place and was signed off,
   after its stories are Done and its checks have passed. The product team says what the interaction is. Anyone on the
   product team may sign off, or let someone else do it for the team, including an agent. That sign-off counts fully.
 - **Work that needs a demo may start as soon as that demo is green.**
@@ -1233,6 +1235,16 @@ Onboard an existing product for the fleet with what the data says about it, and 
 
 The person in `go.by` told you to go on the approved epic map in `map`. Build and deploy the product from that map with Cody, Rev,
 Thanos and Tessa. When `map.data` is not there, the map was too large to send: your tools read it from the Product Portal by `map.id`.
+
+**Start the work in this run.** Looking at the branches is not the work, and a run that only looks has started nothing. Call
+`flow_ops_next_step` with `repo` (`event.repo`), `product_id` (`product.id`) and `map_id` (`map.id`), and do what its answer says in `do`:
+
+- `wake`: call `wake_agent` for each entry of `wakes`, all in one step, with its `message` unchanged.
+  Its `agent` is a role. `wake_agent` takes the id from your own list of agents that is this role or ends in it: `rev` can be `acme-rev`.
+- `tell_team`: a person decides. Say `why` in the final answer; the tool has written it on GitHub.
+- `wait` or `none`: wake nobody, and say `why`.
+
+The agent you wake wakes you when it is done; then you call the same tool again. So do not wait for it. Say in the final answer which step it was and the run you started.
 
 When the data holds `branchCheck`, call `check_default_branches` with its repos. When it holds `fleetWorkflows`, call
 `add_fleet_workflows` with what it holds, unchanged, in the same step. The first only reads: change nothing in the repos for it. For an unprotected branch say the reason; when a person has to merge the pull request

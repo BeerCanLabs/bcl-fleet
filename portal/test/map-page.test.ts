@@ -3,13 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MapDrawer, MapDrawError, MAX_MAP_CARDS, MAX_MAP_EDGES, mapDrawer, skillPageScript } from '../src/maps/draw.ts';
+import { MapDrawer, MapDrawError, MAX_MAP_CARDS, MAX_MAP_EDGES, mapDrawer, skillPageScripts } from '../src/maps/draw.ts';
 import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from '../src/maps/map-page.ts';
 import { withGoPanel } from '../src/maps/go-panel.ts';
 import { inlineScripts, securityHeaders } from '../src/security-headers.ts';
@@ -59,7 +59,7 @@ test('a map with a slice that waits for another, which only the portal accepts, 
 
 test('a map that does not follow today\'s rules keeps the earlier design and says so', async () => {
   const old = read(EPIC);
-  old.demos[0].actions[0].execution = old.demos[0].actions[0].execution === 'INTERACTIVE' ? 'DETERMINISTIC' : 'INTERACTIVE';
+  old.demos[0].demo = 99;
   const page = await mapPage(old, {}, new MapDrawer({ command: ['/does/not/exist'] }));
   assert.match(page, /data-design-system=/);
   assert.match(page, /It is shown in the earlier design\./);
@@ -142,8 +142,31 @@ test('under a base path only the portal\'s parts get it, and the browser may run
   assert.ok(withoutPortal(page) === skillPage(map));
   assert.ok(page.includes('href="/fleet/ui/products/shop/maps"'));
   assert.ok(page.includes('"commentsUrl":"/fleet/api/c"'));
-  const csp = securityHeaders({ scripts: [MAP_PAGE_SCRIPT], scriptsAsTheyAre: ['f("/api/x")', skillPageScript()], basePath: '/fleet', formTargets: [], https: false })['content-security-policy']!;
+  const csp = securityHeaders({ scripts: [MAP_PAGE_SCRIPT], scriptsAsTheyAre: ['f("/api/x")', ...skillPageScripts()], basePath: '/fleet', formTargets: [], https: false })['content-security-policy']!;
   for (const s of [...inlineScripts(page), 'f("/api/x")']) assert.ok(csp.includes(createHash('sha256').update(s).digest('base64')));
+});
+
+test('whatever a map uses of the skill, the browser may run the script its page has', async () => {
+  const allowed = skillPageScripts();
+  const seen = new Set<string>();
+  const maps = readdirSync(root + 'skills/intent-map/examples').filter((f) => f.endsWith('.json')).map((f) => read('skills/intent-map/examples/' + f));
+  for (const map of maps) {
+    for (const change of [
+      (_: any) => {},
+      (m: any) => { delete m.edge_cases; },
+      (m: any) => { for (const d of m.demos ?? []) delete d.independent_because; },
+      (m: any) => { if (m.demos) m.demos[0].independent_because = 'It needs nothing from the others.'; },
+      (m: any) => { if (m.demos) m.demos[0].status = 'done'; },
+      (m: any) => { for (const d of m.demos ?? []) { delete d.status; delete d.sign_off; delete d.completed; delete d.progress; } },
+    ]) {
+      const m = structuredClone(map);
+      change(m);
+      const script = inlineScripts((await mapDrawer.draw(m)).html)[0]!;
+      assert.ok(allowed.includes(script), m.epic?.title ?? m.initiative?.title);
+      seen.add(script);
+    }
+  }
+  assert.ok(seen.size >= 5, `${seen.size} of ${allowed.length} forms were drawn`);
 });
 
 test('an epic named like something every object has gets no link of its own', async () => {
@@ -176,7 +199,9 @@ test('text in a map never becomes part of the page', async () => {
   map.edges[0].label = '"><script>alert(1)</script>';
   const page = await mapPage(map, allParts('"><script>alert(1)</script>'));
   assert.match(page, /class="epic-map-svg"/);
-  assert.deepEqual(inlineScripts(page), [skillPageScript(), MAP_PAGE_SCRIPT]);
+  const [skills, ...others] = inlineScripts(page);
+  assert.ok(skillPageScripts().includes(skills!));
+  assert.deepEqual(others, [MAP_PAGE_SCRIPT]);
   assert.doesNotMatch(page, /<img/);
   assert.equal(page.match(/<!--portal-->/g)!.length, 3);
   assert.ok(withoutPortal(page) === skillPage(map));

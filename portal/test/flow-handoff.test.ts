@@ -2,9 +2,7 @@
 import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, type Server } from 'node:http';
-import { createHash } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
@@ -16,119 +14,12 @@ import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow
 import type { FlowRunner } from '../src/setup/flow-run.ts';
 import { demosOf } from '../src/maps/progress.ts';
 import { MapProgressStore } from '../src/maps/progress-store.ts';
+import { StoryBoard } from '../src/stories/board.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { freePort } from './helpers/free-port.ts';
+import { factorySignIn, fakeFactory } from './helpers/fake-factory.ts';
 
-type Call = { method: string; path: string; auth: string; body: unknown };
-
-interface FactoryOpts {
-  wakeStatus?: number;
-  wakeState?: string;
-  unreachable?: boolean;
-  noRunId?: boolean;
-  runState?: string;
-  expireFirstToken?: boolean;
-  /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
-  cody?: { policy: Record<string, unknown>; put?: number };
-}
-
-/** Stand-in for the factory authorization server and API. Records every call; never a real factory. */
-async function fakeFactory(opts: FactoryOpts = {}) {
-  const codes = new Map<string, { challenge: string; redirect: string }>();
-  const tokens = new Set<string>();
-  const refresh = new Map<string, string>();
-  const calls: Call[] = [];
-  const runs = new Map<string, Record<string, unknown>>();
-  /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
-  const agents = { down: false };
-  let n = 0;
-  const server = createServer(async (req, res) => {
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const url = new URL(req.url ?? '/', base);
-    const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-    let raw = '';
-    for await (const c of req) raw += c;
-    if (url.pathname === '/.well-known/oauth-protected-resource') return json(200, { resource: `${base}/api`, authorization_servers: [base] });
-    if (url.pathname === '/.well-known/oauth-authorization-server') {
-      return json(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/api/v1/auth/register` });
-    }
-    if (url.pathname === '/api/v1/auth/register' && req.method === 'POST') return json(201, { client_id: 'mcpc_portal' });
-    if (url.pathname === '/authorize') {
-      const back = new URL(url.searchParams.get('redirect_uri')!);
-      back.searchParams.set('state', url.searchParams.get('state') ?? '');
-      const code = 'code-' + Math.random().toString(36).slice(2);
-      codes.set(code, { challenge: url.searchParams.get('code_challenge')!, redirect: url.searchParams.get('redirect_uri')! });
-      back.searchParams.set('code', code);
-      res.writeHead(302, { location: back.toString() });
-      return res.end();
-    }
-    if (url.pathname === '/token' && req.method === 'POST') {
-      const form = new URLSearchParams(raw);
-      n += 1;
-      if (form.get('grant_type') === 'refresh_token') {
-        const rt = form.get('refresh_token') ?? '';
-        if (!refresh.has(rt)) return json(400, { error: 'invalid_grant' });
-        refresh.delete(rt);
-        const t = `tok-refreshed-${n}`;
-        const r2 = `rt-${n}`;
-        tokens.add(t);
-        refresh.set(r2, t);
-        return json(200, { access_token: t, refresh_token: r2, expires_in: 600 });
-      }
-      const code = form.get('code') ?? '';
-      const entry = codes.get(code);
-      codes.delete(code);
-      const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
-      if (!entry || entry.challenge !== challenge) return json(400, { error: 'invalid_grant' });
-      const t = `tok-${n}`;
-      const rt = `rt-${n}`;
-      tokens.add(t);
-      refresh.set(rt, t);
-      return json(200, { access_token: t, refresh_token: rt, expires_in: opts.expireFirstToken ? -100 : 600 });
-    }
-    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
-    if (url.pathname === '/api/v1/whoami') {
-      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      return json(200, { actor: 'user:pat.po', roles: [] });
-    }
-    if (opts.cody && tokens.has(bearer)) {
-      if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
-      if (url.pathname === '/api/v1/agents/acme-cody/policy') {
-        if (req.method === 'GET') return json(200, { ...opts.cody.policy, revision: 'p1:1' });
-        if (opts.cody.put) return json(opts.cody.put, { error: 'forbidden' });
-        opts.cody.policy = JSON.parse(raw) as Record<string, unknown>;
-        return json(200, opts.cody.policy);
-      }
-    }
-    const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
-    if (wake && agents.down) return void req.socket.destroy();
-    if (wake && req.method === 'POST') {
-      calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
-      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
-      const runId = `run-${calls.length}`;
-      const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };
-      runs.set(runId, { ...run, state: opts.runState ?? 'WORKING' });
-      return json(202, opts.noRunId ? { agentId: wake[1] } : run);
-    }
-    const get = url.pathname.match(/^\/api\/v1\/runs\/([^/]+)$/);
-    if (get && req.method === 'GET') {
-      calls.push({ method: 'GET', path: url.pathname, auth: bearer, body: null });
-      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      const run = runs.get(get[1]!);
-      return run ? json(200, run) : json(404, { error: 'not_found' });
-    }
-    return json(404, { error: 'not_found' });
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { server, url, calls, runs, agents, unreachable: Boolean(opts.unreachable) };
-}
-
-const cookieOf = (res: Response, name: string) =>
-  (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
-
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner, more: { mapProgress?: MapProgressStore } = {}) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner, more: { mapProgress?: MapProgressStore; stories?: StoryBoard } = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
@@ -150,17 +41,6 @@ async function startPortal(factoryUrl: string | null, registry = new InMemoryPro
   });
   await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
   return { app, base, registry };
-}
-
-async function factorySignIn(base: string): Promise<string> {
-  const start = await fetch(`${base}/auth/factory/start?returnTo=%2Fui%2Fproducts`, { redirect: 'manual' });
-  const login = cookieOf(start, 'portal_login');
-  const auth = await fetch(start.headers.get('location')!, { redirect: 'manual' });
-  const cb = new URL(auth.headers.get('location')!);
-  const back = await fetch(base + cb.pathname + cb.search, { redirect: 'manual', headers: { cookie: login } });
-  const session = cookieOf(back, 'portal_session');
-  assert.ok(session, 'factory sign-in creates a portal session');
-  return session;
 }
 
 async function typedSignIn(base: string, principal: string): Promise<string> {
@@ -202,7 +82,9 @@ test('Flo agent id follows the installer company rule', () => {
 
 test('approval locks the map without starting Flo; the owner go wakes Flo in the factory with product, map and repo, and records the run id', async () => {
   const ff = await fakeFactory();
-  const { app, base, registry } = await startPortal(ff.url);
+  const mapProgress = new MapProgressStore();
+  const stories = new StoryBoard();
+  const { app, base, registry } = await startPortal(ff.url, undefined, false, undefined, { mapProgress, stories });
   try {
     const cookie = await factorySignIn(base);
     const { regBody, approve } = await registerAndApprove(base, cookie, registry);
@@ -255,8 +137,34 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     assert.match(after, /Slice 1 demo ready/);
     const prod = await (await fetch(base + '/portal-api/products/widget-shop', { headers: { cookie } })).json() as { flowRun: { state: string } };
     assert.equal(prod.flowRun.state, 'succeeded');
+    // She ended, and no story of the map is being built: the work may never have begun, so she can be told again.
+    const idle = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(idle, /No story of this map is being built yet/);
+    assert.match(idle, /id="flow-go">Tell Flo to go again</);
+    const next = await (await go(base, cookie)).json() as { alreadyStarted: boolean; flow: { runId: string } };
+    assert.equal(next.alreadyStarted, false);
+    const wakes = ff.calls.filter((c) => c.method === 'POST');
+    assert.equal(wakes.length, 3);
+    assert.equal(wokenWith((wakes[2]!.body as { input: Record<string, any> }).input).event.type, 'phase-start');
+
+    // A story that only has its demo, or gave its place back because Cody could not be woken, is not work: she can still be told.
+    ff.runs.set(next.flow.runId, { runId: next.flow.runId, state: 'DONE', result: 'Archie saves the epic.' });
+    mapProgress.link('widget-shop', [{ story: '7', map: MAP, demo: 'd1' }]);
+    const mapPage = async () => (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    const start = () => stories.next('widget-shop', { phase: 1, stories: [{ story: '7', dependsOn: [] }], finished: [], limit: 3, checkAfterMinutes: 60 });
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+    assert.deepEqual((await start()).start, ['7']);
+    assert.doesNotMatch(await mapPage(), /id="flow-go"/);
+    await stories.release('widget-shop', '7');
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+
+    // With a story that is being built the work has begun: nothing to press, and a go starts nobody.
+    assert.deepEqual((await start()).start, ['7']);
     const locked = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(locked, /Archie saves the epic/);
     assert.doesNotMatch(locked, /id="flow-go"/);
+    assert.equal(((await (await go(base, cookie)).json()) as { alreadyStarted: boolean }).alreadyStarted, true);
+    assert.equal(ff.calls.filter((c) => c.method === 'POST').length, 3);
     assert.ok(!JSON.stringify([...ff.runs.values()]).includes('tok-'));
   } finally { await closeAll(app, ff.server); }
 });

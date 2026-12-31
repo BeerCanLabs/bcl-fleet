@@ -2,7 +2,7 @@
 // minimum permissions (docs/it/install-path.md, "The install and status compare each GitHub App's permissions
 // with the agent's minimum"). Permission levels only; never a key.
 
-import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../../portal/src/github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../../portal/src/github/identities.ts';
 import type { GitHubPermissions } from '../../access/interface.ts';
 import type { FleetDefinition, LiveState } from './types.ts';
 import { agentId, selectedRoles } from './plan.ts';
@@ -16,8 +16,6 @@ export interface AppPermissionCheck {
   /** Minimum permissions the app does not have, as `<permission>:<level>` (only for `missing`). */
   missing: string[];
   detail: string;
-  /** The app also holds a permission this agent needs only while it sets up a repo. A reminder, not a fault. */
-  holdsSetup?: true;
 }
 
 const RANK: Record<string, number> = { read: 1, write: 2 };
@@ -62,17 +60,16 @@ export function checkAppPermissions(
     const known = (reported ?? []).filter((p): p is Record<string, string> => p !== undefined);
     const someUnreported = reported === undefined || reported.length === 0 || known.length !== reported.length;
     const missing = minimum ? missingAcross(minimum, known) : [];
-    const setup = holdsSetupPermission(role.role, known) ? { holdsSetup: true as const } : {};
     if (missing.length) {
       return {
-        id, role: role.role, state: 'missing' as const, missing, ...setup,
+        id, role: role.role, state: 'missing' as const, missing,
         detail: `${id}: GitHub App is missing minimum permissions ${missing.join(', ')}; open step for the person who manages ${id}'s GitHub App on GitHub`,
       };
     }
     if (!minimum || someUnreported) {
-      return { id, role: role.role, state: 'unconfirmed' as const, missing: [], ...setup, detail: `${id}: the factory did not report the GitHub App permissions, so they could not be confirmed` };
+      return { id, role: role.role, state: 'unconfirmed' as const, missing: [], detail: `${id}: the factory did not report the GitHub App permissions, so they could not be confirmed` };
     }
-    return { id, role: role.role, state: 'meets-minimum' as const, missing: [], ...setup, detail: `${id}: GitHub App has its minimum permissions` };
+    return { id, role: role.role, state: 'meets-minimum' as const, missing: [], detail: `${id}: GitHub App has its minimum permissions` };
   });
 }
 
@@ -88,7 +85,6 @@ export function renderAppPermissions(checks: AppPermissionCheck[]): string {
   if (missing) lines.push(`${missing} GitHub App(s) missing minimum permissions. ${HOW_TO_ADD_PERMISSIONS}.`);
   if (unknown) lines.push(`${unknown} GitHub App(s) whose permissions could not be confirmed.`);
   if (unread) lines.push(`${unread} GitHub App(s) that could not be confirmed, because the factory did not report them.`);
-  if (checks.some((c) => c.holdsSetup)) lines.push(`${REMOVE_SETUP_PERMISSION}.`);
   if (!missing && !unknown && checks.every((c) => c.state === 'meets-minimum')) lines.push('All configured GitHub Apps have their minimum permissions.');
   return `${lines.join('\n')}\n`;
 }

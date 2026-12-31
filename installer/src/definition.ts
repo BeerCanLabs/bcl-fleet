@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.44.0';
+export const DEFINITION_VERSION = '0.45.0';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -45,9 +45,9 @@ function withPortalActions(role: FleetRole): FleetRole {
   return actions.length ? { ...role, addons: { [PORTAL]: { actions } } } : role;
 }
 
-// The intent map skill is vendored from BeerCanLabs/intent-map at 1525ddb (skills/intent-map: the whole repository,
-// unchanged). Its version is recorded in that repo's adapters/github-issues/skill.yaml.
-export const INTENT_MAP_SKILL = { id: 'intent-map', version: '3.0.0', source: 'BeerCanLabs/intent-map', commit: '1525ddb' } as const;
+// The intent map skill is vendored from BeerCanLabs/intent-map at 1dbb0c6 (skills/intent-map: the whole repository,
+// with the fleet's local changes). The version is the factory package's, from the commit's time (fleet/intent-map-source.ts).
+export const INTENT_MAP_SKILL = { id: 'intent-map', version: '3.20261230.19225301', source: 'BeerCanLabs/intent-map', commit: '1dbb0c6' } as const;
 
 const githubAppSecrets = (identity: string) => [
   { name: `github-app-${identity}-id`, purpose: 'GitHub App id for this identity; stored in the factory Keymaster' },
@@ -89,8 +89,9 @@ function roles(): FleetRole[] {
       env: ['SDLC_FLEET_CONFIG'],
       modelTier: 'economy',
       // Organization projects (write) creates a brand-new product's board (#202); Workflows (write) adds the starter
-      // workflow to its repo. Administration (write) creates that repo and is needed only then, so it is optional.
-      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', organization_projects: 'write', workflows: 'write' }, optional: { administration: 'write' } },
+      // workflow to its repo. Administration (write) creates that repo and protects
+      // its default branch.
+      github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', organization_projects: 'write', workflows: 'write', administration: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('flow'),
     },
     {

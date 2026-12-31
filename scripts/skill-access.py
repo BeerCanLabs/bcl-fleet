@@ -515,8 +515,6 @@ def by_agent(root: Path, needs: dict[str, dict[str, str]]) -> tuple[str, list[st
         own = [r for r in rows if r[0] == agent]
         # What every agent may look at is no need of each: GitHub refuses what its app does not hold.
         wants = {(n, level) for skill in skills for n, level in needs.get(skill, {}).items()} | {tuple(r[2].split(": ")) for r in own}
-        if agent == "flow":
-            wants.discard(("administration", "write"))  # held only while a repo is set up
         lacks = sorted(f"{n}: {level}" for n, level in wants if LEVEL.get(minimum[agent].get(n, ""), 0) < LEVEL[level])
         gaps |= {(agent, g) for g in lacks}
         lines = [f"- `{call}` ({permission}): {what} ([{source.split('/')[-1]}](../{source}))" for _, call, permission, what, source in own]

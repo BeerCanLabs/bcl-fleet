@@ -38,3 +38,22 @@ export function isGitHubManifestAction(raw: unknown, origin: string, state: stri
   const u = onGitHub(raw, origin);
   return Boolean(u && state && ACTION_PATH.test(u.pathname) && u.searchParams.get('state') === state && [...u.searchParams.keys()].length === 1);
 }
+
+/**
+ * GitHub's page where a person authorizes the app, or '' when it is anything else: it carries exactly this state, comes
+ * back to exactly this address, uses PKCE and asks for nothing the portal does not know.
+ */
+export function githubAuthorizeUrl(raw: unknown, origin: string, want: { state: string; redirectUri: string }): string {
+  const u = onGitHub(raw, origin);
+  if (!u || !want.state || u.pathname !== '/login/oauth/authorize') return '';
+  const keys = [...u.searchParams.keys()].sort().join(' ');
+  return keys === 'client_id code_challenge code_challenge_method redirect_uri state' && u.searchParams.get('client_id')
+    && u.searchParams.get('state') === want.state && u.searchParams.get('redirect_uri') === want.redirectUri
+    && u.searchParams.get('code_challenge_method') === 'S256' && /^[A-Za-z0-9_-]{43}$/.test(u.searchParams.get('code_challenge') ?? '') ? u.toString() : '';
+}
+
+/** GitHub's single sign-on page of this organization, or ''. */
+export function githubSsoUrl(raw: unknown, origin: string, org: string): string {
+  const u = onGitHub(raw, origin);
+  return u && u.pathname.toLowerCase() === `/orgs/${org.toLowerCase()}/sso` ? u.toString() : '';
+}

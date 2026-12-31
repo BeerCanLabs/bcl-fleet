@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fleet_attempts
+import flow_next
 import flow_plan
 import merge_rules
 import qa_gate
@@ -104,6 +105,10 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     return out
 
 
+def _next_step(*given) -> dict:
+    return flow_next.next_step(_merge, *given)
+
+
 def _comment(repo, number, said) -> dict:
     repo, number = checked(repo, number)
     return comment(repo, number, plain_text(said))
@@ -126,6 +131,15 @@ def tools() -> list[dict]:
             "description": "Returns the instructions of the fleet's flow-ops skill: its needs, tools, rules and errors. Call this before using the skill.",
             "parameters": {"type": "object", "properties": {}},
             "handler": instructions,
+        },
+        {
+            "name": "flow_ops_next_step",
+            "description": "For an epic whose map the team approved in the Product Portal: finds the one next step from what GitHub and the portal say, does what is yours to do (saves, merges and shows the map, opens the phase issue, takes a place for the stories that may start), and answers with do: wake (call wake_agent for each of wakes, with its message unchanged; its agent is a role, and wake_agent takes the id in your list that is this role or ends in it), wait, tell_team (say why to the team; it is on GitHub already) or none. Call it on every wake about such an epic, until its first stories are with Cody. It waits up to 15 minutes for the checks of the map. Calling it twice does nothing twice.",
+            "parameters": {"type": "object", "properties": {
+                "repo": repo, "product_id": {"type": "string", "description": "product.id of a phase-start, or the product_id your wake gave."}, "map_id": {"type": "string", "description": "map.id of a phase-start, or the map_id your wake gave."},
+                "epic": epic, "pr": {"type": "integer", "minimum": 1, "description": "The pull request a review-outcome names, when the wake gives neither the epic nor the map."},
+                "again": {"type": "boolean", "description": "true only when the factory refused the wake of the last answer, or that agent's run is known to have failed: then the wake is given again at once."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
+            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops"),
         },
         {
             "name": "flow_ops_merge",

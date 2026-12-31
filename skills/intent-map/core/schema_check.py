@@ -32,6 +32,14 @@ def _walk(value: object, node: dict, root: dict, path: str) -> list[str]:
     if "enum" in node and value not in node["enum"]:
         return [f"{path} must be one of {', '.join(node['enum'])}"]
     errors: list[str] = []
+    for part in node.get("allOf", []):
+        errors += _walk(value, part, root, path)
+    if "anyOf" in node and all(_walk(value, option, root, path) for option in node["anyOf"]):
+        errors.append(f"{path} is not one of the allowed forms")
+    if "not" in node and not _walk(value, node["not"], root, path):
+        errors.append(f"{path} has fields that do not go together")
+    if "if" in node and not _walk(value, node["if"], root, path):
+        errors += _walk(value, node.get("then", {}), root, path)
     if isinstance(value, str):
         if len(value) < node.get("minLength", 0):
             errors.append(f"{path} must be at least {node['minLength']} characters, got {len(value)}")
@@ -42,6 +50,10 @@ def _walk(value: object, node: dict, root: dict, path: str) -> list[str]:
     elif isinstance(value, dict):
         props = node.get("properties", {})
         errors += [f"{path} needs {key}" for key in node.get("required", []) if key not in value]
+        errors += [f"{path} needs {need} with {key}" for key, needs in node.get("dependentRequired", {}).items()
+                   if key in value for need in needs if need not in value]
+        if len(value) < node.get("minProperties", 0):
+            errors.append(f"{path} must not be empty")
         for key, item in value.items():
             if key in props:
                 errors += _walk(item, props[key], root, f"{path}.{key}")

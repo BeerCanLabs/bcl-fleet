@@ -31,6 +31,10 @@ export const isUnfinished = (state: string): boolean => state === 'queued' || st
 /** Flo may be started: there is no run, or it failed, or the factory does not know it. */
 export const mayStartAgain = (run: { runId: string; state: string }): boolean => !run.runId || run.state === 'failed' || run.state === 'lost';
 
+/** Flo's run on an approved map ended well, and yet no story of the map is being built or done: the work may never have begun. */
+export const endedWithoutWork = (run: { runId: string; state: string; purpose?: string }, workBegun: boolean): boolean =>
+  !workBegun && Boolean(run.runId) && run.state === 'succeeded' && run.purpose === 'map-handoff';
+
 /** Minutes a run may stay in one state before it is stuck. Other states count as OTHER. */
 export const RUN_LIMIT_MINUTES: Record<string, number> = {
   UNKNOWN: 15, QUEUED: 30, STARTING: 15, WORKING: 360,

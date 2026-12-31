@@ -80,7 +80,7 @@ export function newProductPlan(settings: FleetSettings, input: { name: string; s
     && (p.backlogTool === 'github' ? (p.boardTitleRule || p.boardColumns.length) : p.jiraProjectKeyRule),
   );
   if (!configured || !SCOPE.test(input.scope_id || '')) return { configured: false };
-  const repoName = expandRule(p.repoNameRule, input).replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+  const repoName = expandRule(p.repoNameRule, input).toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
   const title = p.backlogTool === 'github'
     ? expandRule(p.boardTitleRule || '{name}', input).slice(0, 120)
     : expandRule(p.jiraProjectKeyRule, input);

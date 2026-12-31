@@ -380,7 +380,7 @@
 
   // Plain words for each rule, with an example for a product named "Widget Shop" (ID widget-shop). Never a raw rule.
   function repoExample(rule) {
-    return expand(rule, 'widget-shop', 'Widget Shop').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
+    return expand(rule, 'widget-shop', 'Widget Shop').toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
   }
   function repoRuleText(rule) {
     if (!rule) return '(not set)';
@@ -973,7 +973,7 @@
   }
   function sayPermission(h, origin) {
     if (!h || !h.text) return;
-    say(h.text, { cls: h.kind === 'remove' ? '' : 'warn', links: permissionLinks(h, origin) });
+    say(h.text, { cls: 'warn', links: permissionLinks(h, origin) });
   }
   async function showGitHubApps() {
     step = 'readiness';
@@ -1172,17 +1172,11 @@
   function runHelp(run) { return run && run.onboarding && run.onboarding.permission; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
-    var help = run.onboarding && run.onboarding.permission;
     if (run.state === 'succeeded') {
       var report = (run.onboarding && run.onboarding.report) || {};
       say(report.repo ? 'Done. Flo set up the fleet\'s test product: repo ' + report.repo + (report.board ? ', board ' + report.board : '') + (report.sdlcCommit ? ', and sdlc.yaml' : '') + '.'
         : run.result || 'Flo finished setting up the fleet\'s test product.');
       sayProtection(run);
-      if (help && help.kind === 'remove') sayPermission(help);
-      else if (report.repo && run.holdsSetup !== false) {
-        var remove = /Flo's GitHub App also holds Administration[^.]*\.[^.]*\./.exec(run.progress || '');
-        if (remove) say(remove[0]);
-      }
     } else if (mayStartFlowAgain(run)) say(failureOf(run) || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
     else say(run.progress || 'Flo is still setting up the fleet\'s test product.');
   }
@@ -1198,7 +1192,7 @@
     if ('setupPermission' in b) {
       if (b.setupPermission) return b.setupPermission;
       // The factory did not say how it stands now: keep what the run saved, with its links.
-      if (b.holdsSetupPermission === undefined) return noted || null;
+      if (b.mayCreateRepos === undefined) return noted || null;
       return noted && noted.kind === 'accept' ? noted : null;
     }
     return noted || null;
@@ -1224,12 +1218,12 @@
       return markAsk();
     }
     var help = setupHelp(b);
-    var shownRun = run.onboarding ? Object.assign({}, run, { holdsSetup: b.holdsSetupPermission, onboarding: Object.assign({}, run.onboarding, { permission: help }) }) : run;
+    var shownRun = run.onboarding ? Object.assign({}, run, { onboarding: Object.assign({}, run.onboarding, { permission: help }) }) : run;
     sayFlowRun(shownRun);
     var list = [];
     if (b.repoQuestion) list.push({ label: 'Decide about the repo', cls: 'primary', go: function () { goTo(PRODUCT_PAGE + '?repo=' + TEST_PRODUCT_ID); } });
     if (mayStartFlowAgain(run)) {
-      if (help && help.kind !== 'remove') {
+      if (help) {
         sayPermission(help, b.githubOrigin);
         if (help.kind === 'add') {
           say('Once you have added the permission and accepted it on GitHub, check again.');
@@ -1240,7 +1234,7 @@
           list.push(retry);
         } else list.push(startFlowAgainChip(), again);
       } else {
-        if (run.onboarding && run.onboarding.report && run.onboarding.report.stopped === 'app_cannot_create_repos' && b.holdsSetupPermission === true) {
+        if (run.onboarding && run.onboarding.report && run.onboarding.report.stopped === 'app_cannot_create_repos' && b.mayCreateRepos === true) {
           say('Flo\'s GitHub App has Administration now. If you accepted the change on GitHub, start Flo again.');
         }
         list.push(startFlowAgainChip(), again);
@@ -1775,8 +1769,13 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      if (r.body && r.body.githubStepUrl && !prove) {
+        say('Saved! ' + a.name + ' is registered. One thing is left: create its repo on GitHub as yourself. Flo then sets up the rest.');
+        return githubStep(r.body.githubStepUrl);
+      }
       var notStarted = run.state === 'failed' && !run.runId;
       say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : notStarted ? '' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      if (prove && r.body.githubStepUrl) say('First, the fleet\'s GitHub Apps need to be on the repo:', { links: [{ label: 'Add them on GitHub', url: r.body.githubStepUrl }] });
       var question = r.body && r.body.repoQuestion;
       var saidRun = null;
       var outcome = function (x) {
@@ -1823,6 +1822,11 @@
     return p.then ? p.then() : undefined;
   }
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
+  function githubStep(url) {
+    clearAnswers();
+    chips([{ label: 'Continue', cls: 'primary', go: function () { goTo(url); } }]);
+    return markAsk();
+  }
   function askRepo(p, q) {
     clearAnswers();
     if (q.kind === 'claimed' && p.kind === 'existing') {
@@ -1891,6 +1895,7 @@
         var r = await repoApi(p, { action: 'rename', repoName: v });
         busy = false;
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askRepoName(p, q); }
+        if (r.body.githubStepUrl) { say('Okay. Create the repo on GitHub as yourself. Flo then sets up the rest.'); return githubStep(r.body.githubStepUrl); }
         return showRepoRun(p, r.body);
       } });
     markAsk();

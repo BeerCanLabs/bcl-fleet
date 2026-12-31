@@ -58,6 +58,12 @@ export interface AppVisibilityRecord {
  */
 export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'stuck' | 'lost';
 
+/** Runs saved before 2026-12-31 may tell people to take Administration away from Flo's app. She keeps it, so that advice is left out. */
+function withoutRemovalAdvice(run: FlowRunRecord): void {
+  if (typeof run.progress === 'string') run.progress = run.progress.replace(/Flo's GitHub App also holds Administration \(write\), which she needs only while [^]*? accept the request\. ?/, '').trimEnd();
+  if ((run.onboarding?.permission?.kind as string | undefined) === 'remove') delete run.onboarding!.permission;
+}
+
 export interface FlowRunRecord {
   runId: string;
   state: FlowRunState;
@@ -94,6 +100,21 @@ export interface RepoOwnershipRecord {
   expiresAt: string;
   /** `write` when that login may write to the repo but is not an admin of it. Then it is no proof for changing the repo. */
   permission?: 'write';
+}
+
+/** Who had the product's repo created, or the fleet's GitHub Apps added to it, with their own GitHub authorization, and what came of it. */
+export interface RepoSetupRecord {
+  repo: string;
+  /** The signed-in person. */
+  by: string;
+  /** The GitHub account they authorized with, as the factory read it from GitHub. Left out when the factory did not say. */
+  githubLogin?: string;
+  at: string;
+  /** Left out when no clear answer came. */
+  createdNow?: boolean;
+  /** Why it did not work: a code of docs/github-repo-setup.md, `no_answer`, `answer_unclear` or `unknown`. */
+  refused?: string;
+  apps: Array<{ name: string; result: string }>;
 }
 
 export interface FlowOnboardingReport {
@@ -157,6 +178,8 @@ export interface Product extends RegistrationInput {
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
   repoOwnership?: RepoOwnershipRecord;
+  /** Each time someone's GitHub authorization was used for the repo, the newest last. */
+  repoSetups?: RepoSetupRecord[];
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
@@ -169,6 +192,8 @@ export interface RepoChange {
   repoOwnership?: RepoOwnershipRecord;
   branchProtectionYes?: Product['branchProtectionYes'] | null;
   reposToProve?: string[];
+  /** Added to the ones before it. */
+  repoSetup?: RepoSetupRecord;
 }
 
 export interface NewProductSetupRecord {
@@ -392,6 +417,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (change.reposToProve?.length) next.reposToProve = [...change.reposToProve];
     else if (change.reposToProve) delete next.reposToProve;
     if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
+    if (change.repoSetup) next.repoSetups = [...(current.repoSetups ?? []), structuredClone(change.repoSetup)].slice(-50);
     if (change.branchProtectionYes === null) delete next.branchProtectionYes;
     else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };
     this.products.set(productId, next);
@@ -510,6 +536,7 @@ export class FileProductRegistry extends InMemoryProductRegistry {
         throw new RegistryFileError(this.file, `product ${p.productId} in it has a fleetTest mark that is not true`);
       }
       const copy = structuredClone(p);
+      if (copy.flowRun) withoutRemovalAdvice(copy.flowRun);
       if (copy.team === undefined) copy.team = defaultTeam(copy.pm, copy.techLead);
       loaded.set(copy.productId, copy);
       if (new Set(copy.repos.map((r) => r.toLowerCase())).size !== copy.repos.length) {

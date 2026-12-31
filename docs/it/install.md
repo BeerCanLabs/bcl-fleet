@@ -33,6 +33,8 @@ Product Portal image pinned by digest, which the install runs on the factory at 
 [install-path.md](install-path.md), "The install puts the Portal at /fleet").
 
 `factory fleet install`, `upgrade` and `status` run the same install (see [`installer/README.md`](../../installer/README.md)).
+
+To move to a new version: run `factory fleet upgrade`, approve and adopt the new skill versions in the factory, and only then deploy the new Product Portal. A portal that is newer than the skills starts nobody and names the skill that is too old.
 The separate Tessa install path is retired.
 
 GitHub App creation, secrets, and the Product Portal stay in the [IT setup notes](README.md).

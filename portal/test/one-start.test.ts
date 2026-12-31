@@ -81,7 +81,7 @@ async function setup(o: Fake, extra: { attempts?: StartAttempts; expired?: boole
   const flow = new FactoryFlowRunner({ ...common, flowAgentId: 'acme-flow', registry });
   const archie = new FactoryArchieRunner({
     ...common, archieAgentId: 'acme-archie',
-    resolveIntentMap: async () => ({ copy: { commit: 'c'.repeat(40), version: '3.0.0', dir: VENDORED_DIR, origin: 'vendored' }, upToDate: true, vendoredCommit: 'c'.repeat(40), checked: true }),
+    resolveIntentMap: async () => ({ copy: { commit: 'c'.repeat(40), version: '3.0.0', label: '3.0.0', dir: VENDORED_DIR, origin: 'vendored' }, upToDate: true, vendoredCommit: 'c'.repeat(40), checked: true }),
   });
   const authorization = { principal: 'user:pat.po', sessionId: session.id };
   const go = () => flow.takeOverApprovedMap({ product, mapId: 'epic-1', revision: 1, authorization });

@@ -85,3 +85,13 @@ test('a system an agent needs and the factory does not have is named, with who c
   assert.equal(there.checks.some((c) => c.id === 'systems'), false);
   assert.match(planWith().checks.find((c) => c.id === 'systems')!.detail, /could not confirm that the factory has the systems github/);
 });
+
+test('an intent map newer than the copy at hand is kept, and an older one is replaced', () => {
+  const adopts = (version: string) => {
+    const live = { ...emptyLive, agents: { 'acme-archie': { record: { id: 'acme-archie', name: 'Archie' }, policy: { routes: [], wakeAgents: [], subagents: [], env: {} }, models: { currentModel: 'model-standard', models: ['model-standard'] }, skills: [{ id: 'intent-map', version }] } } } as unknown as Parameters<typeof planFleet>[0]['live'];
+    const plan = planFleet({ definition, answers: parseAnswers(sampleAnswers), catalog, live, factory: 'https://factory.example', actor: 'user:admin' });
+    return plan.items.filter((i) => i.kind === 'skill-adoption' && i.id === 'acme-archie' && i.summary.startsWith('adopt intent-map')).length;
+  };
+  assert.equal(adopts('3.0.0'), 1);
+  assert.equal(adopts('3.20990101.1'), 0);
+});

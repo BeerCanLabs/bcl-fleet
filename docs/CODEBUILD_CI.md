@@ -26,7 +26,7 @@ npm test                          # every suite and type check, in parallel
 node scripts/ci/test.mjs qa       # one suite: portal, skills-node, fleet, installer, qa, thanos, ci, python, typecheck
 ```
 
-`npm test` needs Node 22.18+, Python 3, Playwright Chromium (`node qa/src/setup.ts`) and the PostgreSQL server programs.
+`npm test` needs Node 22.18+, Python 3.10+, Playwright Chromium (`node qa/src/setup.ts`) and the PostgreSQL server programs.
 It runs 1.5 jobs per CPU; set `CI_JOBS` to change that. Each job is one test file, one Python skill or one type check, so
 the limit covers all suites together. A test file that no suite picks up fails the run, so a new folder of tests is added
 to the script rather than silently skipped. Started as root, as CodeBuild does, the script runs the tests in a copy of the

@@ -28,7 +28,7 @@ export interface ArchieRevisionRecord {
   publishedRevision?: number;
   sentAt: string;
   updatedAt: string;
-  /** The intent map skill sent to Archie. */
+  /** The intent map skill Archie had. */
   intentMap?: ArchieRunRecord['intentMap'];
   /** The factory did not say which skill versions Archie has (setup/skill-versions.ts). */
   skillsUnread?: true;

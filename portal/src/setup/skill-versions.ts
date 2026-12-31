@@ -3,10 +3,13 @@
 
 import { rec, type FactoryAnswer } from './factory-client.ts';
 
-/** The first version of each skill that has the steps the portal's messages leave out. */
+/**
+ * The first version of each skill that has the steps the portal's messages leave out. For a go on an approved map these are also
+ * Flo's tool for the next step (flow-ops) and Archie's for the epic and its stories (plan-ops).
+ */
 export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = {
-  flow: { rules: '0.4.7', 'onboard-product': '0.6.4' },
-  archie: { rules: '0.4.7' },
+  flow: { rules: '0.4.8', 'onboard-product': '0.6.4', 'flow-ops': '0.4.0' },
+  archie: { rules: '0.4.7', 'plan-ops': '0.3.0' },
 };
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -25,9 +28,14 @@ export function adoptedSkills(answer: FactoryAnswer | null): Array<Record<string
   return Array.isArray(adopted) ? adopted.map(rec) : undefined;
 }
 
+/** The version the factory names on an adopted skill, when it is one that can be compared. */
+export function adoptedVersion(row: Record<string, unknown>): string | undefined {
+  return VERSION.test(String(row.version)) ? String(row.version) : undefined;
+}
+
 /** Whether the factory does not say the version of a skill the agent needs. The agent is started all the same. */
 export function skillsUnread(role: 'flow' | 'archie', adopted: Array<Record<string, unknown>> | undefined): boolean {
-  return Object.keys(NEEDED_SKILLS[role]).some((id) => !(adopted ?? []).some((r) => (r.id ?? r.skillId) === id && VERSION.test(String(r.version))));
+  return Object.keys(NEEDED_SKILLS[role]).some((id) => !(adopted ?? []).some((r) => (r.id ?? r.skillId) === id && adoptedVersion(r)));
 }
 
 /** For an answer the portal cannot read, from an agent whose versions it could not read either. */

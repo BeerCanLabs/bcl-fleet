@@ -250,7 +250,7 @@ test('with a factory, sending comments starts Archie with the map, the comments 
     assert.deepEqual(input.comments[0].target, { kind: 'demo', id: 'gr-propose' });
     assert.equal(input.comments[0].author, 'user:pat.po');
     assert.equal(input.skill.id, 'intent-map');
-    assert.match(input.skill.instructions, /Revision Loop/);
+    assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true }, 'the skill is named; its text is not sent');
     assert.match(input.message, /revise the map with the intent-map skill/);
     assert.match(readFileSync(new URL('../../skills/rules/sheets/archie.md', import.meta.url), 'utf8'), /map-comments-sent[\s\S]*revision loop: patch only what the comments change/);
 

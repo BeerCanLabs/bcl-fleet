@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/BeerCanLabs/bcl-fleet/process/templates/story.schema.json",
+  "$id": "bcl-fleet/process/templates/story",
   "title": "Story (Definition of Ready header)",
   "description": "YAML front matter of a story. Structural checks only; signer coverage is checked against the product's dor.signers config.",
   "type": "object",

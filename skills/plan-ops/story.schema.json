@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/process/templates/story",
+  "title": "Story (Definition of Ready header)",
+  "description": "YAML front matter of a story. Structural checks only; signer coverage is checked against the product's dor.signers config.",
+  "type": "object",
+  "required": [
+    "kind",
+    "template",
+    "version",
+    "product",
+    "repos",
+    "title",
+    "goal",
+    "size_hours",
+    "scope",
+    "dependencies",
+    "acceptance_criteria",
+    "lenses",
+    "ref",
+    "epic",
+    "slice",
+    "layer",
+    "api_contract"
+  ],
+  "properties": {
+    "kind": {
+      "const": "story"
+    },
+    "template": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^#[0-9]+$",
+      "description": "This story's own issue reference"
+    },
+    "epic": {
+      "type": "string",
+      "pattern": "^#[0-9]+$",
+      "description": "The epic this story belongs to"
+    },
+    "slice": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,48}$",
+      "description": "Slice id in the epic map"
+    },
+    "map": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,62}$",
+      "description": "The epic map's id in the Product Portal, when the map was approved on its page there, e.g. epic-3"
+    },
+    "demo": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,48}$",
+      "description": "Id of the demo on that map the story is for. Needed when the map is an intent map (epic-map-v3)"
+    },
+    "layer": {
+      "enum": ["frontend", "backend"],
+      "description": "Front end or back end. Independent stories of either layer can run in parallel; API contract first when a frontend story consumes a contract."
+    },
+    "api_contract": {
+      "type": "object",
+      "required": ["role"],
+      "properties": {
+        "role": {
+          "enum": ["defines", "consumes", "none"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 3
+        },
+        "defined_by": {
+          "type": "string",
+          "pattern": "^#[0-9]+$",
+          "description": "The backend story that defines the contract this story consumes"
+        }
+      }
+    },
+    "product": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "repos": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+      }
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 120
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 10
+    },
+    "size_hours": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "in",
+        "out"
+      ],
+      "properties": {
+        "in": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "out": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "given",
+          "when",
+          "then",
+          "verify"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^AC[0-9]+$"
+          },
+          "given": {
+            "type": "string",
+            "minLength": 3
+          },
+          "when": {
+            "type": "string",
+            "minLength": 3
+          },
+          "then": {
+            "type": "string",
+            "minLength": 3
+          },
+          "verify": {
+            "enum": [
+              "unit",
+              "integration",
+              "e2e",
+              "visual",
+              "manual",
+              "doc"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "lenses": {
+      "type": "object",
+      "required": [
+        "product",
+        "design",
+        "architecture",
+        "security",
+        "testability"
+      ],
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 3
+        },
+        "design": {
+          "type": "string",
+          "minLength": 3
+        },
+        "architecture": {
+          "type": "string",
+          "minLength": 3
+        },
+        "security": {
+          "type": "string",
+          "minLength": 3
+        },
+        "testability": {
+          "type": "string",
+          "minLength": 3
+        }
+      }
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "new_screen": { "type": "boolean" },
+        "screen": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ux": {
+      "type": "object",
+      "properties": {
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "given", "when", "then", "verify"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^AC[0-9]+$" },
+              "given": { "type": "string", "minLength": 3 },
+              "when": { "type": "string", "minLength": 3 },
+              "then": { "type": "string", "minLength": 3 },
+              "verify": { "enum": ["e2e"] },
+              "evidence": { "type": "string" }
+            }
+          }
+        },
+        "mockup_request": {
+          "type": "object",
+          "required": ["screen", "reason", "status"],
+          "properties": {
+            "screen": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 },
+            "status": { "enum": ["requested", "fulfilled"] }
+          }
+        }
+      }
+    },
+    "signatures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "role",
+          "signer",
+          "lenses",
+          "version",
+          "signed_at"
+        ],
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "signer": {
+            "type": "string"
+          },
+          "lenses": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "product",
+                "design",
+                "architecture",
+                "security",
+                "testability"
+              ]
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "signed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

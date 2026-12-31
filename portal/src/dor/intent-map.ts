@@ -14,11 +14,11 @@ export function isIntentMap(map: unknown): map is IntentMap {
   return template === 'epic-map-v3' || template === 'epic-map-v2';
 }
 
-/** What is wrong with a map, worked out once for each: many stories can share a large one. */
+/** What is wrong with a map, by the rules it was approved under: rules made later don't take an approved map's stories back. Worked out once for each: many stories can share a large one. */
 const checked = new WeakMap<object, string[]>();
 function mapErrors(map: IntentMap): string[] {
   let errors = checked.get(map);
-  if (!errors) checked.set(map, errors = checkMap(map).errors.map((x) => `epic map: ${x}`));
+  if (!errors) checked.set(map, errors = checkMap(map, { stored: true }).errors.map((x) => `epic map: ${x}`));
   return [...errors];
 }
 

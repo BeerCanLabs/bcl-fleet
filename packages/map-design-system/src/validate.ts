@@ -1,15 +1,17 @@
 /**
  * Two checks for initiative-map and epic-map JSON.
  *
- * checkMap: every rule of the intent map skill's own validator (skills/intent-map/core/validate.py). Used for a map
- * before it is taken in: Archie's replies and the sdlc-map command.
+ * checkMap: the rules of the intent map skill's own validator (skills/intent-map/core/validate.py) about a map's fields,
+ * dependencies and what has to go together. What it says about wording (a sample or a reason that is only a placeholder) is
+ * left to it: Archie's own tool says so, and the map page shows it. Used for a map before it is taken in: Archie's replies and
+ * the sdlc-map command.
  * validateMap: only what drawing a map needs. Used to open maps that are already stored, whatever rules they were
  * stored under.
  *
  * packages/map-design-system/conformance/cases.json holds the sample maps both languages must agree on.
  */
 
-import { classifyAction } from './classify.ts';
+import { classifyAction, executionKind } from './classify.ts';
 import { chainDepths } from './graph.ts';
 import { detectKind, type MapKind } from './model.ts';
 import { loadSchema, schemaErrors, textLength } from './schema.ts';
@@ -158,7 +160,25 @@ export interface CheckOptions {
    * shipped example maps have them, so by default a map that breaks only this rule passes with a warning.
    */
   sliceIndependence?: 'warn' | 'error';
+  /**
+   * The map is already stored. Rules the skill got after it was made are warnings, and so is what the skill asks for only
+   * before an approval: the portal approves a map, not its author.
+   */
+  stored?: boolean;
 }
+
+/** An https address or a relative one, as is_safe_link in the skill's core/validate.py. */
+function safeLink(v: unknown): boolean {
+  if (typeof v !== 'string') return false;
+  const text = v.trim();
+  if (!text || textLength(text) > 300 || /[\s\\\u0000-\u001f\u007f]/.test(text) || text.startsWith('//')) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text)?.[1];
+  return !scheme || (scheme.toLowerCase() === 'https' && /^https:\/\/[^/?#]/i.test(text));
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const isDate = (v: unknown): boolean => typeof v === 'string' && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v))
+  && new Date(`${v.slice(0, 10)}T00:00:00Z`).toISOString().startsWith(v.slice(0, 10));
 
 const slug = (raw: unknown, prefix: string): string => {
   const s = String(raw).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -210,7 +230,7 @@ function v2ToV3(data: Obj): Obj {
       demo.value_statement = cut(short(line, 10) ? `Delivers ${line} for the product team.` : line, 400);
     }
     for (const action of Array.isArray(demo.actions) ? demo.actions : []) {
-      if (isObj(action) && !('execution' in action)) action.execution = classifyAction(action).execution;
+      if (isObj(action) && !('execution' in action)) action.execution = classifyAction(action)?.execution;
     }
   }
   return out;
@@ -289,7 +309,48 @@ function sliceProblems(data: Obj): string[] {
   return out;
 }
 
-function checkEpicRules(data: Obj, coverStories: boolean, errors: string[]): void {
+/** The parts maps have since the skill's v0.4: people's steps, decisions, progress, handoff and parallel demos. */
+function checkNewerParts(data: Obj, errors: string[]): void {
+  const demos = data.demos as Obj[];
+  const ids = new Set(demos.map((d) => d.id));
+  const marked = data.handoff === 'v1';
+  const approved = data.approval.state === 'approved';
+  for (const demo of demos) {
+    const who = `demo ${demo.id}`;
+    if (demo.completed === true && demo.progress) errors.push(`${who} cannot be completed and have progress`);
+    if (demo.progress?.since !== undefined && !isDate(demo.progress.since)) errors.push(`${who} progress.since must be an ISO 8601 date or date-time`);
+    if (demo.sign_off && demo.completed !== true) errors.push(`${who} sign_off needs completed: true`);
+    if (demo.sign_off && !isDate(demo.sign_off.at)) errors.push(`${who} sign_off.at must be an ISO 8601 date or date-time`);
+    repeated(demo.human_steps ?? [], 'id', `${who} human step`, errors);
+    for (const step of demo.human_steps ?? []) {
+      if (step.skippable && step.kind === 'acceptance' && !step.risk_acknowledged?.trim()) errors.push(`${who} human step ${step.id} may be skipped, so it needs risk_acknowledged`);
+    }
+    if (marked && textLength(demo.observable.trim()) > 1000) errors.push(`${who} observable must be at most 1000 characters`);
+    // Demos stacked in one cell of the map say that none of them waits for another.
+    const beside = demos.filter((d) => d !== demo && d.lane_id === demo.lane_id && d.phase === demo.phase).map((d) => d.id);
+    const joined = (data.edges as Obj[]).some((e) => (e.from === demo.id && beside.includes(e.to)) || (e.to === demo.id && beside.includes(e.from)));
+    if (marked && beside.length && !joined && !demo.independent_because?.trim()) errors.push(`${who} is beside ${beside.join(', ')} in one slice and phase: it needs independent_because, or a dependency between them`);
+  }
+  const decisions = (data.upfront_decisions ?? []) as Obj[];
+  repeated(decisions, 'id', 'upfront decision', errors);
+  for (const [label, items] of [['upfront decision', decisions], ['edge case', data.edge_cases ?? []]] as Array<[string, Obj[]]>) {
+    for (const item of items) for (const ref of item.applies_to ?? []) if (!ids.has(ref)) errors.push(`${label} ${item.id ?? item.case} applies_to names an unknown demo ${ref}`);
+  }
+  const open = decisions.filter((d) => d.status !== 'answered').length;
+  if (approved && open) errors.push(`the map is approved while ${open} upfront decision(s) are open`);
+  for (const item of data.shared_contract ?? []) if (item.schema_url !== undefined && !safeLink(item.schema_url)) errors.push(`shared_contract ${item.name} schema_url must be an https or relative address`);
+  const read = data.cold_read as Obj | undefined;
+  if (!read) return;
+  if (!isDate(read.at)) errors.push('cold_read.at must be an ISO 8601 date or date-time');
+  const known = new Set(decisions.flatMap((d, i) => [d.id, d.code ?? `D${i + 1}`]));
+  for (const g of read.guesses as Obj[]) if (g.decision !== undefined && !known.has(g.decision)) errors.push(`cold_read names an unknown decision ${g.decision}`);
+  if (!marked || !approved) return;
+  if (read.map_version !== data.version) errors.push(`the map is approved, and its cold_read is of version ${read.map_version}, not ${data.version}`);
+  if ((read.guesses as Obj[]).some((g) => !g.resolution?.trim() && !g.decision)) errors.push('the map is approved, and its cold_read has an open guess');
+}
+
+/** `newer` gets what breaks only a rule the skill got later. */
+function checkEpicRules(data: Obj, coverStories: boolean, errors: string[], newer: string[]): void {
   const { epic, lanes, demos, closure } = data;
   if (short(epic.title, 3)) errors.push('epic.title is too short');
   if (short(epic.outcome, 10)) errors.push('epic.outcome must state the client-facing outcome (at least 10 characters)');
@@ -311,14 +372,16 @@ function checkEpicRules(data: Obj, coverStories: boolean, errors: string[]): voi
     repeated(demo.actions, 'id', `demo ${demo.id} action`, errors);
     for (const action of demo.actions as Obj[]) {
       const want = classifyAction(action);
-      if (action.execution !== want.execution) errors.push(`action ${action.id} on demo ${demo.id} is ${want.execution}, not ${action.execution}. ${want.why}`);
+      if (!want) errors.push(`action ${action.id} on demo ${demo.id} needs user_facing: true or false`);
+      else if (executionKind(action.execution) !== want.execution) newer.push(`action ${action.id} on demo ${demo.id} is ${want.execution}, not ${action.execution}. ${want.why}`);
+      if (action.user_sees !== undefined && action.user_facing !== true) errors.push(`action ${action.id} on demo ${demo.id} has user_sees, so it needs user_facing: true`);
     }
     for (const ref of demo.stories ?? []) {
       covered.add(ref);
       if (stories && !stories.has(ref)) errors.push(`demo ${demo.id} lists ${ref}, which is not in the epic's stories list`);
     }
   }
-  if (coverStories) for (const ref of stories ?? []) if (!covered.has(ref)) errors.push(`story ${ref} is not in any demo`);
+  if (coverStories) for (const ref of stories ?? []) if (!covered.has(ref)) newer.push(`story ${ref} is not in any demo`);
   checkGraph({
     what: 'demo', column: 'phase', nodes: demos, rows: lanes, edges: data.edges, columns: data.phases.map((p: Obj) => p.phase),
     row: (d) => d.lane_id, at: (d) => d.phase,
@@ -335,7 +398,7 @@ function checkEpicRules(data: Obj, coverStories: boolean, errors: string[]): voi
   }
 }
 
-function checkInitiativeRules(data: Obj, errors: string[]): void {
+function checkInitiativeRules(data: Obj, errors: string[], newer: string[]): void {
   const { initiative, epics, tracks } = data;
   if (short(initiative.title, 3)) errors.push('initiative.title is too short');
   if (short(initiative.summary, 10)) errors.push('initiative.summary must describe the outcome');
@@ -344,6 +407,7 @@ function checkInitiativeRules(data: Obj, errors: string[]): void {
     if (short(e.title, 3)) errors.push(`epic ${e.id} needs a title`);
     if (short(e.summary, 10)) errors.push(`epic ${e.id} needs a summary`);
     if (short(e.epic_map, 1)) errors.push(`epic ${e.id} epic_map must not be blank`);
+    else if (e.epic_map !== undefined && !safeLink(e.epic_map)) newer.push(`epic ${e.id} epic_map must be an https or relative address`);
     if ((e.child_issues ?? []).some((c: unknown) => short(c, 1))) errors.push(`epic ${e.id} has a blank child issue`);
   }
   for (const t of tracks as Obj[]) if (t.span && t.span[0] > t.span[1]) errors.push(`merge track ${t.id} span must run from its first layer to its last`);
@@ -360,10 +424,11 @@ export function checkMap(data: unknown, opts: CheckOptions = {}): MapCheck {
   if (!isObj(data)) return { ok: false, errors: ['map JSON must be an object'], warnings };
   let kind: MapKind;
   try { kind = detectKind(data); } catch (e) { return { ok: false, errors: [(e as Error).message], warnings }; }
+  const newer = opts.stored ? warnings : errors;
   const result = (): MapCheck => ({ ok: !errors.length, errors, warnings, kind });
   if (kind === 'initiative-map') {
     errors.push(...schemaErrors(data, loadSchema('initiative-map-v1')));
-    if (!errors.length) checkInitiativeRules(data, errors);
+    if (!errors.length) checkInitiativeRules(data, errors, newer);
     return result();
   }
   const v1 = data.template === 'epic-map-v1';
@@ -377,9 +442,11 @@ export function checkMap(data: unknown, opts: CheckOptions = {}): MapCheck {
     });
   }
   if (errors.length) return result();
-  const map = v1 ? v1ToV3(data) : data.template === 'epic-map-v2' ? v2ToV3(data) : data;
+  let map: Obj = v1 ? v1ToV3(data) : data.template === 'epic-map-v2' ? v2ToV3(data) : data;
+  if (opts.stored && isObj(map.approval)) map = { ...map, approval: { ...map.approval, state: 'proposed' } };
   errors.push(...schemaErrors(map, loadSchema('epic-map-v3')));
-  if (!errors.length) checkEpicRules(map, v1, errors);
+  if (!errors.length) checkNewerParts(map, errors);
+  if (!errors.length) checkEpicRules(map, data.template !== 'epic-map-v2', errors, newer);
   if (!errors.length) (opts.sliceIndependence === 'error' ? errors : warnings).push(...sliceProblems(map));
   return result();
 }

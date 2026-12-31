@@ -87,7 +87,9 @@ flowchart TD
    checks `phase.budget_usd`. Flo checks `phase.duration_hours` only when the owner set a time box for this phase
    at start and that value is on the phase issue; otherwise Flo reports the sum of story estimates and does not
    refuse, trim, or split work to fit a clock. When the optional cost module is listed, Finley estimates the plan
-   from each agent's live factory model and the factory model list ([cost.md](cost.md)). The PO confirms. The confirmed list, the estimate, and the time box
+   from each agent's live factory model and the factory model list ([cost.md](cost.md)). When the owner set a time box, the
+   owner confirms the list ([phases.md](phases.md#planning-before-demo-after)). Without one nobody confirms it: the team agreed on the work when it approved
+   the map, and starting the phase is the go. The list, the estimate, and the time box
    (or unset) go on the phase issue. A slice is not held until the whole previous phase is green.
 
 ### Building

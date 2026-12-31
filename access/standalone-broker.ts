@@ -27,7 +27,7 @@ export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
 };
 
-/** What a role may ask for only in an organization token, to set up a repo that does not exist yet. */
+/** What a role may ask for only in an organization token, to set up a repo that does not exist yet. Its app keeps the permission. */
 export const SETUP_CEILINGS: Readonly<Record<string, GitHubPermissions>> = { flow: { administration: 'write' } };
 
 const LEVEL: Record<string, number> = { read: 1, write: 2 };

@@ -1,12 +1,10 @@
 id: onboard-product
-version: 0.6.4
+version: 0.6.5
 summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, commits the sdlc.yaml the portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat.
 needs:
   access:
     # Flo's own GitHub App, through the factory's gatekeeper-egress. Creating a repo needs Administration (write) on
     # the organization; creating and linking a board needs Organization projects (write).
-    # Administration is for setting up a repo only: Flo's other work never needs it. The person who manages her app
-    # can remove it on GitHub between new products.
     # Issues (read) is for the one-time code that proves whose an existing repo is.
     # The starter workflow needs Workflows (write); without it the tool says the workflow was not added.
     github: { permissions: { administration: write, organization_projects: write, contents: write, workflows: write, pull_requests: write, issues: read, metadata: read } }

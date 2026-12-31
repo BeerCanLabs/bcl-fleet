@@ -5,6 +5,7 @@
 import type { FleetAgent } from './agent-assertion.ts';
 import { SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
+import { GITHUB_REPO_CALLBACK_PATH } from './setup/github-repo-setup.ts';
 
 export type Access =
   /** Anyone, signed in or not. Kept to sign-in, the health check and static files. */
@@ -76,8 +77,10 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/ui/register', access: 'page' },
   { methods: '*', path: GITHUB_APP_START_PATH, access: 'page', confirm: true },
   { methods: '*', path: GITHUB_APP_CALLBACK_PATH, access: 'page' },
+  { methods: 'GET', path: GITHUB_REPO_CALLBACK_PATH, access: 'page' },
   { methods: 'GET POST', path: '/ui/admin/settings', access: 'page' },
   { methods: 'GET', path: '/ui/products', access: 'page' },
+  { methods: 'GET POST', path: '/ui/products/:id/github', access: 'page', confirm: true },
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
 
   // Fleet.

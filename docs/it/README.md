@@ -8,8 +8,8 @@ Not for product teams.
    post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flo's app also needs
    Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
    first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
-   installation token from that app; nobody pastes a key into the portal. Cody and Rev still need to be installed on
-   the new repo; setup records whether each app can see it.
+   installation token from that app; nobody pastes a key into the portal. An organization owner installs each app once.
+   A new repo does not need an owner again ([below](#a-new-repo-does-not-need-an-organization-owner)).
 
 2. **Secrets manager.** Store each app's private key in your secrets manager. The harness reads it at runtime with
    workload identity. Never put a key in a file, config, env file, ticket or chat. On the Agent Factory, use the
@@ -54,10 +54,25 @@ up deliberately in your branch protection and your runtime CD pipeline. If your 
 approval, the fleet respects that hold and never bypasses it. See
 [the fleet principle](../../process/workflow.md#principle-the-fleet-checks-intent-it-does-not-gate-runtime-environments).
 
+## A new repo does not need an organization owner
+
+An organization owner sets the fleet up once: they install the six apps on the organization, or accept their permissions. After
+that, an app that is on selected repos gets each further repo from **an admin of that repo**, not from an owner. That holds
+for repos the fleet creates and for repos that are there already.
+
+- The product's page in the portal shows which apps are not on the repo yet, with a link for each
+  ([github-repo-setup.md](../github-repo-setup.md)). Once the factory offers it, the person who saves a product does all of it
+  with one GitHub authorization, and is the admin of the repo it creates.
+- Until then Flo creates a new product's repo, and nobody on the product's team is its admin by that alone. Someone who already
+  administers the organization's repos opens the links, or makes a person of the team an admin of the repo.
+- **The exception.** When the organization turned off "Allow repository admins to install GitHub Apps for their repositories",
+  only an owner can add a repo. The fleet cannot work around that, and does not try to.
+- An app that is on all repos of the organization needs nothing.
+
 ## Who can approve a GitHub App install
 
 Each of the six fleet agents (Flo, Archie, Cody, Rev, Tessa and Thanos) has its own GitHub App, so each app
-needs its own install approval on a product repo. The UX Designer app is added only if `fleet.uxDesigner` is
+needs its own install on the organization, once. The UX Designer app is added only if `fleet.uxDesigner` is
 set. Chuck Finley is factory house staff and has no fleet app. On a repo in a GitHub organization, GitHub
 decides who can approve ([GitHub's installation rules](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)):
 
@@ -66,7 +81,7 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   organization permissions and not the "Repository administration" permission. The minimum permissions of
   Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
   repository admin can normally install them. Flo's minimum includes Organization
-  projects (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
+  projects (write) and Administration (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
   manager rights can create it, but only an organization owner can install it (next items).
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
@@ -79,8 +94,8 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   organization member with GitHub App manager rights can create it, but only an organization owner can install
   it: the manager sees **Request** instead of Install, and the owner approves the request. GitHub also does not
   let the app's permissions be raised later without an organization owner accepting them, so create Flo's app
-  with these permissions from the start (Administration can be removed once the repo is set up,
-  [install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line up an organization owner before setup. After that, a repository admin can add their repo unless the organization turned that off.
+  with these permissions from the start ([install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line
+  up an organization owner for that one time. After that, a repository admin can add their repo unless the organization turned that off.
   Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
   organization owner to approve.

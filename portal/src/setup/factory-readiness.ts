@@ -20,7 +20,7 @@ import { permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { agentWorkDetail, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
-import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
 import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
@@ -153,12 +153,11 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  const setup = holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : '';
   const owner = installed[0]!;
   const help = (h: PermissionHelp | null) => (h ? { permission: h } : {});
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink, ...(setup ? help(permissionHelp('remove', r.name, owner, org, ['administration:write'], github)) : {}) };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
 }
 
 export class FactoryReadiness {
@@ -290,15 +289,18 @@ export class FactoryReadiness {
     return this.orgAccess(await this.appReads((agentListOf(list.body) ?? []).map(rec), call), org);
   }
 
+  /** Whether the portal holds this person's factory authorization. */
+  signedIn(session: PortalSession): boolean { return Boolean(this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant); }
+
   /**
    * A factory write as the signed-in fleet admin, with their own factory authorization (guided setup step d8,
    * docs/guided-setup.md, "Guided setup creates each fleet agent's GitHub App"). Null when the session has no
    * factory authorization or the factory did not answer. The authorization is never logged or returned.
    */
-  async post(session: PortalSession, path: string, body: unknown): Promise<Answer | null> {
+  async post(session: PortalSession, path: string, body: unknown, timeoutMs?: number): Promise<Answer | null> {
     const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return null;
-    return this.call(session, grant, path, 'POST', body);
+    return this.call(session, grant, path, 'POST', body, timeoutMs);
   }
 
   /**
@@ -674,9 +676,9 @@ export class FactoryReadiness {
     return refreshFactoryGrant({ sessions: this.sessions, fetch: this.fetchImpl, timeoutMs: this.timeoutMs, now: this.now }, session.id, grant);
   }
 
-  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
+  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown, timeoutMs?: number): Promise<Answer | null> {
     if (method !== 'GET') {
-      try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
+      try { return await this.ask(session, grant, path, method, body, timeoutMs); } finally { this.reads?.forget(session.id + ' '); }
     }
     const read = () => this.ask(session, grant, path);
     if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && (path.endsWith('/action-grants') || path === '/api/v1/teams')), this.deadline);
@@ -684,7 +686,7 @@ export class FactoryReadiness {
     return this.deadline ? this.deadline.within(read(), null) : read();
   }
 
-  private async ask(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
+  private async ask(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown, timeoutMs = this.timeoutMs): Promise<Answer | null> {
     let g = this.sessions.get(session.id)?.factoryGrant ?? grant;
     if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(session, g)) ?? g;
     const send = (token: string) => this.fetchImpl(this.apiOrigin + path, {
@@ -692,7 +694,7 @@ export class FactoryReadiness {
       headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       redirect: 'manual',
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     try {
       let res = await send(g.accessToken);

@@ -1,6 +1,6 @@
 // Draws a map with the intent map skill's own renderer, so the portal shows the page the skill makes
 // (docs/archie-intent-map.md, section 11). Only the copy of the skill in this repository runs here, never one the
-// portal downloaded for Archie.
+// portal downloaded.
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -145,10 +145,24 @@ export class MapDrawer {
 
 export const mapDrawer = new MapDrawer();
 
-/** The script in every page the skill draws, for the browser's list of allowed scripts (security-headers.ts). */
-export function skillPageScript(): string {
+/**
+ * Every script the skill's pages can hold, for the browser's list of allowed scripts (security-headers.ts). The skill leaves lines out
+ * of its one script when a map does not use a feature (render_html in render/html.py), so it has a few forms. They are worked out from
+ * the skill's source, never read from a drawn page, so nothing in a map can add one.
+ */
+export function skillPageScripts(): string[] {
   const source = readFileSync(`${SKILL}/render/html.py`, 'utf8');
   const script = /^_INTERACTIVE_JS = r"""([\s\S]*?)"""$/m.exec(source)?.[1];
   if (!script) throw new Error('skills/intent-map/render/html.py holds no page script');
-  return script;
+  const without = (text: string, ...marks: string[]) => text.split(/(?<=\n)/).filter((line) => !marks.some((m) => line.includes(m))).join('');
+  const forms = new Set<string>();
+  for (const a of [script, without(script, 'v080-only')]) {
+    for (const b of [a, without(a, 'v090-only')]) {
+      const noProgress = without(b, 'v060-only');
+      forms.add(b.replaceAll('COMPLETION_ACTIVE', 'true'));
+      forms.add(noProgress.replaceAll('COMPLETION_ACTIVE', 'true'));
+      forms.add(without(noProgress, 'COMPLETION_ACTIVE', 'doneHtml', 'Completion is progress', 'done-only'));
+    }
+  }
+  return [...forms];
 }

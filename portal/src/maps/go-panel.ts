@@ -1,7 +1,7 @@
 // The owner's "Tell Flo to go" panel on a locked epic map (docs/flow-handoff.md, #105).
 // Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
-import { mayStartAgain } from '../fleet/run-watch.ts';
+import { endedWithoutWork, mayStartAgain } from '../fleet/run-watch.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapLock } from './lock.ts';
 
@@ -16,10 +16,13 @@ export function goPanel(opts: {
   lock: MapLock;
   canGo: boolean;
   factoryRunner: boolean;
+  /** A story of this map is being built or done. */
+  workBegun: boolean;
 }): string {
   const flow = opts.lock.flow;
   const action = `/api/products/${encodeURIComponent(opts.productId)}/maps/${encodeURIComponent(opts.mapId)}/go`;
-  const started = !mayStartAgain(flow);
+  const idle = endedWithoutWork(flow, opts.workBegun);
+  const started = !mayStartAgain(flow) && !idle;
   const waiting = !flow.runId && flow.state !== 'failed' && flow.state !== 'unknown';
   const lines: string[] = [];
   if (waiting) {
@@ -29,6 +32,7 @@ export function goPanel(opts: {
     if (flow.result) lines.push(`<p>${escapeHtml(flow.result)}</p>`);
     if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
   }
+  if (idle) lines.push('<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. When nothing has come after half an hour, Flo can be told to go again: she looks at what is there and takes the next step from it.</p>');
   if (!started && opts.canGo) {
     const label = flow.runId || flow.state === 'failed' || flow.state === 'unknown' ? 'Tell Flo to go again' : 'Tell Flo to go';
     lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">${label}</button></form>`);

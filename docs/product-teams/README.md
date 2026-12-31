@@ -1,8 +1,9 @@
 # Product teams
 
 - **PM:** sign in to the Product Portal and enable your product for the fleet in Flo's chat (product onboarding, `/ui/setup/product`), so the fleet's agents can work on it. Name your tech lead. You don't need the repo.
-- **Tech lead:** sign in, open your product, record the repo (one in v1), and send the install link to the repo owner.
-- **Repo owner:** approve each fleet app's install (one approval per app).
+- **Tech lead:** sign in, open your product, and choose **The fleet's GitHub Apps on this product's repo**. It shows which apps are not on the repo yet.
+- **An admin of the repo:** open the link of each missing app and add the repo. Where your factory offers it, one GitHub authorization does it for all six, and for a brand-new product it creates the repo as well.
+- You do not need an organization owner for a new repo, unless your organization turned off adding repos for repo admins, or an app is not installed on the organization yet.
 - **Done when:** every agent shows a green check.
 - Then: give a PRD and approve the intent map that Archie makes of it. Nobody signs the stories of an approved map.
 - If your fleet lists the optional cost module: record the product's cost center, get billing approved on that cost center, then activate. Work starts only while that billing stays approved. After a run finishes, its cost lands on the cost center and the team approves it.
@@ -14,17 +15,16 @@ One row per fleet agent (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX De
 | You see | Meaning | What to do |
 |---|---|---|
 | Green check | The app is installed on the repo, has the permissions it needs, and a test read worked | Nothing |
-| Not installed | The repo owner has not approved this app yet | Send them that app's install link |
+| Not installed | The app is not on this repo yet | An admin of the repo adds it from the product's page |
 | Failed: missing permissions | Installed, but with fewer permissions than the agent needs (listed) | Repo owner accepts the app's updated permissions in GitHub |
 | Failed: suspended | The app's installation is suspended | Ask your IT team |
 | Failed: probe failed | Installed, but the test read did not work | Ask your IT team |
 
 ## Who can approve an app install
 
-If your repo is in a GitHub organization, an organization owner can always approve each app. By default, a
-repository admin can also approve an app on the repos they administer, but not the first time for an app that
-has organization permissions (Flo's app can have them, to create new product repos and boards), and not if
-your organization turned off installs by repository admins. If GitHub will not let you approve, it offers to
+An organization owner installs the fleet's apps once. After that, an admin of a repo adds that repo to them, and no owner
+is needed for a new repo. The exception is an organization that turned off installs by repository admins: there an owner
+adds each repo. If GitHub will not let you approve, it offers to
 send a request to an organization owner.
 
 ## Your product's settings

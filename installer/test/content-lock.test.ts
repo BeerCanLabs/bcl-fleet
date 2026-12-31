@@ -17,6 +17,7 @@ test('the definition and every fleet skill hold what was recorded for their vers
 test('a skill that changes under the same version is found, and cannot be recorded', () => {
   const root = mkdtempSync(join(tmpdir(), 'content-lock-'));
   cpSync(join(REPO_ROOT, 'skills'), join(root, 'skills'), { recursive: true });
+  cpSync(join(REPO_ROOT, 'factory'), join(root, 'factory'), { recursive: true });
   const lockFile = join(root, 'content-lock.json');
   recordContent(currentContent(root), lockFile);
   appendFileSync(join(root, 'skills', 'board-ops', 'README.md'), '\nOne more line.\n');
@@ -25,6 +26,13 @@ test('a skill that changes under the same version is found, and cannot be record
 
   const yaml = join(root, 'skills', 'board-ops', 'skill.yaml');
   writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^version: .*$/m, 'version: 9.0.0'));
+  assert.doesNotThrow(() => recordContent(currentContent(root), lockFile));
+
+  // The intent map package takes its version from the upstream commit, so what the fleet adds to it has a revision of its own.
+  appendFileSync(join(root, 'factory', 'intent-map', 'intent_map.py'), '\n# One more line.\n');
+  assert.match(contentLockIssues(loadContentLock(lockFile), currentContent(root)).join('\n'), /factory\/intent-map package revision@1 changed without a version bump/);
+  const manifest = join(root, 'factory', 'intent-map', 'skill.yaml');
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('# Package revision: 1', '# Package revision: 2'));
   assert.doesNotThrow(() => recordContent(currentContent(root), lockFile));
 });
 

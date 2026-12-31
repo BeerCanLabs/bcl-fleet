@@ -234,15 +234,15 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
      says to open the agent's app there, then **Permissions & events**. When the change only needs to be accepted, the
      first link opens the installation, and the next one opens that list. Without an installation id, the accept link
      opens the organization's list of installed GitHub Apps.
-   - **Checking the permission once.** The fleet's test product step reads Flo's setup permission at most once in one
+   - **Checking the permission once.** The fleet's test product step reads Flo's permission to create repos at most once in one
      request and uses that answer again. When the factory does not answer, the step keeps the permission and links saved
      with Flo's run.
-   - **Flo's setup permission is checked before she starts.** Before a brand-new product's run starts, the portal reads
+   - **Flo's permission to create repos is checked before she starts.** Before a brand-new product's run starts, the portal reads
      Flo's GitHub App on the fleet's organization from the factory. When the factory shows that the app lacks
      Administration (write), Flo is not woken and the screen says so with the links. When the factory cannot say, Flo
      starts as before. The fleet's test product step shows this before the admin presses the button.
-   - **Administration stays temporary.** It is still no part of Flo's minimum and does not make the GitHub Apps item not
-     ready. Where the portal says to remove it, it links to the same Permissions & events page.
+   - **Flo keeps Administration (write).** It is part of her minimum, so an app without it is reported in the GitHub Apps
+     item like any other missing permission.
    - The factory reports the app's own permissions. A permission that was added but not yet accepted on the
      installation therefore looks present. When Flo's run then stops with `app_cannot_create_repos`, the screen says to
      accept the change and links to the installation.
@@ -444,6 +444,9 @@ On a factory, Flo onboards a brand-new product, including the fleet's test produ
 ([skills/onboard-product](../skills/onboard-product/README.md), #202). The portal does not create repos or boards and
 never calls GitHub for it.
 
+Where the factory offers it, the person who saves the product creates the repo with their own GitHub authorization, and Flo is
+started after that ([github-repo-setup.md](github-repo-setup.md)). She finds her mark on the repo and goes on with it as hers.
+
 1. **What Flo is given.** When a brand-new product is saved (or the test product is created, or **Start Flo again**
    is sent), the portal wakes Flo with `product-saved`, the fleet configuration, and an `onboarding` object computed
    from the saved new-product guidelines (`planNewProduct` and `buildSdlcYaml`): `org`, `repoName`, `repo`,
@@ -472,8 +475,8 @@ never calls GitHub for it.
    open, warn that an agent could merge its own work, and work carries on.
 3. **Flo's GitHub App permissions.** Flo's minimum permissions include Organization projects (write) on the
    organization, so readiness ("GitHub Apps with the permissions correct for that agent") and the GitHub App guided setup
-   creates both ask for it. The app also starts with Administration (write), which Flo needs only while she sets up a
-   repo and which is then removed ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
+   creates both ask for it. They also ask for Administration (write), with which Flo creates a repo and protects its
+   default branch, and which her app keeps ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
    the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
    GitHub App cannot create repos in <org>: it needs Administration (write) there."
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's

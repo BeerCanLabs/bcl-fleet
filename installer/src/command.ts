@@ -16,7 +16,7 @@ import { agentTriggers, renderAgentTriggers } from './agent-triggers.ts';
 import { renderSideBySide, sideBySide } from './side-by-side.ts';
 import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
-import { agentId, planFleet, renderPlan, selectedRoles } from './plan.ts';
+import { agentId, newerThan, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
@@ -119,14 +119,6 @@ function withIntentMapVersion(definition: FleetDefinition, version: string | und
     ...definition,
     roles: definition.roles.map((r) => ({ ...r, skills: r.skills.map((k) => k.id === INTENT_MAP_SKILL.id ? { ...k, version } : k) })),
   };
-}
-
-/** Whether semver `a` is above `b` (release numbers only). */
-function newerThan(a: string, b: string): boolean {
-  const parts = (v: string) => v.split(/[.+-]/).slice(0, 3).map(Number);
-  const [x, y] = [parts(a), parts(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
-  return false;
 }
 
 async function resolveDefinition(o: FleetArgs, record: InstallRecord | null, factory: string, env?: NodeJS.ProcessEnv): Promise<FleetDefinition> {
@@ -293,7 +285,7 @@ function refusedSkillLines(steps: Array<{ kind: string; id: string; result: stri
     }
     const after = 'Once a factory admin approves it in the skill catalog (factory skill approve, after its checks pass), run factory fleet upgrade.';
     if (st.skill === INTENT_MAP_SKILL.id) {
-      return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). ${after} Until then, Archie gets the intent map skill from the Product Portal with each PRD.`;
+      return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). ${after} Until then, Archie works with the version he has; without one, the Product Portal does not start him.`;
     }
     if (st.skill === 'cloud-deploy') {
       return `Open step: the factory refused the cloud-deploy skill adoption on ${st.id} (${why}). ${after} Thanos's cloud-neutral provisioning and deploy stay the thanos/ commands.`;

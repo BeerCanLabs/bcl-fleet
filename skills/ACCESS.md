@@ -47,7 +47,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 - GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/git/refs`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
 - GraphQL queries: `organization.projectV2`, `repository.issue`
 - GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
-- Product Portal, tools: `GET /api/products/{}/map-approvals/{}`, `POST /api/products/{}/ready`
+- Product Portal, tools: `GET /api/products/{}/epic-reviews/{}`, `GET /api/products/{}/map-approvals/{}`, `GET /api/products/{}/stories`, `POST /api/products/{}/ready`, `POST /api/products/{}/stories/next`
 - GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
