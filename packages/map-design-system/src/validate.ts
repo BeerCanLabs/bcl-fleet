@@ -15,6 +15,7 @@ import { classifyAction, executionKind } from './classify.ts';
 import { chainDepths } from './graph.ts';
 import { detectKind, type MapKind } from './model.ts';
 import { loadSchema, schemaErrors, textLength } from './schema.ts';
+import { titleProblems } from './titles.ts';
 
 export interface MapCheck {
   ok: boolean;
@@ -428,7 +429,10 @@ export function checkMap(data: unknown, opts: CheckOptions = {}): MapCheck {
   const result = (): MapCheck => ({ ok: !errors.length, errors, warnings, kind });
   if (kind === 'initiative-map') {
     errors.push(...schemaErrors(data, loadSchema('initiative-map-v1')));
-    if (!errors.length) checkInitiativeRules(data, errors, newer);
+    if (!errors.length) {
+      checkInitiativeRules(data, errors, newer);
+      warnings.push(...titleProblems((data.initiative as Obj).title, 'initiative.title'));
+    }
     return result();
   }
   const v1 = data.template === 'epic-map-v1';
@@ -445,8 +449,11 @@ export function checkMap(data: unknown, opts: CheckOptions = {}): MapCheck {
   let map: Obj = v1 ? v1ToV3(data) : data.template === 'epic-map-v2' ? v2ToV3(data) : data;
   if (opts.stored && isObj(map.approval)) map = { ...map, approval: { ...map.approval, state: 'proposed' } };
   errors.push(...schemaErrors(map, loadSchema('epic-map-v3')));
+  const wellFormed = !errors.length;
   if (!errors.length) checkNewerParts(map, errors);
   if (!errors.length) checkEpicRules(map, data.template !== 'epic-map-v2', errors, newer);
   if (!errors.length) (opts.sliceIndependence === 'error' ? errors : warnings).push(...sliceProblems(map));
+  // Last, so a title does not keep the other problems from being named.
+  if (wellFormed) (map.handoff === 'v1' ? newer : warnings).push(...titleProblems(map.epic.title, 'epic.title'));
   return result();
 }

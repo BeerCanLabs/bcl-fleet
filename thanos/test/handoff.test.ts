@@ -74,6 +74,8 @@ test('the image is pushed only when the output matches the checksum, and is depl
     return { code: 0, stdout: '', stderr: '', missing: false };
   };
   await assert.rejects(pushVerifiedImage(env, v, links), /no image file/);
+  const none = zipOf(join(dir, 'none'), (d) => writeFileSync(join(d, 'bcl-image.tar'), ''));
+  assert.equal(await pushVerifiedImage(env, { ...v, artifactSha256: none.sha256 }, exec(none.file)), undefined, 'a version without a Dockerfile');
   assert.equal(pushed.length, 1);
 });
 

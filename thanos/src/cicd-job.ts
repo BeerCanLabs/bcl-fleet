@@ -11,7 +11,7 @@ import { resolveCredentialAsync, credentialChildEnv } from './credentials.ts';
 import { run, type Exec, type ExecResult } from './exec.ts';
 import { RealCloudRefused, checkCredential } from './provision.ts';
 import { assertNoSecrets } from './secrets.ts';
-import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
+import { awsBuildspec, awsImageBuildspec, escapeRe, gcpCloudBuild, gcpPullBuild, gcpTrigger, IMAGES, UNTRUSTED_PREFIX, type GitHubAppRef } from './cicd.ts';
 import { roleLimit } from './role-limit.ts';
 import { packTool, type PackedTool } from './tool.ts';
 import { sinkOf } from './results.ts';
@@ -78,7 +78,9 @@ export function cicdNames(env: EnvironmentRecord) {
     gcpBuildAccountId: shortName(p + '-build', 30),
     gcpRuntimeAccountId: runtimeAccount,
     gcpTrigger: p + '-deploy',
-    gcpPullTrigger: p + '-pr',
+    gcpBranchTrigger: p + '-branch',
+    /** Before: a trigger for pull requests, where Google held each one of a GitHub App until a person wrote /gcbrun. */
+    gcpOldPullTrigger: p + '-pr',
     gcpPullAccountId: shortName(p + '-pr', 30),
     gcpPullImages: p + '-pr',
     stateBucket: p + '-fleet-state',
@@ -138,7 +140,6 @@ export const GCP_BUILD_ROLES = [
 ];
 
 function firstLine(s: string): string { return s.trim().split('\n')[0] ?? ''; }
-const escapeRe = (s: string) => s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
 
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
@@ -381,25 +382,19 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     // Before the record is written: a lookup that failed must not make the record forget where the triggers are.
     try { place = await triggerPlace(env, repo, recorded, g, steps); } catch (x) { return { status: 'failed', detail: (x as Error).message, job: before, steps }; }
     present = (await g(['builds', 'triggers', 'describe', n.gcpTrigger, '--region', place.region])).code === 0;
-    // --inline-config takes a local file; --build-config is a path inside the repository.
-    const common = ['--region', place.region, '--branch-pattern', '^' + escapeRe(branch) + '$', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
-    const r = present
-      ? await g(['builds', 'triggers', 'update', 'github', n.gcpTrigger, ...common])
-      : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpTrigger, ...place.source, ...common]);
+    const r = await putTrigger(g, specDir, place, { name: n.gcpTrigger, description: `BCL Fleet: deploys ${env.product} to ${env.environment}`, serviceAccount: 'projects/' + env.account + '/serviceAccounts/' + sa, branch, build: await readFile(spec, 'utf8') });
     if (r.code !== 0) notes.push('Cloud Build trigger ' + n.gcpTrigger + ' not ' + (present ? 'updated' : 'created') + ': ' + firstLine(r.stderr) + notConnected(env, place));
     else steps.push((present ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpTrigger + ' on ' + repo + ' branch ' + branch);
   } else {
     notes.push('no --repo given: the service account and its permissions are set, and no trigger is created; builds can be started with gcloud builds submit --config cloudbuild.yaml --service-account ' + sa);
   }
-  const pulls = place && repo && (await previewSettings(stateDir, env.product)).enabled ? await gcpPullJob(env, { branch, specDir, place }, { g, account, bind, steps, notes }) : undefined;
+  const pulls = place && repo && (await previewSettings(stateDir, env.product)).enabled ? await gcpPullJob(env, { branch, specDir, place, before }, { g, account, bind, steps, notes }) : undefined;
   let stillThere: Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'> | undefined;
   if (!pulls && before?.buildJob && before.cloud === 'gcp') {
     // Previews were turned off: pull requests are not built any more.
-    const d = await g(['builds', 'triggers', 'delete', before.buildJob, '--region', before.triggerRegion ?? 'global', '--quiet']);
-    if (d.code !== 0 && !/not.?found/i.test(d.stderr)) {
-      stillThere = { buildJob: before.buildJob, buildIdentity: before.buildIdentity };
-      notes.push('Cloud Build trigger ' + before.buildJob + ' not updated: it could not be removed: ' + firstLine(d.stderr));
-    } else steps.push('removed Cloud Build trigger ' + before.buildJob + ': previews are off');
+    for (const name of [n.gcpOldPullTrigger, n.gcpBranchTrigger]) {
+      if (!await removeTrigger(name, before.triggerRegion ?? 'global', 'previews are off', { g, steps, notes })) stillThere = { buildJob: name, buildIdentity: before.buildIdentity };
+    }
   }
   if (before?.cloud === 'gcp' && before.serviceIdentity.includes('@') && before.serviceIdentity !== sa) notes.push('the job no longer runs as ' + before.serviceIdentity + '; remove the roles it was given for builds' + (before.serviceIdentity === appSa ? ' (the app still runs as it)' : ' and then the account'));
   if (!github) notes.push(NO_GITHUB_NOTE);
@@ -414,7 +409,7 @@ interface GcpSetup { g: Gcloud; account: (id: string, use: string) => Promise<st
 
 /** The connection of the company's GitHub organization with Cloud Build: made once in a project and region by a person (docs/it/cloud-access-for-ci-jobs-gcp.md). */
 export const GCP_CONNECTION = 'bcl-fleet';
-interface TriggerPlace { region: string; /** The arguments that name the repository for a new trigger. */ source: string[]; /** Why the connection was not used although there is one. */ refused?: string }
+interface TriggerPlace { region: string; /** How a trigger names the repository (gcpTrigger). */ repository: string; /** Why the connection was not used although there is one. */ refused?: string }
 const notConnected = (env: EnvironmentRecord, p: TriggerPlace) => p.refused ? ` (${p.refused})` : p.region === 'global'
   ? ` (Cloud Build does not know the repository: the project ${env.account} has no usable connection ${GCP_CONNECTION} in ${env.region}, which a person makes once, and the repository was not connected by hand either)` : '';
 
@@ -425,7 +420,7 @@ const notConnected = (env: EnvironmentRecord, p: TriggerPlace) => p.refused ? ` 
  */
 async function triggerPlace(env: EnvironmentRecord, repo: string, recorded: string | undefined, g: Gcloud, steps: string[]): Promise<TriggerPlace> {
   const [owner = '', name = ''] = repo.split('/');
-  const byHand: TriggerPlace = { region: 'global', source: ['--repo-owner', owner, '--repo-name', name] };
+  const byHand: TriggerPlace = { region: 'global', repository: `github:\n  owner: '${owner}'\n  name: '${name}'` };
   let said = '';
   const there = async (what: string, args: string[]) => {
     const r = await g(args);
@@ -452,16 +447,21 @@ async function triggerPlace(env: EnvironmentRecord, repo: string, recorded: stri
     }
     steps.push(`linked ${repo} to the Cloud Build connection ${GCP_CONNECTION}`);
   }
-  return { region: env.region, source: ['--repository', `projects/${env.account}/locations/${env.region}/connections/${GCP_CONNECTION}/repositories/${id}`] };
+  return { region: env.region, repository: `repositoryEventConfig:\n  repository: 'projects/${env.account}/locations/${env.region}/connections/${GCP_CONNECTION}/repositories/${id}'` };
 }
 
-/** The trigger that builds pull requests for previews, its image store and its account, which may do nothing else. */
-async function gcpPullJob(env: EnvironmentRecord, o: { branch: string; specDir: string; place: TriggerPlace }, s: GcpSetup): Promise<Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'>> {
+/**
+ * The trigger that builds every branch but the main one, so that pull requests have a check and an image for a preview; its image store
+ * and its account, which may do nothing else. It acts on pushes to the repository itself, which need write access: the fleet's apps
+ * and the team build at once, and a pull request from a fork is not built.
+ */
+async function gcpPullJob(env: EnvironmentRecord, o: { branch: string; specDir: string; place: TriggerPlace; before?: CicdJobRecord }, s: GcpSetup): Promise<Pick<CicdJobRecord, 'buildJob' | 'buildIdentity'>> {
   const { g, bind, steps, notes } = s;
   const n = cicdNames(env);
   const sa = n.gcpPullAccountId + '@' + env.account + '.iam.gserviceaccount.com';
-  const made = { buildJob: n.gcpPullTrigger, buildIdentity: sa };
-  const failed = (why: string) => { notes.push('Cloud Build trigger ' + n.gcpPullTrigger + ' not created: ' + why); return made; };
+  const made = { buildJob: n.gcpBranchTrigger, buildIdentity: sa };
+  // What was there is still there, and stays in the record.
+  const failed = (why: string) => { notes.push('Cloud Build trigger ' + n.gcpBranchTrigger + ' not created: ' + why); return o.before?.cloud === 'gcp' && o.before.buildJob ? { buildJob: o.before.buildJob, buildIdentity: o.before.buildIdentity } : made; };
   const noAccount = await s.account(n.gcpPullAccountId, 'pull request builds');
   if (noAccount) return failed(noAccount);
   const store = ['--location', env.region];
@@ -478,16 +478,34 @@ async function gcpPullJob(env: EnvironmentRecord, o: { branch: string; specDir: 
   const member = 'serviceAccount:' + sa;
   await bind('Artifact Registry writer on ' + n.gcpPullImages, ['artifacts', 'repositories', 'add-iam-policy-binding', n.gcpPullImages, ...store, '--member', member, '--role', 'roles/artifactregistry.writer', '--format=none']);
   await bind('log writer on the project for pull request builds', ['projects', 'add-iam-policy-binding', env.account, '--member', member, '--role', 'roles/logging.logWriter', '--condition=None', '--format=none']);
-  const spec = join(o.specDir, 'cloudbuild-pr.yaml');
-  await writeFile(spec, gcpPullBuild(env));
-  const common = ['--region', o.place.region, '--pull-request-pattern', '^' + escapeRe(o.branch) + '$', '--comment-control', 'COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY', '--inline-config', spec, '--service-account', 'projects/' + env.account + '/serviceAccounts/' + sa];
-  const exists = (await g(['builds', 'triggers', 'describe', n.gcpPullTrigger, '--region', o.place.region])).code === 0;
-  const r = exists
-    ? await g(['builds', 'triggers', 'update', 'github', n.gcpPullTrigger, ...common])
-    : await g(['builds', 'triggers', 'create', 'github', '--name', n.gcpPullTrigger, ...o.place.source, ...common]);
+  const build = gcpPullBuild(env);
+  await writeFile(join(o.specDir, 'cloudbuild-pr.yaml'), build);
+  const exists = (await g(['builds', 'triggers', 'describe', n.gcpBranchTrigger, '--region', o.place.region])).code === 0;
+  const r = await putTrigger(g, o.specDir, o.place, { name: n.gcpBranchTrigger, description: `BCL Fleet: builds the branches of ${env.product}, without deploy permissions`, serviceAccount: 'projects/' + env.account + '/serviceAccounts/' + sa, branch: o.branch, butNot: true, build });
   if (r.code !== 0) return failed(firstLine(r.stderr) + notConnected(env, o.place));
-  steps.push((exists ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpPullTrigger + ' for pull requests to ' + o.branch + ' (from outside contributors only after a comment by a maintainer)');
+  steps.push((exists ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpBranchTrigger + ' for every branch but ' + o.branch + ' (pull requests from forks are not built)');
+  // Only now, so that a step that failed leaves the one that works. Tried each time, because it may have failed before.
+  await removeTrigger(n.gcpOldPullTrigger, o.place.region, 'its place is taken by ' + n.gcpBranchTrigger, s);
   return made;
+}
+
+/**
+ * Creates the trigger, or replaces the one of that name as a whole. `triggers update` changes only what it is given, so what a new
+ * version leaves out, such as a list of images, would stay; and it has no flag for "every branch but this one".
+ */
+async function putTrigger(g: Gcloud, dir: string, place: TriggerPlace, t: Omit<Parameters<typeof gcpTrigger>[0], 'repository'>): Promise<ExecResult> {
+  const file = join(dir, `trigger-${t.name}.yaml`);
+  await writeFile(file, gcpTrigger({ ...t, repository: place.repository }));
+  return g(['builds', 'triggers', 'import', '--source', file, '--region', place.region]);
+}
+
+/** False when it is still there. */
+async function removeTrigger(name: string, region: string, why: string, { g, steps, notes }: Pick<GcpSetup, 'g' | 'steps' | 'notes'>): Promise<boolean> {
+  const d = await g(['builds', 'triggers', 'delete', name, '--region', region, '--quiet']);
+  const gone = d.code === 0 || /not.?found/i.test(d.stderr);
+  if (d.code === 0) steps.push('removed Cloud Build trigger ' + name + ': ' + why);
+  if (!gone) notes.push('Cloud Build trigger ' + name + ' not updated: it could not be removed: ' + firstLine(d.stderr));
+  return gone;
 }
 
 export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec: Exec = run): Promise<CicdResult> {
@@ -518,6 +536,7 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   if (t && t.code !== 0) return { status: 'missing', detail: 'Cloud Build service account ' + sa + ' exists, but trigger ' + n.gcpTrigger + ' for ' + rec!.repo + ' is missing' + ghStatus, job: rec };
   const previews = (await previewSettings(stateDir, env.product)).enabled;
   if (!previews && rec?.buildJob) return { status: 'outdated', detail: 'previews are off, but pull requests are still built; run thanos cicd --create', job: rec };
+  if (previews && rec?.buildJob === n.gcpOldPullTrigger) return { status: 'outdated', detail: 'each pull request of a GitHub App still waits for a comment by a person; run thanos cicd --create', job: rec };
   if (rec?.repo && previews && !rec.buildJob) return { status: 'outdated', detail: 'previews are on, but nothing builds pull requests yet; run thanos cicd --create', job: rec };
   return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? '; trigger ' + n.gcpTrigger + ' exists' : '') + ghStatus, job: rec };
 }

@@ -54,10 +54,10 @@ index 51ccc90..de66c59 100644
  
 diff --git a/core/schema_check.py b/core/schema_check.py
 new file mode 100644
-index 0000000..6186add
+index 0000000..501ec67
 --- /dev/null
 +++ b/core/schema_check.py
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,78 @@
 +"""Check a map against this skill's own JSON Schema files, including every length limit. Stdlib only."""
 +from __future__ import annotations
 +
@@ -133,9 +133,11 @@ index 0000000..6186add
 +    """Problems with a map under schemas/<name>.schema.json."""
 +    if name not in _LOADED:
 +        _LOADED[name] = json.loads((_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
-+    return _walk(data, _LOADED[name], _LOADED[name], "map")
++    errors = _walk(data, _LOADED[name], _LOADED[name], "map")
++    # check_map takes an epic title of any length (core/titles.py says what is too long).
++    return [error for error in errors if not error.startswith("map.epic.title must be at most ")]
 diff --git a/core/validate.py b/core/validate.py
-index 774c391..4d61548 100644
+index 3c1394a..e9eae89 100644
 --- a/core/validate.py
 +++ b/core/validate.py
 @@ -12,6 +12,7 @@ from .convert import v1_to_v3, v2_to_v3
@@ -143,10 +145,10 @@ index 774c391..4d61548 100644
  from .handoff import HANDOFF_MARKER, check_contract_detail, check_handoff, is_marked
  from .independence import check_independence
 +from .schema_check import schema_errors
+ from .titles import check_title
  
  _SLUG = re.compile(r"\A[a-z][a-z0-9-]{0,48}\Z")
- _STORY = re.compile(r"\A(#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+|[A-Z][A-Z0-9]*[0-9]+(?:\.[0-9]+)*)\Z")
-@@ -874,6 +875,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
+@@ -877,6 +878,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                  "Consider consolidating related sequential demos into 2-5 cohesive parallel slices."
              )
  
@@ -154,7 +156,7 @@ index 774c391..4d61548 100644
      return {"ok": not errors, "errors": errors, "warnings": warnings, "view": view}
  
  
-@@ -1120,6 +1122,7 @@ def check_initiative_map(data: dict) -> dict:
+@@ -1125,6 +1127,7 @@ def check_initiative_map(data: dict) -> dict:
                  "Consider splitting each independent track/program into its own Initiative Map."
              )
  
@@ -246,7 +248,7 @@ index 2eb65b2..8c1c8ee 100644
  <script type="application/json" id="map-data">{embedded_json}</script>
  <script type="application/json" id="map-derived">{derived_json}</script>
 diff --git a/render/layout.py b/render/layout.py
-index b88be9e..420f4db 100644
+index 0299b32..7630d0e 100644
 --- a/render/layout.py
 +++ b/render/layout.py
 @@ -34,12 +34,12 @@ TITLE_FONT_SIZE = 12.5
@@ -327,10 +329,10 @@ index b88be9e..420f4db 100644
      return lines[:max_lines]
  
 diff --git a/schemas/epic-map-v3.schema.json b/schemas/epic-map-v3.schema.json
-index e42e899..669d750 100644
+index faece7d..cc37bd3 100644
 --- a/schemas/epic-map-v3.schema.json
 +++ b/schemas/epic-map-v3.schema.json
-@@ -309,7 +309,6 @@
+@@ -310,7 +310,6 @@
            "observable": {
              "type": "string",
              "minLength": 10,
@@ -338,7 +340,7 @@ index e42e899..669d750 100644
              "description": "What you should expect from this demo: one plain sentence saying what the person sees. Put the detail in acceptance_criteria or sample_output. validate warns when it is longer than 250 characters, and refuses a map marked handoff: v1 when it is longer than 1000 characters."
            },
            "independent_because": {
-@@ -435,10 +434,7 @@
+@@ -436,10 +435,7 @@
                    "description": "Legacy pre-v0.7.0 classification field, accepted for compatibility. Ignored when user_facing is set."
                  },
                  "intervention": {

@@ -35,7 +35,7 @@ AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
 LONGER = {"cody": 2 * 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
-GO_AGAIN = "on the map's page in the Product Portal, tell Flo to go again"
+GO_AGAIN = "on the map's page in the Product Portal, press Tell Flo to go"
 NO_CHECKS = "(no checks reported)"
 #: Reasons of the merge gate that Rev can settle with a round.
 FOR_REV = ("no_approval", "head_moved", "approval_has_no_verdict_record", "record_for_another_pull_request", "record_for_another_head", "late_blocker_accepted",

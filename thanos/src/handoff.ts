@@ -83,8 +83,8 @@ export async function readBuild(env: EnvironmentRecord, buildId: string, want: B
   return verifyBuild(env, build, want);
 }
 
-/** Copy the verified build's image into the product's image store. Returns the image by digest. */
-export async function pushVerifiedImage(env: EnvironmentRecord, b: VerifiedBuild, exec: Exec = run): Promise<string> {
+/** Copy the verified build's image into the product's image store. Returns the image by digest, or undefined when the version has no Dockerfile. */
+export async function pushVerifiedImage(env: EnvironmentRecord, b: VerifiedBuild, exec: Exec = run): Promise<string | undefined> {
   const c = await resolveCredentialAsync('aws', env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const childEnv = credentialChildEnv(c);
@@ -97,7 +97,9 @@ export async function pushVerifiedImage(env: EnvironmentRecord, b: VerifiedBuild
     if (await sha256File(zip) !== b.artifactSha256) throw new Error('this build is not deployed: its output does not match the checksum CodeBuild recorded for it');
     const un = await exec('unzip', ['-q', '-o', '-j', zip, BUILD_IMAGE_FILE, '-d', dir], { env: { PATH: process.env.PATH }, timeoutMs: 600_000 });
     const tar = join(dir, BUILD_IMAGE_FILE);
-    if (un.code !== 0 || !(await lstat(tar).then((s) => s.isFile(), () => false))) throw new Error('this build is not deployed: its output holds no image file');
+    const file = await lstat(tar).catch(() => undefined);
+    if (un.code !== 0 || !file?.isFile()) throw new Error('this build is not deployed: its output holds no image file');
+    if (file.size === 0) return undefined; // awsImageBuildspec
     const repo = `${env.account}.dkr.ecr.${env.region}.amazonaws.com/${cicdNames(env).prefix}`;
     const push = await exec('crane', ['push', tar, repo + ':' + b.sha], { env: childEnv, timeoutMs: 900_000 });
     const digest = /@(sha256:[0-9a-f]{64})\s*$/.exec(push.stdout.trim())?.[1];
