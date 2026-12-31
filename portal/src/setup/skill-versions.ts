@@ -8,7 +8,7 @@ import { rec, type FactoryAnswer } from './factory-client.ts';
  * Flo's tool for the next step (flow-ops) and Archie's for the epic and its stories (plan-ops).
  */
 export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = {
-  flow: { rules: '0.4.8', 'onboard-product': '0.6.4', 'flow-ops': '0.4.0' },
+  flow: { rules: '0.4.9', 'onboard-product': '0.6.6', 'flow-ops': '0.4.1' },
   archie: { rules: '0.4.7', 'plan-ops': '0.3.0' },
 };
 

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.45.2",
-  "bclFleetCommit": "b17d7dae3e68bc2e1f66c6bd5d1e0d2af4cf135e",
+  "bclFleetCommit": "f9c52eb1dc88d3ad614a611114ff729d2d767356",
   "roles": [
     {
       "role": "flow",
@@ -17,7 +17,7 @@
         },
         {
           "id": "flow-ops",
-          "version": "0.4.0",
+          "version": "0.4.1",
           "addon": "fleet"
         },
         {
@@ -26,11 +26,11 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.6.5"
+          "version": "0.6.6"
         },
         {
           "id": "stories",
-          "version": "0.4.5",
+          "version": "0.4.6",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         }
       ],
       "routes": [
@@ -179,11 +179,11 @@
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         },
         {
           "id": "self-check",
-          "version": "0.3.5"
+          "version": "0.3.6"
         }
       ],
       "routes": [
@@ -241,7 +241,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         }
       ],
       "routes": [
@@ -318,7 +318,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         }
       ],
       "routes": [
@@ -401,7 +401,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         }
       ],
       "routes": [
@@ -480,19 +480,21 @@
       "skills": [
         {
           "id": "aws-deploy",
-          "version": "0.0.10",
+          "version": "0.0.11",
           "addon": "fleet"
         },
         {
           "id": "rules",
-          "version": "0.4.8"
+          "version": "0.4.9"
         }
       ],
       "routes": [
         "github",
         "models"
       ],
-      "wakeAgents": [],
+      "wakeAgents": [
+        "flow"
+      ],
       "subagents": [],
       "env": [
         "SDLC_FLEET_CONFIG"
