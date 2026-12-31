@@ -3,9 +3,13 @@
 // that people do it with their own sign-in. The only place that calls the factory about the approval and the teams.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { WORKFLOWS } from '../../../thanos/src/agent-workflows.ts';
 import { allowWorkspace } from '../../../access/workspace-policy.ts';
+import { writeDataFileSync } from '../data-folder-write.ts';
+import { parseDataFile } from '../kept-file.ts';
 import type { InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { PortalSession } from '../session.ts';
 import { productMembers } from '../intake/access.ts';
@@ -15,6 +19,7 @@ import type { FlowRunAuthorization } from './flow-run.ts';
 import type { ReadinessItem } from './guided.ts';
 
 const PREFIX = 'fleet-';
+const FILE = 'product-teams.json';
 export const NEW_PRODUCTS_PER_DAY = 20;
 const MOST_PER_DAY = 500; // the factory takes no more
 /** Agents that remember a product from one job to the next. The others start each job with nothing. */
@@ -44,6 +49,8 @@ export interface ProductTeamsOptions {
   agents: (session: PortalSession) => Promise<{ problem: string } | { agents: Array<{ role: string; id: string }> }>;
   /** The products with work under way that began without a team. The agents in it wake each other without one. */
   underWay?: () => Promise<string[]>;
+  /** Where what is known about the approval survives a restart of the portal. */
+  dataDir?: string;
   /** How long an admin's request waits for the teams of the products that are there, before the page shows how far it is. */
   waitMs?: number;
 }
@@ -86,7 +93,7 @@ export class TeamStart {
   /** The factory's word for a refused start that is about the team, in words for a person. */
   refusal(body: unknown, who: string, again: string): string | undefined {
     if (!isTeamRefusal(body)) return undefined;
-    if (this.wait && this.wait !== NOT_YOURS) return this.wait;
+    if (this.wait && !this.wait.startsWith(NOT_YOURS)) return this.wait;
     if (rec(body).error === 'team_not_allowed') return `You are not on this product's team, so the factory does not let you start ${who} for it. Ask someone on the team to ${again}, or the product owner to add you.`;
     return `${who} may not work for this product yet. ${APPROVE}; then ${again}.`;
   }
@@ -115,6 +122,8 @@ export class ProductTeams implements TeamSource {
   private readonly going = new Map<string, Promise<unknown>>();
   /** Whether there is an approval, as last heard. */
   private approved = false;
+  /** `given`: an admin approved once, so a product does not begin without a team, also after a withdrawal. `memoryWaits`: Flo and Archie do not remember yet. */
+  private kept: { given?: boolean; memoryWaits?: boolean } = {};
   /** Products whose first job waits, because the factory did not say whether they get a team. */
   private readonly unsure = new Map<string, string>();
   /** The work after an approval, while it goes on. */
@@ -122,7 +131,29 @@ export class ProductTeams implements TeamSource {
   /** Since when new products are paused, as last heard, and when that was asked. */
   private paused: string | undefined;
   private asked = 0;
-  constructor(o: ProductTeamsOptions) { this.o = o; }
+  constructor(o: ProductTeamsOptions) {
+    this.o = o;
+    if (!o.dataDir) return;
+    const file = join(o.dataDir, FILE);
+    try { this.kept = rec(parseDataFile(readFileSync(file, 'utf8'), file)); } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  private keep(more: ProductTeams['kept']): void {
+    const next = { ...this.kept, ...more };
+    if (isDeepStrictEqual(next, this.kept)) return;
+    this.kept = next;
+    if (!this.o.dataDir) return;
+    // The factory did what was asked. A disk that takes nothing now must not make that look like a failure.
+    try { writeDataFileSync(join(this.o.dataDir, FILE), JSON.stringify(next, null, 2)); } catch (e) { console.log(`${FILE} was not written (${e instanceof Error ? e.message : String(e)})`); }
+  }
+
+  /** The work that kept Flo and Archie from remembering has ended. Only an admin may switch it on at the factory: the approval does not cover their settings. */
+  async memoryDue(): Promise<boolean> {
+    return this.approved && Boolean(this.kept.memoryWaits) && !this.filling && !this.paused
+      && (await this.o.registry.list()).every((p) => p.factoryTeam?.id) && !await this.noMemory();
+  }
 
   /**
    * Since when new products are paused, for the notice that fleet admins see on every page. `admin` is the session of one, or null for
@@ -140,6 +171,7 @@ export class ProductTeams implements TeamSource {
     const since = rec(body.newTeams).pausedSince;
     this.paused = typeof since === 'string' ? since : undefined;
     this.approved = Boolean(body.approval);
+    if (this.approved) this.keep({ given: true });
     this.asked = Date.now();
   }
 
@@ -199,7 +231,11 @@ export class ProductTeams implements TeamSource {
       } else if (had && ONLY_REMOVALS.includes(codeOf(answer))) {
         // Nothing new may be added now. Taking somebody or a repo off never waits.
         const less = { members: had.members.filter((m) => body.members.includes(m)), repositories: had.repositories.filter((r) => has(body.repositories, r)) };
-        if (less.members.length && less.members.length + less.repositories.length < had.members.length + had.repositories.length) await put(less);
+        if (less.members.length + less.repositories.length < had.members.length + had.repositories.length) {
+          const off = await put(less);
+          // The factory leaves no team without people, unless an admin asks. A repo that left goes all the same.
+          if (codeOf(off) === 'last_member' && less.repositories.length < had.repositories.length) await put({ members: had.members, repositories: less.repositories });
+        }
       }
       // A deleted team's id is never used again, and one an admin made is not ours: the product gets another.
       const code = codeOf(answer);
@@ -209,12 +245,15 @@ export class ProductTeams implements TeamSource {
       id = '';
       had = workspaces = undefined;
     }
+    // Whoever left and is on the team still can start its jobs, and the people of the product have to know.
+    const gone = problem && id && answerCame(answer) ? (had?.members ?? []).filter((m) => !body.members.includes(m)) : [];
+    if (gone.length) problem += ` ${gone.join(', ')} still ${gone.length === 1 ? 'has' : 'have'} access until a fleet admin approves again or removes the team.`;
     if (!problem && id) {
       this.unsure.delete(productId);
       await this.o.registry.recordFactoryTeam(productId, { id, told, has: had, ...(workspaces ? { workspaces } : {}) });
       return '';
     }
-    const inUse = this.approved || await this.used();
+    const inUse = this.kept.given || await this.used();
     // Without an answer nobody knows whether the product gets a team, so its first job waits for one.
     if (!id && !answerCame(answer)) this.unsure.set(productId, problem); else this.unsure.delete(productId);
     // Before any product has a team, that this one has none is no problem of its people: it works as it always did.
@@ -282,8 +321,10 @@ export class ProductTeams implements TeamSource {
     const agents = asked(found.agents);
     const covered = approval && agents.every((a) => (Array.isArray(approval.agents) ? approval.agents.map(rec) : []).some((b) => b.agent === a.agent && b.serveTeams === true && Boolean(b.hookTeams) === Boolean(a.hookTeams) && a.workflows.every((w) => Array.isArray(b.workflows) && b.workflows.includes(w))));
     const missing = products.filter((p) => !p.factoryTeam?.id || p.factoryTeam.problem).map((p) => `${p.name}${p.factoryTeam?.problem ? `: ${p.factoryTeam.problem}` : ''}`);
-    if (approval && !missing.length && await this.forgetful(session, found.agents)) missing.push((await this.noMemory()) || 'Flo and Archie do not remember their products yet');
-    const teams = products.some((p) => p.factoryTeam?.id);
+    const forgets = Boolean(approval) && !missing.length && !this.filling && await this.forgetful(session, found.agents);
+    if (approval && !missing.length && !this.filling) this.keep({ memoryWaits: forgets });
+    if (forgets) missing.push((await this.noMemory()) || 'Flo and Archie do not remember their products yet');
+    const teams = products.some((p) => p.factoryTeam?.id) || Boolean(this.kept.given);
     const paused = typeof fresh.pausedSince === 'string' ? { pausedSince: fresh.pausedSince } : {};
     return {
       state: covered ? 'approved' : 'none', message: !approval ? (teams ? `There is no approval now. ${WITHDRAWN}` : '') : coversCody(approval) ? '' : NO_CODY, missing: approval ? missing : [], cody: Boolean(approval && coversCody(approval)),
@@ -300,23 +341,22 @@ export class ProductTeams implements TeamSource {
     if (!this.o.addon) return { status: 409, message: (await this.view(session)).message };
     if (!Number.isInteger(perDay) || (perDay as number) < 1 || (perDay as number) > MOST_PER_DAY) return { status: 400, message: `Choose a whole number from 1 to ${MOST_PER_DAY}.` };
     if (this.filling) return this.progress();
-    const [found, was] = await Promise.all([this.o.agents(session), this.o.send(session.id, 'GET', `${this.path}/setup-approval`)]);
+    const found = await this.o.agents(session);
     if ('problem' in found) return { status: 502, message: found.problem };
     const cody = codyOf(found.agents);
     let agents: unknown[] = asked(found.agents).map((a) => (a.agent === cody ? { ...a, workspace: true } : a));
-    const put = (n: number) => this.o.send(session.id, 'PUT', `${this.path}/setup-approval`, { teamPrefix: PREFIX, newTeamsPerDay: n, agents });
-    let answer = await put(perDay as number);
+    const put = () => this.o.send(session.id, 'PUT', `${this.path}/setup-approval`, { teamPrefix: PREFIX, newTeamsPerDay: perDay, agents });
+    let answer = await put();
     // A factory that does not know this yet refuses all of it. The rest is approved, and Cody's repos stay as they were.
     if (codeOf(answer) === 'invalid_approval') {
       agents = asked(found.agents);
-      answer = await put(perDay as number);
+      answer = await put();
     }
     if (!answer || !done(answer)) return { status: 502, message: adminProblem(answer) };
     this.heard(rec((answer as FactoryAnswer).body));
     const covers = coversCody(rec(rec((answer as FactoryAnswer).body).approval));
-    const first = was?.status === 200 && !rec((was as FactoryAnswer).body).approval;
     return this.fill(async (step) => {
-      let got = await this.finish(session, found.agents, covers, step, first ? async (n) => { const a = await put(n ?? perDay as number); return Boolean(a && done(a)); } : undefined);
+      let got = await this.finish(session, found.agents, covers, step);
       if (!covers) return got;
       // The repos count only for an agent that has a workspace, and only an admin gives one: now, before the first product too.
       const workspace = await allowWorkspace(async (method, path, body) => ({ body: {}, ...(await this.o.send(session.id, method, path, body) ?? { status: 0 }) }), cody, []);
@@ -346,35 +386,27 @@ export class ProductTeams implements TeamSource {
 
   /**
    * Teams for the products without one, and then memory for Flo and Archie: never before, or products without a team would share it.
-   * `limit`: at the first approval, sets how many new teams a day are normal; without a number it is what the admin chose.
+   * The admin asks for them, and what an admin adds does not count as new products of the day.
    */
-  private async finish(session: PortalSession, agents: Array<{ role: string; id: string }>, cody: boolean, step: () => boolean, limit?: (n?: number) => Promise<boolean>): Promise<Done> {
+  private async finish(session: PortalSession, agents: Array<{ role: string; id: string }>, cody: boolean, step: () => boolean): Promise<Done> {
     const why = new Map<string, string>();
-    const products = await this.o.registry.list();
-    let left = products.filter((p) => !p.factoryTeam?.id).length;
-    const several = left > 1;
-    for (const p of products) {
-      const sync = async () => { why.set(p.productId, await this.sync({ sessionId: session.id }, p.productId, true)); };
-      const waits = async () => Boolean(this.paused && !(await this.o.registry.get(p.productId))?.factoryTeam?.id);
-      // Those that are there must not use up what is normal for a day. The factory counts afresh only after a pause, so the last one gets one.
-      if (limit && several && !p.factoryTeam?.id && --left === 0) await limit(1);
-      await sync();
-      if (limit && await waits() && done(await this.o.send(session.id, 'POST', `${this.path}/setup-approval/resume`) ?? NONE)) {
-        this.paused = undefined;
-        await sync();
-      }
+    for (const p of await this.o.registry.list()) {
+      why.set(p.productId, await this.sync({ sessionId: session.id }, p.productId, true));
       if (!step()) return NOT_FINISHED;
     }
-    if (limit && several && !await limit() && !await limit()) return { status: 502, message: 'Approved, but the factory did not take how many new products a day are normal: it is 1 now. Press Approve again.' };
     const without = (await this.o.registry.list()).filter((p) => !p.factoryTeam?.id);
+    if (without.length) this.keep({ memoryWaits: await this.forgetful(session, agents) });
     if (without.length) return { status: 200, message: `Approved. ${without.length === 1 ? 'One product has' : `${without.length} products have`} no team yet: ${without.slice(0, 5).map((p) => `${p.name} (${(why.get(p.productId) || 'the factory made none').replace(/\.$/, '')})`).join('; ')}${without.length > 5 ? '; and more' : ''}. Flo and Archie remember their products once each product has its team.` };
     const later = await this.noMemory();
-    if (later && await this.forgetful(session, agents)) return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin. ${later}.${cody ? '' : ` ${NO_CODY}`}` };
+    const forgets = await this.forgetful(session, agents);
+    this.keep({ memoryWaits: forgets });
+    if (later && forgets) return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin. ${later}.${cody ? '' : ` ${NO_CODY}`}` };
     for (const role of REMEMBER) {
       const id = agents.find((a) => a.role === role)!.id;
       const put = await this.o.send(session.id, 'PUT', `/api/v1/agents/${encodeURIComponent(id)}/settings`, { memory: { archetype: 'team-member' } });
       if (!put || !done(put)) return { status: 502, message: `Approved, and each product has its team. ${id} does not remember its products yet: the factory did not take that${put?.status ? ` (HTTP ${put.status})` : ''}. Press Approve again.` };
     }
+    this.keep({ memoryWaits: false });
     return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin.${cody ? '' : ` ${NO_CODY}`}` };
   }
 
@@ -452,7 +484,6 @@ function teamBody(p: Product): { name: string; members: string[]; repositories: 
 
 const has = (repos: readonly string[], repo: string): boolean => repos.some((r) => r.toLowerCase() === repo.toLowerCase());
 const teamOf = (a: Answer): Record<string, unknown> => { const body = rec((a as FactoryAnswer).body); return body.team ? rec(body.team) : body; };
-const NONE: Answer = { status: 0, sent: false };
 const NOT_FINISHED: Done = { status: 502, message: 'Approved. The portal could not finish it. Press Approve again.' };
 /** The factory answered, whatever it said. */
 const answerCame = (a: Answer | null): boolean => !a || (a.status > 0 && a.status < 500 && a.status !== 408 && a.status !== 429);
@@ -470,6 +501,7 @@ function sayProblem(a: Answer | null): string {
     case 'setup_not_approved': case 'team_outside_approval': return `A fleet admin has to approve product setup again before a new product, another repo or another person can be added. ${APPROVE}.`;
     case 'new_teams_paused': return 'New products are paused, because more were added within a day than is normal. The portal shows this to the fleet admins on every page, and one of them switches new products on again. Then try again.';
     case 'not_your_team': return NOT_YOURS;
+    case 'last_member': return 'Nobody would be left on the product\'s team, so the factory did not change it. Put somebody else on the product first.';
     case 'agent_full': return 'The factory has no room for another product. A factory admin has to look at it.';
     case 'repository_not_reachable': return `The fleet's GitHub Apps cannot reach ${typeof repo === 'string' ? repo : 'the repo'} yet, so Tessa and Thanos cannot start their jobs there. Add the apps to the repo.`;
     case 'default_branch_not_supported': return `Tessa and Thanos cannot start jobs on the default branch of ${typeof repo === 'string' ? repo : 'the repo'}. Give it a plain name, such as main.`;

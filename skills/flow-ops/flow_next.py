@@ -31,7 +31,8 @@ MARK = "fleet-next-step"
 GONE_ON = "story_goes_on"
 #: How long this waits for the checks of the map's pull request. Nothing tells Flo on a factory that checks have finished.
 WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
-#: One run of Flo's at a time looks at a map (portal/src/stories/flow-turns.ts). Another one waits a little longer than that run can take.
+#: One run of Flo's at a time looks at a map (portal/src/stories/flow-turns.ts). Another one waits this long and
+#: then says "again", because a run that ended without a word holds the turn for 20 minutes.
 TURN_SECONDS, TURN_LOOK_SECONDS = 16 * 60, 10
 #: A run that works says so this often, because the portal gives the turn away when it has heard nothing for 20 minutes.
 RENEW_SECONDS = 5 * 60
