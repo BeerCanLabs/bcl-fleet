@@ -8,11 +8,12 @@ factory house staff.
 ## The one command
 
 ```sh
-node fleet/cli.ts <factory-url>
+node installer/src/cli.ts fleet install --url <factory-url> --answers <file>
 ```
 
-The command takes only the factory URL. It needs no module-path setup and no extra flags. The factory URL is
-`https`, or `http` to a loopback address for a local factory.
+[install.md](install.md) has the steps: the answers, the plan, the install and the approval. The factory URL is
+`https`, or `http` to a loopback address for a local factory. `node fleet/cli.ts <factory-url>` is a short form of the same
+install: it takes only the factory URL, asks nothing and uses the defaults.
 
 It works the same way whether the factory runs in AWS or in GCP. It uses only the factory's HTTP API, discovered
 from the factory URL. It never calls a cloud provider, never needs cloud credentials, and assumes nothing about
@@ -323,8 +324,8 @@ catalog held them. Map demo d6, "Fleet skills register on a factory".
   copy (from `BCL_INTENT_MAP_SOURCE` or the update check) is registered and adopted at its own version.
 - A registered version is checked by the factory and approved by a factory admin before agents can use it. Until
   then, each adoption is refused with HTTP 409 `skill_not_approved`, and the install reports it as an open step:
-  "Once a factory admin approves it in the skill catalog (factory skill approve, after its checks pass), run factory
-  fleet upgrade." The same holds for every fleet skill, not only `intent-map` and `cloud-deploy`: only an adoption
+  "Once the factory has checked it, fleet approve lists it for a factory admin to say yes to, and puts it on the
+  agent" ([install.md](install.md), "Approve what the agents may do"). The same holds for every fleet skill, not only `intent-map` and `cloud-deploy`: only an adoption
   refused with HTTP 404 naming that skill (not registered) or 409 `skill_not_approved` or `skill_retired` is an
   open step. A 409 `already_adopted` is kept. Any other failure fails the install: a 404 that does not name the
   skill (the agent is not on the factory), 400, 401, 403, 422, another 409, or a 5xx.
@@ -506,7 +507,7 @@ agent declares it and a person approved it. The fleet's skills declare every Git
 ([skills/ACCESS.md](../../skills/ACCESS.md)). An older factory has no such rule and nothing here applies.
 
 - **Who approves.** Approving a skill adoption also approves the actions of that version, when the person may set policy
-  (`policy.set`). From anyone else they wait. The install approves nothing.
+  (`policy.set`). From anyone else they wait. The install approves nothing; `fleet approve` does, from a list the person read ([install.md](install.md)).
 - **What waits is said.** `install` and `upgrade` list it for each agent, `status` shows it under "Approved actions" and
   exits 3, and the setup page is not Ready until it is done.
 - **Upgrade the fleet before the factory.** On its first start such a factory approves, once, what the agents' skills
@@ -621,7 +622,9 @@ login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is kno
 
 ### Regenerating the content lock after a version bump
 
-`installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version. After
+`installer/artifacts/content-lock.json` records what the definition and each fleet skill held at each version, and the
+SHA-256 of each skill's package as the factory gets it, by which `fleet approve` and the Portal know the fleet's own. A package
+is the same bytes every time it is packed. After
 a skill changes:
 
 1. Raise `version` in its `skill.yaml` (and in its `fleet-skill.yaml`).

@@ -90,7 +90,7 @@ export function fleetSteps(f: FleetFacts): Step[] {
   const blocked = (why: string) => ({ state: 'blocked' as const, why });
 
   const install = (): Draft => {
-    const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Follow its steps, with your factory\'s address: plan, install, approve.' };
+    const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Follow its steps, with your factory\'s address: write the answers, plan, install, approve.' };
     if (f.noFactory) return { ...step, ...blocked(f.noFactory) };
     if (typeof f.agents === 'object') return f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(f.agents.problem) };
     const a = f.toApprove;

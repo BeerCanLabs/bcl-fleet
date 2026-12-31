@@ -42,6 +42,25 @@ Both answer `{"steps": [...]}`, in the order to do them:
 The GitHub organization is one of the defaults, and the apps are created on it. So on a new fleet `choose-defaults` can be
 next before `create-github-apps`.
 
+### Approve what the agents may do
+
+After an install or an upgrade the agents' new skills, and what they may do with them, wait for a factory admin who may set policy
+(`policy.set`) and decide on skills. `install-fleet` is then next, with the call for it:
+
+- `GET /portal-api/fleet-approvals` answers the list: `id`, `fleetVersion`, `catalog` (versions approved in the factory's skill
+  catalog first), `agents`, and `waits`. Each agent has `skills` (`id`, `version`, `replaces`, `package`, `permissions`),
+  `permissions` for the skills it has already, `portal` (its calls to this portal), and what its rules allow now: `systems`,
+  `helpers`, `wakes`. A permission is `system`, `method`, `path` and `hold` (a person approves it each time). `waits` says what is
+  not on the list and why: `upgrade`, `later`, `look`, or `other` for what is not this fleet's.
+- `POST` with `{"list": "<id>"}` approves exactly that list, with the person's own rights on the factory. An AI needs
+  `toldByPerson` too. 200: all of it. 207: part of it, and `results` has each with the factory's refusal. 403: the factory lets
+  this person approve none of it. 409: the list changed, so nothing was approved; `list` is the new one.
+
+A person reads the same list at `/ui/setup/approvals` and presses Approve. Each approval is in `fleet-approvals.jsonl` in the data
+folder, with the whole list, who approved it, their words and what became of it. A skill is on the list only when the factory
+holds the very package this portal's fleet version ships. Before there is a portal, `fleet approve` does the same
+([it/install.md](it/install.md), "Approve what the agents may do").
+
 ### Choose the agents' models
 
 `GET /portal-api/fleet-models` shows each agent's model and what the factory offers, with prices where the factory has them.

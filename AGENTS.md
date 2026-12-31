@@ -85,21 +85,50 @@ Pages under `/ui/` are for people. What a page does has a call.
 
 This needs a running Agent Factory and a factory admin. On a computer with Node 22.18 or newer, in a copy of this repo:
 
-1. The person signs in to the factory once, in their own terminal, with
-   `node installer/src/cli.ts fleet install --url https://<factory> --plan-only`. It opens a browser and then asks a few questions.
-   It changes nothing on the factory. The sign-in is kept in a file on that computer; do not read or copy it.
-2. Run the same command yourself, without a terminal (`</dev/null`). It prints what the install would do.
-3. Show the person that plan. When they tell you to, install:
-   `node installer/src/cli.ts fleet install --url https://<factory> --portal-image <repository>@sha256:<digest> --yes </dev/null`
+1. Ask the person for the company's short name (small letters; the agents' names on the factory begin with it), the repos the
+   fleet works on, if there are any yet, and whether it uses `discord` or `slack`. Write the answers to a file, and use it in every step below:
+
+   ```json
+   {"company":"acme","repos":["acme/web"],"chatSurfaces":[]}
+   ```
+2. The person signs in to the factory once, in their own terminal. This opens a browser, prints what the install would do, and
+   changes nothing on the factory:
+
+   ```sh
+   node installer/src/cli.ts fleet install --url https://<factory> --answers answers.json --plan-only
+   ```
+
+   The sign-in is kept in a file on that computer; do not read or copy it.
+3. Run the same command yourself, and show the person the plan. When they tell you to, install:
+
+   ```sh
+   node installer/src/cli.ts fleet install --url https://<factory> --answers answers.json --portal-image <repository>@sha256:<digest> --yes
+   ```
+
    The image is built with `docker build -f portal/Dockerfile .` and pushed to a registry that the factory can pull from.
-   Without an image the fleet is installed, but the portal is not, unless it runs already. After the first install the command
-   is `fleet upgrade` with the same options.
-4. Exit code 0: done. 4: open steps, which the output lists with who does each. 3: something needs a look. 1: it failed, and
-   says why. Running it again is safe.
-5. A factory admin approves the agents' skill versions, and with them what the agents may do, in the factory. The installer
-   approves nothing, and the portal has no call for it. Then run `fleet upgrade`.
-6. The portal is at `https://<factory>/fleet`. Go on with [Sign in as the person](#1-sign-in-as-the-person) and
+   Without an image the fleet is installed, but the portal is not. Running it again is safe. Exit code 0: done. 4: open steps,
+   which the output lists with who does each. 3: something needs a look. 1: it failed, and says why.
+4. The agents may do nothing until a factory admin who may set policy and decide on skills has approved it. This shows exactly
+   what that is, and approves nothing:
+
+   ```sh
+   node installer/src/cli.ts fleet approve --url https://<factory>
+   ```
+
+   Show the person the whole list. When they say yes to it in their own words, send its id and those words:
+
+   ```sh
+   node installer/src/cli.ts fleet approve --url https://<factory> --list <id> --told-by-person "<what they said>"
+   ```
+
+   It approves that list and nothing else, as the person who signed in. If anything changed since, nothing is approved and you
+   get the new list. If the factory still checks a skill, ask for the list again in a few minutes.
+5. The portal is at `https://<factory>/fleet`. Go on with [Sign in as the person](#1-sign-in-as-the-person) and
    `GET /api/setup/status`.
+
+A new version later: `node installer/src/cli.ts fleet upgrade --url https://<factory> --yes`, which keeps the answers, then step 4,
+then the same upgrade with `--portal-image` for the new portal. With the new portal there already, `GET /api/setup/status` has the
+same list and the call that approves it.
 
 More: [docs/it/install.md](docs/it/install.md), [docs/it/README.md](docs/it/README.md),
 [installer/README.md](installer/README.md).
