@@ -81,6 +81,8 @@ export interface FlowRunRecord {
   again?: true;
   /** When a person's go started it, where the portal looks for lost work. */
   goAt?: string;
+  /** The product's team on the factory that the run belongs to. Without one, the agents it wakes have none either. */
+  teamId?: string;
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
   /** The factory did not say which skill versions Flo has (setup/skill-versions.ts). Gone once her answer could be read. */
@@ -188,7 +190,24 @@ export interface Product extends RegistrationInput {
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
   flowRun?: FlowRunRecord;
+  /** The product's own team on the factory (setup/product-teams.ts). */
+  factoryTeam?: FactoryTeamRecord;
   team: TeamMember[];
+}
+
+export interface FactoryTeamRecord {
+  /** Left out while the factory has none for this product. */
+  id?: string;
+  /** What the factory was last told: its members and repos. When the product has others, it is told again. */
+  told?: string;
+  /** What the factory last took, so that somebody who left can be taken off while nothing new may be added. */
+  has?: { members: string[]; repositories: string[] };
+  /** The repos Cody may work in because they are this team's, as the factory said. Nobody has to allow those. */
+  workspaces?: string[];
+  /** It had a team, and that one is gone. Its jobs wait for the next one. */
+  lost?: true;
+  /** What keeps the team from being as it should be, for the people of the product. */
+  problem?: string;
 }
 
 export interface RepoChange {
@@ -463,6 +482,15 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
+  async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    assertNoSecrets(factoryTeam);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, factoryTeam: structuredClone(factoryTeam) };
+    this.products.set(productId, next);
+    return next;
+  }
+
   async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
     assertNoSecrets(flowRun);
     const current = this.products.get(productId);
@@ -644,6 +672,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
     return this.change(() => super.claimRepo(productId, repo));
+  }
+
+  override async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    return this.change(() => super.recordFactoryTeam(productId, factoryTeam));
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {

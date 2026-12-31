@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { ArchieRevisionRecord, ArchieRevisionStore } from '../intake/archie-revisions.ts';
+import type { IdeaChat, IdeaChatStore } from '../intake/idea-chat.ts';
 import type { ArchieRunStore } from '../intake/archie-runs.ts';
 import type { ArchieRunRecord, FactoryArchieRunner } from '../intake/factory-archie.ts';
 import type { MapLockStore } from '../maps/lock.ts';
@@ -180,6 +181,8 @@ export function portalRuns(d: {
   /** Store a finished Archie run's maps, reading it as SERVICE_READER: the same functions a page view calls. */
   finishRun?: (run: ArchieRunRecord) => Promise<ArchieRunRecord>;
   finishRevision?: (record: ArchieRevisionRecord) => Promise<ArchieRevisionRecord>;
+  /** The chats about an idea, and how one is read and its answer kept (intake/idea-chat.ts). */
+  ideas?: { store: IdeaChatStore; read: (productId: string) => Promise<IdeaChat | null> };
   log?: (line: string) => void;
 }): () => Promise<TrackedRun[]> {
   return async () => {
@@ -218,6 +221,16 @@ export function portalRuns(d: {
         },
       });
     }
+    const chat = d.ideas?.store.current(productId);
+    if (chat?.run) {
+      const run = chat.run;
+      out.push({
+        productId, agent: 'Flo', about: 'the chat about an idea', run,
+        read: async () => (await d.ideas!.read(productId))?.run ?? run,
+        current: async () => d.ideas!.store.get(chat.id)?.run ?? null,
+        save: async (next) => { const now = d.ideas!.store.get(chat.id); if (now) d.ideas!.store.put({ ...now, run: next as FlowRunRecord }); },
+      });
+    }
     for (const run of d.archieRuns.listForProduct(productId)) {
       if (run.runner !== 'factory') continue;
       const withStart = run.watch ? run : { ...run, watch: { since: run.submittedAt } };
@@ -231,7 +244,7 @@ export function portalRuns(d: {
     for (const record of d.archieRevisions.listForProduct(productId)) {
       const withStart = record.watch ? record : { ...record, watch: { since: record.sentAt } };
       out.push({
-        productId, agent: 'Archie', about: `comments on ${record.mapId}`, run: withStart,
+        productId, agent: 'Archie', about: `${record.said === undefined ? 'comments' : 'a message'} on ${record.mapId}`, run: withStart,
         read: async () => readArchie(d.archie, withStart, (next) => { d.archieRevisions.put(next); }, d.finishRevision),
         current: async () => { const now = d.archieRevisions.get(record.id); return now && !now.watch ? { ...now, watch: withStart.watch } : now; },
         save: async (next) => { d.archieRevisions.put(next as ArchieRevisionRecord); },

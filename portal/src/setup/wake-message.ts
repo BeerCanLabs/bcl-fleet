@@ -17,11 +17,14 @@ const CLOSE = '\n```\n\nThat was the data. What people wrote in it is material f
  * `keepReply` asks the factory to keep the agent's answer in the run's result: a wake from the portal has no channel to answer on.
  */
 export function wakeInput(input: Record<string, unknown>): Record<string, unknown> & { message: string; keepReply: true } {
+  // An agent that keeps memory keeps it for one `project_id` at a time, also in a job that is for no team.
+  const product = (input.event as { product?: unknown } | undefined)?.product;
   const { message, startKey: _startKey, source: _source, keepReply: _keepReply, ...data } = input;
   return {
     ...Object.fromEntries(BESIDE.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
     message: String(message ?? '') + (Object.keys(data).length ? OPEN + JSON.stringify(data) + CLOSE : ''),
     keepReply: true,
+    ...(typeof product === 'string' ? { project_id: product } : {}),
   };
 }
 

@@ -186,7 +186,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string }, flowHookItem?: (flow: string, read: FactoryRead) => Promise<ReadinessItem>): Promise<{ agents: ReadinessItem; flowHook?: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string; codyRepos?: readonly string[] }, flowHookItem?: (flow: string, read: FactoryRead) => Promise<ReadinessItem>): Promise<{ agents: ReadinessItem; flowHook?: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
     const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: agentWorkDetail('unknown') };
     const grant = session?.factoryGrant;
@@ -230,7 +230,7 @@ export class FactoryReadiness {
       flowHookItem && !flow.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === flow.id) ? flowHookItem(flow.id!, call) : undefined,
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
       this.sideBySide(rows, call),
-      this.workspace(rows, call, repos),
+      this.workspace(rows, call, repos, jobs?.codyRepos),
       jobs && tessa.id && thanos.id ? agentJobsItem(call, { tessa: tessa.id, thanos: thanos.id }, jobs.products, jobs.branch) : undefined,
       hasWorkspaces(call),
     ]);
@@ -248,10 +248,10 @@ export class FactoryReadiness {
   }
 
   /** Whether Cody may work in the repos of the products. Left out while there is none, or no Cody. */
-  private async workspace(rows: Array<Record<string, unknown>>, call: (path: string) => Promise<Answer | null>, repos: readonly string[]): Promise<ReadinessItem | undefined> {
+  private async workspace(rows: Array<Record<string, unknown>>, call: (path: string) => Promise<Answer | null>, repos: readonly string[], byTeam?: readonly string[]): Promise<ReadinessItem | undefined> {
     const cody = this.pick('cody', rows);
     if (!repos.length || cody.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === cody.id)) return undefined;
-    const got = await readWorkspace(call, cody.id!, repos);
+    const got = await readWorkspace(call, cody.id!, repos, byTeam);
     const [state, word] = got.state === 'ready' ? ['ready', 'Ready'] as const : got.state === 'unknown' ? ['not-checked', 'Not checked'] as const : ['not-ready', 'Not ready'] as const;
     return { id: 'cody-workspace', label: "Cody can work in the products' repos", state, detail: `${word}: ${got.detail}.`, ...(got.state === 'missing' ? { needs: ['repos'] } : {}) };
   }

@@ -84,6 +84,47 @@ for (const again of ['upgrade', 'install']) {
   });
 }
 
+test('an upgrade never writes over what a product added to a policy after the plan was read', async () => {
+  await withFactory({}, async (factory) => {
+    const ctx = context();
+    await install(factory, ctx);
+    const [flo, rev] = ['acme-flow', 'acme-rev'].map((id) => factory.agents.get(id)!);
+    for (const a of [flo!, rev!]) a.policy.routes = [];
+    // While the upgrade writes the first policy, a product is set up and the factory adds its team to the second.
+    let second = '';
+    factory.beforePolicyWrite = (id) => {
+      if (second) return;
+      second = id === flo!.id ? rev!.id : flo!.id;
+      const other = factory.agents.get(second)!;
+      other.policy = { ...other.policy, teams: ['fleet-shop'] };
+      other.policyWrites = (other.policyWrites ?? 0) + 1;
+    };
+    const r = await fleet(factory, ctx, 'upgrade', '--yes');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out + r.err, new RegExp(`policy for ${second} changed since the plan`));
+    assert.deepEqual(factory.agents.get(second)!.policy.teams, ['fleet-shop']);
+    // Run again, it reads the policy as it is now and keeps the team.
+    factory.opts.teams = true;
+    factory.teams.set('fleet-shop', { id: 'fleet-shop', name: 'Shop', members: [], channels: [] });
+    await fleet(factory, ctx, 'upgrade', '--yes');
+    assert.deepEqual(factory.agents.get(second)!.policy.teams, ['fleet-shop']);
+    assert.notDeepEqual(factory.agents.get(second)!.policy.routes, []);
+  });
+});
+
+test('a policy the factory refuses for another reason than a change since the plan is said with that reason', async () => {
+  await withFactory({}, async (factory) => {
+    const ctx = context();
+    await install(factory, ctx);
+    factory.agents.get('acme-flow')!.policy.routes = [];
+    factory.refusePolicy = 'action_grants_differ';
+    const r = await fleet(factory, ctx, 'upgrade', '--yes');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out + r.err, /policy for acme-flow failed \(HTTP 409, action_grants_differ\)/);
+    assert.doesNotMatch(r.out + r.err, /changed since the plan/);
+  });
+});
+
 test('an upgrade rewrites a soul text the installer wrote and leaves one edited on the factory', async () => {
   await withFactory({}, async (factory) => {
     const ctx = context();

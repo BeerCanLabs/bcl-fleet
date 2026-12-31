@@ -66,7 +66,8 @@
     .nameform{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
     .nameform label{flex-basis:100%;font-size:13px;color:#9fd4cc}
     .nameform input{flex:1;min-width:180px;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:12px;padding:10px 14px;color:#fff;font-size:15px}
-    .nameform input:focus{outline:2px solid #14b8a6;border-color:transparent}
+    .nameform textarea{flex:1;min-width:180px;min-height:46px;box-sizing:border-box;resize:vertical;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:12px;padding:10px 14px;color:#fff;font:inherit;font-size:16px}
+    .nameform textarea:focus,.nameform input:focus{outline:2px solid #14b8a6;border-color:transparent}
     .nameform button{background:#14b8a6;color:#04131c;border:0;border-radius:10px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}
     .nameform .err{flex-basis:100%;color:#ffb59a;font-size:13px}
     .chip.keep{border-style:dashed}
@@ -91,7 +92,7 @@
     @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   </style>
 </head>
-<body data-mode="<!--MODE-->">
+<body data-mode="<!--MODE-->" data-product="<!--PRODUCT-ID-->">
   <header class="top">
     <!--WORDMARK-->
     <span class="who"><!--SWITCH--><span id="who"><!--WHO--></span></span>
@@ -128,6 +129,14 @@
           <li data-check="people">Tech lead and product manager</li>
         </ul>
 <!--/PRODUCT-->
+<!--IDEA-->
+        <h2>Your idea</h2>
+        <ul class="checks" id="idea-checks">
+          <li data-check="told">You tell Flo what you need</li>
+          <li data-check="confirmed">You confirm her summary</li>
+          <li data-check="drawn">Archie draws the map</li>
+        </ul>
+<!--/IDEA-->
       </aside>
       <div class="chat-stage">
         <section class="chat" aria-label="Chat with Flo">

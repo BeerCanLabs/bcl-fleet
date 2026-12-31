@@ -193,6 +193,8 @@ export class FakeFactory {
   private addonSettled = new Set<string>();
   /** The body of every PUT /api/v1/addons/:name, in order. */
   readonly addonPutBodies: Array<Record<string, unknown>> = [];
+  /** Every policy is refused for this reason. */
+  refusePolicy = '';
   /** Called before a policy write is judged, for a test to change the policy in between. */
   beforePolicyWrite?: (id: string) => void;
   /** Add-on calls each registered skill version declares: `METHOD path`, by add-on. */
@@ -580,6 +582,7 @@ export class FakeFactory {
       if (method === 'GET') return this.json(res, 200, { ...a.policy, revision: `p1:${a.policyWrites ?? 0}` });
       this.beforePolicyWrite?.(a.id);
       const { revision, ...policy } = body;
+      if (this.refusePolicy) return this.json(res, 409, { error: this.refusePolicy });
       if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
       // As the factory does: one env name outside its prefix refuses the whole policy.
       const oddEnv = Object.keys((policy.env as object | undefined) ?? {}).find((name) => !name.startsWith('SDLC_'));

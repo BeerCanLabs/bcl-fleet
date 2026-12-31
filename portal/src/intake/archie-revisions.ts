@@ -15,6 +15,12 @@ import { parseDataFile } from '../kept-file.ts';
 export interface ArchieRevisionRecord {
   id: string;
   productId: string;
+  /** What a person wrote to Archie on the map's page, when this is a turn of that talk and not comments that were sent. */
+  said?: string;
+  /** What Archie answered to it. */
+  answer?: string;
+  /** The product's team on the factory. */
+  teamId?: string;
   mapId: string;
   /** The revision the comments were on. */
   fromRevision: number;
@@ -109,6 +115,16 @@ export class ArchieRevisionStore {
 
   latestForMap(productId: string, mapId: string): ArchieRevisionRecord | null {
     return this.listForMap(productId, mapId).at(-1) ?? null;
+  }
+
+  /** The latest time comments were sent. */
+  latestSent(productId: string, mapId: string): ArchieRevisionRecord | null {
+    return this.listForMap(productId, mapId).findLast((r) => r.said === undefined) ?? null;
+  }
+
+  /** The talk with Archie on this map, a turn each. */
+  talk(productId: string, mapId: string): ArchieRevisionRecord[] {
+    return this.listForMap(productId, mapId).filter((r) => r.said !== undefined);
   }
 
   listForProduct(productId: string): ArchieRevisionRecord[] {

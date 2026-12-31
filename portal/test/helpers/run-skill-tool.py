@@ -18,5 +18,6 @@ if skill == "flow-ops":
     import flow_next
     ahead = float(os.environ.get("CHAIN_CLOCK") or 0)
     flow_next._now = lambda: time.time() + ahead
+    flow_next.TURN_LOOK_SECONDS = 0.05
     flow_next.WAIT_SECONDS, flow_next.LOOK_SECONDS, flow_next.NO_CHECKS_SECONDS = float(os.environ.get("CHAIN_WAIT") or 60), 0.05, 0.3
 print(next(t for t in module.tools() if t["name"] == tool)["handler"](json.load(sys.stdin), {}))

@@ -1,4 +1,4 @@
-// Apply a plan through the factory API only. Re-reads live state before each write. Never deletes.
+// Apply a plan through the factory API only. Looks before it creates, and writes a policy only as it was read for the plan. Never deletes.
 
 import type { FactoryTransport } from './factory.ts';
 import { redact } from './secrets.ts';
@@ -34,12 +34,6 @@ export interface ApplyResult {
   record: LastApplied;
 }
 
-async function getPolicy(t: FactoryTransport, id: string): Promise<Record<string, unknown>> {
-  const r = await t.request('GET', `/api/v1/agents/${encodeURIComponent(id)}/policy?include=revision`);
-  if (r.status !== 200) throw new Error(`could not read policy for ${id} (HTTP ${r.status})`);
-  return r.body as Record<string, unknown>;
-}
-
 /**
  * The factory's error text, safe to print: the token in use and any secret-shaped value are replaced.
  * A factory controls this text and could repeat the token the command signed in with.
@@ -67,11 +61,10 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     return 'created';
   }
   if (w.kind === 'policy') {
-    const live = await getPolicy(t, w.id);
-    const revision = live.revision;
-    const body = { ...w.policy, ...(typeof revision === 'string' ? { revision } : {}) };
-    const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/policy`, body);
-    if (put.status === 409) throw new Error(`policy for ${w.id} changed since the plan; re-run to re-plan`);
+    // The revision is the one the plan read (factory.ts). A newer one here would write over what was added since, such as
+    // what a product got on the factory in between.
+    const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/policy`, w.policy);
+    if (put.status === 409 && (!errorOf(put.body) || errorOf(put.body) === 'policy_revision_conflict')) throw new Error(`policy for ${w.id} changed since the plan; re-run to re-plan`);
     if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status}${errorOf(put.body) ? `, ${safeFactoryError(errorOf(put.body), tokens)}` : ''})`);
     return 'updated';
   }

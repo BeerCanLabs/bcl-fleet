@@ -122,6 +122,14 @@ export class MapCommentStore {
     this.save(productId);
   }
 
+  /** Comments not sent to Archie yet go on to the map's next revision, so that they can still be sent. */
+  carryUnsent(productId: string, mapId: string, from: number, to: number): void {
+    this.load(productId);
+    const moved = (this.comments.get(key(productId, mapId)) ?? []).filter((c) => (c.revision ?? 1) === from && !c.sentToArchie);
+    for (const comment of moved) comment.revision = to;
+    if (moved.length) this.save(productId);
+  }
+
   add(opts: {
     productId: string;
     mapId: string;

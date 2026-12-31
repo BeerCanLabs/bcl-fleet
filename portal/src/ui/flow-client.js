@@ -1,6 +1,7 @@
 // Flo's guided setup chat. Fixed questions, no model. Every answer is a structured control:
 // buttons, pick lists, multi-selects, a confirm button, or a labelled name field for one name.
-// There is no free-text answer box. Every portal call uses the signed-in session cookie.
+// There is no free-text answer box. Only the chat about an idea (the last part of this file) has one: there Flo herself answers.
+// Every portal call uses the signed-in session cookie.
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
@@ -22,7 +23,9 @@
   var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
   // Two screens share this chat (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"):
   // fleet setup at /ui/setup for the fleet admin, and product onboarding at /ui/setup/product for a product team.
-  var MODE = document.body && document.body.getAttribute && document.body.getAttribute('data-mode') === 'product' ? 'product' : 'fleet';
+  // The chat about an idea is on the same page at /ui/products/<id>/chat.
+  var MODE = (document.body && document.body.getAttribute && document.body.getAttribute('data-mode')) || 'fleet';
+  if (MODE !== 'product' && MODE !== 'idea') MODE = 'fleet';
   var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', READINESS_PAGE = '/ui/setup?readiness=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
   function goTo(path) { location.href = path; }
   var ctx = null;
@@ -867,6 +870,9 @@
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
+  function hasTeamsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'setup-approval' && r.canAllow; }); }
+  function teamsMissing() { return hasTeamsAction() && (readinessItem('setup-approval') || {}).state !== 'ready'; }
+  var TEAMS_LABEL = 'Give each product its own team';
   var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
   var letCodyWork = async function () {
@@ -884,6 +890,7 @@
       var id = ctx.readiness[i].id;
       if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowOnce('/portal-api/agent-jobs'); } };
       if (id === 'flow-hook' && hasFlowHookAction()) return { label: FLOW_HOOK_LABEL, cls: 'primary', go: function () { return allowOnce('/portal-api/flow-hook'); } };
+      if (id === 'setup-approval' && teamsMissing()) return { label: TEAMS_LABEL, cls: 'primary', go: showSetupApproval };
       if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
     }
     return null;
@@ -899,6 +906,7 @@
     }
     var jobs = hasAgentJobsAction();
     if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
+    if (hasTeamsAction()) list.push({ label: teamsMissing() ? TEAMS_LABEL : 'See how products get their team', go: showSetupApproval });
     if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -937,6 +945,79 @@
     say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
     await refreshContext();
     showReadiness();
+    markAsk();
+  }
+
+  // One approval for all products (docs/factory-teams.md): each gets its own team on the factory, now and later.
+  async function sendApproval(method, path, body) {
+    if (busy) return;
+    busy = true;
+    var r = await api(method, '/portal-api/setup-approval' + path, body || {});
+    busy = false;
+    say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    await refreshContext();
+    await showSetupApproval();
+  }
+  // Teams for many products take longer than one request: it shows how far it is until it has ended.
+  function followTeams(going) {
+    var line = say('');
+    var tell = function (g) { line.textContent = 'Giving each product its team: ' + g.done + ' of ' + g.total + ' done. It goes on when you leave this page.'; };
+    tell(going);
+    chips([backToReadiness()]);
+    markAsk();
+    var run = ++following;
+    var look = async function () {
+      if (run !== following || step !== 'readiness') return;
+      var r = await api('GET', '/portal-api/setup-approval', undefined, true);
+      if (run !== following || step !== 'readiness') return;
+      if (r.status === 200 && r.body && !r.body.going) return showSetupApproval();
+      if (r.status === 200 && r.body) tell(r.body.going);
+      window.setTimeout(look, 3000);
+    };
+    window.setTimeout(look, 3000);
+  }
+  async function showSetupApproval() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/setup-approval', undefined, true);
+    var v = r.body;
+    if (r.status !== 200 || !v || v.state === 'too-old' || v.state === 'not-an-addon' || v.state === 'unread') {
+      say((v && v.message) || 'I couldn\'t read this from the factory just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var approved = v.state === 'approved';
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Each product gets its own team on the factory. Its jobs do not wait for other products, and what an agent learns for one product is not known to another. A fleet admin approves this once; after that a new product needs no admin for it.'));
+    var ul = el('ul', 'status');
+    v.agents.forEach(function (a) {
+      var li = el('li');
+      li.appendChild(el('strong', '', a.agent));
+      li.appendChild(el('small', '', 'works for each product\'s team' + (a.jobs.length ? ' and starts ' + a.jobs.join(', ') + ' in the product\'s repos' : '') + (a.repos && (v.cody || !approved) ? ' and in the product\'s repos' : '')));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    if (v.approvedBy) say('Approved by ' + v.approvedBy + (v.approvedAt ? ' on ' + v.approvedAt.slice(0, 10) : '') + '. Normal is up to ' + v.perDay + ' new products in 24 hours; ' + (v.addedToday || 0) + ' were added in the last 24 hours.');
+    if (v.message) say(v.message);
+    if (v.going) return followTeams(v.going);
+    if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
+    if (v.missing.length) say('Not finished: ' + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: 'warn' });
+    var list = [];
+    if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
+    if (!approved || v.missing.length || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
+    if (v.approvedBy) list.push({ label: 'Withdraw the approval', go: function () {
+      say('Products that have their team keep it, and their work goes on. A new product then waits until a fleet admin approves again, and so does another repo or another person for one that is there. Withdraw?');
+      chips([{ label: 'Withdraw', go: function () { return sendApproval('DELETE', ''); } }, { label: 'Keep it', cls: 'primary', go: showSetupApproval }]);
+      markAsk();
+    } });
+    list.push(backToReadiness());
+    if (!approved) say('How many new products in 24 hours are normal? When more are added, new ones pause until an admin looks. ' + v.perDay + ' is set when you press Approve; type another number to approve with that.');
+    chips(list);
+    nameField({
+      label: 'New products in 24 hours', max: 3, placeholder: String(v.perDay), button: approved ? 'Change' : 'Approve with this',
+      check: function (n) { return /^[1-9][0-9]{0,2}$/.test(n) && Number(n) <= 500 ? '' : 'Enter a whole number from 1 to 500.'; },
+      go: function (n) { return sendApproval('PUT', '', { perDay: Number(n) }); },
+    });
     markAsk();
   }
 
@@ -2332,6 +2413,121 @@
     return envAsk(ENV[q] ? q : 'start');
   }
 
+  // ---------------------------------------------------------------- the chat about an idea
+  // The conversation is kept by the portal, for the whole team of the product (docs/archie-intent-map.md, section 12). This only
+  // shows it and says what the person chose.
+  var idea = { url: '', shown: 0, wait: null, tries: 0 };
+  function ideaForm(label, button, action) {
+    var form = el('form', 'nameform');
+    var field = el('label', '', label);
+    var text = el('textarea');
+    text.id = field.htmlFor = 'idea-text';
+    text.maxLength = 4000;
+    text.setAttribute('rows', '2');
+    var btn = el('button', '', button);
+    btn.type = 'submit';
+    [field, text, btn].forEach(function (n) { form.appendChild(n); });
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (text.value.trim()) ideaPost({ action: action, message: text.value });
+    });
+    text.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+    });
+    answersEl.appendChild(form);
+    if (text.focus) text.focus({ preventScroll: true });
+    scroll();
+  }
+  function summaryBox(s) {
+    var b = el('div', 'msg flow recap');
+    b.setAttribute('data-summary', String(s.version));
+    b.appendChild(el('strong', '', s.summary.title));
+    var dl = el('dl');
+    [['Who it is for', [s.summary.who]], ['What they can do', s.summary.can], ['Not included', s.summary.notIncluded.length ? s.summary.notIncluded : ['Nothing was named']], ['Done when', s.summary.doneWhen]].forEach(function (row) {
+      dl.appendChild(el('dt', '', row[0]));
+      var dd = el('dd');
+      row[1].forEach(function (t) { dd.appendChild(el('div', '', t)); });
+      dl.appendChild(dd);
+    });
+    b.appendChild(dl);
+    if (s.confirmedAt) b.appendChild(el('small', '', 'Version ' + s.version + ', confirmed by ' + s.confirmedBy + ' on ' + s.confirmedAt.slice(0, 16).replace('T', ' ') + ' UTC'));
+    log.appendChild(b);
+  }
+  function showIdea(v) {
+    if (idea.wait) idea.wait.remove();
+    idea.wait = null;
+    // Another chat was started, or a summary shown before is confirmed now: show the conversation again.
+    var key = v.messages.length ? v.messages[0].at : '';
+    if (idea.key !== key || idea.step !== v.step || v.messages.length < idea.shown) { log.textContent = ''; idea.shown = 0; }
+    if (!idea.shown) say('Hi, I\'m Flo. What do you need for ' + v.productName + '? Tell me in your own words.');
+    v.messages.slice(idea.shown).forEach(function (m) {
+      if (m.from === 'person') me(m.text); else say(m.text);
+      if (m.summary) summaryBox(m.summary);
+    });
+    idea.shown = v.messages.length;
+    idea.key = key;
+    idea.step = v.step;
+    var n = v.step === 'start' ? 0 : v.step !== 'archie' ? 1 : v.archie.maps.length ? 3 : 2;
+    ['told', 'confirmed', 'drawn'].forEach(function (k, i) { tick(k, i < n); });
+    if (stepEl) stepEl.textContent = n === 3 ? 'Done' : 'Step ' + (n + 1) + ' of 3';
+    if (bar) bar.style.width = Math.round(((n === 3 ? 3 : n + 1) / 3) * 100) + '%';
+    var may = function (action) { return v.actions.indexOf(action) >= 0; };
+    var again = { label: 'Try again', cls: 'primary', silent: true, go: function () { return ideaPost({ action: 'retry' }); } };
+    var fresh = { label: 'Start a new idea', silent: true, go: function () { clearAnswers(); ideaForm('Your new idea', 'Send', 'new'); } };
+    clearAnswers();
+    if (v.step === 'flo') return ideaWait(say('Flo is thinking. Her answer comes here by itself.'));
+    if (v.step === 'failed') say(v.problem, { cls: 'warn' });
+    if (v.step === 'archie') {
+      var a = v.archie, bad = may('retry');
+      var line = say(a.text, { cls: bad ? 'warn' : '', links: a.maps.map(function (m) { return { label: 'Draft intent map "' + m.title + '"', url: m.href }; }) });
+      chips(bad ? [again, fresh] : a.maps.length ? [fresh] : []);
+      if (!bad && !a.maps.length && a.state !== 'succeeded') ideaWait(line);
+      return;
+    }
+    if (v.step === 'summary') {
+      var version = v.messages[v.messages.length - 1].summary.version;
+      return chips([
+        { label: 'That\'s right', cls: 'primary', silent: true, go: function () { return ideaPost({ action: 'confirm', version: version }); } },
+        { label: 'Change it', silent: true, go: function () { return ideaPost({ action: 'change' }); } },
+      ]);
+    }
+    if (may('retry')) chips([again, fresh]);
+    ideaForm(v.step === 'start' ? 'Your idea' : 'Your answer', 'Send', 'say');
+  }
+  function ideaWait(line) {
+    idea.wait = line;
+    var mine = ++following;
+    idea.tries += 1;
+    if (typeof window === 'undefined' || !window.setTimeout) return;
+    window.setTimeout(async function () {
+      if (mine !== following) return;
+      var r;
+      try { r = await api('GET', idea.url); } catch (e) { r = { status: 0 }; }
+      if (mine !== following || r.status === 401) return;
+      if (r.status === 200) showIdea(r.body); else ideaWait(line);
+    }, idea.tries < 60 ? 3000 : 15000);
+  }
+  async function ideaPost(body) {
+    if (busy) return;
+    busy = true;
+    var r;
+    try { r = await api('POST', idea.url, body); } catch (e) { r = { status: 0 }; }
+    busy = false;
+    idea.tries = 0;
+    if (r.status === 200) return showIdea(r.body);
+    if (r.status === 401) return;
+    // What was typed stays in its field, unless the chat went on meanwhile.
+    var v = r.body && r.body.chat;
+    if (v && r.status === 409) showIdea(v);
+    say(r.body && r.body.errors ? r.body.errors.join(' ') : 'The portal did not answer. Try again.', { cls: 'warn' });
+  }
+  async function ideaChat() {
+    idea.url = '/portal-api/products/' + encodeURIComponent(document.body.getAttribute('data-product')) + '/chat';
+    var r = await api('GET', idea.url);
+    if (r.status === 200) return showIdea(r.body);
+    if (r.status !== 401) say(r.body && r.body.errors ? r.body.errors.join(' ') : 'The portal did not answer. Reload the page in a moment.', { cls: 'warn' });
+  }
+
   function begin() {
     if (MODE === 'product') {
       say('Hi, I\'m Flo and I\'ll be your scrum master.');
@@ -2368,6 +2564,7 @@
     if (who) who.textContent = ctx.principal || '';
     paintBrand(ctx.company);
     document.body.classList.add('flow-in');
+    if (MODE === 'idea') return ideaChat();
     var moved = moveOldProductAnswers();
     if (moved && MODE !== 'product') say('Your unfinished product answers are kept on product onboarding.', { links: [{ label: 'Go on with your product', url: PRODUCT_PAGE }] });
     // Back from GitHub (or a GitHub App setup page): go straight to the GitHub Apps step.
@@ -2379,6 +2576,8 @@
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
     // A link straight back to fleet readiness, without starting the fleet configuration questions.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]readiness=1(&|$)/.test(location.search)) return showReadiness();
+    // A link straight to the products' teams, from the notice that new products are paused.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]teams=1(&|$)/.test(location.search)) return showSetupApproval();
     // A link straight to the fleet's test product step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
     // From a product's page: what the team still has to say about its repo.
