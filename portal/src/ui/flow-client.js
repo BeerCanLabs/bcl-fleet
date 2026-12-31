@@ -774,12 +774,12 @@
     return dl;
   }
   function fleetRecap() {
-    if (f.new_product.repo_template && f.new_product.repo_visibility === 'internal') return askFleet('templateOrInternal');
     if (cloudCannotBeSaved()) {
       changing = false;
       say('The cloud in these answers is "' + f.cloud.target + '", which can no longer be saved. Pick AWS or Google Cloud (GCP).');
       return askFleet('cloud');
     }
+    if (f.new_product.repo_template && f.new_product.repo_visibility === 'internal') return askFleet('templateOrInternal');
     // DRAFT is required: a recap with no drafting table (such as a session kept from before) asks for it first.
     if (!f.draft.drafting_table) {
       changing = true;
