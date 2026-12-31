@@ -17,6 +17,9 @@ then Flo creates the repo as before, and the same page shows one link for each a
   ([guided-setup.md](guided-setup.md)).
 - **What is left** is read from GitHub, through the factory, each time the page is opened. An app that is on the repo has no
   link any more. An app that is not installed on the organization at all needs an organization owner once.
+- **After GitHub** the person lands on the same page, without GitHub's code in its address. For five minutes, and only for the
+  session that did it, the page says what came of it: whether the repo was created now or in an earlier try, which GitHub
+  account was used, and the result for each app. It says that the person is the repo's admin only when the factory says so.
 - **When GitHub refuses**, the page says why: the person may not create repos, is no admin of the repo, or has to pass the
   organization's single sign-on. When the organization turned off adding repos for repo admins, an owner does it.
 - The company's answer to who may create product repos holds here as well, and only the product's team can use the page.
@@ -32,9 +35,21 @@ The portal starts the step only from its own page, keeps a hash of the state for
 only from the session that started it, and sends the person only to GitHub's authorize page with that state, the exact return
 address and PKCE, and without a scope.
 
+**Before the code is used** the portal looks at everything again, because the person may have been at GitHub for minutes: they are
+still on the product's team, the company still lets them create repos, the repo is still the product's planned one and no other
+product's, and Flo is not working. If not, the code is thrown away and nothing is done. Choosing another repo or name ends
+every authorization that was started for the old one. While a code is being used, Flo is not started and the name stays.
+
+**What is kept.** The product's record holds, for each authorization that was used: the repo, the signed-in person, the GitHub
+account, the time, whether the repo was created, and the result for each app (`repoSetups`).
+
 ## What the factory has to offer
 
 All three routes need the privilege to wake Flo, are answered with `Cache-Control: no-store`, and name agents by id.
+
+**Only through the portal.** The routes accept a person's token only when it was issued to the portal add-on's own client. The
+portal's rules (the product's team, who may create repos, the name and the mark) are not known to the factory, so any other
+client would go around them. A factory that lets another client in has to enforce the same rules itself.
 
 **1. `GET /api/v1/keymaster/agents/<flo>/github-app/repo-setup?org=<org>`**
 
@@ -53,27 +68,44 @@ Any other answer counts as no.
 
 `create` is left out for a repo that is there. Answer: `200 { "authorizeUrl", "state" }`. `authorizeUrl` is GitHub's
 `/login/oauth/authorize` with exactly `client_id`, `redirect_uri`, `state`, `code_challenge` and `code_challenge_method=S256`.
-The factory accepts only the portal add-on's own `redirectUri`, only agents of its registry, and only an organization that
+The factory accepts only the portal add-on's own `redirectUri`, only the fleet's six agents in `apps` (Flo, Archie, Cody, Rev,
+Tessa and Thanos, as this portal's fleet has them; any other agent of the registry is refused), and only an organization that
 Flo's app serves. The state is signed, works once, ends after ten minutes, and binds the person and the whole request, so
 nothing in it can change later. The PKCE verifier stays in the factory.
 
 **3. `POST /api/v1/keymaster/github-app/repo-setup/finish`** with `{ "code", "state" }`, from the same person.
 
+**One at a time for each repo.** While a finish for a repo runs, another one for the same repo waits or is answered `busy`,
+whoever sends it. The portal waits up to 60 seconds for the answer. The factory finishes the work even when the portal has
+stopped waiting, or a later try goes on where it stopped.
+
 1. Exchange the code with the client secret and the verifier. Treat the token and any refresh token as secrets from the first
    moment: never logged, never stored, never in an answer.
 2. With `create`: look for the repo. When it is not there, `POST /orgs/{org}/repos` with `auto_init` (or
-   `POST /repos/{template}/generate`), then set the topics. When it is there **with the same `fleet-made-` topic**, go on: an
-   earlier try made it. When it is there without it, change nothing and answer `repo_exists`.
-3. Without `create`: the person must have `permissions.admin` on the repo, else `not_repo_admin`.
+   `POST /repos/{template}/generate`). **Store the new repo's id durably with its name and the `fleet-made-` topic at once**,
+   before anything else, then set the topics. If that fails, answer `repo_not_marked`. When the repo is there, an earlier try
+   made it if it has the same `fleet-made-` topic, or if its **id** is the one stored for this name and topic. In the second
+   case set the topics now. In any other case change nothing and answer `repo_exists`. The id counts, not the name: a repo that
+   was deleted and made again by someone else is not this one. Nothing is stored about a repo the factory did not create.
+3. For **every** repo that was there before this call, with `create` or without: the person must have `permissions.admin` on it,
+   else `not_repo_admin`. This is checked before any topic is set and any app is added.
 4. For each app: find its installation on the organization with the app's own key. When the repo is not in it,
    `PUT /user/installations/{installation_id}/repositories/{repository_id}` with the person's token. Touch no other repo, no other app,
    and never the choice between all and selected repos. One refusal does not stop the others.
 5. Always, also after a failure: `DELETE /applications/{client_id}/token`, and forget the token.
 
-Answer: `200 { "repo": "acme/widget-shop", "created": true, "apps": [{ "agentId": "acme-cody", "result": "added" }] }`.
-`created` is also true for a repo an earlier try made. `result` is `added`, `already`, `not-installed` or `refused`.
+Answer:
+
+```json
+{ "repo": "acme/widget-shop", "login": "pat-example", "createdNow": true, "madeEarlier": false, "admin": true,
+  "apps": [{ "agentId": "acme-cody", "result": "added" }] }
+```
+
+`login` is the GitHub account the token belongs to, from `GET /user`. `createdNow` is true only when this call created the repo,
+`madeEarlier` only when an earlier try for the same product did; both are false for any other repo. `admin` is true only when
+GitHub said `permissions.admin` for the person on this repo. `result` is `added`, `already`, `not-installed` or `refused`.
 Errors are `{ "error" }` with `may_not_create`, `not_repo_admin`, `sso_required` (with `ssoUrl` from GitHub's `X-GitHub-SSO`
-header), `repo_exists`, `repo_not_marked`, `app_lacks_permission` or `code_refused`. Doing all of it again is safe.
+header), `repo_exists`, `repo_not_marked`, `app_lacks_permission`, `busy` or `code_refused`. Doing all of it again is safe.
 
 **Once for each organization,** on Flo's app only:
 

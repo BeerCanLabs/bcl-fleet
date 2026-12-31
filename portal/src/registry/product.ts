@@ -96,6 +96,18 @@ export interface RepoOwnershipRecord {
   permission?: 'write';
 }
 
+/** Who had the product's repo created, or the fleet's GitHub Apps added to it, with their own GitHub authorization, and what came of it. */
+export interface RepoSetupRecord {
+  repo: string;
+  /** The signed-in person. */
+  by: string;
+  /** The GitHub account they authorized with, as the factory read it from GitHub. Left out when the factory did not say. */
+  githubLogin?: string;
+  at: string;
+  createdNow: boolean;
+  apps: Array<{ name: string; result: string }>;
+}
+
 export interface FlowOnboardingReport {
   repo?: string;
   board?: string;
@@ -157,6 +169,8 @@ export interface Product extends RegistrationInput {
   repoName?: string;
   /** Proof that a repo Flo did not create belongs to this product's team. */
   repoOwnership?: RepoOwnershipRecord;
+  /** Each time someone's GitHub authorization was used for the repo, the newest last. */
+  repoSetups?: RepoSetupRecord[];
   /** Whether the Cody and Rev apps can see the product repo. */
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
@@ -169,6 +183,8 @@ export interface RepoChange {
   repoOwnership?: RepoOwnershipRecord;
   branchProtectionYes?: Product['branchProtectionYes'] | null;
   reposToProve?: string[];
+  /** Added to the ones before it. */
+  repoSetup?: RepoSetupRecord;
 }
 
 export interface NewProductSetupRecord {
@@ -392,6 +408,7 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (change.reposToProve?.length) next.reposToProve = [...change.reposToProve];
     else if (change.reposToProve) delete next.reposToProve;
     if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
+    if (change.repoSetup) next.repoSetups = [...(current.repoSetups ?? []), structuredClone(change.repoSetup)].slice(-50);
     if (change.branchProtectionYes === null) delete next.branchProtectionYes;
     else if (change.branchProtectionYes) next.branchProtectionYes = { ...change.branchProtectionYes };
     this.products.set(productId, next);
