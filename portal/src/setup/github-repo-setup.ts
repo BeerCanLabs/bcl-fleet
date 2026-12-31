@@ -21,6 +21,8 @@ const MAX_PENDING = 500;
 export const FINISH_TIMEOUT_MS = 60_000;
 /** How long the person who came back from GitHub can read what came of it. */
 export const RESULT_TTL_MS = 5 * 60_000;
+/** The longest a product is held for one authorization. After an answer that never came, the factory may still be working. */
+export const HOLD_MS = 5 * 60_000;
 
 /** The page of one product where its repo is created and the fleet's apps are added to it. */
 export const repoSetupPath = (productId: string): string => `/ui/products/${encodeURIComponent(productId)}/github`;
@@ -40,18 +42,33 @@ export interface AppResult { name: string; result: 'added' | 'already' | 'not-in
 export type RepoSetupStart = { kind: 'go'; url: string } | { kind: 'problem'; status: number; message: string };
 export type RepoSetupFinish =
   | { kind: 'done'; repo: string; createdNow: boolean; madeEarlier: boolean; admin: boolean; login?: string; apps: AppResult[] }
-  | { kind: 'problem'; message: string; repoExists?: true; ssoUrl?: string };
+  | {
+    kind: 'problem'; message: string; repoExists?: true; ssoUrl?: string; login?: string; createdNow?: boolean;
+    /** The authorization was used, and this is what came of it. Left out when nothing was done with it. */
+    used?: string;
+    /** No answer came, so the factory may still be working. */
+    unanswered?: true;
+  };
 
 /** What came of it, for the page the person lands on. */
 export interface RepoSetupOutcome {
+  /** The repo it is about. It says nothing about another one. */
+  repo: string;
   finish: RepoSetupFinish;
   /** Flo was started after it: empty, or why she did not start. */
   flo?: string;
   /** Her app is not on the repo yet. */
   floWaits?: true;
+  /** The product's record could not be written. */
+  notKept?: true;
 }
 
-export interface Pending { sessionId: string; productId: string; repo: string; create: boolean; apps: Array<{ id: string; name: string }>; at: number }
+export interface Pending {
+  sessionId: string; productId: string; repo: string; create: boolean; apps: Array<{ id: string; name: string }>; at: number;
+  /** Why it cannot be finished any more: its code is used already, or the product's repo was changed. */
+  over?: 'taken' | RepoChanged;
+}
+type RepoChanged = 'renamed' | 'other-repo';
 
 /** What is said for the factory's error codes. The factory's own text is not shown. */
 function problemText(error: string, repo: string): string | undefined {
@@ -63,11 +80,23 @@ function problemText(error: string, repo: string): string | undefined {
     repo_exists: `A repo named ${repo} already exists and was not made for this product, so nothing in it was changed.`,
     repo_not_marked: `${repo} was created, but it could not be marked as this product's yet. Do this step again: it goes on with the same repo.`,
     app_lacks_permission: 'Flo\'s GitHub App does not have the permissions for this step yet. A fleet admin adds them on GitHub.',
-    busy: `Someone else is doing this step for ${repo} right now. Look again in a minute.`,
+    busy: `Someone else is doing this step for ${repo} right now, so nothing was done for you. Try again in a few minutes.`,
+    repo_missing: `GitHub shows no repo ${repo}, so no app was added. Check that it is there and that you may see it.`,
+    template_failed: `${repo} could not be made from the company's template repo. A fleet admin checks the template, and that you may read it.`,
+    github_unavailable: 'GitHub is not answering or asks to wait. What is done already is kept. Try again in a few minutes.',
+    state_invalid: 'This step took too long or was used already, so nothing was done. Start again.',
+    not_ready: 'The factory is not ready for this step, so nothing was done. A fleet admin looks at the factory.',
+    forbidden: 'The factory does not let you do this step, so nothing was done. Ask a fleet admin.',
+    bad_input: 'The factory did not accept this step, so nothing was done. Tell a fleet admin.',
     code_refused: 'GitHub did not accept the authorization, or it took too long. Start again.',
   };
   return Object.hasOwn(texts, error) ? texts[error] : undefined;
 }
+
+/** Refusals that come before anything is done with the person's authorization. */
+const NOT_USED = new Set(['busy', 'state_invalid', 'not_ready', 'forbidden', 'bad_input', 'code_refused']);
+/** What a refusal without a code of the contract means. */
+const BY_STATUS: Record<number, string> = { 400: 'bad_input', 401: 'forbidden', 403: 'forbidden', 409: 'busy', 503: 'not_ready' };
 
 export class GitHubRepoSetup {
   private readonly factory: FactoryReadiness;
@@ -76,8 +105,8 @@ export class GitHubRepoSetup {
   private readonly now: () => number;
   private readonly finishTimeoutMs: number;
   private readonly pending = new Map<string, Pending>();
-  private readonly finishing = new Set<string>();
-  private readonly outcomes = new Map<string, { at: number; outcome: RepoSetupOutcome }>();
+  private readonly held = new Map<string, { until: number; unanswered: boolean }>();
+  private readonly outcomes = new Map<string, { at: number; productId: string; outcome: RepoSetupOutcome }>();
 
   constructor(opts: { factory: FactoryReadiness; publicBase: string; githubOrigin?: string; now?: () => number; finishTimeoutMs?: number }) {
     this.finishTimeoutMs = opts.finishTimeoutMs ?? FINISH_TIMEOUT_MS;
@@ -120,61 +149,94 @@ export class GitHubRepoSetup {
   waiting(session: PortalSession, state: string): Pending | null {
     this.sweep();
     const p = state ? this.pending.get(hash(state)) : undefined;
-    return p && p.sessionId === session.id ? p : null;
+    return p && !p.over && p.sessionId === session.id ? p : null;
+  }
+
+  /** Why this session's step with this state cannot be finished any more, while that is known. */
+  over(session: PortalSession, state: string): { productId: string; why: 'working' | RepoChanged } | null {
+    this.sweep();
+    const p = state ? this.pending.get(hash(state)) : undefined;
+    if (!p?.over || p.sessionId !== session.id) return null;
+    if (p.over !== 'taken') return { productId: p.productId, why: p.over };
+    return this.busy(p.productId) ? { productId: p.productId, why: 'working' } : null;
   }
 
   /** The state is used up. Nothing is asked of the factory. */
   drop(state: string): void { this.pending.delete(hash(state)); }
 
-  /** The product's repo was changed: who is at GitHub for it now starts again. */
-  forget(productId: string): void {
-    for (const [k, v] of this.pending) if (v.productId === productId) this.pending.delete(k);
+  /** The product's repo was changed: who is at GitHub for it now starts again, and what came of the old one is not shown. */
+  forget(productId: string, why: RepoChanged): void {
+    for (const p of this.pending.values()) if (p.productId === productId && !p.over) p.over = why;
+    for (const [k, v] of this.outcomes) if (v.productId === productId) this.outcomes.delete(k);
   }
 
-  /** Whether someone's authorization is being used for the product right now. */
-  busy(productId: string): boolean { return this.finishing.has(productId); }
+  /** Whether someone's authorization is being used for the product, as far as is known. Ends by itself. */
+  busy(productId: string): boolean { return this.holds(productId) !== null; }
+
+  /** What holds the product: a call that is running, or one whose answer never came. */
+  holds(productId: string): { unanswered: boolean; msLeft: number } | null {
+    this.sweep();
+    const h = this.held.get(productId);
+    return h ? { unanswered: h.unanswered, msLeft: h.until - this.now() } : null;
+  }
 
   /**
-   * Takes the started step, once, and marks the product busy until `release`. Call it under the product's lock, after
-   * everything about the product was checked again. Null when it is gone or the product is busy.
+   * Takes the started step, once, and holds the product until `release`. Call it under the product's lock, after
+   * everything about the product was checked again. Null when it is gone or the product is held.
    */
   take(session: PortalSession, state: string): Pending | null {
     const p = this.waiting(session, state);
-    if (!p || this.finishing.has(p.productId)) return null;
-    this.drop(state);
-    this.finishing.add(p.productId);
+    if (!p || this.busy(p.productId)) return null;
+    p.over = 'taken';
+    this.held.set(p.productId, { until: this.now() + HOLD_MS, unanswered: false });
     return p;
   }
 
-  release(productId: string): void { this.finishing.delete(productId); }
+  release(productId: string): void { this.held.delete(productId); }
+
+  /** No answer came. The product stays held for the rest of its time, because the factory may still be working. */
+  leaveHeld(productId: string): void {
+    const h = this.held.get(productId);
+    if (h) h.unanswered = true;
+  }
 
   /** Hands the code to the factory, which does what was asked for with it. */
   async finish(session: PortalSession, p: Pending, back: { code: string; state: string }): Promise<RepoSetupFinish> {
-    const no = (message: string, more: { repoExists?: true; ssoUrl?: string } = {}): RepoSetupFinish => ({ kind: 'problem', message, ...more });
-    const res = await this.factory.post(session, '/api/v1/keymaster/github-app/repo-setup/finish', { code: back.code, state: back.state }, this.finishTimeoutMs);
-    if (!res) return no(`The factory did not answer, so it is not known what was done for ${p.repo}. Try again: what is done already is kept.`);
-    const b = rec(res.body);
-    if (res.status !== 200) {
-      const error = String(b.error ?? '');
-      const ssoUrl = error === 'sso_required' ? githubSsoUrl(b.ssoUrl, this.github, p.repo.split('/')[0]!) : '';
-      return no(problemText(error, p.repo) ?? `The factory could not finish this step for ${p.repo}. Try again: what is done already is kept.`,
-        { ...(error === 'repo_exists' && p.create ? { repoExists: true as const } : {}), ...(ssoUrl ? { ssoUrl } : {}) });
+    const res = await this.factory.post(session, '/api/v1/keymaster/github-app/repo-setup/finish', { code: back.code, state: back.state }, this.finishTimeoutMs).catch(() => null);
+    const b = rec(res?.body);
+    const said = typeof b.code === 'string' ? b.code : typeof b.error === 'string' ? b.error : '';
+    const known = problemText(said, p.repo) !== undefined;
+    // An answer of something in between, such as a gateway that gave up, says nothing about the factory's work.
+    if (!res || (res.status >= 500 && res.status !== 503 && !said)) {
+      return { kind: 'problem', used: 'no_answer', unanswered: true, message: `The factory's answer did not arrive, so it is not known what was done for ${p.repo}. The factory may still be working on it.` };
     }
-    if (!sameRepo(typeof b.repo === 'string' ? b.repo : '', p.repo)) return no('The factory answered about another repo, so nothing was recorded.');
+    const login = typeof b.login === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(b.login) ? b.login : undefined;
+    const who = login ? { login } : {};
+    if (res.status !== 200 || said) {
+      const code = known ? said : said ? 'unknown' : BY_STATUS[res.status] ?? 'unknown';
+      const ssoUrl = code === 'sso_required' ? githubSsoUrl(b.ssoUrl, this.github, p.repo.split('/')[0]!) : '';
+      return {
+        kind: 'problem', message: problemText(code, p.repo) ?? `The factory could not finish this step for ${p.repo}. Try again: what is done already is kept.`, ...who,
+        ...(NOT_USED.has(code) ? {} : { used: code, createdNow: b.createdNow === true }),
+        ...(code === 'repo_exists' && p.create ? { repoExists: true as const } : {}), ...(ssoUrl ? { ssoUrl } : {}),
+      };
+    }
+    if (!sameRepo(typeof b.repo === 'string' ? b.repo : '', p.repo)) {
+      return { kind: 'problem', used: 'answer_unclear', message: `The factory answered about another repo, so it is not known what was done for ${p.repo}. Try again: what is done already is kept.` };
+    }
     const rows = (Array.isArray(b.apps) ? b.apps : []).map(rec);
     const apps = p.apps.map(({ id, name }): AppResult => {
-      const said = rows.find((r) => r.agentId === id)?.result;
-      return { name, result: (['added', 'already', 'not-installed', 'refused'] as const).find((r) => r === said) ?? 'unknown' };
+      const result = rows.find((r) => r.agentId === id)?.result;
+      return { name, result: (['added', 'already', 'not-installed', 'refused'] as const).find((r) => r === result) ?? 'unknown' };
     });
-    const login = typeof b.login === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(b.login) ? b.login : undefined;
-    return { kind: 'done', repo: p.repo, createdNow: b.createdNow === true, madeEarlier: b.createdNow !== true && b.madeEarlier === true, admin: b.admin === true, ...(login ? { login } : {}), apps };
+    return { kind: 'done', repo: p.repo, createdNow: b.createdNow === true, madeEarlier: b.createdNow !== true && b.madeEarlier === true, admin: b.admin === true, ...who, apps };
   }
 
   /** Kept for the session that did it, so that the address with GitHub's code in it is left at once. */
   keep(session: PortalSession, productId: string, outcome: RepoSetupOutcome): void {
     this.sweep();
     while (this.outcomes.size >= MAX_PENDING) this.outcomes.delete(this.outcomes.keys().next().value as string);
-    this.outcomes.set(`${session.id} ${productId}`, { at: this.now(), outcome });
+    this.outcomes.set(`${session.id} ${productId}`, { at: this.now(), productId, outcome });
   }
 
   outcome(session: PortalSession, productId: string): RepoSetupOutcome | undefined {
@@ -188,6 +250,7 @@ export class GitHubRepoSetup {
   private sweep(): void {
     for (const [k, v] of this.pending) if (this.now() - v.at > PENDING_TTL_MS) this.pending.delete(k);
     for (const [k, v] of this.outcomes) if (this.now() - v.at > RESULT_TTL_MS) this.outcomes.delete(k);
+    for (const [k, v] of this.held) if (this.now() >= v.until) this.held.delete(k);
   }
 }
 

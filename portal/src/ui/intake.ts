@@ -166,6 +166,8 @@ export function repoSetupPage(opts: {
   /** What came of the authorization this person gave a moment ago. */
   outcome?: RepoSetupOutcome;
   problem?: string;
+  /** Someone's authorization is being used for the repo now, or its answer never came. Nothing can be started meanwhile. */
+  working?: { unanswered: boolean; msLeft: number };
 }): string {
   const p = opts.product;
   const here = p ? escapeHtml(repoSetupPath(p.productId)) : '';
@@ -182,7 +184,7 @@ export function repoSetupPage(opts: {
   const went = opts.outcome?.finish;
   const missing = (opts.apps ?? []).filter((x) => x.state === 'missing');
   if (went?.kind === 'problem') {
-    parts.push(alert(went.message));
+    parts.push(alert(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', opts.outcome!.flo ? alert(opts.outcome!.flo) : '');
     if (went.ssoUrl) parts.push(`<p><a href="${escapeHtml(went.ssoUrl)}">Authorize single sign-on on GitHub</a></p>`);
     if (p && went.repoExists) parts.push(`<p><a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Decide about the repo</a></p>`);
   } else if (went) {
@@ -193,7 +195,12 @@ export function repoSetupPage(opts: {
       opts.outcome!.flo ? alert(opts.outcome!.flo, carryOn) : '', list(went.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)),
       opts.outcome!.floWaits && !opts.going ? '<p>Flo starts once her app is on the repo. Do this step again then.</p>' : '');
   }
-  if (opts.problem) {
+  if (opts.outcome?.notKept) parts.push(alert('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
+  if (opts.working) {
+    const minutes = Math.max(1, Math.ceil(opts.working.msLeft / 60_000));
+    parts.push(opts.working.unanswered ? `<p>The factory did not say whether it is done with the product's repo, so nothing else is started for it now. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.</p>`
+      : `<p>The product's repo is being set up on GitHub now. This can take a minute. The result is on <a href="${here}">this step's page</a> when it is done.</p>`);
+  } else if (opts.problem) {
     parts.push(alert(opts.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
   } else {
     if (opts.apps && (!opts.create || missing.length || opts.apps.some((x) => x.state === 'not-installed'))) {

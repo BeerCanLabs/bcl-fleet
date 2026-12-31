@@ -104,7 +104,10 @@ export interface RepoSetupRecord {
   /** The GitHub account they authorized with, as the factory read it from GitHub. Left out when the factory did not say. */
   githubLogin?: string;
   at: string;
-  createdNow: boolean;
+  /** Left out when no clear answer came. */
+  createdNow?: boolean;
+  /** Why it did not work: a code of docs/github-repo-setup.md, `no_answer`, `answer_unclear` or `unknown`. */
+  refused?: string;
   apps: Array<{ name: string; result: string }>;
 }
 

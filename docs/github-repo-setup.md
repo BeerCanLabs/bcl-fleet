@@ -38,10 +38,16 @@ address and PKCE, and without a scope.
 **Before the code is used** the portal looks at everything again, because the person may have been at GitHub for minutes: they are
 still on the product's team, the company still lets them create repos, the repo is still the product's planned one and no other
 product's, and Flo is not working. If not, the code is thrown away and nothing is done. Choosing another repo or name ends
-every authorization that was started for the old one. While a code is being used, Flo is not started and the name stays.
+every authorization that was started for the old one, and what came of the old one is not shown any more. While a code is being
+used, nothing wakes Flo for the product, its repo and name stay, and the page says that it is working. The fleet's test product
+always gets its repo from Flo.
+
+**When the factory's answer does not arrive,** the factory may still be working. The portal then holds the product until five
+minutes after the code was sent, says so, and says when to try again. After that the product is free by itself.
 
 **What is kept.** The product's record holds, for each authorization that was used: the repo, the signed-in person, the GitHub
-account, the time, whether the repo was created, and the result for each app (`repoSetups`).
+account, the time, whether the repo was created, and the result for each app, or the code of the refusal (`repoSetups`). An
+authorization that was not used, for example because the factory was busy, is not in it.
 
 ## What the factory has to offer
 
@@ -75,37 +81,75 @@ nothing in it can change later. The PKCE verifier stays in the factory.
 
 **3. `POST /api/v1/keymaster/github-app/repo-setup/finish`** with `{ "code", "state" }`, from the same person.
 
-**One at a time for each repo.** While a finish for a repo runs, another one for the same repo waits or is answered `busy`,
-whoever sends it. The portal waits up to 60 seconds for the answer. The factory finishes the work even when the portal has
-stopped waiting, or a later try goes on where it stopped.
+**One at a time for each repo.** While a finish for a repo runs, another one for the same repo is answered `409 busy`, whoever
+sends it. That does not use up its state. The portal waits up to 60 seconds for the answer. The factory finishes the work even
+when the portal has stopped waiting, or a later try goes on where it stopped.
 
-1. Exchange the code with the client secret and the verifier. Treat the token and any refresh token as secrets from the first
-   moment: never logged, never stored, never in an answer.
-2. With `create`: look for the repo. When it is not there, `POST /orgs/{org}/repos` with `auto_init` (or
-   `POST /repos/{template}/generate`). **Store the new repo's id durably with its name and the `fleet-made-` topic at once**,
-   before anything else, then set the topics. If that fails, answer `repo_not_marked`. When the repo is there, an earlier try
-   made it if it has the same `fleet-made-` topic, or if its **id** is the one stored for this name and topic. In the second
-   case set the topics now. In any other case change nothing and answer `repo_exists`. The id counts, not the name: a repo that
-   was deleted and made again by someone else is not this one. Nothing is stored about a repo the factory did not create.
-3. For **every** repo that was there before this call, with `create` or without: the person must have `permissions.admin` on it,
-   else `not_repo_admin`. This is checked before any topic is set and any app is added.
-4. For each app: find its installation on the organization with the app's own key. When the repo is not in it,
-   `PUT /user/installations/{installation_id}/repositories/{repository_id}` with the person's token. Touch no other repo, no other app,
-   and never the choice between all and selected repos. One refusal does not stop the others.
-5. Always, also after a failure: `DELETE /applications/{client_id}/token`, and forget the token.
+1. **Exchange the code** with the client secret and the verifier. Treat the token and any refresh token as secrets from the first
+   moment: never logged, never stored, never in an answer. Read the person's login from `GET /user`.
+2. **Find the repo,** with the person's token and also with the installation token of the setup agent (Flo) where there is one,
+   because each may see a repo that the other does not.
+   - **It is not there, and `create` is asked.** First **store the intent durably**: the request, the person, owner and name, the
+     `fleet-made-` mark, and the time, taken from the `Date` header of GitHub's answer. Then `POST /orgs/{org}/repos` with
+     `auto_init`, or `POST /repos/{template}/generate`. Store the new repo's id with the intent as soon as GitHub gives it. When
+     GitHub says that the name already exists, answer `repo_exists`.
+   - **It is not there, and `create` is not asked:** `repo_missing`.
+   - **It is there, and `create` is asked.** It is this product's when it has the same mark, or when its **id** is the one stored
+     for this owner, name and mark. When an intent is stored without an id, the answer to the create call was lost. Then the
+     **same person** may adopt a repo without any mark, only if it was created after the intent was stored, the person is its
+     admin, it has no commits beyond the one GitHub makes or those of the template, and no other product holds it. In every
+     other case change nothing and answer `repo_exists`.
+   - **It is there, and `create` is not asked:** go on with it.
+3. **Check the admin.** For every repo that was there before this call, with `create` or without, the person must have
+   `permissions.admin`, else `not_repo_admin`.
+4. **Set the topics,** only with `create` and when they are not there yet. When it fails: `repo_not_marked`, and a later try
+   finishes it.
+5. **Add the apps.** For each: find its installation on the organization with the app's own key. When the repo is not in it,
+   `PUT /user/installations/{installation_id}/repositories/{repository_id}` with the person's token. Touch no other repo, no other
+   app, and never the choice between all and selected repos. One refusal does not stop the others.
+6. **Always,** also after a failure: `DELETE /applications/{client_id}/token`, and forget the token.
 
-Answer:
+The answer once the code was sent to GitHub is **`200`**, also for a refusal, which adds `code`:
 
 ```json
 { "repo": "acme/widget-shop", "login": "pat-example", "createdNow": true, "madeEarlier": false, "admin": true,
   "apps": [{ "agentId": "acme-cody", "result": "added" }] }
 ```
 
-`login` is the GitHub account the token belongs to, from `GET /user`. `createdNow` is true only when this call created the repo,
-`madeEarlier` only when an earlier try for the same product did; both are false for any other repo. `admin` is true only when
-GitHub said `permissions.admin` for the person on this repo. `result` is `added`, `already`, `not-installed` or `refused`.
-Errors are `{ "error" }` with `may_not_create`, `not_repo_admin`, `sso_required` (with `ssoUrl` from GitHub's `X-GitHub-SSO`
-header), `repo_exists`, `repo_not_marked`, `app_lacks_permission`, `busy` or `code_refused`. Doing all of it again is safe.
+```json
+{ "repo": "acme/widget-shop", "login": "pat-example", "createdNow": false, "madeEarlier": false, "admin": false,
+  "apps": [], "code": "not_repo_admin" }
+```
+
+`login` is the GitHub account the token belongs to, and is left out only when it is not known. `createdNow` is true only when
+this call created the repo, `madeEarlier` only when an earlier try for the same product did; both are false for any other repo.
+`admin` is true only when GitHub said `permissions.admin` for the person on this repo. `result` is `added`, `already`,
+`not-installed` or `refused`. An answer with a `code` is never a success. Doing all of it again is safe.
+
+**Statuses and codes.** With any status but `200` nothing was done, and the body is `{ "error": "<code>" }`. `start` uses the same
+ones, without `busy` and `state_invalid`.
+
+| Status | Code | When |
+|---|---|---|
+| 200 | none | Done. The result for each app is in `apps`. |
+| 200 | `code_refused` | GitHub did not accept the code. |
+| 200 | `sso_required` | The organization asks for single sign-on. `ssoUrl` is from GitHub's `X-GitHub-SSO` header. |
+| 200 | `may_not_create` | The person may not create repos in the organization. |
+| 200 | `repo_exists` | The name is taken by a repo that is not this product's. |
+| 200 | `repo_missing` | `create` was not asked, and there is no such repo. |
+| 200 | `template_failed` | The repo could not be made from the template. |
+| 200 | `not_repo_admin` | The person is no admin of a repo that was there. |
+| 200 | `repo_not_marked` | The repo is there, and its topics could not be set. |
+| 200 | `app_lacks_permission` | Flo's app misses a permission. |
+| 200 | `github_unavailable` | GitHub is out of order or limits the rate. Trying again is safe. |
+| 400 | `bad_input` | A malformed request, another `redirectUri`, or an agent that is not one of the six. |
+| 400 | `state_invalid` | The state is unknown, used, expired or another person's. The answer never says which. |
+| 403 | `forbidden` | The caller lacks the privilege, or came through another client. |
+| 409 | `busy` | Another finish for this repo is running. The state is not used up. |
+| 503 | `not_ready` | The factory cannot do this now, for the reasons that route 1 gives. |
+
+The portal goes by the code, says each one in its own words, and never shows the factory's text. It also takes a refusal with
+its code in `error` and another status. After `busy` it does not send the code again: the person starts again.
 
 **Once for each organization,** on Flo's app only:
 
