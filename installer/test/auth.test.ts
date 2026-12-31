@@ -43,3 +43,34 @@ test('device-code sign-in polls until the factory issues a token', async () => {
     assert.ok(notes.some((n) => n.includes('ABCD-EFGH')));
   });
 });
+
+/** A factory with its API on one address and its sign-in on another, as behind two host names. */
+function twoAddresses(factoryUrl: string, signInUrl: string, signInHasLogin: boolean): typeof fetch {
+  return async (input, init) => {
+    const url = String(input);
+    if (url === `${factoryUrl}/.well-known/oauth-protected-resource`) return Response.json({ authorization_servers: [signInUrl] });
+    if (url === `${signInUrl}/login` && !signInHasLogin) return Response.json({ error: 'not_found' }, { status: 404 });
+    return fetch(input, init);
+  };
+}
+
+test('browser sign-in starts at the sign-in address, where the factory ends it', async () => {
+  await withFactory({}, async (api) => withFactory({}, async (auth) => {
+    const d = await discoverAuth(api.url, { fetch: twoAddresses(api.url, auth.url, true) });
+    let opened = '';
+    const session = await signIn(d, undefined, {
+      env: { BCL_FLEET_HOME: tempHome() },
+      openBrowser: async (url) => { opened = url; await fetch(url); },
+      timeoutMs: 5000,
+    });
+    assert.equal(new URL(opened).origin, auth.url);
+    assert.equal(session.factory, api.url, 'the sign-in is saved for the factory URL the person gave');
+  }));
+});
+
+test('browser sign-in stays at the factory URL when the sign-in address has no login page', async () => {
+  await withFactory({}, async (api) => withFactory({}, async (auth) => {
+    const d = await discoverAuth(api.url, { fetch: twoAddresses(api.url, auth.url, false) });
+    assert.equal(d.loginUrl, api.url);
+  }));
+});
