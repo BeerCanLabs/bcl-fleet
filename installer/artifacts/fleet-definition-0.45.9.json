@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.45.9",
-  "bclFleetCommit": "bcd6de5ad01f9d41059f2fb7f2814ec1f20bfd33",
+  "bclFleetCommit": "165117e1def482e77411100d1fbe6d9724c5dcd2",
   "roles": [
     {
       "role": "flow",
@@ -17,7 +17,7 @@
         },
         {
           "id": "flow-ops",
-          "version": "0.4.6",
+          "version": "0.4.7",
           "addon": "fleet"
         },
         {
@@ -199,7 +199,7 @@
         },
         {
           "id": "self-check",
-          "version": "0.3.7"
+          "version": "0.3.8"
         }
       ],
       "routes": [

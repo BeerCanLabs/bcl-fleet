@@ -454,6 +454,16 @@ class SelfCheckTest(unittest.TestCase):
             got, writes = self.check(head, pulls=[{**DRAFT, **wrong}])
             self.assertEqual((got["error"], writes), ("other_pull_request", []))
 
+    def test_a_repair_on_a_new_branch_is_sent_to_the_branch_of_its_pull_request(self):
+        head = self.commit(RIGHT)
+        there = {**DRAFT, "user": {"type": "Bot", "login": "coder[bot]"}, "head": {"ref": "agent/first-run", "repo": {"full_name": REPO}}}
+        got, writes = self.check(head, pulls=[there])
+        self.assertEqual((got["error"], writes), ("other_pull_request", []))
+        self.assertIn("agent/first-run", got["reason"])
+        for other in ({"user": {"type": "User", "login": "pat"}}, {"body": "Closes #99"}, {"base": {"ref": "release"}}):
+            got, writes = self.check(head, pulls=[{**there, **other}])
+            self.assertNotIn("error", got, other)
+
     def test_the_checks_come_from_codys_rule_sheet(self):
         self.assertEqual(open_checked.checks_on_sheet(), ["pushed", "tests", "criteria", "rules"])
         sheet = open_checked.SHEET.read_text(encoding="utf-8")
