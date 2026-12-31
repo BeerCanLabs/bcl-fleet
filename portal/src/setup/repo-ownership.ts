@@ -147,13 +147,14 @@ export type RepoQuestion = { kind: 'exists' | 'not-proven' | 'claimed' | 'protec
 /**
  * What the product team still has to say about the product's repo, or null. `exists`: the planned repo is there and
  * Flo did not make it. `not-proven`: a code was checked and did not prove it. `claimed`: another product has it.
- * `protect`: someone said yes to protecting an existing repo that is not proven to be theirs yet. `prove`: an existing
- * product's repo is not registered until someone who may write to it says so there; `tried` when a check did not show it.
+ * `protect`: someone said yes to protecting an existing repo that is not proven to be theirs yet. `prove`: a repo
+ * that was there is not registered until someone who may write to it says so there; `tried` when a check did not show it.
  */
 export function repoQuestion(p: Product): RepoQuestion | null {
   const report = p.flowRun?.onboarding?.report;
   const planned = p.flowRun?.onboarding?.planned?.repo;
-  if (p.kind === 'new') {
+  // A repo added to a brand-new product that has its own is asked about like one of an existing product.
+  if (p.kind === 'new' && !(p.repos.length && p.reposToProve?.length)) {
     if (p.repos.length || !planned || p.flowRun?.state !== 'failed') return null;
     if (report?.stopped === 'repo_exists') return { kind: 'exists', repo: planned };
     if (report?.stopped === 'ownership_not_proven') return { kind: 'not-proven', repo: planned };

@@ -8,6 +8,7 @@ import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { flowAppOn, permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { FactoryClient } from './factory-client.ts';
 import { FactoryFlowRunner, onboardingInput, type FactoryFlowOptions } from './factory-flow.ts';
+import { toOnboard } from './flow-run.ts';
 import type { FlowRunAuthorization, StartFlowRunInput } from './flow-run.ts';
 import { githubWebOrigin } from './github-urls.ts';
 import { pickInstalledAgent } from './installed-agent.ts';
@@ -94,7 +95,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
   override async start(input: StartFlowRunInput): Promise<FlowRunRecord> {
     const p = input.product;
     const auth = input.authorization;
-    const plan = p.kind === 'new' ? onboardingInput(p, input.defaults) : null;
+    const plan = toOnboard(p, input.proveOwnership) ? onboardingInput(p, input.defaults) : null;
     if (plan?.ready && auth.principal && !this.opts.startAttempts?.get(`save:${p.productId}`)) {
       const holder = await this.opts.registry.productForRepo(plan.repo);
       const lacking = holder && holder.productId !== p.productId ? null : helpOf(await this.setupPermission(auth, plan.org));

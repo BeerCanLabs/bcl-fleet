@@ -3,13 +3,14 @@
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
 import { isDeepStrictEqual } from 'node:util';
-import { RegistrationError, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type AgentJobsReport, type Product } from '../registry/product.ts';
+import { RegistrationError, mainRepoWaited, repoProtected, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type AgentJobsReport, type Product } from '../registry/product.ts';
 import type { SessionStore } from '../session.ts';
 import { FactoryClient } from './factory-client.ts';
 import { sameRun, sawMissing, sawState } from '../fleet/run-watch.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart } from './start-attempts.ts';
 import type { FlowRunner, FlowRunAuthorization, MapHandoffInput, StartFlowRunInput } from './flow-run.ts';
-import { FlowRunError, repoExistsText } from './flow-run.ts';
+import { FlowRunError, isOnboarded, repoExistsText, toOnboard } from './flow-run.ts';
+export { isOnboarded } from './flow-run.ts';
 import { RepoOwnership, provenCheck, sameRepo, type OwnershipCheck } from './repo-ownership.ts';
 import { assertNoSecrets, findSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
@@ -84,7 +85,9 @@ export function onboardingInput(p: Product, defaults: NewProductDefaults):
     template: string | null; description: string; boardTitle: string; boardColumns: string[]; boardTemplate: string | null;
     baseBranch: string; sdlcYaml: string; commitMessage: string; boardPlaceholder: string;
   } {
-  const plan = planNewProduct(defaults, { name: p.name, scope_id: p.productId, repo_name: p.repoName });
+  // The repo the product has already is the one to go on with, whatever the settings would name it today.
+  const [org, name] = p.repos[0]?.split('/') ?? [];
+  const plan = planNewProduct({ ...defaults, ...(org ? { github_org: org } : {}) }, { name: p.name, scope_id: p.productId, repo_name: name ?? p.repoName });
   if (!plan.configured) return { ready: false, missing: plan.missing, ...(plan.jiraNotBuilt ? { jiraNotBuilt: true as const } : {}) };
   const baseBranch = plan.baseBranch || 'main';
   const sdlcYaml = buildSdlcYaml({
@@ -122,6 +125,8 @@ export function onboardingInput(p: Product, defaults: NewProductDefaults):
 // check this text as a person's input, and steps in it read like an attempt to redirect the agent.
 const savedMessage = (by: string, p: Product): string =>
   `${by} saved the ${p.kind === 'new' ? 'brand-new product' : 'product'} ${p.name} in the Product Portal. Please onboard it for the fleet with the onboard-product skill.`;
+const addedReposMessage = (by: string, p: Product, repos: string[]): string =>
+  `${by} added ${listOf(repos)} to the product ${p.name} in the Product Portal, where the product is already saved. Please look at ${repos.length > 1 ? 'them' : 'it'} with the onboard-product skill.`;
 const checkRepoMessage = (by: string, p: Product): string =>
   `${by} asked about a repo of the product ${p.name} in the Product Portal, where the product is already saved. Please look at it with the onboard-product skill.`;
 
@@ -135,10 +140,11 @@ export function branchProtectionText(isProtected: boolean | undefined): string {
 const jobsFor = (p: Product, repo: string, ownership?: OwnershipCheck) => ({ payload: { fleetWorkflows: { repo, ...(ownership ? { ownership } : { registered: true }) } }, mark: { jobsFor: p.productId } });
 
 /** Asks Flo whether an agent could merge its own work in the product's repos. She only looks. */
-function branchCheckFor(p: Product): { payload: { branchCheck?: { repos: string[] }; fleetWorkflows?: { repo: string } }; mark: Pick<FlowRunRecord, 'onboarding'> } {
+function branchCheckFor(p: Product, only?: string[]): { payload: { branchCheck?: { repos: string[] }; fleetWorkflows?: { repo: string } }; mark: Pick<FlowRunRecord, 'onboarding'> } {
   if (!p.repos?.length) return { payload: {}, mark: {} };
-  const repos = [...p.repos];
-  const jobs = jobsFor(p, repos[0]!);
+  const repos = [...(only ?? p.repos)];
+  // The job files are in the main repo, so a repo that is added needs none.
+  const jobs = only && p.agentJobs?.state === 'ready' ? { payload: {}, mark: {} } : jobsFor(p, p.repos[0]!);
   return {
     payload: { branchCheck: { repos }, ...jobs.payload },
     mark: { onboarding: { branchCheck: { productId: p.productId, repos }, ...jobs.mark } },
@@ -263,11 +269,6 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BOARD_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/projects\/([1-9][0-9]*)$/;
 const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
 
-/** A brand-new product is onboarded when its repo is claimed, its board recorded and sdlc.yaml committed. */
-export function isOnboarded(p: Product): boolean {
-  return Boolean(p.repos?.length && p.board && p.sdlcCommit);
-}
-
 /**
  * #203: the product's recorded run is an onboarding run that says succeeded while the product is not onboarded, so it
  * is checked against what onboarding promised. A map-handoff run never is. A run recorded before runs had a purpose
@@ -275,7 +276,7 @@ export function isOnboarded(p: Product): boolean {
  */
 export function needsOnboardingCheck(p: Product): boolean {
   const r = p.flowRun;
-  if (p.kind !== 'new' || !r?.runId || r.state !== 'succeeded' || isOnboarded(p)) return false;
+  if (p.kind !== 'new' || !r?.runId || r.state !== 'succeeded' || isOnboarded(p) || r.onboarding?.checksRepo || r.onboarding?.branchCheck) return false;
   return r.purpose === 'onboarding' || (r.purpose === undefined && !(p.repos?.length));
 }
 
@@ -431,7 +432,7 @@ export class FactoryFlowRunner implements FlowRunner {
   async start(input: StartFlowRunInput): Promise<FlowRunRecord> {
     const p = input.product;
     const by = input.authorization.principal;
-    const onboarding = p.kind === 'new' ? onboardingInput(p, input.defaults) : null;
+    const onboarding = toOnboard(p, input.proveOwnership) ? onboardingInput(p, input.defaults) : null;
     if (onboarding && !onboarding.ready) {
       // Flo would have nothing true to create: say what is missing instead of waking it.
       const failure = onboarding.jiraNotBuilt
@@ -463,10 +464,13 @@ export class FactoryFlowRunner implements FlowRunner {
     const ownershipBy = code ? { ownershipBy: by } : {};
     const saidYes = p.branchProtectionYes && sameRepo(p.branchProtectionYes.repo, repo) && ownership ? p.branchProtectionYes : undefined;
     const yes = p.kind === 'existing' ? saidYes : undefined;
+    // Flo knows the others: she is told of what was added since she looked.
+    const added = onboarding || asked || !p.floToTell?.length || p.floToTell.length === p.repos.length ? undefined : p.floToTell;
     // A repo that is only now shown to be the team's is looked at in the same run, with the ones registered before.
-    const look = p.kind !== 'existing' || yes ? undefined : asked ? branchCheckFor({ ...p, repos: [...p.repos, asked] }) : input.proveOwnership ? undefined : branchCheckFor(p);
+    const look = onboarding || yes || !(p.kind || asked || p.floToTell?.length) ? undefined : asked ? branchCheckFor({ ...p, repos: [...p.repos, asked] }) : input.proveOwnership ? undefined : branchCheckFor(p, added);
+    const main = mainRepoWaited(p) ?? p.repos[0] ?? repo;
     // The other runs that work on a registered repo, or on one that is shown to be the team's first.
-    const jobs = yes || asked ? jobsFor(p, p.repos[0] ?? repo, p.repos.length ? undefined : ownership) : undefined;
+    const jobs = yes || asked ? jobsFor(p, main, asked && sameRepo(main, asked) ? ownership : p.repos.length ? undefined : ownership) : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -481,7 +485,7 @@ export class FactoryFlowRunner implements FlowRunner {
       ...(asked ? { repoAccess: { repo: asked, ownership } } : {}),
       ...look?.payload,
       ...jobs?.payload,
-      message: !onboarding && input.proveOwnership ? checkRepoMessage(by, p) : savedMessage(by, p),
+      message: !onboarding && input.proveOwnership ? checkRepoMessage(by, p) : added ? addedReposMessage(by, p, added) : p.kind === 'new' && !onboarding ? checkRepoMessage(by, p) : savedMessage(by, p),
     };
     const marks: Partial<FlowRunRecord> = onboarding
       ? { purpose: 'onboarding', onboarding: { planned: { org: onboarding.org, repo: onboarding.repo, boardTitle: onboarding.boardTitle }, jobsFor: p.productId, ...ownershipBy } }
@@ -497,9 +501,19 @@ export class FactoryFlowRunner implements FlowRunner {
       if (run.state === 'succeeded') run = await this.finishOnboarding(p, run);
     }
     run = nameOldSkills(run);
+    await this.noteTold(run, p);
     await this.noteJobs(run);
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
+  }
+
+  /** The repos she has now looked at or set up need no start of their own any more. */
+  private async noteTold(run: FlowRunRecord, p?: Product): Promise<void> {
+    const look = run.onboarding?.branchCheck;
+    const product = run.state === 'succeeded' ? await this.o.registry.get(look?.productId ?? p?.productId ?? '') : null;
+    if (!product?.floToTell?.length) return;
+    const setUp = run.purpose === 'onboarding' && !run.onboarding?.checksRepo ? product.repos.slice(0, 1) : [];
+    await this.o.registry.recordRepo(product.productId, { floTold: look?.repos ?? setUp });
   }
 
   /** Keeps what Flo said about the workflow files of Tessa and Thanos, when it is about the product's first repo. */
@@ -661,10 +675,11 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!asked || !product?.repos.length) return run; // no repo is registered: nothing to say about one
     const seen = (run.onboarding?.report ?? onboardingReport(run.result)).branches ?? [];
     const of = (repo: string) => seen.find((b) => sameRepo(b.repo, repo))?.protected ?? null;
-    // A repo the product was given since then was not looked at, so it is not known.
-    const open = product.repos.filter((r) => of(r) === false);
-    const unknown = product.repos.filter((r) => of(r) === null);
-    await this.o.registry.recordBranchLook(product.productId, { protected: open.length ? false : unknown.length ? null : true, repos: [...product.repos], at: new Date(this.now()).toISOString() });
+    // What is known about a repo she was not asked about stays. One that nobody looked at is not known.
+    const now = (r: string) => (asked.repos.some((x) => sameRepo(x, r)) || of(r) !== null ? of(r) : repoProtected(product, r));
+    const open = product.repos.filter((r) => now(r) === false);
+    const unknown = product.repos.filter((r) => now(r) === null);
+    await this.o.registry.recordBranchLook(product.productId, { protected: open.length ? false : unknown.length ? null : true, repos: [...product.repos], open, unknown, at: new Date(this.now()).toISOString() });
     const said = open.length ? `Warning: an agent could merge its own work. The default branch of ${listOf(open)} is not protected; Flo's answer says why.`
       : unknown.length ? `Warning: an agent may be able to merge its own work. Flo did not say whether the default branch of ${listOf(unknown)} is protected.`
         : `The default branch of ${listOf(product.repos)} is protected.`;
@@ -687,6 +702,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const run = await this.wake(input.authorization, payload, 'go', `go:${p.productId}:${input.mapId}:r${input.revision}`, marks);
     if (run.state !== 'succeeded') return run;
     const done = nameOldSkills(await this.finishBranchCheck({ ...marks, ...run }));
+    await this.noteTold(done);
     await this.noteJobs(done);
     return done;
   }
@@ -705,7 +721,10 @@ export class FactoryFlowRunner implements FlowRunner {
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */
   async refreshRun(record: FlowRunRecord, auth: FlowRunAuthorization, product?: Product): Promise<FlowRunRecord> {
     const next = nameOldSkills(await this.refreshed(record, auth, product));
-    if (next !== record) await this.noteJobs(next);
+    if (next !== record) {
+      await this.noteTold(next, product);
+      await this.noteJobs(next);
+    }
     return next;
   }
 
@@ -738,7 +757,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const next = applyRunState(record, run, flow, this.now());
     if (sameRun(next, record)) return record; // nothing to store
-    if (record.purpose === 'onboarding' && product?.kind === 'new' && next.state === 'succeeded') return this.finishOnboarding(product, next);
+    if (record.purpose === 'onboarding' && product?.kind === 'new' && !record.onboarding?.checksRepo && !record.onboarding?.branchCheck && next.state === 'succeeded') return this.finishOnboarding(product, next);
     if (record.purpose === 'onboarding' && product && record.onboarding?.checksRepo && next.state === 'succeeded') {
       const run = await this.finishRepoAccess(product, next);
       return run.state === 'succeeded' ? this.finishBranchCheck(run) : run;

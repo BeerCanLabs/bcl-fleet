@@ -310,6 +310,19 @@ test('a story of the main repo keeps its name when the product gets another repo
   for (const raw of ['acme/web#12', 0, null]) assert.equal(keptStory(raw, ['acme/shop', 'acme/api']), null, String(raw));
 });
 
+test('a story that was kept as owner/name#12 is still found, and goes on under that name', async () => {
+  const repos = ['acme/shop', 'acme/api'];
+  assert.equal(keptStory(12, repos, ['acme/shop#12']), 'acme/shop#12');
+  assert.equal(keptStory('#12', repos, ['12', 'acme/shop#12']), '12');
+  const stories = new StoryBoard();
+  await stories.next('shop', { phase: PHASE, stories: [{ story: 'acme/shop#5', dependsOn: [] }], finished: [], limit: 2, checkAfterMinutes: 60 });
+  const p = await portal({ stories, repos });
+  try {
+    const { status, body } = await p.ask('POST', '/finish', { story: 5, outcome: 'done' });
+    assert.equal(status, 200, JSON.stringify(body));
+  } finally { p.close(); }
+});
+
 test('the plan keeps the order it was given and names every open dependency', () => {
   const plan = planStories({
     stories: [{ story: '3', dependsOn: ['1', '2'] }, { story: '5', dependsOn: [] }, { story: '4', dependsOn: [] }],

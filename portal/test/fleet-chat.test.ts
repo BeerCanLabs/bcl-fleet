@@ -1132,7 +1132,8 @@ test('several repos in one answer: no question about their rules and no code, an
   });
   try {
     assert.match(await c.fill('acme/web, nonsense'), /A repo is owner\/name/);
-    assert.equal(await c.fill('https://github.com/acme/web, acme/api'), '');
+    assert.match(await c.fill(Array.from({ length: 11 }, (_, i) => `acme/r${i}`).join(', ')), /A product can have at most 10 repos\./);
+    assert.equal(await c.fill('https://github.com/acme/web, acme/api, Acme/Web'), '');
     assert.ok(c.messages().some((m) => /you connect acme\/web, acme\/api on GitHub with one sign-in\. Their branch rules stay as they are/.test(m)), c.messages().join('\n'));
     assert.ok(!c.messages().some((m) => /Should Flo protect/.test(m)));
     await pickPeopleAndSave(c);

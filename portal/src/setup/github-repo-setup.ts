@@ -19,6 +19,8 @@ import { sameRepo } from './repo-ownership.ts';
 
 export const GITHUB_REPO_CALLBACK_PATH = '/ui/setup/github-repo/callback';
 const MAX_PENDING = 500;
+/** GitHub sends the person back and forth for each repo. After this many they press a button, because a browser gives up after some twenty redirects. */
+export const REPOS_AT_ONCE = 5;
 /** The factory makes up to some twenty calls to GitHub before it answers. */
 export const FINISH_TIMEOUT_MS = 60_000;
 /** How long the person who came back from GitHub can read what came of it. */
@@ -50,7 +52,13 @@ export interface RepoResult {
   apps: AppResult[];
   /** Why nothing, or not all, was done for this one: what is said, and the code that is kept. */
   problem?: string; refused?: string;
+  /** The GitHub account it was done with. */
+  login?: string;
 }
+
+/** A repo that nothing was done for. */
+export const notDone = (repo: string, problem = `Nothing was done for ${repo} yet.`, refused?: string): RepoResult =>
+  ({ repo, createdNow: false, madeEarlier: false, admin: false, apps: [], problem, ...(refused ? { refused } : {}) });
 
 export type RepoSetupFinish =
   | { kind: 'done'; login?: string; repos: RepoResult[] }
@@ -71,6 +79,8 @@ export interface RepoSetupOutcome {
   flo?: string;
   /** Her app is not on the repo yet. */
   floWaits?: true;
+  /** The repos that are still to be done with the next press of the button. */
+  goOn?: string[];
   /** The product's record could not be written. */
   notKept?: true;
 }
@@ -79,8 +89,8 @@ export interface Pending {
   sessionId: string; productId: string;
   /** The repo this authorization is for, and then those that follow. */
   repos: string[];
-  /** What came of the repos before it, and whether the product got one of them. */
-  before: RepoResult[]; connected: boolean;
+  /** What came of the repos before it. */
+  before: RepoResult[];
   create: boolean; apps: Array<{ id: string; name: string }>; at: number;
   /** Why it cannot be finished any more: its code is used already, or the product's repo was changed. */
   over?: 'taken' | RepoChanged;
@@ -92,7 +102,7 @@ function problemText(error: string, repo: string): string | undefined {
   const org = repo.split('/')[0]!;
   const texts: Record<string, string> = {
     may_not_create: `GitHub does not let you create a repo in ${org}, so nothing was created. Ask someone who may, or let Flo create it.`,
-    not_repo_admin: `You are not an admin of ${repo} on GitHub, so it was not added. Ask one of its admins to open this same page.`,
+    not_repo_admin: `You are not an admin of ${repo} on GitHub, so it was not added. One of its admins does this step: add them to the product's team first, then they open this page.`,
     sso_required: `${org} asks for single sign-on. Authorize it for ${org} on GitHub, then try again.`,
     repo_exists: `A repo named ${repo} already exists and was not made for this product, so nothing in it was changed.`,
     repo_not_marked: `${repo} was created, but it could not be marked as this product's yet. Do this step again: it goes on with the same repo.`,
@@ -142,7 +152,7 @@ export class GitHubRepoSetup {
     return res?.status === 200 && rec(res.body).ready === true;
   }
 
-  async start(session: PortalSession, ask: { productId: string; repos: string[]; create?: RepoToCreate; before?: RepoResult[]; connected?: boolean }): Promise<RepoSetupStart> {
+  async start(session: PortalSession, ask: { productId: string; repos: string[]; create?: RepoToCreate; before?: RepoResult[] }): Promise<RepoSetupStart> {
     const fleet = await this.factory.fleetAgents(session);
     if ('problem' in fleet) return { kind: 'problem', status: 409, message: fleet.problem };
     const apps = fleet.agents.map(({ id, name }) => ({ id, name }));
@@ -159,7 +169,7 @@ export class GitHubRepoSetup {
     if (!url) return { kind: 'problem', status: 502, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
     this.sweep();
     while (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
-    this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repos: ask.repos, before: ask.before ?? [], connected: ask.connected === true, create: Boolean(ask.create), apps, at: this.now() });
+    this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repos: ask.repos, before: ask.before ?? [], create: Boolean(ask.create), apps, at: this.now() });
     return { kind: 'go', url };
   }
 
@@ -298,14 +308,16 @@ export interface RepoSetupState {
   repos: RepoOnPage[];
   /** The repos one GitHub sign-in connects now. Left out when the factory does not offer it. */
   signIn?: { repos: string[] };
-  /** Flo's app is added by hand to repos that were there before. */
-  addFlo?: { repos: string[]; link?: string; click: string };
+  /** Flo's app is added by hand to repos that were there before, once for each organization. */
+  addFlo?: Array<{ repos: string[]; link?: string; click: string }>;
   /** Another repo can be added to the product here. */
   mayAddRepo: boolean;
   /** Flo is working on the product. */
   floWorking: boolean;
   /** A repo is connected, and Flo did not start on it yet. */
   floCanStart?: boolean;
+  /** The main repo, when others are connected and it is not. Flo starts once it is connected or left out. */
+  floWaitsFor?: string;
   /** Someone's authorization is being used for the product now, or its answer never came. Nothing can be started meanwhile. */
   working?: { unanswered: boolean; msLeft: number };
   /** What Flo set up on the main repo, as she last reported it. */
@@ -325,11 +337,14 @@ export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSet
   // One sign-in is for one organization. The next one shows up when this one is done.
   const org = (r: string) => r.split('/')[0]!.toLowerCase();
   const signIn = ready.filter((r) => org(r.repo) === org(ready[0]!.repo)).map((r) => r.repo);
-  const names = without.map((r) => r.repo);
-  const link = without.map((r) => flo(r)?.url).find(Boolean);
+  const addFlo = [...new Set(without.map((r) => org(r.repo)))].map((o) => {
+    const mine = without.filter((r) => org(r.repo) === o);
+    const link = mine.map((r) => flo(r)?.url).find(Boolean);
+    return { repos: mine.map((r) => r.repo), ...(link ? { link } : {}), click: `Choose "Only select repositories", pick ${listOf(mine.map((r) => r.repo))}, and press Save.` };
+  });
   return {
     ...(offered && signIn.length ? { signIn: { repos: signIn } } : {}),
-    ...(offered && names.length ? { addFlo: { repos: names, ...(link ? { link } : {}), click: `Choose "Only select repositories", pick ${listOf(names)}, and press Save.` } } : {}),
+    ...(offered && addFlo.length ? { addFlo } : {}),
   };
 }
 

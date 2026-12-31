@@ -512,6 +512,22 @@ cases('an existing repo that is shown to be the team\'s is looked at in the same
   }
 });
 
+cases('a repo added to a brand-new product gets the one-time code like one of an existing product', ANY, async (w) => {
+  await w.save('pat');
+  const made = (await w.look('widget-shop')).product;
+  assert.deepEqual([made.repos, made.flowRun!.state], [['acme/widget-shop'], 'succeeded'], made.flowRun!.failure);
+  await w.registry.recordRepo('widget-shop', { reposToProve: ['acme/club-api'] });
+  w.theirs('acme/club-api');
+  assert.deepEqual((await w.look('widget-shop')).repoQuestion, { kind: 'prove', repo: 'acme/club-api' });
+  w.post(await codeFor(w, 'pat', 'widget-shop'), 'a-writer', 'acme/club-api');
+  await w.say('pat', { action: 'check' }, 'widget-shop');
+  const wake = w.wakes.at(-1)! as any;
+  assert.deepEqual([wake.onboarding, wake.repoAccess.repo, wake.product.repos], [undefined, 'acme/club-api', ['acme/widget-shop']]);
+  const { product, repoQuestion: left } = await w.look('widget-shop');
+  assert.deepEqual([product.repos, product.reposToProve, left, product.flowRun!.state], [['acme/widget-shop', 'acme/club-api'], undefined, null, 'succeeded'], product.flowRun!.failure);
+  assert.deepEqual([product.board, product.sdlcCommit], [made.board, made.sdlcCommit]);
+});
+
 cases('a second repo of a product is looked at together with the first, and a check that fails changes nothing that was known', ANY, async (w) => {
   w.theirs('acme/one');
   await w.save('pat', { name: 'Two', kind: 'existing', repos: ['acme/one'], pm: 'user:pat', techLead: 'user:pat' });

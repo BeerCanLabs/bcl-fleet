@@ -81,6 +81,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET POST', path: '/ui/admin/settings', access: 'page' },
   { methods: 'GET', path: '/ui/products', access: 'page' },
   { methods: 'GET POST', path: '/ui/products/:id/github', access: 'page', confirm: true },
+  { methods: 'POST', path: '/ui/products/:id/team', access: 'page', confirm: true },
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
 
   // Fleet.

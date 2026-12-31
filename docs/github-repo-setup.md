@@ -13,13 +13,16 @@ then Flo creates the repo as before, and the same page shows one link for each a
 - **New product.** After **Save** the chat leads to `/ui/products/<id>/github`. The page names the repo, who can see it and
   the apps, and offers **Continue to GitHub** and **Let Flo create it** for someone who may not create repos. Flo is started
   when the person is back and her app is on the repo.
-- **Existing repos.** The same page, linked from the chat and the product page, shows each repo with its six agents. First the
-  person adds Flo's app to the repos by hand: the page has the link and says what to click. Then **Sign in with GitHub** adds the
+- **Existing repos.** The same page, linked from the chat and the product page, shows each repo in one line: no agent yet, those
+  that are missing, or all six. First the person adds Flo's app to the repos by hand: the page has one link
+  for each organization and says what to click. Then **Sign in with GitHub** adds the
   other apps. When the factory says that GitHub calls the person an admin of a repo, that repo is connected to the product, with
-  no one-time code. A repo they are no admin of is named and left out, and the others go on. Flo starts once, after the last one.
+  no one-time code. A repo they are no admin of is named, and the others go on. One of its admins does
+  that one: the product owner adds them to the team on the product page, then they open this page. Flo starts once, after the last one.
 - **Several repos.** The factory does one repo for each authorization. The portal goes from one to the next by itself; GitHub
-  asks the person the first time and sends them straight back after that. When it stops halfway, what is done stays, and
-  signing in again does the rest. A product can have ten repos (`repos.max_per_product`), and one is added later on the same page.
+  asks the person the first time and sends them straight back after that. When it stops halfway, what is done stays, the
+  page names each repo that is left, and signing in again does the rest. After five repos the page stops with **Go on**, because
+  a browser gives up after some twenty redirects in a row. A product can have ten repos (`repos.max_per_product`), and one is added later on the same page.
 - **The same state as JSON** is at `GET /portal-api/products/<id>/github`, for the product's team. The page is drawn from it.
 - **What is left** is read from GitHub, through the factory, each time the page is opened. An app that is on the repo has no
   link any more. An app that is not installed on the organization at all needs an organization owner once.
@@ -33,9 +36,19 @@ then Flo creates the repo as before, and the same page shows one link for each a
 
 ## The main repo
 
-The first repo that is connected is the product's main repo. `sdlc.yaml`, the board, the epics and stories, and the test and deploy jobs of Tessa
-and Thanos are there. The agents can work in every repo of the product, and the page and the product page say whether the
-default branch is protected. A repo that was there keeps its own branch rules.
+The first repo the team asked for is the product's main repo. `sdlc.yaml`, the board, the epics and stories, and the test and
+deploy jobs of Tessa and Thanos are there. When it cannot be connected yet and another repo is, it stays the main one: Flo does not
+start before it is connected or the person leaves it out, and the page says so. Left out, the next one is the main repo. The
+agents can work in every repo of the product. A repo that was there keeps its own branch rules.
+
+## A repo that is added later
+
+Flo is told of that repo only, also for a product that began as a brand-new one: its own repo, board and `sdlc.yaml` stay. She looks
+at the branch rules of the added repo and changes nothing. The page and the product page name each repo whose default branch is
+not protected, or that nobody has looked at. When Flo could not be started, for example because the sign-in stopped halfway or the
+factory's answer did not arrive, both pages say which repo she does not know yet, with **Start Flo**. When the factory does not
+offer the sign-in any more, the team shows that the repo is theirs with the one-time code
+([guided-setup.md](guided-setup.md)).
 
 ## What still needs Flo's run
 

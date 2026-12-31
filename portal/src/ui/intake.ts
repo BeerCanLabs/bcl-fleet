@@ -2,7 +2,9 @@
 
 import { intentMapLine } from '../intake/archie-runs.ts';
 import { escapeHtml, wordmarkHtml } from './html.ts';
-import type { Product } from '../registry/product.ts';
+import { mainRepoWaited, repoProtected, type Product } from '../registry/product.ts';
+import { toOnboard } from '../setup/flow-run.ts';
+import { isUnfinished } from '../fleet/run-watch.ts';
 import type { ArchieSession } from '../intake/store.ts';
 import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
@@ -127,12 +129,17 @@ export function archieRunCard(productId: string, run: ArchieRunRecord | null | u
 
 /** What the product team still has to say about the product's repo, or that Flo can be started again, with the way there. */
 function repoNotice(product: Product, repoSetup = false, connectUrl = ''): string {
+  const waits = repoSetup && product.floToTell?.length && !mainRepoWaited(product) && !(product.flowRun && isUnfinished(product.flowRun.state));
+  return (waits ? `<div class="alert" role="alert">Flo has not started on ${escapeHtml(listOf(product.floToTell!))} yet. <a href="${escapeHtml(repoSetupPath(product.productId))}">Start her</a></div>` : '') + openQuestion(product, repoSetup, connectUrl);
+}
+
+function openQuestion(product: Product, repoSetup: boolean, connectUrl: string): string {
   if (repoSetup && product.kind === 'new' && !product.repos.length && (!product.flowRun || product.flowRun.progress === REPO_RENAMED)) {
     return `<div class="alert" role="alert">This product has no repo yet. <a href="${escapeHtml(repoSetupPath(product.productId))}">Create its repo on GitHub</a></div>`;
   }
   if (connectUrl) return `<div class="alert" role="alert">${escapeHtml(listOf(product.reposToProve ?? []))} ${(product.reposToProve?.length ?? 0) > 1 ? 'are' : 'is'} not connected to this product yet. <a href="${escapeHtml(connectUrl)}">Connect on GitHub</a></div>`;
   const q = repoQuestion(product);
-  const stopped = product.kind === 'new' && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
+  const stopped = toOnboard(product) && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
   if (!q && !stopped) return '';
   const text = !q ? product.flowRun?.failure || product.flowRun?.progress || 'Flo did not finish setting this product up.'
     : q.kind === 'claimed' ? `The repo ${q.repo} already belongs to another product in this fleet. Use another repo${product.kind === 'new' ? ' name' : ''}.`
@@ -146,14 +153,19 @@ function repoNotice(product: Product, repoSetup = false, connectUrl = ''): strin
 /** Whether an agent could merge its own work, on every product that has a repo. Unknown is a warning too. */
 function protectionNotice(p: Product): string {
   const look = p.branchLook;
-  if (!look && p.branchProtected === undefined && !p.repos.length) return '';
-  // A repo the product was given since then was not looked at. Before any look, what the setup said counts.
-  const known = !look ? p.branchProtected ?? null : p.repos.every((r) => look.repos.includes(r)) ? look.protected : null;
+  if (!p.repos.length) return '';
   const many = p.repos.length > 1;
+  const which = (state: boolean | null) => p.repos.filter((r) => repoProtected(p, r) === state);
+  const [open, unknown] = [which(false), which(null)];
   const when = look ? `when Flo last reported, on ${escapeHtml(look.at.slice(0, 10))}` : 'when Flo set the repo up or was asked to protect it';
-  if (known) return `<p class="branch-protection">${many ? 'The default branch of every repo' : 'The default branch'} was protected ${when}.</p>`;
-  const what = known === null ? 'Nobody has confirmed that the default branch of every repo is protected, so an agent may be able to merge its own work.'
-    : `${many ? 'The default branch of at least one repo' : 'The default branch'} was not protected ${when}, so an agent ${look ? 'could' : 'may be able to'} merge its own work.`;
+  // An older look at several repos did not say which one it was.
+  const unnamed = look?.protected === false && !look.open && look.repos.length > 1;
+  if (!open.length && !unknown.length) return `<p class="branch-protection">${many ? 'The default branch of every repo' : 'The default branch'} was protected ${when}.</p>`;
+  const notSafe = `was not protected ${when}, so an agent ${look ? 'could' : 'may be able to'} merge its own work.`;
+  const what = [
+    open.length ? `The default branch${many ? ` of ${escapeHtml(listOf(open))}` : ''} ${notSafe}` : unnamed ? `The default branch of at least one repo ${notSafe}` : '',
+    unknown.length && !unnamed ? `Nobody has confirmed that the default branch of ${many ? escapeHtml(listOf(unknown)) : 'every repo'} is protected, so an agent may be able to merge its own work.` : '',
+  ].filter(Boolean).join(' ');
   return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval that new commits dismiss, and the test check. Flo looks again each time an approved map is started.</div>`;
 }
 
@@ -171,18 +183,24 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   const cards: string[] = [];
   const outcome = s.result;
   const went = outcome?.finish;
+  const toTeam = p ? ` <a href="/ui/products/${encodeURIComponent(p.productId)}#team">The product's team</a>` : '';
   if (went?.kind === 'problem') {
-    parts.push(warningBox(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', outcome!.flo ? warningBox(outcome!.flo) : '');
+    parts.push(warningBox(went.message, went.used === 'not_repo_admin' ? toTeam : ''), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', outcome!.flo ? warningBox(outcome!.flo) : '');
     if (went.ssoUrl) parts.push(`<p><a href="${escapeHtml(went.ssoUrl)}">Authorize single sign-on on GitHub</a></p>`);
     if (p && went.repoExists) parts.push(`<p><a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Decide about the repo</a></p>`);
   } else if (went) {
     const said = { added: 'added', already: 'was there already', 'not-installed': 'is not installed on the organization yet', refused: 'GitHub refused', unknown: 'not known' };
-    for (const r of went.repos) {
+    const account = (login: string | undefined) => (login ? ` GitHub account: ${escapeHtml(login)}.` : ' The factory did not say which GitHub account was used.');
+    const starts = outcome!.flo === '' ? ' Flo now sets up the rest.' : '';
+    // With several repos only what went wrong is told for each one.
+    const well = went.repos.length > 1 ? went.repos.filter((r) => !r.problem && r.apps.every((x) => ['added', 'already', 'not-installed'].includes(x.result))) : [];
+    if (well.length) parts.push(`<p>Done on GitHub: ${escapeHtml(listOf(well.map((r) => r.repo)))}.${account(went.login ?? well[0]!.login)}${starts}</p>`);
+    for (const r of went.repos.filter((x) => !well.includes(x))) {
       const full = escapeHtml(r.repo);
-      if (r.problem) parts.push(warningBox(r.problem));
+      if (r.problem) parts.push(warningBox(r.problem, r.refused === 'not_repo_admin' ? toTeam : ''));
       if (r.problem && !r.apps.length) continue;
       parts.push(`<p>${r.createdNow ? `${full} is created.` : r.madeEarlier ? `${full} was created for this product in an earlier try.` : `This is what happened on ${full}.`}${r.admin ? ' You are its admin.' : ''}`
-        + `${went.login ? ` GitHub account: ${escapeHtml(went.login)}.` : ' The factory did not say which GitHub account was used.'}${outcome!.flo === '' && r === went.repos.findLast((x) => x.apps.length) ? ' Flo now sets up the rest.' : ''}</p>`,
+        + `${account(went.login ?? r.login)}${well.length ? '' : starts}</p>`,
         list(r.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)));
     }
     parts.push(outcome!.flo ? warningBox(outcome!.flo, carryOn) : '', outcome!.floWaits && !s.floWorking ? '<p>Flo starts once her app is on the repo. Do this step again then.</p>' : '');
@@ -201,24 +219,28 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
     const many = s.repos.length > 1;
     // With the sign-in the other apps need no link of their own, unless the sign-in was tried and left them out.
     const linksOn = (r: RepoOnPage) => !oneStep || (went?.kind === 'done' && went.repos.some((x) => x.apps.length > 0 && sameRepo(x.repo, r.repo)));
-    const row = (links: boolean) => (x: AppOnRepo) => `${escapeHtml(x.name)}: ${x.state === 'on' ? 'on the repo' : x.state === 'missing' ? (links ? link(x, 'add the repo on GitHub') : 'not added yet')
-      : x.state === 'not-installed' ? `not installed on the organization yet; an organization owner ${link(x, 'installs it once')}` : 'could not be checked now'}`;
+    const agents = (r: RepoOnPage): string => {
+      const named = (state: AppOnRepo['state'], label = (x: AppOnRepo) => escapeHtml(x.name)) => r.agents.filter((x) => x.state === state).map(label);
+      const links = linksOn(r);
+      const [on, missing, unknown] = [named('on'), named('missing', (x) => (links ? link(x, escapeHtml(x.name)) : escapeHtml(x.name))), named('unknown')];
+      if (on.length === r.agents.length) return 'All six agents are on it.';
+      return [!on.length && missing.length && !links ? 'No agent is on it yet.' : missing.length ? `Missing: ${missing.join(', ')}.` : '',
+        unknown.length ? `Could not be checked now: ${unknown.join(', ')}.` : ''].filter(Boolean).join(' ');
+    };
     const repoPart = (r: RepoOnPage, i: number): string => {
       const full = escapeHtml(r.repo);
       const drop = !r.registered && !s.create && many && !s.floWorking ? form('leave-out', `<input type="hidden" name="repo" value="${full}"><button type="submit" class="secondary">Leave ${full} out</button>`) : '';
       if (r.problem) return warningBox(r.problem) + drop;
-      const off = r.agents.filter((x) => x.state === 'not-installed').map((x) => x.name);
-      const missing = r.agents.some((x) => x.state === 'missing');
-      const links = linksOn(r);
-      return [many ? `<h3>${full}${i ? '' : ' (main repo)'}</h3>` : '',
-        r.createdBy && !(went?.kind === 'done' && went.repos.some((x) => x.createdNow)) ? `<p>${full} was created by ${escapeHtml(r.createdBy)}.</p>` : '',
-        !r.registered && !s.create ? `<p>${full} is not connected to this product yet.</p>` : '',
-        r.agents.every((x) => x.state === 'on') ? `<p>All six GitHub Apps are on ${full}.</p>`
-          : links && went?.kind === 'done' ? `<p>What is left on ${full}:</p>${list(r.agents.filter((x) => x.state !== 'on').map(row(links)))}` : `<p>The fleet's GitHub Apps on ${full}:</p>${list(r.agents.map(row(links)))}`,
-        off.length ? `<p>Fleet setup is not finished: ${escapeHtml(listOf(off))} ${off.length === 1 ? 'is' : 'are'} not installed on ${escapeHtml(r.repo.split('/')[0]!)}. The others are not held up by it.</p>` : '',
-        missing && links ? '<p class="sub">An admin of the repo can do this. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>' : '', drop].join('');
+      return `<p><strong>${full}</strong>${many && !i ? ' (main repo)' : ''}: ${agents(r)}`
+        + `${!r.registered && !s.create && r.agents.some((x) => x.state === 'on') ? ' It is not connected to this product yet.' : ''}`
+        + `${r.createdBy && !(went?.kind === 'done' && went.repos.some((x) => x.createdNow)) ? ` It was created by ${escapeHtml(r.createdBy)}.` : ''}</p>${drop}`;
     };
     parts.push(...s.repos.map(repoPart));
+    for (const org of new Set(s.repos.map((r) => r.repo.split('/')[0]!))) {
+      const off = new Map(s.repos.filter((r) => r.repo.startsWith(`${org}/`)).flatMap((r) => r.agents.filter((x) => x.state === 'not-installed')).map((x) => [x.name, x]));
+      if (off.size) parts.push(`<p>Fleet setup is not finished: ${escapeHtml(listOf([...off.keys()]))} ${off.size === 1 ? 'is' : 'are'} not installed on ${escapeHtml(org)}. An organization owner installs ${off.size === 1 ? 'it' : 'them'} once: ${[...off.values()].map((x) => link(x, escapeHtml(x.name))).join(', ')}. The others are not held up by it.</p>`);
+    }
+    if (s.repos.some((r) => linksOn(r) && r.agents.some((x) => x.state === 'missing' && x.url))) parts.push('<p class="sub">An admin of the repo can add an agent that is missing: open its link, choose "Only select repositories", pick the repo and press Save. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>');
     if (many) parts.push('<p class="sub">The board, the stories and the test and deploy jobs are on the main repo. The agents can work in all of them.</p>');
     if (s.floWorking) parts.push('<p>Flo is working on this product now.</p>');
     else if (s.create && !(went?.kind === 'problem' && went.repoExists) && !(went?.kind === 'done' && !outcome!.floWaits)) {
@@ -227,12 +249,14 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
         <p>Your authorization is used at once and not kept. No agent sees it.</p>${button('github', 'Continue to GitHub')}<p class="sub">You may not create repos on GitHub?</p>`
         : `<p>Flo creates ${repo} (${escapeHtml(s.create.visibility)}).</p>`, button('flo', 'Let Flo create it'));
     } else if (!s.create && oneStep) {
-      const flo = s.addFlo ? `<strong>Add Flo to ${s.addFlo.repos.length > 1 ? 'your repos' : 'your repo'}.</strong> ${s.addFlo.link ? `<a href="${escapeHtml(s.addFlo.link)}" target="_blank" rel="noopener noreferrer">Open Flo's page on GitHub</a>. ` : 'Open Flo\'s GitHub App on GitHub. '}${escapeHtml(s.addFlo.click)} Then come back here.` : '';
-      const all = [...new Set([...(s.signIn?.repos ?? []), ...(s.addFlo?.repos ?? [])])];
+      const flo = s.addFlo?.map((x) => `<strong>Add Flo to ${x.repos.length > 1 ? 'your repos' : 'your repo'}${s.addFlo!.length > 1 ? ` in ${escapeHtml(x.repos[0]!.split('/')[0]!)}` : ''}.</strong> ${x.link ? `<a href="${escapeHtml(x.link)}" target="_blank" rel="noopener noreferrer">Open Flo's page on GitHub</a>. ` : 'Open Flo\'s GitHub App on GitHub. '}${escapeHtml(x.click)} Then come back here.`) ?? [];
+      const all = [...new Set([...(s.signIn?.repos ?? []), ...(s.addFlo ?? []).flatMap((x) => x.repos)])];
       const sign = `<strong>Sign in with GitHub once.</strong> GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.${button('github', 'Sign in with GitHub')}`;
-      cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2>${flo ? list([flo, sign], 'ol') : `<p>${sign}</p>`}</div>`);
+      if (outcome?.goOn && s.signIn) cards.push(`<div class="card"><h2>${went?.kind === 'done' ? went.repos.length : 0} repos are done</h2><p>${s.signIn.repos.length} ${s.signIn.repos.length === 1 ? 'is' : 'are'} left. Flo starts after the last one.</p>${button('github', 'Go on')}</div>`);
+      else cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2>${flo.length ? list([...flo, sign], 'ol') : `<p>${sign}</p>`}</div>`);
     }
-    if (s.floCanStart && !s.floWorking) parts.push(`<p>Flo has not started on ${escapeHtml(s.repos[0]!.repo)} yet.</p>${button('flo', 'Start Flo')}`);
+    if (s.floWaitsFor && !s.floWorking) parts.push(`<p>Flo starts when the main repo, ${escapeHtml(s.floWaitsFor)}, is connected or left out.</p>`);
+    if (s.floCanStart && !s.floWorking) parts.push(`<p>Flo has not started on ${escapeHtml(listOf(p?.floToTell ?? []))} yet.</p>${button('flo', 'Start Flo')}`);
     if (p && !s.create && p.repos.length) {
       const jobs = s.setUp?.jobs;
       cards.push(`<div class="card"><h2>Repo protection</h2>${protectionNotice(p)}${jobs ? `<p>Test and deploy jobs: ${jobs.url ? `<a href="${escapeHtml(jobs.url)}">${escapeHtml(jobs.state)}</a>` : escapeHtml(jobs.state)}.</p>` : ''}</div>`);
@@ -243,6 +267,12 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   }
   return shell({ title: 'Repo on GitHub', company: opts.company, principal: opts.principal, isAdmin: opts.isAdmin,
     body: `<h1>${p ? escapeHtml(p.name) : 'Repo on GitHub'}</h1><div class="card">${parts.filter(Boolean).join('\n')}</div>${cards.join('\n')}${back}` });
+}
+
+/** Who may open the product, and where one more person is added. */
+function teamCard(p: Product, mayAdd: boolean): string {
+  const add = `<form method="post" action="/ui/products/${escapeHtml(p.productId)}/team"><label for="member">Add a person<input id="member" name="member" required placeholder="user:pat" autocomplete="off"></label><button type="submit" class="secondary">Add to the team</button></form><p class="sub">The person signs in to this portal once before you add them. They can then open the product.</p>`;
+  return `<div class="card" id="team"><h2>Team</h2><ul>${p.team.map((m) => `<li>${escapeHtml(m.id)}: ${escapeHtml(m.role.replaceAll('_', ' '))}</li>`).join('')}</ul>${mayAdd ? add : '<p class="sub">The product owner adds people.</p>'}</div>`;
 }
 
 export function productPage(opts: {
@@ -259,6 +289,8 @@ export function productPage(opts: {
   repoSetup?: boolean;
   /** Where one GitHub sign-in connects the repos that the product still waits for. */
   connectUrl?: string;
+  /** This person may add people to the product's team. */
+  mayManageTeam?: boolean;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -291,7 +323,8 @@ export function productPage(opts: {
           <label for="prd">PRD<textarea id="prd" name="prd" required placeholder="Paste the PRD here">${escapeHtml(opts.prd ?? '')}</textarea></label>
           <button type="submit">Submit PRD to Archie</button>
         </form>
-      </div>`,
+      </div>
+      ${teamCard(opts.product, opts.mayManageTeam === true)}`,
   });
 }
 

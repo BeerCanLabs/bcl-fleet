@@ -1565,8 +1565,8 @@
       say('Where does the code live? Pick the GitHub repo.');
       var repos = (ctx.choices && ctx.choices.repos) || [];
       chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
-      var parts = function (v) { return v.split(',').map(function (x) { return x.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, ''); }).filter(function (x, i, all) { return x && all.indexOf(x) === i; }); };
-      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name; several with a comma between them, the main one first)', repo: true, check: function (v) { return parts(v).length && parts(v).every(function (x) { return REPO.test(x); }) ? '' : 'A repo is owner/name, like acme/web-app.'; },
+      var parts = function (v) { return v.split(',').map(function (x) { return x.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, ''); }).filter(function (x, i, all) { return x && all.findIndex(function (y) { return y.toLowerCase() === x.toLowerCase(); }) === i; }); };
+      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name; ' + (ctx.maxRepos ? 'up to ' + ctx.maxRepos : 'several') + ' with a comma between them, the main one first)', repo: true, check: function (v) { return !parts(v).length || !parts(v).every(function (x) { return REPO.test(x); }) ? 'A repo is owner/name, like acme/web-app.' : parts(v).length > ctx.maxRepos ? 'A product can have at most ' + ctx.maxRepos + ' repos.' : ''; },
         go: function (v) { a.repos = parts(v); return checkRepos(); } });
       markAsk();
     },
@@ -1849,7 +1849,7 @@
   }
   function askRepo(p, q) {
     clearAnswers();
-    if (q.kind === 'claimed' && p.kind === 'existing') {
+    if (q.kind === 'claimed' && (p.kind === 'existing' || p.hasRepo)) {
       say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here.');
       return askOtherRepo(p, q);
     }
@@ -1930,9 +1930,9 @@
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
-    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
+    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' || p.hasRepo ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
-    if (p.kind !== 'existing') list.push(renameChip(p, q));
+    if (p.kind !== 'existing' && !p.hasRepo) list.push(renameChip(p, q));
     if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();

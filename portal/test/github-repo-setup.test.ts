@@ -13,9 +13,10 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, SESSION_COOKIE } from '../src/session.ts';
 import { FairUse } from '../src/fair-use.ts';
+import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
 import { PENDING_TTL_MS } from '../src/setup/github-app-create.ts';
-import { GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
+import { connectable, GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
@@ -37,6 +38,8 @@ interface Opts {
   setupLimitMs?: number;
   /** The repos that the person is not an admin of. */
   notAdminOf?: string[];
+  /** The factory cannot start the step for this repo. */
+  noStartFor?: string;
 }
 
 async function world(o: Opts = {}) {
@@ -66,6 +69,7 @@ async function world(o: Opts = {}) {
     }
     if (o.offers && u.pathname === '/api/v1/keymaster/agents/acme-flow/github-app/repo-setup') return reply(200, { ready: o.offers === true });
     if (o.offers && u.pathname.endsWith('/github-app/repo-setup/start')) {
+      if (o.noStartFor === body.repo) return reply(503, { error: 'not_ready' });
       const state = `signed-${calls.length}`;
       const to = new URL('https://github.com/login/oauth/authorize');
       for (const [k, v] of Object.entries({ client_id: 'Iv1.made-up', redirect_uri: body.redirectUri, state, code_challenge: CHALLENGE, code_challenge_method: 'S256' })) to.searchParams.set(k, v);
@@ -94,8 +98,9 @@ async function world(o: Opts = {}) {
   }, 'user:boss');
   const people = Object.fromEntries((['pat', 'lee', 'outsider'] as const).map((p) =>
     [p, sessions.create(`user:${p}`, { accessToken: `tok-${p}`, clientId: 'c', tokenEndpoint: `${factoryUrl}/token`, resource: `${factoryUrl}/api` }).id]));
+  const known = new InMemoryKnownPeopleStore();
   const server = createPortal({
-    registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
+    knownPeople: known, registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
     factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts: draftsWithOwnMaps('widget-shop'),
     // The repo check looks at GitHub's public page of the repo. Here GitHub shows none.
     fetch: (async (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith('https://api.github.com/') ? new Response('{}', { status: 404 }) : fetch(input, init))) as typeof fetch,
@@ -139,7 +144,7 @@ async function world(o: Opts = {}) {
   };
   const go = async () => { const r = await press('github'); assert.equal(r.status, 303, r.text); return new URL(r.to).searchParams.get('state')!; };
   const asked = (end: string) => calls.filter((c) => c.path.endsWith(end));
-  return { installed, notOnOrg, calls, wakes, hook, settings, registry, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
+  return { people: known, installed, notOnOrg, calls, wakes, hook, settings, registry, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const withWorld = (name: string, o: Opts, body: (w: World) => Promise<void>) =>
@@ -187,7 +192,7 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   assert.deepEqual([early.status, /Flo is not on acme\/old-shop yet/.test(early.text)], [409, true], early.text);
   assert.equal(w.asked('/repo-setup/start').length, 0);
   w.installed.flow!.push('acme/old-shop');
-  assert.match((await w.page()).text, /Flo: on the repo.*Cody: not added yet.*Sign in with GitHub/s);
+  assert.match((await w.page()).text, /acme\/old-shop<\/strong>: Missing: Archie, Cody, Rev, Tessa, Thanos\. It is not connected.*Sign in with GitHub/s);
   assert.deepEqual((await w.registry.get('widget-shop'))!.repos, []);
   const done = await w.back(await w.go());
   assert.equal(done.status, 200, done.text);
@@ -196,7 +201,7 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   const p = (await w.registry.get('widget-shop'))!;
   assert.deepEqual([p.repos, p.reposToProve ?? []], [['acme/old-shop'], []]);
   assert.equal(w.wakes.length, 1);
-  assert.match((await w.page()).text, /All six GitHub Apps are on acme\/old-shop/);
+  assert.match((await w.page()).text, /acme\/old-shop<\/strong>: All six agents are on it\./);
 });
 
 const TWO = { kind: 'existing', repos: ['acme/club-web', 'acme/club-api'] };
@@ -205,7 +210,7 @@ const withFlo = (w: World) => w.installed.flow!.push(...TWO.repos);
 withWorld('two existing repos: one sign-in connects both, and each is shown with its six agents, on the page and as JSON', { offers: true }, async (w) => {
   const saved = await w.save(TWO);
   assert.equal(saved.status, 201, saved.text);
-  assert.deepEqual((await w.state()).addFlo, { repos: TWO.repos, link: 'https://github.com/apps/acme-flow-app/installations/new', click: 'Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save.' });
+  assert.deepEqual((await w.state()).addFlo, [{ repos: TWO.repos, link: 'https://github.com/apps/acme-flow-app/installations/new', click: 'Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save.' }]);
   withFlo(w);
   const before = await w.state();
   assert.deepEqual([before.signIn, before.addFlo, before.repos.map((r: any) => r.registered)], [{ repos: TWO.repos }, undefined, [false, false]]);
@@ -217,15 +222,14 @@ withWorld('two existing repos: one sign-in connects both, and each is shown with
   for (const r of after.repos) assert.deepEqual([r.registered, r.agents.map((a: any) => `${a.name} ${a.state}`)], [true, NAMES.map((n) => `${n} on`)]);
   assert.deepEqual([after.result.finish.repos.map((r: any) => r.repo), after.floWorking], [TWO.repos, true]);
   const { text } = await w.page();
-  for (const r of TWO.repos) assert.ok(text.includes(`All six GitHub Apps are on ${r}.`), r);
-  assert.match(text, /acme\/club-web \(main repo\)/);
+  assert.match(text, /acme\/club-web<\/strong> \(main repo\): All six agents are on it\.<.*acme\/club-api<\/strong>: All six agents are on it\.</s);
 });
 
 withWorld('an admin of only one of two repos: the other is named and left out, and the product goes on with the first', { offers: true, notAdminOf: ['acme/club-api'] }, async (w) => {
   await w.save(TWO);
   withFlo(w);
   const done = await w.through(await w.go());
-  assert.match(done.text, /You are not an admin of acme\/club-api on GitHub, so it was not added\. Ask one of its admins to open this same page\./);
+  assert.match(done.text, /You are not an admin of acme\/club-api on GitHub, so it was not added\. One of its admins does this step: add them to the product&#39;s team first, then they open this page\. <a href="\/ui\/products\/widget-shop#team">/);
   const p = (await w.registry.get('widget-shop'))!;
   assert.deepEqual([p.repos, p.reposToProve], [['acme/club-web'], ['acme/club-api']]);
   assert.ok(!w.installed.cody!.includes('acme/club-api'));
@@ -260,6 +264,147 @@ withWorld('after a sign-in that stopped halfway, Flo can start with the repo tha
   assert.equal((await w.state()).floCanStart, undefined);
 });
 
+const stopsNow: Opts = { offers: true };
+const mainNotMine: Opts = { offers: true, notAdminOf: ['acme/club-web'] };
+withWorld('the main repo cannot be connected yet: Flo waits for it, the page says so, and connecting it later puts it first', mainNotMine, async (w) => {
+  await w.save(TWO);
+  withFlo(w);
+  const { text } = await w.through(await w.go());
+  assert.match(text, /Flo starts when the main repo, acme\/club-web, is connected or left out\./);
+  assert.match(text, /acme\/club-web<\/strong> \(main repo\)/);
+  const s = await w.state();
+  assert.deepEqual([s.floWaitsFor, s.floCanStart, s.repos.map((r: any) => [r.repo, r.registered])], ['acme/club-web', undefined, [['acme/club-web', false], ['acme/club-api', true]]]);
+  assert.equal((await w.press('flo')).status, 409);
+  assert.equal(w.wakes.length, 0);
+  mainNotMine.notAdminOf = [];
+  await w.through(await w.go());
+  assert.deepEqual([(await w.registry.get('widget-shop'))!.repos, w.wakes.length, w.wakes[0]!.product.repos], [TWO.repos, 1, TWO.repos]);
+});
+
+withWorld('the main repo without Flo\'s app: the other one is connected, and Flo starts there only after the main one is left out', { offers: true }, async (w) => {
+  await w.save(TWO);
+  w.installed.flow!.push('acme/club-api');
+  await w.through(await w.go());
+  assert.deepEqual([(await w.registry.get('widget-shop'))!.repos, w.wakes.length, (await w.state()).floWaitsFor], [['acme/club-api'], 0, 'acme/club-web']);
+  assert.equal((await w.press('leave-out', 'pat', { repo: 'acme/club-web' })).status, 303);
+  const s = await w.state();
+  assert.deepEqual([s.floWaitsFor, s.floCanStart], [undefined, true]);
+  assert.match((await w.send('pat', 'GET', '/ui/products/widget-shop')).text, /Flo has not started on acme\/club-api yet\./);
+  assert.equal((await w.press('flo')).status, 303);
+  assert.deepEqual([w.wakes.length, w.wakes[0]!.product.repos], [1, ['acme/club-api']]);
+});
+
+/** A brand-new product that Flo has set up, with another repo asked for since. */
+const withAnother = async (w: World) => {
+  await w.save();
+  await w.back(await w.go());
+  await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
+  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/1', boardUrl: 'https://github.com/orgs/acme/projects/1', sdlcCommit: 'abcdef1', branchProtected: true });
+  await w.registry.recordFlowRun('widget-shop', { runId: 'run-1', state: 'succeeded', progress: 'Done.', startedBy: 'user:pat', purpose: 'onboarding' });
+};
+
+withWorld('a repo added to a brand-new product: Flo is told of it alone, whatever the naming rule is now', { offers: true }, async (w) => {
+  await withAnother(w);
+  const { updated: _, ...now } = (await w.settings.get())!;
+  await w.settings.put({ ...now, new_product: { ...now.new_product, repo_name_rule: 'app-{scope_id}' } }, 'user:boss');
+  assert.equal((await w.press('add-repo', 'pat', { repo: 'acme/club-api' })).status, 303);
+  w.installed.flow!.push('acme/club-api');
+  await w.through(await w.go());
+  assert.equal(w.wakes.length, 2);
+  const told = w.wakes[1]!;
+  assert.deepEqual([told.onboarding, told.branchCheck, told.product.repos], [undefined, { repos: ['acme/club-api'] }, ['acme/widget-shop', 'acme/club-api']]);
+  assert.match((await w.page()).text, /Nobody has confirmed that the default branch of acme\/club-api is protected/);
+});
+
+withWorld('a sign-in that stops halfway on a product Flo knows: she can still be told of the repo that was connected', { offers: true }, async (w) => {
+  await withAnother(w);
+  for (const repo of TWO.repos) await w.press('add-repo', 'pat', { repo });
+  withFlo(w);
+  await w.callback(await w.go());
+  assert.equal(w.wakes.length, 1);
+  assert.equal((await w.state()).floCanStart, true);
+  assert.match((await w.send('pat', 'GET', '/ui/products/widget-shop')).text, /Flo has not started on acme\/club-web yet\./);
+  assert.equal((await w.press('flo')).status, 303);
+  assert.deepEqual([w.wakes.length, w.wakes[1]!.branchCheck], [2, { repos: ['acme/club-web'] }]);
+});
+
+withWorld('the factory stops offering the sign-in: a repo added to a brand-new product gets the one-time code', stopsNow, async (w) => {
+  await withAnother(w);
+  assert.equal((await w.press('add-repo', 'pat', { repo: 'acme/club-api' })).status, 303);
+  stopsNow.offers = false;
+  // Someone else on the team: what this session read a moment ago is kept for a while.
+  await w.registry.setTeam('widget-shop', [{ id: 'user:pat', role: 'product_owner' }, { id: 'user:lee', role: 'member' }]);
+  const shown = await w.send('lee', 'GET', '/portal-api/products/widget-shop');
+  assert.deepEqual([shown.json.repoQuestion, shown.json.connectUrl], [{ kind: 'prove', repo: 'acme/club-api' }, undefined]);
+  const code = await w.send('lee', 'POST', '/portal-api/products/widget-shop/repo', '{"action":"code"}');
+  assert.deepEqual([code.status, code.json.proof?.repo], [200, 'acme/club-api'], code.text);
+});
+
+withWorld('no at the second repo: what was connected is shown, and the other is named', { offers: true }, async (w) => {
+  await w.save(TWO);
+  withFlo(w);
+  const next = (await w.callback(await w.go())).to;
+  const { text } = await w.back(new URL(next).searchParams.get('state')!, 'pat', '');
+  assert.match(text, /Done on GitHub: acme\/club-web\..*not given your authorization for acme\/club-api, so nothing was changed there\./s);
+  assert.deepEqual((await w.state()).result.finish.repos.map((r: any) => [r.repo, Boolean(r.problem)]), [['acme/club-web', false], ['acme/club-api', true]]);
+  assert.equal((await w.press('flo')).status, 303);
+  assert.equal(w.wakes.length, 1);
+});
+
+withWorld('the next repo cannot be started: it is named, and so is each one after it', { offers: true, noStartFor: 'acme/two' }, async (w) => {
+  const repos = ['acme/one', 'acme/two', 'acme/three', 'acme/four'];
+  await w.save({ kind: 'existing', repos });
+  w.installed.flow!.push(...repos);
+  await w.through(await w.go());
+  const rows = (await w.state()).result.finish.repos;
+  assert.deepEqual(rows.map((r: any) => r.repo), repos);
+  assert.deepEqual(rows.map((r: any) => r.problem), [undefined, 'The factory is not ready for this step, so nothing was done. A fleet admin looks at the factory.', 'Nothing was done for acme/three yet.', 'Nothing was done for acme/four yet.']);
+});
+
+withWorld('ten repos: after five the person presses a button, because a browser gives up after many redirects', { offers: true }, async (w) => {
+  const repos = Array.from({ length: 10 }, (_, i) => `acme/r${i}`);
+  await w.save({ kind: 'existing', repos });
+  w.installed.flow!.push(...repos);
+  const { text } = await w.through(await w.go());
+  assert.match(text, /5 repos are done.*5 are left\. Flo starts after the last one\..*Go on<\/button>/s);
+  assert.deepEqual([(await w.registry.get('widget-shop'))!.repos, w.wakes.length, (await w.state()).floCanStart], [repos.slice(0, 5), 0, undefined]);
+  await w.through(await w.go());
+  assert.deepEqual([(await w.registry.get('widget-shop'))!.repos, w.wakes.length], [repos, 1]);
+});
+
+withWorld('each repo is one line: no agent yet, those that are missing, or all six', { offers: true }, async (w) => {
+  await w.save(TWO);
+  assert.match((await w.page()).text, /acme\/club-web<\/strong> \(main repo\): No agent is on it yet\.<.*acme\/club-api<\/strong>: No agent is on it yet\.</s);
+  for (const r of ROLES) if (r !== 'cody' && r !== 'rev') w.installed[r]!.push('acme/club-web');
+  const { text } = await w.page();
+  assert.match(text, /acme\/club-web<\/strong> \(main repo\): Missing: Cody, Rev\./);
+  assert.doesNotMatch(text, /<li>(Flo|Cody)/);
+});
+
+test('repos in two organizations: Flo is added with one link and one sentence for each', () => {
+  const agents = (org: string) => NAMES.map((name) => ({ name, state: 'missing' as const, url: `https://github.com/apps/${org}-${name}/installations/new` }));
+  const { addFlo } = connectable(['acme/one', 'other/two', 'acme/three'].map((repo) => ({ repo, registered: false, agents: agents(repo.split('/')[0]!) })), true);
+  assert.deepEqual(addFlo, [
+    { repos: ['acme/one', 'acme/three'], link: 'https://github.com/apps/acme-Flo/installations/new', click: 'Choose "Only select repositories", pick acme/one and acme/three, and press Save.' },
+    { repos: ['other/two'], link: 'https://github.com/apps/other-Flo/installations/new', click: 'Choose "Only select repositories", pick other/two, and press Save.' },
+  ]);
+});
+
+withWorld('the product owner adds a person to the team on the product page; nobody else does', { offers: true }, async (w) => {
+  await w.save();
+  const add = (as: 'pat' | 'lee' | 'outsider', member: string) => w.send(as, 'POST', '/ui/products/widget-shop/team', new URLSearchParams({ member }).toString(), 'application/x-www-form-urlencoded');
+  assert.match((await w.send('pat', 'GET', '/ui/products/widget-shop')).text, /id="team">.*Add to the team/s);
+  const unknown = await add('pat', 'user:lee');
+  assert.deepEqual([unknown.status, (await w.registry.get('widget-shop'))!.team.length], [400, 1], 'lee never signed in here');
+  await w.people.add('user:lee');
+  assert.equal((await add('outsider', 'user:outsider')).status, 404);
+  assert.deepEqual([(await add('pat', 'user:lee')).to, (await w.registry.get('widget-shop'))!.team.at(-1)], ['/ui/products/widget-shop#team', { id: 'user:lee', role: 'member' }]);
+  assert.equal((await w.page('lee')).status, 200, 'an admin of the repo can now do the step');
+  await w.people.add('user:outsider');
+  assert.equal((await add('lee', 'user:outsider')).status, 403);
+  assert.equal((await w.registry.get('widget-shop'))!.team.length, 2);
+});
+
 const breaks: Opts = { offers: true };
 withWorld('no answer at the second repo: the first one is connected, and it is said what is not known', breaks, async (w) => {
   await w.save(TWO);
@@ -267,8 +412,10 @@ withWorld('no answer at the second repo: the first one is connected, and it is s
   const next = (await w.callback(await w.go())).to;
   breaks.finish = null;
   const { text } = await w.through(new URL(next).searchParams.get('state')!);
-  assert.match(text, /This is what happened on acme\/club-web/);
+  assert.match(text, /Done on GitHub: acme\/club-web\. GitHub account: pat-example\./);
   assert.match(text, /not known what was done for acme\/club-api/);
+  assert.equal(w.wakes.length, 0, 'the factory may still be working, so Flo waits');
+  assert.equal((await w.press('flo')).status, 409);
   assert.deepEqual((await w.registry.get('widget-shop'))!.repos, ['acme/club-web']);
 });
 
@@ -330,7 +477,7 @@ withWorld('an older factory: existing repos are shown with their links, and the 
   const s = await w.state();
   assert.deepEqual([s.signIn, s.addFlo, s.mayAddRepo], [undefined, undefined, false]);
   const { text } = await w.page();
-  assert.match(text, /Cody: <a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">add the repo on GitHub/);
+  assert.match(text, /Missing: .*<a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">Cody<\/a>/);
   assert.doesNotMatch(text, /value="(github|add-repo)"/);
   assert.equal((await w.press('add-repo', 'pat', { repo: 'acme/more' })).status, 409);
   const code = await w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', '{"action":"code"}');
@@ -347,12 +494,12 @@ for (const offers of [undefined, 'not-ready'] as const) {
     w.installed.tessa!.push('acme/widget-shop');
     const page = (await w.page()).text;
     assert.doesNotMatch(page, /name="action"/);
-    assert.match(page, /Tessa: on the repo/);
-    assert.match(page, /Rev: not installed on the organization yet; an organization owner/);
+    assert.match(page, /Missing: <a [^>]*>Flo<\/a>, <a [^>]*>Archie<\/a>, <a [^>]*>Cody<\/a>, <a [^>]*>Thanos<\/a>\./, 'Tessa is on it');
+    assert.match(page, /Rev is not installed on acme\. An organization owner installs it once: <a [^>]*acme-rev-app[^>]*>Rev/);
     assert.match(page, /your organization has turned off adding repos for repo admins/);
     // Read again each time: a finished one has no link any more.
     w.installed.cody!.push('acme/widget-shop');
-    assert.match((await w.page()).text, /Cody: on the repo/);
+    assert.match((await w.page()).text, /Missing: <a [^>]*>Flo<\/a>, <a [^>]*>Archie<\/a>, <a [^>]*>Thanos<\/a>\./);
     assert.equal(w.asked('/repo-setup/start').length, 0);
   });
 }
@@ -384,7 +531,7 @@ withWorld('the organization turned off adding repos for repo admins: the repo is
   finish: { status: 200, body: { repo: 'acme/widget-shop', createdNow: true, apps: ROLES.map((r) => ({ agentId: `acme-${r}`, result: r === 'flow' ? 'added' : 'refused' })) } } }, async (w) => {
   await w.save();
   const r = await w.back(await w.go());
-  assert.match(r.text, /Flo: added.*Cody: GitHub refused.*What is left.*Cody: <a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">/s);
+  assert.match(r.text, /Flo: added.*Cody: GitHub refused.*acme\/widget-shop<\/strong>: Missing: .*<a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">Cody/s);
   assert.equal(w.wakes.length, 1, 'an app that is missing does not hold up the setup');
 });
 
@@ -570,7 +717,7 @@ withWorld('Flo is started before the apps are read, and a slow finish leaves the
   w.hook.before = (path) => (path.endsWith(FINISH) ? new Promise((r) => setTimeout(r, 900)) : undefined);
   assert.equal((await w.callback(state)).status, 303);
   assert.equal(w.wakes.length, 1, 'she is started in the same request, before the page with the links is asked for');
-  assert.match((await w.page()).text, /What is left on acme\/widget-shop:.*Cody: <a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">/s);
+  assert.match((await w.page()).text, /acme\/widget-shop<\/strong>: Missing: .*<a href="https:\/\/github\.com\/apps\/acme-cody-app\/installations\/new">Cody/s);
 });
 
 /** The setup alone, against a factory that takes `slowMs` to finish. */

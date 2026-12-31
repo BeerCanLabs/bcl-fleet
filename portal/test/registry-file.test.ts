@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, readdirSync, mkdirSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { FileProductRegistry, RegistryFileError } from '../src/registry/product.ts';
+import { FileProductRegistry, mainRepoWaited, RegistryFileError } from '../src/registry/product.ts';
 
 const ok = { name: 'Pantry List', repos: ['example-org/pantry-list'], techLead: 'user:pat.po', pm: 'user:pat.po' };
 const dir = () => mkdtempSync(join(tmpdir(), 'registry-file-'));
@@ -36,6 +36,26 @@ test('a brand-new product keeps its claimed repo across a restart', async () => 
   assert.deepEqual(p?.repos, ['example-org/new-site']);
   assert.equal(p?.board, 'example-org/projects/1');
   assert.deepEqual(await b.productForRepo('example-org/new-site'), { productId: 'new-site' });
+});
+
+test('the first repo a team asked for stays the main one, whichever is connected first, and no repo is ever dropped', async () => {
+  const d = dir();
+  const a = new FileProductRegistry(d);
+  const [web, api, docs] = ['example-org/web', 'example-org/api', 'example-org/docs'] as const;
+  await a.register({ ...ok, name: 'Club', kind: 'existing', repos: [], reposToProve: [web, api, docs] }, 3);
+  const one = await a.claimAdminRepo('club', api);
+  assert.deepEqual([one.repos, mainRepoWaited(one)], [[api], web]);
+  assert.equal(mainRepoWaited(await a.claimAdminRepo('club', docs)), web);
+  assert.equal(mainRepoWaited((await new FileProductRegistry(d).get('club'))!), web, 'also after a restart');
+  const all = await a.claimAdminRepo('club', web);
+  assert.deepEqual([all.repos, mainRepoWaited(all)], [[web, api, docs], undefined]);
+  // Left out, it is not waited for.
+  await a.register({ ...ok, name: 'Two', kind: 'existing', repos: [], reposToProve: ['example-org/x', 'example-org/y'] }, 3);
+  await a.claimAdminRepo('two', 'example-org/y');
+  assert.equal(mainRepoWaited(await a.recordRepo('two', { reposToProve: [] })), undefined);
+  // Whatever is reported, the repos a product has stay.
+  assert.deepEqual((await a.claimRepo('club', 'example-org/new-name')).repos, [web, api, docs, 'example-org/new-name']);
+  for (const r of [web, api, docs]) assert.deepEqual(await a.productForRepo(r), { productId: 'club' });
 });
 
 test('a repo is registered for an admin only when the product asked for it and no other product has it, and it is kept', async () => {

@@ -361,7 +361,7 @@ test('existing repos nobody asked to protect: Flo looks at each, a gap gets a cl
   const safe = { repo: 'Example-Org/widget-shop', protected: true }, api = { repo: SHOP_API, protected: true };
   for (const [result, recorded, said, page] of [
     [saw(safe, api), true, /finished\. The default branch of example-org\/widget-shop and example-org\/widget-api is protected\.$/, /<p class="branch-protection">The default branch of every repo was protected/],
-    [saw(safe, { ...api, protected: false }), false, /Warning: an agent could merge its own work\. The default branch of example-org\/widget-api is not protected; Flo's answer says why\.$/, /role="alert">Warning: The default branch of at least one repo was not protected when Flo last reported, on \d{4}-\d\d-\d\d, so an agent could merge its own work\. Work carries on\./],
+    [saw(safe, { ...api, protected: false }), false, /Warning: an agent could merge its own work\. The default branch of example-org\/widget-api is not protected; Flo's answer says why\.$/, /role="alert">Warning: The default branch of example-org\/widget-api was not protected when Flo last reported, on \d{4}-\d\d-\d\d, so an agent could merge its own work\. Work carries on\./],
     [saw(safe, { ...api, protected: null, reason: 'older' }), null, /Warning: an agent may be able to merge its own work\. Flo did not say whether the default branch of example-org\/widget-api/, /role="alert">Warning: Nobody has confirmed/],
     [saw(safe, { repo: 'example-org/another', protected: true }), null, /may be able to merge its own work/, /role="alert">Warning: Nobody has confirmed/],
     [saw(safe, { ...api, protected: 'yes' }), null, /may be able to merge its own work/, /role="alert">Warning: Nobody has confirmed/],
@@ -384,7 +384,7 @@ test('existing repos nobody asked to protect: Flo looks at each, a gap gets a cl
       assert.deepEqual([now.branchLook!.protected, now.branchLook!.repos], [recorded, [SHOP, SHOP_API]]);
       assert.equal(now.branchProtected, undefined, 'a look settles no request to protect');
       assert.match(show(now), page);
-      assert.match(show({ ...now, repos: [...now.repos, 'example-org/new'] }), /Warning: Nobody has confirmed/, 'a repo added since was not looked at');
+      assert.match(show({ ...now, repos: [...now.repos, 'example-org/new'] }), /Nobody has confirmed that the default branch of [^.]*example-org\/new is protected/, 'a repo added since was not looked at');
     }
   }
 });
@@ -418,6 +418,45 @@ test('a go that fails keeps what Flo saw, and without an answer an earlier one n
     assert.deepEqual([done.state, done.failure], ['failed', 'out of budget']);
     assert.match(show((await s.registry.get(productId))!), page);
   }
+});
+
+test('a repo added to a brand-new product: Flo is told of that one only, and the others stay as they are known', async () => {
+  const s = await setup();
+  const { product } = await finish(s, { state: 'DONE', result: '```json\n' + JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, repoExisted: false, branchProtected: true } }) + '\n```' });
+  assert.equal(product.branchProtected, true);
+  const id = product.productId;
+  await s.registry.recordRepo(id, { reposToProve: [SHOP_API] });
+  const added = await s.registry.claimAdminRepo(id, SHOP_API);
+  assert.match(show(added), /Warning: Nobody has confirmed that the default branch of example-org\/widget-api is protected/, 'nobody looked at it, and the other one is not named');
+  // The naming rule changed since.
+  const started = await s.runner.start({ product: added, authorization: s.auth, defaults: { ...DEFAULTS, repo_name_rule: 'app-{scope_id}' } });
+  const input = s.fake.wakes.at(-1)!.input as Record<string, any>;
+  assert.deepEqual([input.onboarding, input.branchCheck, input.product.repos], [undefined, { repos: [SHOP_API] }, ['example-org/brand-new-notes', SHOP_API]]);
+  assert.match(input.message, /added example-org\/widget-api to the product Brand New Notes/);
+  assert.equal(input.fleetWorkflows.repo, 'example-org/brand-new-notes');
+  s.fake.run = { runId: 'run-1', state: 'DONE', result: saw({ repo: SHOP_API, protected: false }) };
+  const flow = await s.runner.refreshRun(started, s.auth, (await s.registry.get(id))!);
+  assert.equal(flow.state, 'succeeded', flow.failure);
+  const now = (await s.registry.get(id))!;
+  assert.deepEqual([now.repos, now.floToTell, now.branchLook!.open, now.branchLook!.unknown], [['example-org/brand-new-notes', SHOP_API], undefined, [SHOP_API], []]);
+  assert.match(show(now), /Warning: The default branch of example-org\/widget-api was not protected when Flo last reported/);
+});
+
+test('a brand-new product whose setup stopped goes on with the repo it has, whatever the settings would name it today', async () => {
+  const s = await setup();
+  const { product } = await finish(s, { state: 'DONE', result: '```json\n{"onboarding":{"repo":"example-org/brand-new-notes","repoExisted":false}}\n```' });
+  assert.deepEqual([product.repos, product.flowRun!.state], [['example-org/brand-new-notes'], 'failed']);
+  await s.runner.start({ product, authorization: s.auth, defaults: { ...DEFAULTS, github_org: 'example-two', repo_name_rule: 'app-{scope_id}' } });
+  assert.equal((s.fake.wakes.at(-1)!.input as Record<string, any>).onboarding.repo, 'example-org/brand-new-notes');
+});
+
+test('a repo added to a product of no kind is looked at too, and the main repo gets its job files', async () => {
+  const s = await setup();
+  const { productId } = await s.registry.register({ name: 'Widget Shop', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' } as never);
+  await s.registry.recordRepo(productId, { reposToProve: [SHOP_API] });
+  await s.runner.start({ product: await s.registry.claimAdminRepo(productId, SHOP_API), authorization: s.auth, defaults: DEFAULTS });
+  const input = s.fake.wakes[0]!.input as Record<string, any>;
+  assert.deepEqual([input.branchCheck, input.fleetWorkflows], [{ repos: [SHOP_API] }, { repo: SHOP, registered: true }]);
 });
 
 test('a product with no repo yet has nothing to warn about', async () => {
