@@ -227,7 +227,7 @@ class SheetTest(unittest.TestCase):
 
     def test_an_event_adds_its_own_rule_and_what_its_events_share(self):
         shared = "portal-wakes.md: The answer with a map"
-        for agent, events in {"flow": ["product-saved", "phase-start", "demo-changed"], "archie": ["prd-submitted", "map-comments-sent"], "thanos": ["deploy-failed"]}.items():
+        for agent, events in {"flow": ["product-saved", "phase-start", "demo-changed"], "archie": ["prd-submitted", "map-comments-sent"], "thanos": ["deploy-failed", "checks-failed"], "cody": ["checks-failed"]}.items():
             _, every = rules.sections_of(agent)
             self.assertEqual([n for n in every if n.startswith("portal-wakes.md: ") and n != shared], [f"portal-wakes.md: {e}" for e in events])
             for event in events:
@@ -242,7 +242,7 @@ class SheetTest(unittest.TestCase):
                         self.assertIn(other, names)
 
     def test_an_unknown_event_is_said_and_the_names_are_listed(self):
-        plain = {a: call("rules_sheet", {"agent": a}) for a in ("flow", "archie", "cody")}
+        plain = {a: call("rules_sheet", {"agent": a}) for a in ("flow", "archie", "cody", "tessa")}
         for agent, event, listed in (
             ("flow", "product-save", "product-saved, phase-start, demo-changed"),
             ("flow", "prd-submitted", "product-saved, phase-start, demo-changed"),
@@ -250,7 +250,8 @@ class SheetTest(unittest.TestCase):
             ("archie", "", "prd-submitted, map-comments-sent"),
             ("flow", 7, "product-saved, phase-start, demo-changed"),
             ("flow", ["phase-start"], "product-saved, phase-start, demo-changed"),
-            ("cody", "phase-start", "none"),
+            ("cody", "phase-start", "checks-failed"),
+            ("tessa", "phase-start", "none"),
         ):
             with self.subTest(f"{agent} {event}"):
                 said = call("rules_sheet", {"agent": agent, "event": event})
