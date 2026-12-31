@@ -380,11 +380,25 @@ class RoundTest(unittest.TestCase):
             return {**self.package("a"), "resolved": f"https://{host}/a/-/a-1.0.0.tgz"}
         what, odd = "come from these registries, judge each one", "not from the address that a registry gives this package and version (1"
         said = self.facts({}, {"node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/a": at("evil.example")})
-        self.assertEqual((said[f"{what} (2"], said["from another registry than most (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
+        self.assertEqual((said[f"{what} (2"], said["from another registry than most of the file so far (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
         self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": at("evil.example")})[f"{what} (1"], '"evil.example: 1"')
+        before = {f"node_modules/o{n}": self.package(f"o{n}") for n in range(3)}
+        after = {**before, "node_modules/b": self.package("b"), "node_modules/a": at("evil.example"), "node_modules/x/node_modules/a": at("evil.example")}
+        self.assertEqual(self.facts(before, after)["from another registry than most of the file so far (2"], '"node_modules/a: evil.example", "node_modules/x/node_modules/a: evil.example"')
         for host in ("registry.npmjs.org@evil.example", "evil.example:8080", "registry.npmjs.org\\@evil.example", "REGISTRY.npmjs.org", "", "registry.npm\u0458s.org"):
             self.assertIn(odd, self.facts({}, {"node_modules/a": at(host)}), host)
         self.assertIn(odd, self.facts({}, {"node_modules/a": {**at("x"), "resolved": "http://registry.npmjs.org/a/-/a-1.0.0.tgz"}}))
+
+    def test_a_place_cannot_hide_which_package_is_installed(self):
+        address, place = "not from the address that a registry gives this package and version (1", "with fields or values that npm does not write (1"
+        for name in ("evil/-/evil-1.0.0.tgz#/../../../good", "evil/-/evil-1.0.0.tgz?/good", "evil%2fgood", "@a/b/c", "..", ""):
+            said = self.facts({}, {f"node_modules/{name}": self.package(name)})
+            self.assertTrue({address, place} <= set(said), (name, said))
+            self.assertIn(address, self.facts({}, {"node_modules/good": {**self.package(name or "..", ), "name": name or ".."}}))
+        for key in ("node_modules/x/../good", "/node_modules/good", "node_modules/x\\..\\y/node_modules/good", "packages/../../out/node_modules/good"):
+            self.assertIn(place, self.facts({}, {key: self.package("good")}), key)
+        for key, name in (("node_modules/@a/b", "@a/b"), ("packages/x/node_modules/_.c-d", "_.c-d"), ("node_modules/JSONStream", "JSONStream")):
+            self.assertEqual(set(self.usual({}, {key: self.package(name)})), {"added (1"}, key)
 
     def test_a_lock_file_says_what_changed_and_not_what_was_there(self):
         before = {"node_modules/a": self.package("a", integrity="zz"), "node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/d": self.package("d")}
