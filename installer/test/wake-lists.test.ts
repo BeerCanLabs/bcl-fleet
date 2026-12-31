@@ -15,6 +15,7 @@ const CALLED_FOR: Array<[caller: string, target: string, where: string]> = [
   ['tessa', 'flow', 'harness/contract.md: Tessa reports a qa-result to Flo'],
   ['rev', 'flow', 'harness/contract.md: review-outcome and epic-review-outcome'],
   ['cody', 'flow', 'harness/contract.md: coder-ended'],
+  ['thanos', 'flow', 'process/portal-wakes.md: checks-failed ends with a wake of Flo'],
   ['archie', 'flow', 'Archie returns a map to Flo'],
   ['archie', 'rev', 'Archie asks Rev for review'],
 ];

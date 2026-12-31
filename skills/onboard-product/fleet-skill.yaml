@@ -16,6 +16,7 @@ tools:
   commit_sdlc_yaml:     { inputs: { required: [repo, content, message, mark], optional: [branch, board, protect_existing, ownership, dryRun] }, outputs: { required: [ok, unchanged, commit, workflow, protection, test_command], optional: [jobs, test_command_note] } }
   check_default_branches: { inputs: { required: [repos], optional: [dryRun] }, outputs: { required: [ok, branches] } }
   add_fleet_workflows:    { inputs: { required: [repo], optional: [registered, ownership, dryRun] }, outputs: { required: [ok, jobs] } }
+  add_test_workflow:      { inputs: { required: [repo, registered], optional: [dryRun] }, outputs: { required: [ok, state], optional: [url, checks, needs] } }
   protect_default_branch: { inputs: { required: [repo, confirmed_by, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership, protection] } }
   check_repo_access:      { inputs: { required: [repo, ownership], optional: [dryRun] }, outputs: { required: [ok, repo, ownership] } }
 order:
@@ -44,6 +45,7 @@ rules:
   - 'a wake can hold repoAccess together with branchCheck or branchProtection. Then check_repo_access comes first, and the final answer is still one json block: repo and ownership as above, with branches from check_default_branches or branchProtected from protect_default_branch added to it. Never leave ownership out'
   - 'a wake that holds fleetWorkflows asks for the two workflow files Tessa and Thanos start their jobs with; call add_fleet_workflows with its repo and its registered or ownership, unchanged, put the jobs it returned in the final json block as {"onboarding": {"jobs"}}, unchanged, and say jobs.url when a person has to merge the pull request, or jobs.reason. It is never a reason to stop. With repoAccess, only after check_repo_access answered ok. Never merge that pull request, and never open one with other files'
   - 'a run has only a few steps: call check_default_branches, protect_default_branch and add_fleet_workflows, those the wake asks for, together in one step. None needs what another returned; each takes its repo and its ownership from its own part of the wake. With repoAccess, that step comes after check_repo_access answered ok. When protect_default_branch stops the answer, still add the jobs add_fleet_workflows returned. create_product_repo, create_linked_board and commit_sdlc_yaml each need what the one before returned, so never call those together'
+  - 'call add_test_workflow only when flow_ops_next_step answers do: call with it, with those arguments unchanged. Its pull request is Rev''s to review and flow_ops_next_step merges it through the merge gate. When it answers checks and needs, give both to flow_ops_next_step unchanged'
   - a different sdlc.yaml already in the repo is never overwritten (sdlc_yaml_exists); a person who owns the repo decides
   - a repo whose default branch is not the base branch is reported (base_branch_mismatch) and nothing is committed to a branch that does not exist (branch_not_found)
 side_effects:
@@ -53,6 +55,7 @@ side_effects:
   - marks a repo it creates with the topics fleet-created and fleet-made-<mark> (PUT /repos/{repo}/topics)
   - in a repo it created, adds .github/workflows/test.yml when the repo has no workflow (PUT /repos/{repo}/contents/.github/workflows/test.yml)
   - in a repo it created, adds .github/workflows/fleet-tessa.yml and fleet-thanos.yml; in another repo of a product, opens one pull request with them from a branch fleet/agent-jobs-<hash>
+  - in a repo of a product where no check runs on pull requests, opens one pull request with .github/workflows/test.yml from the branch fleet/test-workflow
   - then creates the ruleset fleet-default-branch on the default branch of a repo it created, or of another repo with protect_existing (POST /repos/{repo}/rulesets)
 idempotency: a repo of that name with this product's mark is read and returned with a note; any other needs proof of ownership; a board with the same title linked to the repo is reused; an identical sdlc.yaml is not committed again
 errors: [input_invalid, not_confirmed, repo_exists, ownership_not_proven, repo_not_marked, github_not_configured, github_unreachable, app_cannot_create_repos, template_not_found, repo_not_created, base_branch_mismatch, repo_visibility_mismatch, branch_not_found, sdlc_yaml_exists, repo_not_found, app_cannot_use_boards, board_not_created, board_not_linked, app_cannot_write, commit_refused, commit_conflict, secret_rejected, github_failed]

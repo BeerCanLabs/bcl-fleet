@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 type User = { login: string; type: 'Bot' | 'User' };
 interface Issue { number: number; title: string; body: string; state: string; state_reason?: string; labels: Array<{ name: string }>; user: User; html_url: string }
 interface Pull { number: number; title: string; body: string; state: string; merged: boolean; user: User; branch: string; draft: boolean }
-type Check = { name: string; status: string; conclusion: string | null };
+type Check = { name: string; status: string; conclusion: string | null; details_url?: string; output?: { title: string }; app?: { slug: string } };
 
 export const PAT: User = { login: 'pat', type: 'User' };
 
@@ -27,6 +27,9 @@ export class FakeGitHub {
   /** Seconds the clock is ahead of the real one. */
   ahead = 0;
   url = '';
+  /** The commit a branch was moved to by hand, so that the same files can have another sha. */
+  private readonly moved = new Map<string, string>();
+  private readonly objects = new Map<string, Record<string, string>>();
   private looks = new Map<string, number>();
   private last = 0;
   private server?: Server;
@@ -38,7 +41,14 @@ export class FakeGitHub {
     return new Date(this.last * 1000).toISOString().replace('.000Z', 'Z');
   }
 
-  sha(branch: string): string { return createHash('sha1').update(JSON.stringify([branch === 'main' ? 'main' : 'branch', this.branches.get(branch)])).digest('hex'); }
+  sha(branch: string): string { return createHash('sha1').update(JSON.stringify([branch === 'main' ? 'main' : 'branch', this.branches.get(branch), ...(this.moved.has(branch) ? [this.moved.get(branch)] : [])])).digest('hex'); }
+
+  /** Keeps a tree of files and gives its sha. */
+  private tree(files: Record<string, string>): string {
+    const sha = createHash('sha1').update(JSON.stringify(['tree', files])).digest('hex');
+    this.objects.set(sha, files);
+    return sha;
+  }
 
   private next(): number { return Math.max(0, ...this.issues.keys(), ...this.pulls.keys()) + 1; }
 
@@ -68,7 +78,7 @@ export class FakeGitHub {
 
   private pull(p: Pull): Record<string, unknown> {
     const repo = { full_name: this.repo, default_branch: 'main' };
-    return { ...p, html_url: `https://github.example/${this.repo}/pull/${p.number}`, changed_files: this.changed(p).length, head: { ref: p.branch, sha: this.sha(p.branch), repo }, base: { ref: 'main', repo } };
+    return { ...p, merged_at: p.merged ? '2026-12-30T00:00:00Z' : null, html_url: `https://github.example/${this.repo}/pull/${p.number}`, changed_files: this.changed(p).length, head: { ref: p.branch, sha: this.sha(p.branch), repo }, base: { ref: 'main', repo } };
   }
 
   private get(path: string[], query: URLSearchParams): unknown {
@@ -78,10 +88,13 @@ export class FakeGitHub {
     if (path[0] === 'collaborators') return { permission: path[1] === 'pat' ? 'write' : 'read' };
     if (path[0] === 'contents') {
       const said = files(query.get('ref') ?? 'main')?.[path.slice(1).join('/')];
+      const below = Object.keys(files(query.get('ref') ?? 'main') ?? {}).filter((f) => f.startsWith(`${path.slice(1).join('/')}/`));
+      if (below.length) return below.map((f) => ({ name: f.split('/').at(-1) }));
       return said === undefined ? undefined : { content: Buffer.from(said).toString('base64'), sha: createHash('sha1').update(said).digest('hex') };
     }
     if (path[0] === 'git') { const b = path.slice(3).join('/'); return this.branches.has(b) ? { object: { sha: this.sha(b) } } : undefined; }
-    if (at === 'branches/main') return { commit: { sha: this.sha('main') }, protection: { required_status_checks: { contexts: [], checks: [] } } };
+    if (at === 'branches/main') return { commit: { sha: this.sha('main'), commit: { tree: { sha: this.tree(this.branches.get('main')!) } } }, protection: { required_status_checks: { contexts: [], checks: [] } } };
+    if (path[0] === 'branches') { const b = path.slice(1).join('/'); return this.branches.has(b) ? { commit: { sha: this.sha(b), commit: { tree: { sha: this.tree(this.branches.get(b)!) } } } } : undefined; }
     if (at === 'rules/branches/main') return [];
     if (at === 'commits') return [{ sha: this.sha('main'), html_url: `https://github.example/${this.repo}/commit/${this.sha('main')}` }];
     if (path[0] === 'commits' && path[2] === 'check-runs') {
@@ -99,7 +112,7 @@ export class FakeGitHub {
       if (path[2] === 'files') {
         return this.changed(p).map((filename) => {
           const lines = this.branches.get(p.branch)![filename]!.split('\n').slice(0, -1);
-          return { filename, status: 'added', additions: lines.length, deletions: 0, changes: lines.length, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}` };
+          return { filename, sha: createHash('sha1').update(this.branches.get(p.branch)![filename]!).digest('hex'), status: 'added', additions: lines.length, deletions: 0, changes: lines.length, patch: `@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join('\n')}` };
         });
       }
     }
@@ -125,6 +138,19 @@ export class FakeGitHub {
     if (path[0] === 'issues' && path.length === 2) return [200, Object.assign(this.issues.get(Number(path[1]))!, body)];
     if (path[0] === 'issues' && path[2] === 'comments') return [201, this.say(Number(path[1]), user, body.body)];
     if (at === 'git/refs') { this.branches.set(String(body.ref).replace('refs/heads/', ''), { ...this.branches.get('main')! }); return [201, {}]; }
+    if (at === 'git/trees') {
+      const blobs = new Map([...this.branches.values()].flatMap((f) => Object.values(f)).map((said) => [createHash('sha1').update(said).digest('hex'), said]));
+      const files = { ...this.objects.get(body.base_tree)! };
+      for (const f of body.tree) files[f.path] = blobs.get(f.sha)!;
+      return [201, { sha: this.tree(files) }];
+    }
+    if (at === 'git/commits') { const sha = createHash('sha1').update(JSON.stringify([body, this.writes.length])).digest('hex'); this.objects.set(sha, this.objects.get(body.tree)!); return [201, { sha }]; }
+    if (method === 'PATCH' && at.startsWith('git/refs/heads/fleet/epic-map-') && body.force === false) {
+      const branch = path.slice(3).join('/');
+      this.branches.set(branch, { ...this.objects.get(body.sha)! });
+      this.moved.set(branch, body.sha);
+      return [200, { ref: `refs/heads/${branch}` }];
+    }
     if (path[0] === 'contents') { this.branches.get(body.branch)![path.slice(1).join('/')] = Buffer.from(body.content, 'base64').toString(); return [201, {}]; }
     if (at === 'pulls') {
       const number = this.next();

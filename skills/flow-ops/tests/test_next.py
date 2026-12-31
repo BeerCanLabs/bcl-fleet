@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+import flow_checks
 import flow_next
 import flow_ops
 from fleet_github import GateReadError
@@ -54,6 +55,72 @@ class NextTest(unittest.TestCase):
         self.assertEqual(got.exception.error, "not_a_map")
         for given in ({}, {"epic": EPIC}, {"product_id": "widget-shop"}):
             self.assertEqual(fake_hub.call(hub, flow_ops.tools, "flow_ops_next_step", repo=REPO, **given)["error"], "input_invalid", given)
+
+    def test_checks_run_again_only_on_the_branch_flo_made_for_this_map(self):
+        head, sent, refuse = "a" * 40, [], set()
+
+        def send(method, path, body):
+            sent.append((method, path.removeprefix(f"/repos/{REPO}/"), body))
+            return (422, {}) if path.rpartition("/git/")[2] in refuse else (201, {"sha": ("e" if path.endswith("trees") else "f") * 40})
+
+        def go(ref, files=None, repo=REPO):
+            sent.clear()
+            branch = lambda sha: {"commit": {"sha": sha, "commit": {"tree": {"sha": f"tree-{sha[0]}"}}}}  # noqa: E731
+            answers = {f"/repos/{REPO}/pulls/7": {"head": {"ref": ref, "repo": {"full_name": repo}}}, f"/repos/{REPO}/branches/main": branch("b" * 40)}
+            with mock.patch.object(flow_checks, "read", side_effect=lambda path, ok=(): answers.get(path) or branch(head)), mock.patch.object(flow_checks, "send", side_effect=send), \
+                    mock.patch.object(flow_checks, "read_all", return_value=files or [{"filename": f"docs/epic-maps/epic-{EPIC}.json", "sha": "blob"}]), mock.patch.object(flow_checks.epic_maps, "default_branch", return_value="main"):
+                return flow_checks.commit_again(REPO, EPIC, 7, head)
+
+        mine = f"fleet/epic-map-{EPIC}-v1"
+        self.assertEqual(go(mine), "f" * 40)
+        self.assertEqual(sent[0][2], {"base_tree": "tree-b", "tree": [{"path": f"docs/epic-maps/epic-{EPIC}.json", "mode": "100644", "type": "blob", "sha": "blob"}]})
+        self.assertEqual(sent[1][2]["parents"], [head, "b" * 40])
+        self.assertEqual(sent[2], ("PATCH", f"git/refs/heads/{mine}", {"sha": "f" * 40, "force": False}))
+        go(mine, [{"filename": "src/a.ts", "sha": "x"}])
+        self.assertEqual((len(sent), sent[0][2]["tree"], sent[0][2]["parents"]), (2, "tree-a", [head]), "a branch with other files keeps exactly those files")
+        for ref, repo in (("main", REPO), ("work/x", REPO), (f"fleet/epic-map-{EPIC}9-v1", REPO), (f"{mine}/../../main", REPO), (mine, "stranger/widget")):
+            with self.assertRaises(GateReadError) as got:
+                go(ref, repo=repo)
+            self.assertEqual((got.exception.error, sent), ("not_a_map", []), (ref, repo))
+        refuse.add(f"refs/heads/{mine}")
+        with self.assertRaises(GateReadError) as got:
+            go(mine)
+        self.assertEqual(got.exception.error, "commit_refused")
+
+    def test_who_solves_a_check(self):
+        for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody")):
+            self.assertEqual(flow_checks.owner([check]), who, check)
+
+    def test_failed_checks_have_a_next_step_each_time_and_an_end(self):
+        now, sha = 1_000_000.0, "a" * 40
+        key = lambda agent: flow_next.digest(f"{agent} 7")[:32]  # noqa: E731
+        asked, ran, told = (lambda m, a="thanos": ("map_checks", key(a), now - 60 * m)), (lambda m: ("checks_again", "7", now - 60 * m)), (lambda m: ("map_checks_failed", "k", now - 60 * m))
+        lint, build = {"name": "lint", "conclusion": "failure"}, {"name": "b", "app": "google-cloud-build", "conclusion": "action_required"}
+        for check, checks, again, marks, want in (
+            (build, "", False, [], "wake thanos"), (lint, "", False, [], "wake cody"), ({"name": "lint", "conclusion": "cancelled"}, "", False, [], "run"),
+            (build, "", False, [asked(5)], "wait"), (build, "fixed", False, [asked(5)], "run"), (build, "cody", False, [asked(5)], "wake cody"), (build, "person", False, [asked(5)], "tell_team"),
+            (build, "", False, [asked(31)], "run"), (lint, "", False, [asked(31, "cody")], "wait"), (lint, "", False, [asked(121, "cody")], "run"),  # a lost wake; Cody has longer
+            (build, "", False, [asked(9), told(5)], "run"),  # a person did what they were told and says go
+            (build, "", False, [asked(9), ran(5)], "wake thanos"), (build, "cody", False, [asked(9, "cody"), ran(8), asked(5)], "wake cody"),
+            (build, "fixed", False, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90), asked(5)], "tell_team"),
+            (build, "", False, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90)], "tell_team"), (build, "", True, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90)], "tell_team"),
+            (build, "", False, [asked(3000), ran(2900), asked(2800), ran(2700), asked(2600), ran(2500)], "wake thanos"),
+        ):
+            e, wrote, got = flow_next._Epic(REPO, IDS, again, None, checks, "Turn it on." if checks == "person" else ""), [], "run"
+            e.number = EPIC
+            with mock.patch.object(e, "marks", return_value=marks), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_now", return_value=now), \
+                    mock.patch.object(flow_checks, "facts", return_value=[check]), mock.patch.object(flow_checks, "commit_again", return_value="f" * 40), mock.patch.object(flow_checks, "issue_for_cody", return_value=60):
+                try:
+                    flow_next._solve(e, {"number": 7, "head": sha}, "map_checks_failed", [check["name"]], "do not pass")
+                except flow_next._Stop as stop:
+                    got = " ".join([stop.step["do"], *(w["agent"] for w in stop.step.get("wakes", []))])
+            self.assertEqual((got, len(wrote)), (want, 0 if want == "wait" else 1), (check, checks, again, marks))
+
+    def test_a_merged_repair_brings_flo_back_to_the_epic(self):
+        hub = Hub()
+        with hub:
+            n = flow_checks.issue_for_cody(REPO, EPIC, 7, "lint fails.")
+            self.assertEqual((flow_checks.issue_for_cody(REPO, EPIC, 7, "again."), flow_checks.waiting_epic(REPO, n), flow_checks.waiting_epic(REPO, EPIC)), (n, EPIC, 0))
 
 
 if __name__ == "__main__":
