@@ -1711,13 +1711,13 @@ export function createPortal(deps: PortalDeps) {
   const teamProducts = async (): Promise<Product[]> => (await deps.registry.list()).filter((p) => !p.fleetTest);
   const productRepos = async (): Promise<string[]> => [...new Set((await deps.registry.list()).flatMap((p) => p.repos))];
   /** Adds repos to those Cody may work in on the factory, as this person. */
-  const allowCody = async (by: PortalSession, repos: readonly string[]): Promise<WorkspaceAnswer> => {
+  const allowCody = async (by: PortalSession, repos: readonly string[], asAdmin = false): Promise<WorkspaceAnswer> => {
     const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
     const byTeam = await productTeams?.codyRepos() ?? [];
     const all = repos;
     repos = all.filter((r) => !byTeam.includes(r));
-    if (all.length && !repos.length) return { state: 'ready', missing: [], detail: `Cody may work in ${all.join(', ')} already` };
-    if (!factory || !repos.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
+    if (all.length && !repos.length && !asAdmin) return { state: 'ready', missing: [], detail: `Cody may work in ${all.join(', ')} already` };
+    if (!factory || !all.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
     const found = await factory.fleetAgents(by);
     if ('problem' in found) return { state: 'unknown', missing: [...repos], detail: found.problem.replace(/\.$/, '') };
     const cody = found.agents.find((x) => x.role === 'cody')!;
@@ -2222,7 +2222,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
           if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
           setupReads.forget(session.id + ' ');
-          const done = await allowCody(session, await productRepos());
+          const done = await allowCody(session, await productRepos(), true);
           setupReads.forget(session.id + ' ');
           return send(res, done.state === 'ready' ? 200 : 409, { state: done.state, message: `${done.detail}.` });
         }

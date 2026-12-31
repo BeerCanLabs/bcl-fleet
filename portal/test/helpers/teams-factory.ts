@@ -8,7 +8,9 @@ export class TeamsFactory {
   /** An older factory: it knows none of these addresses. */
   old = false;
   /** It knows teams, but not yet agents that work in the products' repos. */
-  noWorkspaceAgents = false;
+  noWorkspaces = false;
+  /** It has no image for a workspace. */
+  noImage = false;
   down = false;
   approval: Body | undefined;
   pausedSince: string | undefined;
@@ -18,6 +20,8 @@ export class TeamsFactory {
   readonly settings = new Map<string, Body>(AGENTS.map((id) => [id, { memory: { archetype: 'purpose-built' } }]));
   /** Repos the fleet's GitHub Apps are not on. */
   readonly unreachable = new Set<string>();
+  /** Agents with a workspace of their own, and its settings. */
+  readonly workspaces = new Map<string, Body>();
   readonly requests: string[] = [];
   readonly admins = new Set(['user:ada.admin']);
 
@@ -31,6 +35,13 @@ export class TeamsFactory {
       }
       return [200, { agentId: settings[1], settings: this.settings.get(settings[1]!) }];
     }
+    const policy = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path.split('?')[0]!);
+    if (policy) {
+      if (!this.admins.has(who)) return [403, { error: 'forbidden' }];
+      if (method === 'PUT' && this.noImage) return [409, { error: 'workspace_not_configured' }];
+      if (method === 'PUT') this.workspaces.set(policy[1]!, body.workspace);
+      return [200, { ...(this.workspaces.has(policy[1]!) ? { workspace: this.workspaces.get(policy[1]!) } : {}), revision: 'p1:1' }];
+    }
     if (path === '/api/v1/registry/agents') return [200, AGENTS.map((id) => ({ id, state: 'SLEEPING' })) as unknown as Body];
     const at = /^\/api\/v1\/addons\/fleet\/(.+)$/.exec(path);
     if (!at) return undefined;
@@ -40,8 +51,7 @@ export class TeamsFactory {
     const shown = (): Answer => [200, { addon: 'fleet', approval: this.approval ?? null, teamsUsed: this.teams.size, newTeams: { perDay: this.approval?.newTeamsPerDay ?? null, addedLast24Hours: this.added, paused: Boolean(this.pausedSince), pausedSince: this.pausedSince ?? null } }];
     if (at[1]!.startsWith('setup-approval')) {
       if (!this.admins.has(who)) return [403, { error: 'forbidden' }];
-      if (method === 'PUT' && this.noWorkspaceAgents && 'workspaceAgents' in body) return [400, { error: 'invalid_approval', message: 'unknown field workspaceAgents' }];
-      if (method === 'PUT' && !(body.workspaceAgents ?? []).every((id: string) => body.agents.some((a: Body) => a.agent === id))) return [400, { error: 'invalid_approval', message: 'workspaceAgents: not one of the approved agents' }];
+      if (method === 'PUT' && this.noWorkspaces && body.agents.some((a: Body) => 'workspace' in a)) return [400, { error: 'invalid_approval', message: 'each agent must be { agent, serveTeams, workflows }, and hookTeams if wanted' }];
       if (method === 'PUT') this.approval = { ...body, approvedBy: who, approvedAt: '2026-12-31T10:00:00.000Z' };
       if (method === 'DELETE') this.approval = undefined;
       if (method === 'POST' && at[1] === 'setup-approval/resume') { this.pausedSince = undefined; this.added = 0; }
@@ -75,9 +85,9 @@ export class TeamsFactory {
     return AGENTS.includes(agent) ? undefined : 'agent_does_not_serve_team';
   }
 
-  /** The repos an agent may work in: those of the teams, when it was approved for that. */
+  /** The repos an agent may work in: those of the teams, when it was approved for that and has a workspace. */
   worksIn(agent: string): string[] {
-    return this.approval?.workspaceAgents?.includes(agent) ? [...this.teams.values()].flatMap((t) => t.repositories) : [];
+    return this.workspaces.has(agent) && this.approval?.agents.some((a: Body) => a.agent === agent && a.workspace) ? [...this.teams.values()].flatMap((t) => t.repositories) : [];
   }
 
   /** The jobs an agent may start: what was approved, for the repos of the teams. */

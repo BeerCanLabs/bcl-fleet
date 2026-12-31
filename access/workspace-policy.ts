@@ -25,11 +25,11 @@ const lacking = (policy: unknown, repos: readonly string[]): string[] => {
   return [...new Map(repos.map((r) => [r.toLowerCase(), r])).entries()].filter(([key]) => !have.has(key)).map(([, r]) => r);
 };
 
-/** The change that adds `repos`; what is there stays. Undefined when nothing is missing. */
+/** The change that adds `repos`; what is there stays. No repos: a workspace for an agent that has none. Undefined when nothing is missing. */
 export function allowRepositories(repos: readonly string[]): (now: Readonly<Policy>) => Policy | undefined {
   return (now) => {
     const missing = lacking(now, repos).filter((r) => REPOSITORY.test(r));
-    if (!missing.length) return undefined;
+    if (!missing.length && (repos.length || now.workspace)) return undefined;
     const workspace = rec(now.workspace);
     return { workspace: { ...workspace, repositories: [...listOf(workspace.repositories), ...missing], packageSites: Array.isArray(workspace.packageSites) ? workspace.packageSites : PACKAGE_SITES } };
   };
@@ -49,7 +49,9 @@ export async function hasWorkspaces(read: Read): Promise<boolean | undefined> {
 export async function readWorkspace(read: Read, agentId: string, repos: readonly string[], byTeam: readonly string[] = []): Promise<WorkspaceAnswer> {
   const [policy, systems] = await Promise.all([read(`/api/v1/agents/${encodeURIComponent(agentId)}/policy?include=revision`), read('/api/v1/systems')]);
   if (policy?.status !== 200) return { state: 'unknown', missing: [], detail: `the policy of ${agentId} could not be read (${said(policy)})` };
-  const missing = lacking(policy.body, repos.filter((r) => REPOSITORY.test(r) && !byTeam.includes(r)));
+  // A team's repos count only for an agent that has a workspace.
+  const team = rec(policy.body).workspace ? byTeam : [];
+  const missing = lacking(policy.body, repos.filter((r) => REPOSITORY.test(r) && !team.includes(r)));
   const listed = systems?.status === 200 ? rec(systems.body).systems : undefined;
   if (Array.isArray(listed) && !listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null))) {
     return { state: 'no-git-system', missing, detail: `the factory has no system ${GIT_SYSTEM}, so no agent can copy or push code. On a factory with workspaces a factory admin runs factory connector add github-actions; an older one has to be updated first` };

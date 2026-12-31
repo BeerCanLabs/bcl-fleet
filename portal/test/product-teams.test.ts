@@ -12,6 +12,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, type PortalSession } from '../src/session.ts';
 import { ProductTeams, teamId } from '../src/setup/product-teams.ts';
 import type { ReadinessItem } from '../src/setup/guided.ts';
+import { PACKAGE_SITES } from '../../access/workspace-policy.ts';
 import { FlowTurns } from '../src/stories/flow-turns.ts';
 import { ChainWorld } from './helpers/chain-world.ts';
 import { factorySignIn, fakeFactory, type Call } from './helpers/fake-factory.ts';
@@ -43,10 +44,10 @@ test('one approval: a second product gets its team, agents and jobs from its own
   assert.deepEqual(await w.teams.approve(admin, 20), { status: 200, message: 'Approved. Each product has its own team, and new products get theirs without an admin.' });
   assert.deepEqual(w.factory.approval!.agents, [
     { agent: 'acme-flow', serveTeams: true, workflows: [], hookTeams: true },
-    ...['archie', 'cody', 'rev'].map((r) => ({ agent: `acme-${r}`, serveTeams: true, workflows: [] })),
+    ...['archie', 'cody', 'rev'].map((r) => ({ agent: `acme-${r}`, serveTeams: true, workflows: [], ...(r === 'cody' ? { workspace: true } : {}) })),
     { agent: 'acme-tessa', serveTeams: true, workflows: ['fleet-tessa.yml'] }, { agent: 'acme-thanos', serveTeams: true, workflows: ['fleet-thanos.yml'] },
   ]);
-  assert.deepEqual(w.factory.approval!.workspaceAgents, ['acme-cody']);
+  assert.deepEqual([...w.factory.workspaces], [['acme-cody', { repositories: [], packageSites: PACKAGE_SITES }]], 'he has a workspace before the first product');
   assert.deepEqual([w.factory.approval!.teamPrefix, w.factory.approval!.newTeamsPerDay], ['fleet-', 20]);
   w.factory.requests.length = 0;
   await w.add('Shop');
@@ -61,7 +62,7 @@ test('one approval: a second product gets its team, agents and jobs from its own
 
 test('a factory that does not include the repos Cody works in: the rest is approved, what is left is said, and after its update Approve does it', async () => {
   const w = world();
-  w.factory.noWorkspaceAgents = true;
+  w.factory.noWorkspaces = true;
   await w.add('Shop');
   assert.match((await w.teams.approve(admin, 20)).message, /^Approved\. .*an admin still allows those for each product/);
   assert.deepEqual([w.factory.teams.has('fleet-shop'), await w.teams.codyRepos()], [true, []]);
@@ -69,10 +70,15 @@ test('a factory that does not include the repos Cody works in: the rest is appro
   assert.equal(item!.state, 'ready');
   assert.match(item!.detail, /does not include the repos Cody works in/);
   assert.equal((await w.teams.view(admin)).cody, false);
-  w.factory.noWorkspaceAgents = false;
+  w.factory.noWorkspaces = false;
   await w.teams.approve(admin, 20);
   assert.deepEqual(await w.teams.codyRepos(), ['acme/shop']);
   assert.match((await w.teams.item(admin))!.detail, /nor for the repos Cody works in\.$/);
+
+  // The factory cannot give Cody a workspace: the admin reads why.
+  const bare = world();
+  bare.factory.noImage = true;
+  assert.match((await bare.teams.approve(admin, 20)).message, /^Approved\. .*Cody cannot build yet: this factory has no workspace image/);
 });
 
 test('the team follows the product, and nothing is sent when nothing changed', async () => {
@@ -261,7 +267,7 @@ test('a second product gets Cody\'s repo without a request that takes an admin; 
   for (const covered of [true, false]) {
     const teams = new TeamsFactory();
     teams.admins.add('user:boss');
-    teams.noWorkspaceAgents = !covered;
+    teams.noWorkspaces = !covered;
     const cody: { policy: Record<string, unknown>; put: number; puts?: number } = { policy: { workspace: { repositories: ['acme/first'] } }, put: 403 };
     const p = await portal(t, teams, true, cody); // Pat may see the portal's setup page, and is no admin on the factory
     // The admin approved while there was one product.

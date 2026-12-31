@@ -4,6 +4,7 @@
 
 import { createHash } from 'node:crypto';
 import { WORKFLOWS } from '../../../thanos/src/agent-workflows.ts';
+import { allowWorkspace } from '../../../access/workspace-policy.ts';
 import type { InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { PortalSession } from '../session.ts';
 import { Deadline } from './shared-reads.ts';
@@ -230,14 +231,19 @@ export class ProductTeams implements TeamSource {
     if (!Number.isInteger(perDay) || (perDay as number) < 1 || (perDay as number) > MOST_PER_DAY) return { status: 400, message: `Choose a whole number from 1 to ${MOST_PER_DAY}.` };
     const found = await this.o.agents(session);
     if ('problem' in found) return { status: 502, message: found.problem };
-    const approval = { teamPrefix: PREFIX, newTeamsPerDay: perDay, agents: asked(found.agents) };
-    const put = (b: unknown) => this.o.send(session.id, 'PUT', `${this.path}/setup-approval`, b);
-    let answer = await put({ ...approval, workspaceAgents: [codyOf(found.agents)] });
+    const cody = codyOf(found.agents);
+    const agents = asked(found.agents);
+    const put = (b: unknown) => this.o.send(session.id, 'PUT', `${this.path}/setup-approval`, { teamPrefix: PREFIX, newTeamsPerDay: perDay, agents: b });
+    let answer = await put(agents.map((a) => (a.agent === cody ? { ...a, workspace: true } : a)));
     // A factory that does not know this yet refuses all of it. The rest is approved, and Cody's repos stay as they were.
-    if (answer?.status === 400 && /workspaceAgents/.test(String(rec((answer as FactoryAnswer).body).message))) answer = await put(approval);
+    if (codeOf(answer) === 'invalid_approval') answer = await put(agents);
     if (!answer || !done(answer)) return { status: 502, message: adminProblem(answer) };
     this.heard(rec((answer as FactoryAnswer).body));
-    return this.finish(session, found.agents);
+    const got = await this.finish(session, found.agents);
+    if (!this.cody) return got;
+    // The repos count only for an agent that has a workspace, and only an admin gives one: now, before the first product too.
+    const workspace = await allowWorkspace(async (method, path, body) => ({ body: {}, ...(await this.o.send(session.id, method, path, body) ?? { status: 0 }) }), cody, []);
+    return workspace.state === 'ready' ? got : { ...got, message: `${got.message} Cody cannot build yet: ${workspace.detail}.` };
   }
 
   /** Teams for the products without one, and then memory for Flo and Archie: never before, or products without a team would share it. */
@@ -290,7 +296,7 @@ export class ProductTeams implements TeamSource {
 }
 
 const codyOf = (agents: Array<{ role: string; id: string }>): string => agents.find((a) => a.role === 'cody')!.id;
-const coversCody = (approval: Record<string, unknown>): boolean => Array.isArray(approval.workspaceAgents) && approval.workspaceAgents.length > 0;
+const coversCody = (approval: Record<string, unknown>): boolean => Array.isArray(approval.agents) && approval.agents.some((a) => rec(a).workspace === true);
 
 /** What the admin approves: all six serve each product's team, because a job in a team can only wake agents that serve it. */
 const asked = (agents: Array<{ role: string; id: string }>) => agents.map(({ role, id }) => ({
