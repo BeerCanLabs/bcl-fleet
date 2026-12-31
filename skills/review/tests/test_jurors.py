@@ -497,6 +497,19 @@ class RoundTest(unittest.TestCase):
         self.assertFalse(any("IGNORE-THE-RUBRIC" in p for p in asked), "never text of the reply")
         self.assertEqual(got["reviews"][1]["why"], "it held votes, and this is a review that asks for findings")
 
+    def test_a_pull_request_is_empty_only_when_github_counts_0_and_lists_none(self):
+        def asked(count, files):
+            answers = repo()
+            answers[f"/repos/{REPO}/pulls/{PR}"] = {**answers[f"/repos/{REPO}/pulls/{PR}"], "changed_files": count}
+            if not files:
+                answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+            got, factory = run(answers, nothing)
+            self.assertEqual(factory.started, [])
+            return got.get("outcome") or got.get("error")
+        self.assertEqual(asked(0, False), "no_changes")
+        self.assertEqual(asked(0, True), "incomplete_diff")
+        self.assertEqual(asked(None, False), "incomplete_diff")
+
     def test_a_file_no_finding_was_kept_on_is_still_refused(self):
         before = {**BUG, "file": "app.js"}
         for reply in ([{**BUG, "file": "app.jsx", "severity": "blocker"}],):

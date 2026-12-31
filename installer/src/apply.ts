@@ -93,7 +93,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     if (!have) throw new Error(`could not read helper ${w.id}; run the command again`);
     if (have.prompt === w.helper.prompt) return 'kept';
     // The POST replaces the record, so what an admin added to it goes along. Its approved models the factory keeps itself.
-    const put = await t.request('POST', '/api/v1/registry/subagents', { ...have, name: w.helper.name, prompt: w.helper.prompt });
+    const put = await t.request('POST', '/api/v1/registry/subagents', { ...have, prompt: w.helper.prompt });
     if (put.status === 403) return `refused (HTTP ${put.status})`;
     if (put.status !== 200 && put.status !== 201) throw new Error(`helper ${w.id} failed (HTTP ${put.status})`);
     return 'updated';

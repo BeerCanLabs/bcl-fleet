@@ -25,12 +25,16 @@ def _text(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
+#: The place of a finding about the pull request as a whole, such as that it changes nothing. It is never a changed file.
+NO_FILE = "(pull request)"
+
+
 def reverted(previous: list, changed_files: list[str] | None) -> list[str]:
-    """The files of earlier findings that the pull request no longer changes. What an empty pull request was sent back for names no file."""
+    """The files of earlier findings that the pull request does not change now, NO_FILE among them."""
     if changed_files is None:
         return []
     named = (k.get("file") for k in previous if isinstance(k, dict) and not k.get("section"))
-    return list(dict.fromkeys(n for n in named if isinstance(n, str) and n and n != "(pull request)" and n not in changed_files))
+    return list(dict.fromkeys(n for n in named if isinstance(n, str) and n and n not in changed_files))
 
 
 def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False,

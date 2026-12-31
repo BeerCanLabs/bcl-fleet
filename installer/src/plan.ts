@@ -275,6 +275,10 @@ export function planFleet(opts: {
     writes.push({ kind: 'helper-update', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
   }
 
+  if (live.helpersUnread?.includes(helperId)) {
+    checks.push({ id: 'juror-helper', status: 'warn', detail: `could not read the text of the juror helper ${helperId}, so it is not known whether it is this definition's` });
+  }
+
   const repoSets = definition.repoListRoles.filter((r) => definition.roles.some((d) => d.role === r)).map((r) => {
     const id = ids[r]!;
     const env = (live.agents[id]?.policy.env as Record<string, string> | undefined)?.SDLC_FLEET_CONFIG;

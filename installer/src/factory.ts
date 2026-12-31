@@ -405,13 +405,15 @@ export async function readLive(t: FactoryTransport, agentIds: string[], helperId
   }
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
   const helperRecords: Record<string, FleetHelper> = {};
+  const helpersUnread: string[] = [];
   for (const id of helperIds.filter((h) => helpers.includes(h))) {
     const found = await readHelper(t, id);
     if (found) helperRecords[id] = found;
+    else helpersUnread.push(id);
   }
   const listed = systemsR.status === 200 ? rec(systemsR.body).systems : undefined;
   const systems = Array.isArray(listed) ? listed.map(rec).filter((s) => s.status === 'approved' || s.approvedVersion != null).map((s) => String(s.id)) : undefined;
-  return { live: { agents, helpers, helperRecords, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
+  return { live: { agents, helpers, helperRecords, helpersUnread, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

@@ -14,6 +14,7 @@ import merge_gate
 import pin_check
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_findings import NO_FILE
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, read_marker, redact, with_marker
 from round_tally import SHORTENED, last_attempt, late_hints, report
 from fleet_write import WriteLost, check_text, comment, send
@@ -198,21 +199,23 @@ def _too_big(pull: dict, first: dict, records: list, config_version: int) -> dic
 
 
 #: What a pull request that changes nothing has to hold. Flo gives Cody this text, cut at 400 characters.
-NOTHING_CHANGED = ("This pull request changes nothing against {base}. Put on this branch what {story} needs. When the product deploys, that includes what process/definition-of-done.md "
-                   "asks for: a Dockerfile at the root of the repo, a server on port 8080, GET /health and the database connection.")
+NOTHING_CHANGED = ("This pull request changes nothing against {base}. Put on this branch what {story} needs; if its work is already on the default branch, close this pull request. "
+                   "A product that deploys also needs what process/definition-of-done.md asks for: a Dockerfile at the root, port 8080, GET /health and the database connection.")
 
 
 def _nothing_changed(pull: dict, reviewer: str, first: dict, records: list, before: dict, config, config_version: int) -> dict:
-    """The round on a pull request without a changed file: one kept blocker and no juror. It goes back and counts like any send-back."""
+    """The round on a pull request without a changed file: a kept blocker and no juror. It goes back and counts like any send-back.
+    What was kept before stays kept, so the jurors of the next round still check it."""
     limit = fleet_attempts.check_limit(rec(config).get("max_retry_loops"))
     head, prior = first["head_sha"], first["prior_send_backs"]
     story = f"story #{first['story']}" if first.get("story") else "the story"
-    blocker = {"id": "m1", "severity": "blocker", "file": "(pull request)", "line": 1, "finding": NOTHING_CHANGED.format(base=first["base"], story=story),
+    blocker = {"id": "no-changes", "severity": "blocker", "file": NO_FILE, "line": 1, "finding": NOTHING_CHANGED.format(base=first["base"], story=story),
                "source_ids": [], "raised_by": ["rev"], "kept_by": ["rev"]}
     outcome = "close_rethink" if last_attempt({"max_retry_loops": limit}, prior) else "send_back"
     said = report({"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": config_version, "outcome": outcome, "kind": "tally",
                          "send_backs": prior + 1, "max_retry_loops": limit}, [], [blocker], [], first["reason"])
-    kept = [{k: blocker[k] for k in ("id", "severity", "file", "line", "finding")}]
+    # First, because Flo gives Cody only the first ones.
+    kept = [{k: blocker[k] for k in ("id", "severity", "file", "line", "finding")}, *(k for k in before["kept"] if k.get("file") != NO_FILE)]
     said = with_carry(said, {"kept": kept, "open_questions": before["open_questions"], "late_blockers": before["late_blockers"]})
     now = _open(pull["repo"], pull["number"], head, pull["base"])
     meanwhile = [r for _, r, _ in _records(now, reviewer)[len(records):] if r["head_sha"] == head and r["outcome"] not in ("review_error", "needs_split")]

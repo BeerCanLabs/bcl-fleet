@@ -24,7 +24,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
-from fleet_findings import FindingError, parse_ballot, parse_findings, reverted, scope_later_round
+from fleet_findings import NO_FILE, FindingError, parse_ballot, parse_findings, reverted, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_verdict
 from fleet_retry import read_again
@@ -610,8 +610,10 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
-        if given.get("gone"):
-            later += ["The pull request no longer changes these files of previous findings. Do not repeat a finding on them.", fence("NO LONGER CHANGED", "\n".join(given["gone"]))]
+        if files_gone := [f for f in given.get("gone", []) if f != NO_FILE]:
+            later += ["The pull request no longer changes these files of previous findings. Do not repeat a finding on them.", fence("NO LONGER CHANGED", "\n".join(files_gone))]
+        if NO_FILE in given.get("gone", []):
+            later += [f"The previous finding on {NO_FILE}, that it changed nothing, is fixed: it has changes now. Do not repeat it."]
     return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
@@ -676,7 +678,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, "outcome": waits, "reason": "Cody's self-check has not passed for this commit (process/self-check.md)."}
     if voting and head_sha != pull["head"]:
         raise GateReadError("head_moved", "the head is not the one the jurors reviewed; start a new round")
-    if config["juror_count"] == 0 and pull["changed_files"]:
+    # Empty only when GitHub counts 0 and lists none. A count that is missing, or does not fit the list, is an incomplete diff.
+    zero = is_int(pull["changed_files"]) and pull["changed_files"] == 0
+    if config["juror_count"] == 0 and not zero:
         return {**none, "outcome": "no_jurors", "reason": "review.juror_count is 0: Rev reviews alone."}
     if voting and all(m.get("severity") == "nit" for m in ballot):
         return {**none, "outcome": "no_vote_needed", "reason": "Nothing to vote on: only nits remain, and a nit never blocks."}
@@ -687,7 +691,10 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     attempts = fleet_attempts.run(repo, pr, config["max_retry_loops"])
     if attempts["stopped"]:
         return {**none, "outcome": "story_stopped", "why": attempts["why"], "comment": attempts["comment"]}
-    if not voting and not pull["changed_files"]:
+    listed = read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")
+    if len(listed) != pull["changed_files"]:
+        raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
+    if not voting and zero:
         # There is nothing to read, so nobody is paid to read it. review_round.py sends it back.
         reviewer = reviewer_login(settings)
         last = _last_reviewed(pull, reviewer) if reviewer else None
@@ -695,9 +702,6 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, "outcome": "no_changes", "reason": "The pull request changes nothing against its base, so no juror was asked.",
                 "base": pull["base"], "round": round_no, "prior_send_backs": attempts["failed_attempts"], "story": attempts["story"]}
 
-    listed = read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")
-    if len(listed) != pull["changed_files"]:
-        raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
     try:
         files = _files(listed, pull, config["diff_split_limit_bytes"])
     except _TooBig as err:

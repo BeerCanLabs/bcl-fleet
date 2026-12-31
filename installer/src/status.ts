@@ -14,6 +14,8 @@ export interface StatusReport {
   helpers: string[];
   /** The fleet's helpers whose text on the factory is not this definition's. */
   helpersOutdated: string[];
+  /** Those whose text the factory did not give. */
+  helpersUnread: string[];
   healthy: boolean;
   /** What each agent's skills declare and nobody approved yet, on a factory that refuses it until then. */
   actions: Array<{ id: string; gaps: ActionGap[] | number }>;
@@ -62,6 +64,7 @@ export function reportFromLive(record: InstallRecord, definition: FleetDefinitio
     secrets,
     helpers: live.helpers,
     helpersOutdated: [jurorId(record.company)].filter((id) => helperDiffers(definition, live, id)),
+    helpersUnread: live.helpersUnread ?? [],
     actions: agents.flatMap(({ id }) => { const gaps = live.agents[id]?.actionGaps; return gaps === undefined ? [] : [{ id, gaps }]; }),
     healthy: agents.every((a) => a.present),
   };
@@ -95,9 +98,10 @@ export function renderStatus(report: StatusReport): string {
   for (const a of report.apps) lines.push(`  ${a.id}  ${a.installedRepos.join(', ') || '(not installed)'}`);
   lines.push('', 'Keymaster references:');
   for (const s of report.secrets) lines.push(`  ${s.id}  ${s.names.join(', ') || '(none)'}`);
-  if (report.helpersOutdated.length) {
+  if (report.helpersOutdated.length || report.helpersUnread.length) {
     lines.push('', 'Juror helper:');
     for (const id of report.helpersOutdated) lines.push(`  outdated  ${id}: its text is not the one of this definition; factory fleet upgrade brings it up to date`);
+    for (const id of report.helpersUnread) lines.push(`  unread   ${id}: its text could not be read, so it is not known whether it is this definition's`);
   }
   lines.push('', report.healthy ? 'Healthy.' : 'Not healthy: a required agent is missing.');
   return `${lines.join('\n')}\n`;

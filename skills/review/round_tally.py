@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 
-from fleet_findings import SEVERITY_RANK
+from fleet_findings import NO_FILE, SEVERITY_RANK
 from fleet_markers import format_marker, one_line, redact, with_marker
 
 
@@ -302,6 +302,13 @@ _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_ba
             "needs_human": "\n\nHeld for a person after the limit of failed attempts."}
 
 
+def _left_out(left: list[str]) -> str:
+    """What the report says of the findings of one juror that were not counted."""
+    files = [f for f in left if f != NO_FILE]
+    said = f"; left out {len(files)} on {one_line(', '.join(dict.fromkeys(files)))}, which the pull request no longer changes" if files else ""
+    return said + ("; left out the earlier finding that it changed nothing" if NO_FILE in left else "")
+
+
 def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str, late_all=None, carried=(), stops=None) -> str:
     lines = [f"## Round {head['round']} report", "", f"Head: `{head['head_sha']}`", f"Outcome: **{head['outcome']}** ({head['kind']})", f"Failed attempts: {head['send_backs']} of {head['max_retry_loops']}"]
     if head["round"] > 1:
@@ -315,7 +322,7 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
         lines.append("No juror was asked.")
     for r in reviews:
         lines.append(f"- {r['juror']} ({r['status']}): " + (f"no usable answer, {r['why']}" if r.get("why") else f"{len(r['findings'])} finding(s)")
-                     + (f"; left out {len(left)} on {one_line(', '.join(dict.fromkeys(left)))}, which the pull request no longer changes" if (left := r.get("left_out")) else ""))
+                     + _left_out(r.get("left_out") or []))
         # Too long for one result: the words are in the merged list below, so here only the place.
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if silent := [b for b in ballots if b.get("why")]:

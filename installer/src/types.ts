@@ -114,6 +114,8 @@ export interface LiveState {
   helpers: string[];
   /** What the factory holds for the fleet's own helpers, for those that were read. */
   helperRecords?: Record<string, FleetHelper>;
+  /** The fleet's own helpers the factory lists but gave no text for. */
+  helpersUnread?: string[];
   /** The ids of the connected systems an admin approved on the factory. Absent when the factory did not say. */
   systems?: string[];
   apps: Record<string, LiveApp>;

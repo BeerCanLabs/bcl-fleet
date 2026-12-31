@@ -119,6 +119,27 @@ class RoundTest(unittest.TestCase):
         self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
         self.assertIn("left out 1 on app.js, which the pull request no longer changes", live.writes[-1][2]["body"])
 
+    def test_an_empty_round_keeps_what_was_kept_and_a_juror_may_repeat_it_afterwards(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        files = live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"]
+        self.commit(live, sha(98))
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 0
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], factory.started, [k["file"] for k in got["kept"]]), ("send_back", [], ["(pull request)", "src/a.py"]), got)
+        self.assertEqual(parse_verdict(live.writes[-1][2]["body"])["carry"]["kept"], got["kept"])
+
+        empty = got["kept"][0]
+        self.commit(live, sha(97))
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 1
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = files
+        got, factory = run(live, juror([{k: empty[k] for k in ("severity", "file", "line", "finding")}, BUG]))
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]], got["started"]), ("send_back", ["src/a.py"], 6), got)
+        self.assertIn("five is wrong", factory.started[0]["prompt"])
+        self.assertIn("that it changed nothing, is fixed", factory.started[0]["prompt"])
+        self.assertIn("left out the earlier finding that it changed nothing", live.writes[-1][2]["body"])
+
     def test_the_report_and_the_reason_say_why_a_juror_gave_no_usable_answer(self):
         live = Live(repo())
         got, _ = run(live, lambda prompt, model, n: (0, {"votes": [{"finding_id": "x", "keep": True}]}))
@@ -145,6 +166,7 @@ class RoundTest(unittest.TestCase):
             self.assertEqual([k["severity"] for k in got["kept"]], ["blocker"])
             for said in ("changes nothing", "process/definition-of-done.md", "GET /health", "story #"):
                 self.assertIn(said, got["kept"][0]["finding"])
+            self.assertIn("already on the default branch, close this pull request", got["kept"][0]["finding"])
             self.assertLessEqual(len(got["kept"][0]["finding"]), 400, "Flo gives Cody no more")
             record = parse_verdict(live.writes[0][2]["body"])
             self.assertEqual((record["outcome"], record["carry"]["kept"], record["kept"][0]["severity"], record["jurors"]), ("send_back", got["kept"], "blocker", []))
