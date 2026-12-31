@@ -34,6 +34,7 @@ Thanos and Tessa. When `map.data` is not there, the map was too large to send: y
 `flow_ops_next_step` with `repo` (`event.repo`), `product_id` (`product.id`) and `map_id` (`map.id`), and do what its answer says in `do`:
 
 - `wake`: call `wake_agent` for each entry of `wakes`, all in one step, with its `message` unchanged.
+  Its `agent` is a role. `wake_agent` takes the id from your own list of agents that is this role or ends in it: `rev` can be `acme-rev`.
 - `tell_team`: a person decides. Say `why` in the final answer; the tool has written it on GitHub.
 - `wait` or `none`: wake nobody, and say `why`.
 

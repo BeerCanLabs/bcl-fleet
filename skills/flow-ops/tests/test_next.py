@@ -35,6 +35,17 @@ class NextTest(unittest.TestCase):
                     e.wake("map_review", "rev", 7, "abc", "it waits for a review.", "Review it.")
             self.assertEqual((got.exception.step["do"], len(wrote)), (want, 0 if want == "wait" else 1), (said, again))
 
+    def test_a_corrected_epic_is_another_reason_to_ask_for_its_stories(self):
+        e, asked = flow_next._Epic(REPO, IDS, False, None), []
+        e.number = EPIC
+        shape = {"slices": [{"id": "d1", "name": "Sign in"}]}
+        for said in ("no header", "no header", "a whole header"):
+            with mock.patch.object(e, "wake", side_effect=lambda step, agent, on, about, *a, **k: asked.append((step, about))):
+                flow_next._all_stories(e, shape, said, [], set())
+        self.assertEqual({step for step, _ in asked}, {"stories_missing"})
+        self.assertEqual(asked[0], asked[1])
+        self.assertNotEqual(asked[1], asked[2])
+
     def test_a_wake_about_something_else_is_named_as_such(self):
         hub = Hub()
         hub.pulls.append({"number": 7, "state": "open", "title": "x", "head": {"ref": "work/x", "sha": "a" * 40, "repo": {"full_name": REPO}}, "base": {"ref": "main", "repo": {"full_name": REPO}}, "user": {"login": "x", "type": "Bot"}})

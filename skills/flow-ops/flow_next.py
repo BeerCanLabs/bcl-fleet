@@ -299,7 +299,7 @@ def _all_stories(e: _Epic, shape: dict, said: str, stories: list[dict], green: s
     """Every demo has a story, and the epic lists them all."""
     bare = [{"demo": s["id"], "name": s["name"]} for s in shape["slices"] if s["id"] not in {i["demo"] for i in stories} | green]
     if bare:
-        e.wake("stories_missing", "archie", e.number, json.dumps([e.ids, bare]), f"these demos of the approved map have no story yet: {', '.join(d['demo'] for d in bare)}.",
+        e.wake("stories_missing", "archie", e.number, said + json.dumps([e.ids, bare]), f"these demos of the approved map have no story yet: {', '.join(d['demo'] for d in bare)}.",
                f"Write the stories of epic #{e.number} of {e.repo} for the demos that have none, and add them to the epic's stories list. {_data(task='write-stories', **e.names, demos=bare)} Then wake Flo with repo, epic, product_id, map_id and stories.", demos=bare)
     listed = {n.lower() for n in _refs(_header(said), "stories", e.repo)}
     left = [s["number"] for s in stories if f"{e.repo}#{s['number']}".lower() not in listed]

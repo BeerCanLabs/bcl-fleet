@@ -140,7 +140,7 @@ method, such as a `GET` from a pasted or linked address, starts nothing and answ
   does not hold decision authority; `409` when the map is not locked (not approved yet).
 - When Flo was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
-- A run of Flo that ended well has not always started the work. While no story of the map is known, the page says so and shows
+- A run of Flo that ended well has not always started the work. While no story of the map is being built or done, the page says so and shows
   **Tell Flo to go again**. A second go takes the next step from what is there ([the way to the first story](#from-the-go-to-the-first-story)). On December 30, 2026 a first go
   only looked at the branches, and the page had no way to go on.
 - Two goes for the same locked map that arrive together (a double click, or two tabs) start Flo once. The

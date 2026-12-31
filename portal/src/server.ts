@@ -1275,9 +1275,12 @@ export function createPortal(deps: PortalDeps) {
     const records = currentRecords(demoRecords.get(productId), maps);
     return currentMaps(maps).map((m) => mapProgress(m, stories.list(productId), records));
   };
-  /** A story of the map is known. A Ready epic alone is not enough: the wake that comes after it can be lost too. */
-  const workBegun = (productId: string, mapId: string): boolean => demoRecords.get(productId).links.some((l) => l.map === mapId);
-  /** Flo may be told to go: she was not started, it failed, or she ended and no work of the map is known. */
+  /** A story of the map is with Cody or done. One that only has a demo, waits, or gave its place back is not: the wake for it can be lost or refused. */
+  const workBegun = (productId: string, mapId: string): boolean => {
+    const begun = new Set(stories.list(productId).filter((s) => s.state !== 'released').map((s) => s.story));
+    return demoRecords.get(productId).links.some((l) => l.map === mapId && begun.has(l.story));
+  };
+  /** Flo may be told to go: she was not started, it failed, or she ended and no story of the map is being built or done. */
   const mayGo = (productId: string, mapId: string, lock: MapLock): boolean =>
     mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId));
   /** Models and prices for an estimate, read as the person who asks. */

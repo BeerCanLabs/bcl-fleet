@@ -14,11 +14,12 @@ import { FactoryFlowRunner, flowAgentIdFromEnv } from '../src/setup/factory-flow
 import type { FlowRunner } from '../src/setup/flow-run.ts';
 import { demosOf } from '../src/maps/progress.ts';
 import { MapProgressStore } from '../src/maps/progress-store.ts';
+import { StoryBoard } from '../src/stories/board.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { freePort } from './helpers/free-port.ts';
 import { factorySignIn, fakeFactory } from './helpers/fake-factory.ts';
 
-async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner, more: { mapProgress?: MapProgressStore } = {}) {
+async function startPortal(factoryUrl: string | null, registry = new InMemoryProductRegistry(), admin = false, flowRunner?: (sessions: MemorySessionStore, ownership: RepoOwnership) => FlowRunner, more: { mapProgress?: MapProgressStore; stories?: StoryBoard } = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const sessions = new MemorySessionStore();
@@ -82,7 +83,8 @@ test('Flo agent id follows the installer company rule', () => {
 test('approval locks the map without starting Flo; the owner go wakes Flo in the factory with product, map and repo, and records the run id', async () => {
   const ff = await fakeFactory();
   const mapProgress = new MapProgressStore();
-  const { app, base, registry } = await startPortal(ff.url, undefined, false, undefined, { mapProgress });
+  const stories = new StoryBoard();
+  const { app, base, registry } = await startPortal(ff.url, undefined, false, undefined, { mapProgress, stories });
   try {
     const cookie = await factorySignIn(base);
     const { regBody, approve } = await registerAndApprove(base, cookie, registry);
@@ -135,9 +137,9 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     assert.match(after, /Slice 1 demo ready/);
     const prod = await (await fetch(base + '/portal-api/products/widget-shop', { headers: { cookie } })).json() as { flowRun: { state: string } };
     assert.equal(prod.flowRun.state, 'succeeded');
-    // She ended, and no story of the map is known: the work may never have begun, so she can be told again.
+    // She ended, and no story of the map is being built: the work may never have begun, so she can be told again.
     const idle = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
-    assert.match(idle, /No story of this map is known yet/);
+    assert.match(idle, /No story of this map is being built yet/);
     assert.match(idle, /id="flow-go">Tell Flo to go again</);
     const next = await (await go(base, cookie)).json() as { alreadyStarted: boolean; flow: { runId: string } };
     assert.equal(next.alreadyStarted, false);
@@ -145,9 +147,19 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     assert.equal(wakes.length, 3);
     assert.equal(wokenWith((wakes[2]!.body as { input: Record<string, any> }).input).event.type, 'phase-start');
 
-    // With a story the work has begun: nothing to press, and a go starts nobody.
+    // A story that only has its demo, or gave its place back because Cody could not be woken, is not work: she can still be told.
     ff.runs.set(next.flow.runId, { runId: next.flow.runId, state: 'DONE', result: 'Archie saves the epic.' });
     mapProgress.link('widget-shop', [{ story: '7', map: MAP, demo: 'd1' }]);
+    const mapPage = async () => (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    const start = () => stories.next('widget-shop', { phase: 1, stories: [{ story: '7', dependsOn: [] }], finished: [], limit: 3, checkAfterMinutes: 60 });
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+    assert.deepEqual((await start()).start, ['7']);
+    assert.doesNotMatch(await mapPage(), /id="flow-go"/);
+    await stories.release('widget-shop', '7');
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+
+    // With a story that is being built the work has begun: nothing to press, and a go starts nobody.
+    assert.deepEqual((await start()).start, ['7']);
     const locked = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(locked, /Archie saves the epic/);
     assert.doesNotMatch(locked, /id="flow-go"/);
