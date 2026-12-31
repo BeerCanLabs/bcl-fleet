@@ -2174,7 +2174,8 @@ export function createPortal(deps: PortalDeps) {
           factoryReadiness && org ? factoryReadiness.fleetAppRows(signedIn, org) : null,
           productTeams && signedIn.factoryGrant ? setupDeadline.within(productTeams.view(signedIn), null) : null,
           test ? productEnvironmentView(stateDir, test.productId) : null,
-          fleetApprovals && signedIn.factoryGrant ? setupDeadline.within<FleetApprovalsView>(fleetApprovals.view(signedIn), { problem: 'The factory took too long to say what is to approve. Ask again in a moment.' }) : null,
+          fleetApprovals && signedIn.factoryGrant ? setupReads.get<FleetApprovalsView>(`${signedIn.id} what is to approve`, () => fleetApprovals.view(signedIn), (v) => !('problem' in v), setupDeadline)
+            .then((v) => v ?? { problem: 'The factory took too long to say what is to approve. Ask again in a moment.' }) : null,
         ]);
         const draft = readiness.find((i) => i.id === 'draft')?.state === 'missing' ? [{ key: 'draft.drafting_table', label: 'Drafting table, a repo as owner/name' }, { key: 'draft.answer', label: 'already-adopted or want-to-adopt' }] : [];
         return fleetSteps({
