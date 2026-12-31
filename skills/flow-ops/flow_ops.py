@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fleet_attempts
+import flow_checks
 import flow_next
 import flow_plan
 import merge_rules
@@ -60,6 +61,14 @@ def _merge(repo, pr, limit=None) -> dict:
         if status != 405:  # 405: a rule of the branch does not take this method, for example a linear history
             break
     return {"merged": False, "head_sha": gate["head_sha"], **({"reason": "github_refused", "status": status} if methods else {"reason": "merge_method_not_allowed"})}
+
+
+def _merge_and_go_on(repo, pr, limit=None) -> dict:
+    """What an approved map waited for is merged: the answer says how the epic goes on."""
+    done = _merge(repo, pr, limit)
+    epics = [flow_checks.waiting_epic(repo, n) for n in fleet_attempts.stories_of(read_pull(repo, pr)["body"], repo)] if done["merged"] else []
+    epic = next((n for n in epics if n), 0)
+    return {**done, **({"next": {"tool": "flow_ops_next_step", "arguments": {"repo": repo, "epic": epic, "checks": "fixed"}}} if epic else {})}
 
 
 def _posts(repo: str, attempts: dict) -> list[dict]:
@@ -134,18 +143,20 @@ def tools() -> list[dict]:
         },
         {
             "name": "flow_ops_next_step",
-            "description": "For an epic whose map the team approved in the Product Portal: finds the one next step from what GitHub and the portal say, does what is yours to do (saves, merges and shows the map, opens the phase issue, takes a place for the stories that may start), and answers with do: wake (call wake_agent for each of wakes, with its message unchanged; its agent is a role, and wake_agent takes the id in your list that is this role or ends in it), wait, tell_team (say why to the team; it is on GitHub already) or none. Call it on every wake about such an epic, until its first stories are with Cody. It waits up to 15 minutes for the checks of the map. Calling it twice does nothing twice.",
+            "description": "For an epic whose map the team approved in the Product Portal: finds the one next step from what GitHub and the portal say, does what is yours to do (saves, merges and shows the map, opens the phase issue, takes a place for the stories that may start), and answers with do: wake (call wake_agent for each of wakes, with its message unchanged; its agent is a role, and wake_agent takes the id in your list that is this role or ends in it), again (call this tool again now with the same values), call (call the tool in call with its arguments, then do what why says), wait, tell_team (say why to the team; it is on GitHub already) or none. Call it on every wake about such an epic, until its first stories are with Cody. It waits up to 15 minutes for the checks of the map, and sends checks that do not pass to the agent who can solve them. Calling it twice does nothing twice.",
             "parameters": {"type": "object", "properties": {
                 "repo": repo, "product_id": {"type": "string", "description": "product.id of a phase-start, or the product_id your wake gave."}, "map_id": {"type": "string", "description": "map.id of a phase-start, or the map_id your wake gave."},
                 "epic": epic, "pr": {"type": "integer", "minimum": 1, "description": "The pull request a review-outcome names, when the wake gives neither the epic nor the map."},
-                "again": {"type": "boolean", "description": "true only when the factory refused the wake of the last answer, or that agent's run is known to have failed: then the wake is given again at once."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
-            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops"),
+                "again": {"type": "boolean", "description": "true only when the factory refused the wake of the last answer, or that agent's run is known to have failed: then the wake is given again at once."},
+                "checks": {"type": "string", "enum": ["fixed", "cody", "thanos", "person"], "description": "Only when your wake gives it: what the agent you sent the checks to says. fixed: the cause is gone, so they run again. cody or thanos: that one can solve it. person: only a person can."},
+                "needs": {"type": "string", "description": "The needs your wake gives with checks, word for word."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
+            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops", "checks", "needs"),
         },
         {
             "name": "flow_ops_merge",
-            "description": "Merges a pull request into the default branch when the merge gate allows it, at exactly the commit the gate checked. It asks the gate itself (the same as board_ops_merge_gate), so call only this. merged false comes with the gate's reason; nothing was merged then.",
+            "description": "Merges a pull request into the default branch when the merge gate allows it, at exactly the commit the gate checked. It asks the gate itself (the same as board_ops_merge_gate), so call only this. merged false comes with the gate's reason; nothing was merged then. When the answer has next, an approved map waited for this: call that tool with its arguments in the same turn.",
             "parameters": {"type": "object", "properties": {"repo": repo, "pr": pr, "max_retry_loops": limit, **dry}, "required": ["repo", "pr"]},
-            "handler": _tool(_merge, "repo", "pr", "max_retry_loops"),
+            "handler": _tool(_merge_and_go_on, "repo", "pr", "max_retry_loops"),
         },
         {
             "name": "flow_ops_record_qa",

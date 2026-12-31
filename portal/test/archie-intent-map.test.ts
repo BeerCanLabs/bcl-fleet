@@ -348,6 +348,16 @@ function drawn(name: (id: string, place: number) => string, order = ['share', 'p
 /** Approved unless the last one is false; what they say is then the map given, or something no returned map says. */
 const known = (...maps: Array<[number, string, number?, (false | Record<string, unknown>)?]>) => ({ maps: maps.map(([n, epicId, issue, approved]) => ({ n, epicId, issue: issue ?? null, approved: approved === false ? null : approved ? saidBy(approved) : 'something else' })), used: (n: number) => maps.some((m) => m[0] === n) });
 
+test('an approved map with a title from before the skill\'s rule for titles may come back unchanged; a changed one has to meet the rule', () => {
+  const map = JSON.parse(readFileSync(new URL('../../skills/intent-map/examples/complete-handoff.json', import.meta.url), 'utf8'));
+  map.epic.title = 'Library branch pickup notices and reservation handover for members';
+  const reply = (m: unknown) => archieReply({ intentMap: { initiative: null, epics: [m] } });
+  assert.throws(() => intentMapFromResult(reply(map)), /epic\.title is 66 characters; keep it to 50 or fewer/);
+  assert.deepEqual(intentMapFromResult(reply(map), known([3, map.epic.id, undefined, map])).epics.map((e) => e.mapId), ['epic-3']);
+  const changed = { ...map, epic: { ...map.epic, outcome: 'Library members are told when a reserved book is ready.' } };
+  assert.throws(() => intentMapFromResult(reply(changed), known([3, map.epic.id, undefined, map])), /epic\.title is 66 characters/);
+});
+
 test('an initiative map finds its epic maps by id, by the names Archie gave or by place, whatever numbers they are kept under', () => {
   const cards = initiativeExample().epics.map((c: { id: string }) => c.id) as string[];
   const linked = (out: ReturnType<typeof intentMapFromResult>) => cards.map((c) => out.epics.find((e) => e.mapId === out.links![c])!.json.epic as { id: string }).map((e) => e.id);

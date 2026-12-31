@@ -347,7 +347,7 @@ Map as a core skill for planning with Archie, and that it should update automati
 - The skill's text is never sent in a message; Archie uses the one adopted on him (December 31, 2026).
 
 **Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
-unchanged except for that patch, vendored at the latest `main` when it was synced (`1dbb0c6`, December 30, 2026).
+unchanged except for that patch, vendored at the latest `main` when it was synced (`8ac44f2`, December 31, 2026).
 `skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
 latest `main`. The skill's own label, `3.0.0`, is in its `adapters/github-issues/skill.yaml`. It does not change with each commit, so the
 package's version is made from the commit ([archie-intent-map.md](../archie-intent-map.md), section 10).

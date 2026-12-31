@@ -86,6 +86,10 @@ as `check_repo_access` does before it offers anything. When the default branch h
 pull request with them (`pull-request`, with its `url`), which a person merges. A pull request a person closed is not opened again (`closed`).
 The text of the files is in `fleet_workflows.py`; a new text makes a new pull request.
 
+**A test workflow for a repo that has none.** Flo merges nothing without a check. When an approved map waits in a repo without a workflow, she calls
+`add_test_workflow` `{repo, registered}`. It opens one pull request with the starter workflow, on `fleet/test-workflow`. Rev reviews it and the merge gate decides, as for
+any other. It answers `state` and, when it could not, `checks` and `needs` for `flow_ops_next_step`. One that a person closed is not opened again.
+
 **Whose existing repo it is.** The portal registers an existing product's repo only after someone who may write to it posted
 the product's one-time code there. The wake then holds `repoAccess: {repo, ownership}`, and Flo calls `check_repo_access`
 `{repo, ownership}` before anything else. It makes the same check as above, reads only, and takes write permission as well
@@ -109,7 +113,7 @@ Flo's GitHub App needs, on the organization:
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.
 - **Issues (read)** and Metadata (read), to check who posted a one-time code.
-- **Pull requests (write)**, to offer the two job files to a repo that existed already.
+- **Pull requests (write)**, to offer the two job files or the test workflow to a repo that existed already.
 - **Workflows (write)**, to add the starter workflow and the job files. New apps ask for it. An app that already exists
   needs it added by the person who manages the app and accepted by the organization's owner, both on GitHub. Without it
   everything else is done, and the answer says the workflow was not added and how to fix that.

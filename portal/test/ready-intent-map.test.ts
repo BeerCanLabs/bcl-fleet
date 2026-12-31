@@ -18,6 +18,7 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { MapLockStore } from '../src/maps/lock.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
+import { mapPage } from '../src/maps/map-page.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { signedInAs } from './helpers/signed-in.ts';
 
@@ -109,6 +110,24 @@ test('a rule the skill got after a map was approved does not take Ready from its
   map.demos[0]!.actions[0] = { id, summary: 'Review the import log through the admin API and check the row count', driver: 'harness-driven', execution: 'DETERMINISTIC', surfaces: ['api'], intervention: 'none' };
   assert.equal(checkMap(map).ok, false, 'a map drawn today has to say it is user-facing');
   assert.deepEqual(checkIntentMap(map as never, {}, null), []);
+});
+
+test('a map approved before the rule for titles stays approved: its story is Ready, and its page is the skill\'s, with nothing said against it', async () => {
+  const map = JSON.parse(read('skills/intent-map/examples/complete-handoff.json')) as IntentMap & { epic: { title: string }; upfront_decisions: unknown };
+  map.epic.number = 40;
+  map.epic.title = 'Library branch pickup notices v2 and reservation handover for members (#40)';
+  assert.match(checkMap(map).errors.join('; '), /epic\.title is \d+ characters/, 'a new map with this title is refused');
+  const p = await portal(map);
+  try {
+    await p.approveMap();
+    const ready = await p.ready(story(`slice: ${map.demos[0]!.lane_id}\nmap: epic-104\ndemo: ${map.demos[0]!.id}`), {});
+    assert.deepEqual([ready.errors, ready.unverified, ready.ready], [[], [], true]);
+    for (const state of ['approved', 'proposed']) {
+      const page = await mapPage({ ...map, approval: { ...map.approval, state } });
+      assert.match(page, /class="epic-map-svg"/);
+      assert.doesNotMatch(page, /id="map-note"/, state);
+    }
+  } finally { p.close(); }
 });
 
 test('the map can be left out: the portal reads the approved revision the story names', async () => {

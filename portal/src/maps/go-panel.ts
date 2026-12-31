@@ -10,6 +10,13 @@ export const PANEL_STYLE = 'max-width:1440px;margin:0 auto 14px;padding:12px 20p
 /** Where the panels go on a page that says so; otherwise they go at the top of the page body. */
 export const PANELS_HERE = '<!--portal-panels-->';
 
+/** Says that the approval is done, and whose it was, to someone who looks for a button to approve with. */
+function approvedLine(lock: MapLock): string {
+  const at = new Date(lock.lockedAt);
+  const when = Number.isNaN(at.getTime()) ? '' : ` on <time datetime="${at.toISOString()}">${at.toISOString().slice(0, 16).replace('T', ' ')} UTC</time>`;
+  return `<p id="flow-go-approved"><strong>This map is approved.</strong>${lock.approvedBy ? ` ${escapeHtml(lock.approvedBy)} approved revision ${lock.revision}${when}.` : ''} Nobody has to approve it again.</p>`;
+}
+
 export function goPanel(opts: {
   productId: string;
   mapId: string;
@@ -24,18 +31,17 @@ export function goPanel(opts: {
   const idle = endedWithoutWork(flow, opts.workBegun);
   const started = !mayStartAgain(flow) && !idle;
   const waiting = !flow.runId && flow.state !== 'failed' && flow.state !== 'unknown';
-  const lines: string[] = [];
+  const lines = [approvedLine(opts.lock)];
   if (waiting) {
-    lines.push(`<p id="flow-go-status">The map is approved and locked. Tell Flo to go to start Flo.</p>`);
+    lines.push(`<p id="flow-go-status">Flo has not been started for this map yet.</p>`);
   } else {
     lines.push(`<p id="flow-go-status">${escapeHtml(flow.progress)}${flow.runId ? ` Run id: <code>${escapeHtml(flow.runId)}</code>.` : ''}</p>`);
     if (flow.result) lines.push(`<p>${escapeHtml(flow.result)}</p>`);
     if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
   }
-  if (idle) lines.push('<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. When nothing has come after half an hour, Flo can be told to go again: she looks at what is there and takes the next step from it.</p>');
+  if (idle) lines.push('<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. When nothing has come after half an hour, press Tell Flo to go: she looks at what is there and takes the next step from it.</p>');
   if (!started && opts.canGo) {
-    const label = flow.runId || flow.state === 'failed' || flow.state === 'unknown' ? 'Tell Flo to go again' : 'Tell Flo to go';
-    lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">${label}</button></form>`);
+    lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">Tell Flo to go</button></form>`);
   } else if (!started) {
     lines.push(`<p class="hint">A team member whose role holds decision authority tells Flo to go.</p>`);
   }

@@ -16,6 +16,7 @@ if str(HERE) not in sys.path:
 
 from core.convert import normalize_epic_map  # noqa: E402
 from core.derive import derive_epic_schedule, derive_initiative_layers  # noqa: E402
+from core.titles import title_findings  # noqa: E402
 from core.validate import check_map  # noqa: E402
 from render.html import render_html  # noqa: E402
 from render.svg import render_svg  # noqa: E402
@@ -40,6 +41,19 @@ def _out(value) -> str:
     return text
 
 
+def _check(data: dict) -> dict:
+    """check_map, except that the title of a map the team already approved is only warned of: it may be older than the rule for
+    titles, and a shorter one would make it another map. The portal holds a map to the rule unless it says what was approved."""
+    res = check_map(data)
+    approval = data.get("approval")
+    if not (isinstance(approval, dict) and approval.get("state") == "approved"):
+        return res
+    titles = {message for message, _ in title_findings(data)}
+    errors = [error for error in res["errors"] if error not in titles]
+    kept = [f"{error} (approved already: leave the title as it is)" for error in res["errors"] if error in titles]
+    return {**res, "ok": not errors, "errors": errors, "warnings": [*res.get("warnings", []), *kept]}
+
+
 def instructions(arguments: dict, context: dict) -> str:
     ref = arguments.get("reference")
     if ref:
@@ -52,7 +66,7 @@ def instructions(arguments: dict, context: dict) -> str:
 
 def validate(arguments: dict, context: dict) -> str:
     try:
-        res = check_map(_map_of(arguments))
+        res = _check(_map_of(arguments))
     except (ValueError, json.JSONDecodeError) as exc:
         return json.dumps({"ok": False, "errors": [str(exc)], "warnings": []})
     return json.dumps({"ok": res["ok"], "errors": res["errors"], "warnings": res.get("warnings", [])}, indent=2)
@@ -85,7 +99,7 @@ def render(arguments: dict, context: dict) -> str:
         raw = _map_of(arguments)
     except (ValueError, json.JSONDecodeError) as exc:
         return f"Refusing to render: {exc}"
-    res = check_map(raw)
+    res = _check(raw)
     if not res["ok"]:
         return "Refusing to render an invalid map:\n" + "\n".join(f"  - {e}" for e in res["errors"])
     theme = str(arguments.get("theme") or "default")

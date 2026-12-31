@@ -5,7 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openPulls, pullMovedOn } from './pr-post.ts';
-import { pullImage } from './cicd.ts';
+import { NO_IMAGE, pullImage } from './cicd.ts';
 import { parseDataFile } from './damaged-file.ts';
 import { cicdNames, readCicdJob } from './cicd-job.ts';
 import { credentialChildEnv, resolveCredentialAsync } from './credentials.ts';
@@ -105,34 +105,39 @@ export interface PreviewUpInput extends PreviewInput {
 }
 
 /**
- * The image Cloud Build made of this commit of this pull request, by digest. Only Cloud Build's own record is believed: the
- * job that runs a pull request's code can write to its image store, but not to that record.
+ * The image Cloud Build made of this commit, by digest. Only Cloud Build's own record is believed: the job that runs a pull request's code can write to
+ * its image store, but not to that record. Branches are built, so the record names no pull request.
  */
 async function pullBuildImage(env: EnvironmentRecord, region: string, pr: number, sha: string, exec: Exec): Promise<string> {
   const c = await resolveCredentialAsync('gcp', env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const g = (args: string[]) => exec('gcloud', [...args, '--region', region, '--project', env.account, '--format=json', ...c.args], { env: credentialChildEnv(c) });
-  const name = cicdNames(env).gcpPullTrigger;
+  const name = cicdNames(env).gcpBranchTrigger;
   const t = await g(['builds', 'triggers', 'describe', name]);
   let trigger: { id?: string } | undefined;
   try { trigger = JSON.parse(t.stdout) as typeof trigger; } catch { /* reported below */ }
   if (t.code !== 0 || !trigger?.id) throw new Error(`nothing builds the pull requests of ${env.product} yet: the Cloud Build trigger ${name} does not exist. Run thanos cicd --create while previews are on`);
   const b = await g(['builds', 'list', '--filter', `buildTriggerId=${trigger.id} AND status=SUCCESS AND substitutions.COMMIT_SHA=${sha}`, '--limit', '10']);
-  type Build = { buildTriggerId?: string; status?: string; substitutions?: Record<string, string>; results?: { images?: Array<{ name?: string; digest?: string }> } };
+  type Build = { buildTriggerId?: string; status?: string; substitutions?: Record<string, string>; results?: { images?: Array<{ name?: string; digest?: string }>; buildStepOutputs?: string[] } };
   let builds: Build[] = [];
   try { builds = JSON.parse(b.stdout) as Build[]; } catch { /* reported below */ }
   if (b.code !== 0 || !Array.isArray(builds)) throw new Error('the builds of pull requests could not be read: ' + (b.stderr.trim().split('\n').pop() ?? ''));
   const image = pullImage(env);
   for (const x of builds) {
-    if (x.buildTriggerId !== trigger.id || x.status !== 'SUCCESS' || x.substitutions?.COMMIT_SHA !== sha || x.substitutions._PR_NUMBER !== String(pr)) continue;
-    const digest = x.results?.images?.find((i) => i.name === `${image}:${sha}`)?.digest;
+    if (x.buildTriggerId !== trigger.id || x.status !== 'SUCCESS' || x.substitutions?.COMMIT_SHA !== sha) continue;
+    // A build of an earlier trigger has its digest in `images`; now the build step says it (gcpPullBuild).
+    const said = Buffer.from(x.results?.buildStepOutputs?.[0] ?? '', 'base64').toString('utf8').trim();
+    if (said === NO_IMAGE) throw new NoImage(`pull request #${pr} has nothing to preview: ${sha.slice(0, 12)} has no Dockerfile`);
+    const digest = said.startsWith(image + '@') ? said.slice(image.length + 1) : x.results?.images?.find((i) => i.name === `${image}:${sha}`)?.digest;
     if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) return `${image}@${digest}`;
   }
-  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet`);
+  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet. One from a fork gets none, and one last pushed before ${name} was made needs a new commit`);
 }
 
 /** The version gets no preview now, and nothing is wrong: it is not built yet, every place is taken, or it is not wanted any more. */
 class NotNow extends Error {}
+/** Its build ended well and made no image, because the version has no Dockerfile. */
+export class NoImage extends NotNow {}
 
 /** The image the deploy job stored for this commit (section 4a), by digest. Only that job can write to the image store. */
 async function storedImage(env: EnvironmentRecord, sha: string, exec: Exec): Promise<string> {
@@ -142,7 +147,7 @@ async function storedImage(env: EnvironmentRecord, sha: string, exec: Exec): Pro
   const r = await exec('aws', ['ecr', 'describe-images', '--repository-name', repo, '--image-ids', 'imageTag=' + sha, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) });
   let digest: string | undefined;
   try { digest = (JSON.parse(r.stdout) as { imageDetails?: Array<{ imageDigest?: string }> }).imageDetails?.[0]?.imageDigest; } catch { /* reported below */ }
-  if (r.code !== 0 || !digest) throw new NotNow(`there is no checked build of ${sha.slice(0, 12)} in the image store of ${env.product} yet`);
+  if (r.code !== 0 || !digest) throw new NotNow(`there is no checked build of ${sha.slice(0, 12)} in the image store of ${env.product} yet; a version without a Dockerfile gets none`);
   return `${env.account}.dkr.ecr.${env.region}.amazonaws.com/${repo}@${digest}`;
 }
 

@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+import flow_checks
 import flow_next
 import flow_ops
 from fleet_github import GateReadError
@@ -54,6 +55,134 @@ class NextTest(unittest.TestCase):
         self.assertEqual(got.exception.error, "not_a_map")
         for given in ({}, {"epic": EPIC}, {"product_id": "widget-shop"}):
             self.assertEqual(fake_hub.call(hub, flow_ops.tools, "flow_ops_next_step", repo=REPO, **given)["error"], "input_invalid", given)
+
+    def test_checks_run_again_only_on_the_branch_flo_made_for_this_map(self):
+        head, sent, refuse = "a" * 40, [], set()
+
+        def send(method, path, body):
+            sent.append((method, path.removeprefix(f"/repos/{REPO}/"), body))
+            return (422, {}) if path.rpartition("/git/")[2] in refuse else (201, {"sha": ("e" if path.endswith("trees") else "f") * 40})
+
+        def go(ref, files=None, repo=REPO):
+            sent.clear()
+            branch = lambda sha: {"commit": {"sha": sha, "commit": {"tree": {"sha": f"tree-{sha[0]}"}}}}  # noqa: E731
+            answers = {f"/repos/{REPO}/pulls/7": {"head": {"ref": ref, "repo": {"full_name": repo}}}, f"/repos/{REPO}/branches/main": branch("b" * 40)}
+            with mock.patch.object(flow_checks, "read", side_effect=lambda path, ok=(): answers.get(path) or branch(head)), mock.patch.object(flow_checks, "send", side_effect=send), \
+                    mock.patch.object(flow_checks, "read_all", return_value=files or [{"filename": f"docs/epic-maps/epic-{EPIC}.json", "sha": "blob"}]), mock.patch.object(flow_checks.epic_maps, "default_branch", return_value="main"):
+                return flow_checks.commit_again(REPO, EPIC, 7, head)
+
+        mine = f"fleet/epic-map-{EPIC}-v1"
+        self.assertEqual(go(mine), "f" * 40)
+        self.assertEqual(sent[0][2], {"base_tree": "tree-b", "tree": [{"path": f"docs/epic-maps/epic-{EPIC}.json", "mode": "100644", "type": "blob", "sha": "blob"}]})
+        self.assertEqual(sent[1][2]["parents"], [head, "b" * 40])
+        self.assertEqual(sent[2], ("PATCH", f"git/refs/heads/{mine}", {"sha": "f" * 40, "force": False}))
+        go(mine, [{"filename": "src/a.ts", "sha": "x"}])
+        self.assertEqual((len(sent), sent[0][2]["tree"], sent[0][2]["parents"]), (2, "tree-a", [head]), "a branch with other files keeps exactly those files")
+        for ref, repo in (("main", REPO), ("work/x", REPO), (f"fleet/epic-map-{EPIC}9-v1", REPO), (f"{mine}/../../main", REPO), (mine, "stranger/widget")):
+            with self.assertRaises(GateReadError) as got:
+                go(ref, repo=repo)
+            self.assertEqual((got.exception.error, sent), ("not_a_map", []), (ref, repo))
+        refuse.add(f"refs/heads/{mine}")
+        with self.assertRaises(GateReadError) as got:
+            go(mine)
+        self.assertEqual(got.exception.error, "commit_refused")
+
+    def test_who_solves_a_check(self):
+        for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):
+            self.assertEqual(flow_checks.owner([check]), who, check)
+
+    def test_failed_checks_have_a_next_step_each_time_and_an_end(self):
+        now, sha = 1_000_000.0, "a" * 40
+        key = lambda agent: flow_next.digest(f"{agent} 7")[:32]  # noqa: E731
+        asked, ran, told = (lambda m, a="thanos": ("map_checks", key(a), now - 60 * m)), (lambda m: ("checks_again", "7", now - 60 * m)), (lambda m: ("map_checks_failed", "k", now - 60 * m))
+        lint, build = {"name": "lint", "conclusion": "failure"}, {"name": "b", "app": "google-cloud-build", "conclusion": "action_required"}
+        for check, checks, again, marks, want in (
+            (build, "", False, [], "wake thanos"), (lint, "", False, [], "wake cody"), ({"name": "lint", "conclusion": "cancelled"}, "", False, [], "run"),
+            (build, "", False, [asked(5)], "wait"), (build, "fixed", False, [asked(5)], "run"), (build, "cody", False, [asked(5)], "wake cody"), (build, "person", False, [asked(5)], "tell_team"),
+            (build, "", False, [asked(31)], "run"), (lint, "", False, [asked(31, "cody")], "wait"), (lint, "", False, [asked(121, "cody")], "run"),  # a lost wake; Cody has longer
+            (build, "", False, [asked(9), told(5)], "run"),  # a person did what they were told and says go
+            (build, "", False, [asked(9), ran(5)], "wake thanos"), (build, "cody", False, [asked(9, "cody"), ran(8), asked(5)], "wake cody"),
+            (build, "fixed", False, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90), asked(5)], "tell_team"),
+            (build, "", False, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90)], "tell_team"), (build, "", True, [asked(300), ran(290), asked(200), ran(190), asked(100), ran(90)], "tell_team"),
+            (build, "", False, [asked(3000), ran(2900), asked(2800), ran(2700), asked(2600), ran(2500)], "wake thanos"),
+        ):
+            e, wrote, got = flow_next._Epic(REPO, IDS, again, None, checks, "Turn it on." if checks == "person" else ""), [], "run"
+            e.number = EPIC
+            with mock.patch.object(e, "marks", return_value=marks), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_now", return_value=now), \
+                    mock.patch.object(flow_checks, "facts", return_value=[check]), mock.patch.object(flow_checks, "commit_again", return_value="f" * 40), mock.patch.object(flow_checks, "issue_for_cody", return_value=60), mock.patch.object(flow_checks, "repair_pull", return_value=0), mock.patch.object(flow_next, "read_pull", return_value={"head": "f" * 40}):
+                try:
+                    flow_next._solve(e, {"number": 7, "head": sha}, "map_checks_failed", [check["name"]], "do not pass")
+                except flow_next._Stop as stop:
+                    got = " ".join([stop.step["do"], *(w["agent"] for w in stop.step.get("wakes", []))])
+            self.assertEqual((got, len(wrote)), (want, 0 if want == "wait" else 1), (check, checks, again, marks))
+
+    def test_checks_that_run_again_are_waited_for_and_a_repair_is_reviewed(self):
+        """A whole wait on one map's pull request, with GitHub and the clock played."""
+        for name, given in {
+            "slow, and fixed said again": {"minutes": 20, "calls": ["fixed", "fixed"], "want": ["run", "again", "wake rev"]},
+            "GitHub shows the new commit late": {"lag": 20, "calls": ["fixed"], "want": ["run", "wake rev"]},
+            "a branch that was behind, shown late": {"lag": 20, "behind": True, "calls": [""], "want": ["run", "wake rev"]},
+            "Cody's issue could not be made": {"app": "", "broken": 1, "calls": ["", ""], "want": ["issue_not_saved", "wake cody"]},
+            "Cody's repair waits for its review": {"app": "", "repair": 9, "calls": ["", "", ""], "want": ["wake cody", "wake rev", "wait"]},
+            "Cody says fixed while his repair waits": {"app": "", "repair": 9, "calls": ["", "fixed"], "want": ["wake cody", "wake rev"]},
+            "Rev approved Cody's repair": {"app": "", "repair": 9, "round": {"outcome": "approve"}, "calls": ["", "fixed"], "want": ["wake cody", "call"]},
+            "the push failed": {"lost": 1, "calls": ["fixed", "fixed"], "want": ["map_not_saved", "run", "wake rev"]},
+        }.items():
+            now, old, thanos = [1_000_000.0], "a" * 40, flow_next.digest("thanos 7")[:32]
+            head, seen_at, got = [old], [0.0], []
+            marks = [("map_checks", thanos, now[0] - 300)] if given["calls"][0] == "fixed" else []
+            broken, lost = [given.get("broken", 0)], [given.get("lost", 0)]
+
+            def pull(repo, n):
+                shown = "c" * 40 if n == 9 else head[0] if now[0] >= seen_at[0] else old
+                return {"number": n, "repo": REPO, "state": "open", "draft": False, "head": shown, "base": "main", "default_branch": "main"}
+
+            def commit(*_):
+                if lost[0]:
+                    lost[0] -= 1
+                    raise GateReadError("map_not_saved", "GitHub answered 502")
+                head[0], seen_at[0] = "b" * 40, now[0] + given.get("lag", 0)
+                got.append("run")
+                return head[0]
+
+            def checks(p, _):
+                if p["head"] == old and not given.get("behind"):
+                    return "failed", ["x"]
+                return ("running", ["x"]) if p["head"] == "b" * 40 and now[0] - seen_at[0] < 60 * given.get("minutes", 0) else ("green", [])
+
+            def issue(*_):
+                if broken[0]:
+                    broken[0] -= 1
+                    raise GateReadError("issue_not_saved", "GitHub answered 502")
+                return 60
+
+            merge = lambda repo, n, limit: {"merged": False, **({"reason": "github_refused", "status": 405} if pull(repo, n)["head"] == old else {"reason": "no_approval"})}  # noqa: E731
+            for said in given["calls"]:
+                e = flow_next._Epic(REPO, IDS, False, None, said)
+                e.number = EPIC
+                with mock.patch.multiple(flow_next, read_pull=pull, _checks=checks, _now=lambda: now[0], _sleep=lambda s: now.__setitem__(0, now[0] + s), _round=lambda p, _: given.get("round", {}) if p["number"] == 9 else {}, read_settings=lambda *_: {"required_checks": [], "reviewer_login": "rev"}), \
+                        mock.patch.multiple(flow_checks, commit_again=commit, issue_for_cody=issue, repair_pull=lambda *_: given.get("repair", 0), facts=lambda *_: [{"name": "x", "conclusion": "failure", "app": given.get("app", "google-cloud-build")}]), \
+                        mock.patch.object(e, "marks", side_effect=lambda _: list(marks)), mock.patch.object(e, "_write", side_effect=lambda on, step, key, text: marks.append((step, key, now[0]))):
+                    try:
+                        flow_next._map_pull(e, 7, merge)
+                    except flow_next._Stop as stop:
+                        got.append(" ".join([stop.step["do"], *(w["agent"] for w in stop.step.get("wakes", []))]))
+                    except GateReadError as err:
+                        got.append(err.error)
+            self.assertEqual(got, given["want"], name)
+
+    def test_the_repair_is_the_open_pull_request_that_closes_codys_issue(self):
+        pulls = [{"number": 8, "body": "Closes #61", "user": {"type": "Bot"}}, {"number": 9, "body": "Closes #60", "user": {"type": "Bot"}}]
+        with mock.patch.object(flow_checks, "find", return_value={"number": 60}), mock.patch.object(flow_checks, "read", return_value=pulls):
+            self.assertEqual(flow_checks.repair_pull(REPO, EPIC, 7), 9)
+        with mock.patch.object(flow_checks, "find", return_value=None):
+            self.assertEqual(flow_checks.repair_pull(REPO, EPIC, 7), 0)
+
+    def test_a_merged_repair_brings_flo_back_to_the_epic(self):
+        hub = Hub()
+        with hub:
+            n = flow_checks.issue_for_cody(REPO, EPIC, 7, "lint fails.")
+            self.assertEqual((flow_checks.issue_for_cody(REPO, EPIC, 7, "again."), flow_checks.waiting_epic(REPO, n), flow_checks.waiting_epic(REPO, EPIC)), (n, EPIC, 0))
 
 
 if __name__ == "__main__":

@@ -124,7 +124,7 @@ test('an agent with older skills is not started, and the page says what to do; a
     assert.equal(skillsUnread('flow', adopted as never), !said);
     assert.equal(f.wakes.length, starts ? 2 : 0);
     if (starts) continue;
-    assert.equal(go.failure, 'Flo has older skills than this portal works with: rules 0.4.6 (needs 0.4.8). A factory admin runs factory fleet upgrade and approves the new versions; then tell Flo to go.');
+    assert.equal(go.failure, 'Flo has older skills than this portal works with: rules 0.4.6 (needs 0.4.9). A factory admin runs factory fleet upgrade and approves the new versions; then tell Flo to go.');
     assert.match(prd.failure!, /^Archie has older skills .*; then submit the PRD again\.$/);
   }
 });

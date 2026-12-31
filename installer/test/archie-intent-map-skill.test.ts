@@ -15,20 +15,20 @@ import { tempHome } from './helpers.ts';
 test('the definition gives Archie the intent-map skill, and Flo keeps epic-map (and onboard-product); both have triage', () => {
   for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition()]) {
     const archie = def.roles.find((r) => r.role === 'archie')!;
-    assert.deepEqual(archie.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.1', addon: 'fleet' }, { id: 'triage', version: '0.4.4', addon: 'fleet' }, { id: 'rules', version: '0.4.8' }]);
+    assert.deepEqual(archie.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.1', addon: 'fleet' }, { id: 'triage', version: '0.4.4', addon: 'fleet' }, { id: 'rules', version: '0.4.9' }]);
     assert.match(archie.soul, /intent map skill/);
     const flow = def.roles.find((r) => r.role === 'flow')!;
     assert.deepEqual(flow.skills.map((s) => s.id), ['board-ops', 'flow-ops', 'epic-map', 'onboard-product', 'stories', 'triage', 'rules']);
   }
 });
 
-test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 1dbb0c6', () => {
+test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 8ac44f2', () => {
   const source = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SOURCE.md'), 'utf8');
   assert.match(source, new RegExp(INTENT_MAP_SKILL.commit));
   assert.equal(INTENT_MAP_SKILL.version, packageVersion(vendoredCommitTime()));
   const skill = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SKILL.md'), 'utf8');
   assert.match(skill, /^name: intent-map$/m);
-  // The vendored copy is the whole repository at 1dbb0c6, unchanged (SOURCE.md is the fleet's own note).
+  // The vendored copy is the whole repository at 8ac44f2, unchanged (SOURCE.md is the fleet's own note).
   for (const f of ['SKILL.md', 'references', 'cli/map.py', 'cli/intent-map', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json', 'tests', 'examples']) {
     assert.equal(existsSync(join(REPO_ROOT, 'skills', 'intent-map', f)), true, f);
   }
@@ -45,7 +45,7 @@ test('the one install command gives Archie intent-map on a local factory fake', 
       env: { BCL_FLEET_HOME: tempHome() },
       io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
     });
-    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.1' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.8' }], lines.join('\n'));
+    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.1' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.9' }], lines.join('\n'));
     assert.deepEqual(factory.agents.get('acme-flow')?.skills.map((s) => s.id), ['board-ops', 'flow-ops', 'epic-map', 'onboard-product', 'stories', 'triage', 'rules']);
   } finally {
     await factory.close();
@@ -157,7 +157,7 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
   assert.match(manifest, /^id: intent-map$/m);
   assert.ok(manifest.split('\n').includes(`version: ${INTENT_MAP_SKILL.version}`));
   assert.match(manifest, /^# Upstream label: 3\.0\.0$/m);
-  assert.match(manifest, /BeerCanLabs\/intent-map at 1dbb0c6/);
+  assert.match(manifest, /BeerCanLabs\/intent-map at 8ac44f2/);
   assert.match(manifest, /^entry: intent_map$/m);
   assert.match(manifest, /^smoke:$/m);
   // The skill's files are unchanged at the package root (not under vendor/, which is for third-party dependencies).
@@ -181,6 +181,13 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
     'assert intent_map.render({"map": epic}, {}).startswith("<!DOCTYPE html>")',
     'assert intent_map.render({"map": init}, {}).startswith("<!DOCTYPE html>")',
     'assert "Intent Map" in intent_map.instructions({}, {})',
+    // A map approved before the rule for titles: refused as a new map, only warned of as the approved one.
+    'old = {**json.load(open("examples/complete-handoff.json")), "handoff": "v1"}',
+    'old["epic"]["title"] = "Send every order event to the merchant within a minute of the order"',
+    'state = lambda s: json.loads(intent_map.validate({"map": {**old, "approval": {**(old.get("approval") or {}), "state": s}}}, {}))',
+    'assert [e[:10] for e in state("proposed")["errors"]] == ["epic.title"] * 2, state("proposed")',
+    'assert not any("epic.title" in e for e in state("approved")["errors"]), state("approved")',
+    'assert sum("leave the title as it is" in w for w in state("approved")["warnings"]) == 2, state("approved")',
     'print("ok")',
   ].join('\n')], { cwd: x, encoding: 'utf8' });
   assert.equal(check.trim(), 'ok');

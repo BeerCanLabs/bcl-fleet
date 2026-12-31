@@ -73,4 +73,6 @@ def schema_errors(data: dict, name: str) -> list[str]:
     """Problems with a map under schemas/<name>.schema.json."""
     if name not in _LOADED:
         _LOADED[name] = json.loads((_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
-    return _walk(data, _LOADED[name], _LOADED[name], "map")
+    errors = _walk(data, _LOADED[name], _LOADED[name], "map")
+    # check_map takes an epic title of any length (core/titles.py says what is too long).
+    return [error for error in errors if not error.startswith("map.epic.title must be at most ")]
