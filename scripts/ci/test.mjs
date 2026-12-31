@@ -29,6 +29,7 @@ const NEEDS_NETWORK = {
 
 // Longest first, so a long file does not start last and keep one CPU busy alone. Order only; every file still runs.
 const SLOW = [
+  'fleet-skill-packages.test.ts', 'approved-map-stories.test.ts', 'approved-map-chain.test.ts', 'skill-access.test.ts', 'scan.test.ts', 'python-parity.test.ts',
   'grooming-portal-sees-cli-approvals-live.test.ts', 'tessa.test.ts', 'containment.test.ts', 'install.test.ts', 'saved-signin.test.ts',
   'thanos.test.ts', 'environment.test.ts', 'installer-saved-signin.test.ts', 'review124.test.ts', 'server.test.ts',
 ];
