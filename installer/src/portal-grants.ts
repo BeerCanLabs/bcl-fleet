@@ -38,7 +38,7 @@ function same(have: unknown, want: AddonAction[]): boolean {
 const errorOf = (body: unknown) => (body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string' ? (body as { error: string }).error : '');
 
 const REFUSALS: Record<string, string> = {
-  addon_action_not_declared: 'the skill that declares them is not adopted yet; approve it on the factory, then run factory fleet upgrade',
+  addon_action_not_declared: 'the skill that declares them is not adopted yet; run fleet approve, which grants them too',
   addon_not_installed: 'the Portal is not installed on the factory; install it, then run factory fleet upgrade',
   'unknown policy field addons': NEEDS_ADDON_CALLS,
 };

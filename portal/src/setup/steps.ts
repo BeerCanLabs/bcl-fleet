@@ -4,6 +4,9 @@
 
 import type { AiMay } from '../access-policy.ts';
 import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+import { FLEET_APPROVALS_PAGE } from '../ui/fleet-approvals.ts';
+import { nothingToApprove, waitText } from '../../../installer/src/approvals.ts';
+import type { FleetApprovalsView } from './fleet-approvals.ts';
 import type { FleetAppRow } from './factory-readiness.ts';
 import { listOf, repoSetupPath, type RepoSetupState } from './github-repo-setup.ts';
 import type { ReadinessItem } from './guided.ts';
@@ -50,6 +53,8 @@ export interface FleetFacts {
   noFactory?: string;
   /** The six agents, or why they could not be read. `missing`: one is not on the factory. */
   agents: { problem: string; missing?: true } | 'there';
+  /** What the agents still have to be approved for. Null: not read. */
+  toApprove: FleetApprovalsView | null;
   org: string;
   /** Each agent's GitHub App. Null: not read, because no organization is saved. */
   apps: { problem: string } | { rows: FleetAppRow[] } | null;
@@ -85,10 +90,23 @@ export function fleetSteps(f: FleetFacts): Step[] {
   const blocked = (why: string) => ({ state: 'blocked' as const, why });
 
   const install = (): Draft => {
-    const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Run the install command it gives, with your factory\'s address.' };
+    const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Follow its steps, with your factory\'s address: plan, install, approve.' };
     if (f.noFactory) return { ...step, ...blocked(f.noFactory) };
     if (typeof f.agents === 'object') return f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(f.agents.problem) };
-    if (agents?.actions) return { ...step, title: 'Install the fleet: approve what its agents may do', state: 'open', click: `Run the install command again and approve the actions it lists. ${agents.detail}` };
+    const a = f.toApprove;
+    if (a && 'problem' in a) return { ...step, ...blocked(a.problem) };
+    const waits = (kind: string) => a?.list.waits.filter((w) => w.kind === kind) ?? [];
+    const first = waits('upgrade');
+    const texts = (list: typeof first) => `${list.slice(0, 3).map(waitText).join(' ')}${list.length > 3 ? ` There are ${list.length - 3} more.` : ''}`;
+    if (a && !nothingToApprove(a.list)) {
+      const page = url(f.base, FLEET_APPROVALS_PAGE);
+      return { ...step, title: 'Install the fleet: approve what its agents may do', state: 'open', call: { method: 'POST', path: '/portal-api/fleet-approvals', body: { list: a.list.id, ...TOLD } }, link: page,
+        click: 'Read the list, then press Approve. It takes a factory admin who may set policy and decide on skills. An AI reads the same list with GET on the address of the call.' };
+    }
+    if (first.length) return { ...step, title: 'Install the fleet: it is not all on the factory', state: 'open', click: texts(first) };
+    const other = [...waits('later'), ...waits('look')];
+    if (other.length) return { ...step, ...blocked(texts(other)) };
+    if (agents?.actions) return { ...step, ...blocked(`An agent may not do everything it needs. A factory admin decides on it in the agent's rules. ${agents.detail}`) };
     // Budget and model are a step of their own.
     if (agents?.state === 'not-ready' && !agents.needs?.length) return { ...step, ...blocked(`An agent is installed, but can't run. A factory admin looks at it. ${agents.detail}`) };
     return { ...step, state: 'done' };

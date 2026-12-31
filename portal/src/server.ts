@@ -97,6 +97,8 @@ import { WHAT } from './ai-what.ts';
 import { clientAddress, trustedProxyCount } from './client-address.ts';
 import { fleetSteps, productSteps, type Step } from './setup/steps.ts';
 import { FleetModels } from './setup/fleet-models.ts';
+import { FleetApprovals, type FleetApprovalsView } from './setup/fleet-approvals.ts';
+import { FLEET_APPROVALS_PAGE, fleetApprovalsPage } from './ui/fleet-approvals.ts';
 import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
 import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
@@ -462,6 +464,8 @@ function parseJsonBody(text: string): unknown {
 }
 
 const jsonBody = (req: IncomingMessage) => body(req);
+/** What the factory keeps as the reason when a person approves on the page. */
+const PRESSED_APPROVE = 'I approve this list (pressed Approve in the portal)';
 async function body(req: IncomingMessage): Promise<unknown> {
   const text = await rawBody(req);
   return text ? parseJsonBody(text) : {};
@@ -1631,6 +1635,7 @@ export function createPortal(deps: PortalDeps) {
   /** Whose rights were used for what a product needs in the agents' policies, so that looking at a product does not ask the factory each time. */
   const jobsTried = new Map<string, number>();
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, known: knownFleet, reads: setupReads, ...factoryFetchOpt }) : null;
+  const fleetApprovals = appSetupFactory ? new FleetApprovals({ factory: appSetupFactory, factoryUrl, forget: (sessionId) => setupReads.forget(sessionId + ' '), dataDir: deps.lostWorkDir }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
   const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase, busyPauseMs: deps.busyPauseMs }) : null;
@@ -1864,6 +1869,8 @@ export function createPortal(deps: PortalDeps) {
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
       if (agent && params.product) await heard(params.product, { map: params.map, epics: [Number(params.epic)] });
       if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
+      /** What an AI says its person told it, for a decision the factory keeps with a reason. */
+      let saidByPerson = '';
       if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public' && rule.path !== MCP_PATH) {
         // Read here, so that the handler sees the same call without the AI's word that it was told to.
         const text = await rawBody(req);
@@ -1892,9 +1899,11 @@ export function createPortal(deps: PortalDeps) {
           const describe = at && WHAT[at.call.key];
           if (!describe) throw new Error(`no words for what ${req.method} ${rule.path} approves`);
           const saved = url.pathname === '/portal-api/fleet-settings' || url.pathname === '/api/admin/settings' ? withoutFleetDefaults(settings)
+            : url.pathname === '/portal-api/fleet-approvals' ? { words: fleetApprovals?.words(rest.list) ?? '' }
             : parts[1] === 'products' && parts[3] === 'config' ? (await deps.configs.latest(params.product ?? ''))?.overrides ?? {} : undefined;
-          const body = saved && parts[3] !== 'config' ? withoutFleetDefaults(rest) : rest;
+          const body = saved && parts[3] !== 'config' && parts[1] !== 'fleet-approvals' ? withoutFleetDefaults(rest) : rest;
           const what = describe({ path: at.path, body: body as Record<string, unknown>, ...(saved ? { saved: saved as Record<string, unknown> } : {}) });
+          saidByPerson = told;
           const product = params.product ?? params.id;
           const record = aiRecords.begin({ person: session.principal, ai: ai.name, what, told, call: `${req.method} ${url.pathname}`, ...(product ? { product } : {}) });
           res.once('finish', () => { try { aiRecords.finish(record, res.statusCode); } catch (err) { logError(req, err); } });
@@ -2160,17 +2169,18 @@ export function createPortal(deps: PortalDeps) {
         const base = portalAddress(req);
         const org = GITHUB_ORG_RE.test(settings.new_product.github_org) ? settings.new_product.github_org : '';
         const test = await fleetTestProduct();
-        const [agents, apps, approval, environment] = await Promise.all([
+        const [agents, apps, approval, environment, toApprove] = await Promise.all([
           factoryReadiness ? factoryReadiness.fleetAgents(signedIn) : null,
           factoryReadiness && org ? factoryReadiness.fleetAppRows(signedIn, org) : null,
           productTeams && signedIn.factoryGrant ? setupDeadline.within(productTeams.view(signedIn), null) : null,
           test ? productEnvironmentView(stateDir, test.productId) : null,
+          fleetApprovals && signedIn.factoryGrant ? setupDeadline.within<FleetApprovalsView>(fleetApprovals.view(signedIn), { problem: 'The factory took too long to say what is to approve. Ask again in a moment.' }) : null,
         ]);
         const draft = readiness.find((i) => i.id === 'draft')?.state === 'missing' ? [{ key: 'draft.drafting_table', label: 'Drafting table, a repo as owner/name' }, { key: 'draft.answer', label: 'already-adopted or want-to-adopt' }] : [];
         return fleetSteps({
           base, org, readiness, approval, prefill: cloudPrefill(settings.cloud), settings: withoutFleetDefaults(settings) as unknown as Record<string, unknown>,
           ...(agents ? {} : { noFactory: 'This portal is not pointed at a factory, so there is no fleet to set up here.' }),
-          agents: agents && 'problem' in agents ? agents : 'there', apps, canCreateApps: Boolean(githubAppSetup),
+          agents: agents && 'problem' in agents ? agents : 'there', toApprove, apps, canCreateApps: Boolean(githubAppSetup),
           missing: [...missingFleetSettings(settings), ...draft],
           testProduct: test ? { environment: environment!.recorded } : null,
         });
@@ -2340,6 +2350,15 @@ export function createPortal(deps: PortalDeps) {
         const done = aiAccess.decide({ code: cleanCode(form.get('code')), proof: form.get('proof') ?? '', approve: decision === 'approve', by: { id: session.id, principal: session.principal }, sessionEndsAt });
         if (done === 'unknown' || done === 'decided' || done === 'too-many') return notThere(done);
         return done === 'refused' ? yours(200, true, 'Refused. The AI got nothing.') : yours(200, true, `Approved. Go back to your AI: “${done.name}” acts for you now.`);
+      }
+      if (url.pathname === FLEET_APPROVALS_PAGE && session) {
+        const page = { company: settings.company_name, principal: session.principal };
+        if (!admin) return html(res, 403, fleetApprovalsPage({ ...page, view: { problem: 'Only a fleet admin can see this.' } }));
+        if (!fleetApprovals) return html(res, 409, fleetApprovalsPage({ ...page, view: { problem: 'This portal is not pointed at a factory, so there is nothing to approve.' } }));
+        if (req.method === 'GET') return html(res, 200, fleetApprovalsPage({ ...page, view: await fleetApprovals.view(session, true) }));
+        const done = await fleetApprovals.approve(session, new URLSearchParams(await rawBody(req)).get('list'), PRESSED_APPROVE);
+        const view = done.body.list ? { list: done.body.list } : await fleetApprovals.view(session, true);
+        return html(res, done.status, fleetApprovalsPage({ ...page, view, said: { ok: done.status === 200, text: done.body.message, ...(done.body.results && done.status !== 200 ? { results: done.body.results } : {}) } }));
       }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
         const error = url.searchParams.get('error') === 'signin_failed'
@@ -2600,6 +2619,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
           }
           return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // What the agents of this fleet version may do, approved as the signed-in person (docs/whats-left.md).
+        if (url.pathname === '/portal-api/fleet-approvals') {
+          if (!fleetApprovals) return send(res, 409, { message: 'This portal is not pointed at a factory, so there is nothing to approve.' });
+          if (req.method === 'GET') {
+            const view = await fleetApprovals.view(session, true);
+            return 'problem' in view ? send(res, 502, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
+          }
+          if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          const done = await fleetApprovals.approve(session, recordOf(await jsonBody(req)).list, saidByPerson || PRESSED_APPROVE);
+          return send(res, done.status, done.body);
         }
         // The model of each fleet agent. Fleet admin only, with their own rights on the factory.
         if (url.pathname === '/portal-api/fleet-models') {

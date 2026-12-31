@@ -6,10 +6,12 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildDefinition } from '../../installer/src/definition.ts';
 import { freePort } from './helpers/free-port.ts';
 import { peopleFactory } from './helpers/people-factory.ts';
 
 const ADA = 'user:ada.admin';
+const fleet = buildDefinition({ commit: 'abcdef1' });
 const AGENTS = readFileSync(join(import.meta.dirname, '../../AGENTS.md'), 'utf8');
 
 test('an AI that has only the public repo signs in, does what is next, and is stopped where the person decides', async (t) => {
@@ -17,6 +19,9 @@ test('an AI that has only the public repo signs in, does what is next, and is st
   const models = new Map<string, unknown>(roles.map((r) => [`acme-${r}`, { approvedModels: [] }]));
   const f = await peopleFactory((method, path, body) => {
     if (path.startsWith('/api/v1/registry/agents')) return [200, roles.map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' }))];
+    // Every agent has the skills of this fleet version, so nothing is left to approve.
+    const s = /^\/api\/v1\/agents\/acme-([a-z]+)\/skills$/.exec(path);
+    if (s) return [200, { adopted: fleet.roles.find((r) => r.role === s[1])!.skills }];
     if (path === '/api/v1/models') return [200, { items: [{ id: 'economy', name: 'economy', approved: true }] }];
     const m = /^\/api\/v1\/agents\/([^/]+)\/models$/.exec(path);
     if (m) { if (method === 'PUT') models.set(m[1]!, body); return [200, models.get(m[1]!)]; }

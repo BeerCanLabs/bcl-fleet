@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { cookieOf } from './fake-factory.ts';
 
-export async function peopleFactory(answer: (method: string, path: string, body: unknown, who: string) => [number, unknown] | undefined = () => undefined) {
+export async function peopleFactory(answer: (method: string, path: string, body: unknown, who: string) => [number, unknown] | undefined | Promise<[number, unknown] | undefined> = () => undefined) {
   const people = new Map<string, { actor: string; roles: string[] }>();
   const codes = new Map<string, string>();
   const state = { actor: 'user:ana.po', roles: [] as string[], down: false, revoked: [] as string[], asked: 0 };
@@ -40,7 +40,7 @@ export async function peopleFactory(answer: (method: string, path: string, body:
     const who = people.get(String(req.headers.authorization ?? '').replace('Bearer ', ''));
     if (url.pathname === '/api/v1/whoami') { state.asked += 1; return who ? json(200, who) : json(401, {}); }
     if (!who) return json(401, {});
-    const said = answer(req.method ?? '', url.pathname + url.search, raw ? JSON.parse(raw) : {}, who.actor);
+    const said = await answer(req.method ?? '', url.pathname + url.search, raw ? JSON.parse(raw) : {}, who.actor);
     return said ? json(...said) : json(404, { error: 'not_found' });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

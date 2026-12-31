@@ -6,15 +6,18 @@ import { fleetSteps, productSteps, settingsBody, type FleetFacts, type ProductFa
 import { CALLS } from '../src/calls.ts';
 import { fieldsOf } from '../src/openapi.ts';
 import type { FleetAppRow } from '../src/setup/factory-readiness.ts';
+import type { AgentApproval, ApprovalList } from '../../installer/src/approvals.ts';
 import type { SetupApprovalView } from '../src/setup/product-teams.ts';
 
 const ROLES = [['flow', 'Flo'], ['archie', 'Archie'], ['cody', 'Cody'], ['rev', 'Rev'], ['tessa', 'Tessa'], ['thanos', 'Thanos']] as const;
 const rows = (state: FleetAppRow['state'], but: Partial<Record<string, Partial<FleetAppRow>>> = {}): { rows: FleetAppRow[] } =>
   ({ rows: ROLES.map(([role, name]) => ({ role, name, id: `acme-${role}`, state, detail: '', ...but[role] })) });
 const approval = (more: Partial<SetupApprovalView> = {}): SetupApprovalView => ({ state: 'approved', message: '', perDay: 20, missing: [], cody: true, agents: [], ...more });
+const list = (more: Partial<ApprovalList> = {}): ApprovalList => ({ id: 'abc123', factory: 'https://f.example', company: 'acme', fleetVersion: '1.0.0', catalog: [], agents: [], waits: [], ...more });
+const cody: AgentApproval = { agent: 'acme-cody', name: 'Cody', skills: [], permissions: [{ system: 'github', method: 'GET', path: '/a', hold: false }], portal: [], systems: ['github'], helpers: [], wakes: [] };
 const READY = [{ id: 'agents', label: '', state: 'ready' as const, detail: '' }, { id: 'thanos', label: '', state: 'ready' as const, detail: '' }];
 const all: FleetFacts = {
-  base: 'https://f.example/fleet', agents: 'there', org: 'acme', apps: rows('installed'), canCreateApps: true, readiness: READY,
+  base: 'https://f.example/fleet', agents: 'there', toApprove: { list: list() }, org: 'acme', apps: rows('installed'), canCreateApps: true, readiness: READY,
   settings: { company_name: 'Acme', cloud: { target: 'aws' } }, missing: [], testProduct: { environment: true }, prefill: null, approval: approval(),
 };
 const agentsItem = (more: object) => [{ id: 'agents', label: '', state: 'not-ready' as const, detail: 'Flo: no model.', ...more }, READY[1]!];
@@ -76,9 +79,20 @@ test('budget before models, an unapproved action, and an agent that cannot run',
   const budget = at(fleet({ readiness: agentsItem({ needs: ['budget', 'model'] }) }), 'choose-models');
   assert.deepEqual([budget.state, budget.call!.path], ['next', '/portal-api/fleet-budget']);
   assert.equal(at(fleet({ readiness: agentsItem({ needs: ['model'] }) }), 'choose-models').call!.path, '/portal-api/fleet-models');
-  const actions = at(fleet({ readiness: agentsItem({ actions: true }) }), 'install-fleet');
-  assert.deepEqual([actions.state, actions.ai], ['next', 'when told']);
+  const actions = at(fleet({ readiness: agentsItem({ actions: true }), toApprove: { list: list({ agents: [cody], waits: [{ kind: 'upgrade', text: 'the factory does not have x 1.0.0 yet' }] }) } }), 'install-fleet');
+  assert.deepEqual([actions.state, actions.ai, actions.link], ['next', 'when told', 'https://f.example/fleet/ui/setup/approvals']);
+  assert.deepEqual(actions.call, { method: 'POST', path: '/portal-api/fleet-approvals', body: { list: 'abc123', toldByPerson: '<what the person told you to approve, in their words>' } });
   assert.equal(at(fleet({ readiness: agentsItem({}) }), 'install-fleet').state, 'blocked');
+});
+
+test('what is not ready to approve: an upgrade comes first, a check or a stranger is waited for, and what is not the fleet\'s stops nothing', () => {
+  const step = (waits: ApprovalList['waits'], f: Partial<FleetFacts> = {}) => at(fleet({ toApprove: { list: list({ waits }) }, ...f }), 'install-fleet');
+  const upgrade = step([{ kind: 'upgrade', text: 'the factory does not have x 1.0.0 yet' }]);
+  assert.deepEqual([upgrade.state, upgrade.call, upgrade.click], ['next', undefined, 'the factory does not have x 1.0.0 yet. Run fleet upgrade, then fleet approve.']);
+  assert.match(step([{ kind: 'later', text: 'the factory still checks x 1.0.0' }]).why!, /still checks x 1\.0\.0\. Ask for the list again/);
+  assert.match(step([{ kind: 'look', text: 'x is another package' }]).why!, /A factory admin looks at it/);
+  assert.equal(step([{ kind: 'other', text: 'something else' }]).state, 'done');
+  assert.equal(at(fleet({ toApprove: { problem: 'The portal can\'t see what is to approve.' } }), 'install-fleet').why, 'The portal can\'t see what is to approve.');
 });
 
 test('the cloud account: the test product, its environment, then whether Thanos can use it', () => {

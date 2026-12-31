@@ -7,6 +7,7 @@
 !factory
 !fleet
 !harness
+!installer
 !modules
 !packages
 !portal
@@ -29,6 +30,8 @@
 **/__pycache__
 **/*.pyc
 scripts/ci
+# The fleet definitions of earlier versions.
+installer/artifacts/fleet-definition-*.json
 scripts/test
 **/.portal-data
 **/.bcl-fleet-state

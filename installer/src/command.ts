@@ -6,11 +6,12 @@ import { resolve } from 'node:path';
 import { ACTIONS_NOTE } from '../../access/action-grants.ts';
 import { parseFleetArgs, USAGE, UsageError, type FleetArgs } from './args.ts';
 import { applyFleet } from './apply.ts';
+import { approveList, nothingToApprove, readApprovals, renderApprovals, renderOutcome, toldIssue, type ApprovalOpts } from './approvals.ts';
 import { bearer, discoverAuth, signIn, type AuthDeps } from './auth.ts';
 import { buildDefinition, DEFINITION_VERSION, gitCommit, loadDefinitionFile, loadPublishedDefinition, withThanosCloudCredentials, INTENT_MAP_SKILL } from './definition.ts';
 import { prepareIntentMap } from './intent-map.ts';
 import { checkAdmitAgents, factoryRelease, httpTransport, listChatSurfaces, readLive, reliableTransport, whoami, type FactoryTransport } from './factory.ts';
-import { fleetSkillPackage, packageContentHash } from './skill-package.ts';
+import { fleetSkillPackage, packageContentHash, packageHashes } from './skill-package.ts';
 import { checkFinley, findEarlierAgents, renderEarlier, renderFinley, type FinleyCheck } from './setup-checks.ts';
 import { agentTriggers, renderAgentTriggers } from './agent-triggers.ts';
 import { renderSideBySide, sideBySide } from './side-by-side.ts';
@@ -20,7 +21,7 @@ import { agentId, newerThan, planFleet, renderPlan, selectedRoles } from './plan
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
-import { loadRecord, loadSavedDefinition, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
+import { loadRecord, loadSavedDefinition, recordApproval, saveDefinition, saveRecord, saveSnapshot } from './store.ts';
 import { renderStatus, statusFleet, anyActionsWaiting, renderActions } from './status.ts';
 import { anyAppPermissionsMissing, checkAppPermissions, renderAppPermissions } from './app-permissions.ts';
 import type { Answers, FleetDefinition, InstallRecord } from './types.ts';
@@ -283,7 +284,7 @@ function refusedSkillLines(steps: Array<{ kind: string; id: string; result: stri
     if (st.kind === 'skill-register') {
       return `Open step: the factory did not register the ${st.id} skill package (${why}). Register it with factory skill register, then run factory fleet upgrade.`;
     }
-    const after = 'Once a factory admin approves it in the skill catalog (factory skill approve, after its checks pass), run factory fleet upgrade.';
+    const after = 'Once the factory has checked it, fleet approve lists it for a factory admin to say yes to, and puts it on the agent.';
     if (st.skill === INTENT_MAP_SKILL.id) {
       return `Open step: the factory refused the intent-map skill adoption on ${st.id} (${why}). ${after} Until then, Archie works with the version he has; without one, the Product Portal does not start him.`;
     }
@@ -328,6 +329,7 @@ async function runFleetWithSavedSignInsHidden(argv: string[], io: CommandIo, ctx
       ctx = { ...ctx, oneCommand: { ...ctx.oneCommand, say: (t) => say(redactPrinted(io, t)) } };
     }
     if (o.command === 'status') return await statusCmd(o, factory, io, ctx);
+    if (o.command === 'approve') return await approveCmd(o, factory, io, ctx);
     return await installOrUpgrade(o, factory, io, ctx);
   } catch (e) {
     err(io, `fleet ${o.command}: ${e instanceof Error ? e.message : e}\n`);
@@ -521,6 +523,10 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   } else if (!o.json) {
     out(io, `\n${renderCloud(cloud)}${renderThanosSkill(cloud.cloud, setup.thanosSkills)}${renderThanosCloudCredentials(thanosCreds)}${renderAgentTriggers(triggers)}${renderSideBySide(together)}${refused}${intentMap.line}${intentMap.packageLine}\n${setup.text}\n${renderAppPermissions(appPermissions)}\n${renderPortal(portal)}${renderPortalGrants(grants)}`);
   }
+  if ((applied.humanSteps.some((h) => h.kind === 'skill-adoption' || h.kind === 'action-approval') || refused) && !o.json) {
+    const next = `Next: node installer/src/cli.ts fleet approve --url ${factory} lists exactly what the agents would be approved for, and approves nothing yet.`;
+    if (ctx.oneCommand) ctx.oneCommand.say(next); else out(io, `\n${next}\n`);
+  }
   report.intentMap = intentMap.json;
   report.githubAppPermissions = appPermissions;
   if (o.json && !ctx.oneCommand) out(io, `${JSON.stringify(report, null, 2)}\n`);
@@ -627,6 +633,44 @@ async function statusCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Comm
   if (!o.json) out(io, `\n${renderPortalStatus(portal)}${renderPortalGrants(grants)}`);
   if (o.json) out(io, `${JSON.stringify(payload, null, 2)}\n`);
   return code;
+}
+
+/**
+ * `fleet approve`: shows what is to approve and writes nothing; with --list and --told-by-person it approves that list,
+ * as the person who signed in. Exit 0 when nothing is left to approve, 4 when a list waits for a person.
+ */
+async function approveCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: CommandCtx): Promise<number> {
+  const record = loadRecord(factory, ctx.env);
+  if (!record || record.incomplete) throw new UsageError(record ? 'the last install did not finish: run factory fleet upgrade' : 'no fleet was installed from this machine: run factory fleet install');
+  const issue = o.toldByPerson === undefined ? undefined : toldIssue(o.toldByPerson);
+  if (issue) throw new UsageError(`${issue}. Nothing was approved.`);
+  const env = ctx.env ?? process.env;
+  const transport = await sessionTransport(factory, o, io, ctx);
+  const who = await whoami(transport);
+  const cloud = await detectCloud({ transport, factoryUrl: factory, given: o.cloud, env: ctx.env });
+  const intentMap = await prepareIntentMap(env);
+  const definition = withIntentMapVersion(definitionForCloud(await resolveDefinition(o, record, factory, ctx.env), cloud.cloud), intentMap.packageFile ? intentMap.resolution.copy.version : undefined);
+  const built: Record<string, string> = intentMap.packageFile ? { [`${INTENT_MAP_SKILL.id}@${intentMap.resolution.copy.version}`]: intentMap.packageFile } : {};
+  const opts: ApprovalOpts = {
+    transport, factory, company: record.company, definition,
+    packages: (skill) => { const pkg = fleetSkillPackage(skill, built); return pkg ? packageHashes(pkg) : []; },
+    tokens: [env.FACTORY_TOKEN, env.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, env), ...(ctx.tokens ?? [])],
+  };
+  if (o.list === undefined) {
+    const list = await readApprovals(opts);
+    if (o.json) out(io, `${JSON.stringify({ command: 'approve', signedInAs: who.actor, list }, null, 2)}\n`);
+    else {
+      out(io, renderApprovals(list));
+      if (!nothingToApprove(list)) out(io, `\nNothing was approved. Show this list to the person. When they say yes to it:\n  node installer/src/cli.ts fleet approve --url ${factory} --list ${list.id} --told-by-person "<what they said>"\nIt is approved as ${who.actor}.\n`);
+    }
+    return nothingToApprove(list) ? EXIT.ok : EXIT.parked;
+  }
+  const said = { list: o.list, as: who.actor, told: o.toldByPerson!.trim() };
+  recordApproval(factory, { event: 'asked', ...said }, ctx.env);
+  const outcome = await approveList({ ...opts, id: o.list, told: said.told });
+  recordApproval(factory, { event: outcome.status, ...said, ...(outcome.status === 'changed' ? { now: outcome.list.id } : { approved: outcome.list.agents, catalog: outcome.list.catalog, results: outcome.results }) }, ctx.env);
+  out(io, o.json ? `${JSON.stringify({ command: 'approve', signedInAs: who.actor, ...outcome }, null, 2)}\n` : renderOutcome(outcome));
+  return outcome.status === 'done' ? EXIT.ok : outcome.status === 'partly' ? EXIT.check : outcome.status === 'changed' ? EXIT.parked : EXIT.error;
 }
 
 /** Factory CLI command-module entry: run(argv, io, ctx). */

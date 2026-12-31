@@ -24,6 +24,17 @@ export interface AiApproval {
   status?: number;
 }
 
+/** Adds one line to a file of records, and is done only when it is on the disk. */
+export function appendRecord(file: string, line: object): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const fd = openSync(file, 'a', 0o600);
+  try {
+    // A new line first, so a line that was cut off never swallows this one.
+    writeSync(fd, `\n${JSON.stringify(line)}\n`);
+    fsyncSync(fd);
+  } finally { closeSync(fd); }
+}
+
 export class AiRecords {
   private readonly file: string | undefined;
   private readonly all = new Map<string, AiApproval>();
@@ -41,16 +52,7 @@ export class AiRecords {
     }
   }
 
-  private add(line: object): void {
-    if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    const fd = openSync(this.file, 'a', 0o600);
-    try {
-      // A new line first, so a line that was cut off never swallows this one.
-      writeSync(fd, `\n${JSON.stringify(line)}\n`);
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
-  }
+  private add(line: object): void { if (this.file) appendRecord(this.file, line); }
 
   /** Throws when it cannot be written; then the approval must not be carried out. */
   begin(entry: Omit<AiApproval, 'id' | 'at' | 'status'>): string {

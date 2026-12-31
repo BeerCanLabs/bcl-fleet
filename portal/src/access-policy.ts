@@ -5,6 +5,7 @@
 import { AI_PAGE_PATH } from './ai-access.ts';
 import type { FleetAgent } from './agent-assertion.ts';
 import { SIGNING_AGENTS } from './maps/progress-routes.ts';
+import { FLEET_APPROVALS_PAGE } from './ui/fleet-approvals.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
 import { GITHUB_REPO_CALLBACK_PATH } from './setup/github-repo-setup.ts';
 
@@ -96,6 +97,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/settings', access: 'page' },
   { methods: 'GET', path: '/ui/setup', access: 'page' },
   { methods: 'GET', path: '/ui/setup/product', access: 'page' },
+  { methods: 'GET POST', path: FLEET_APPROVALS_PAGE, access: 'page', confirm: true },
   { methods: 'GET', path: '/ui/register', access: 'page' },
   { methods: '*', path: GITHUB_APP_START_PATH, access: 'page', confirm: true },
   { methods: '*', path: GITHUB_APP_CALLBACK_PATH, access: 'page' },
@@ -219,6 +221,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: '*', path: '/portal-api/fleet-approvals', access: 'admin', adminOnly: 'see or approve what the fleet\'s agents may do', confirm: true },
   { methods: 'GET', path: '/portal-api/fleet-models', access: 'admin', adminOnly: 'see or choose the fleet agents\' models' },
   { methods: 'POST', path: '/portal-api/fleet-models', access: 'admin', adminOnly: 'see or choose the fleet agents\' models', confirm: true },
   { methods: 'POST', path: '/portal-api/github-sign-in', access: 'admin', adminOnly: 'allow the GitHub sign-in of product teams', confirm: true },

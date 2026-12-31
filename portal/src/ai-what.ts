@@ -65,6 +65,7 @@ export const WHAT: Readonly<Record<string, (a: Asked) => string>> = {
   'POST /api/demos/:product/:map/tell-flo': (a) => `Ask Flo to look again at ${map(a)}`,
   'POST /portal-api/products': ({ body }) => `Register ${shown(body.name)}, and let Flo protect the default branch of ${shown(Array.isArray(body.repos) ? body.repos.join(', ') : undefined)}`,
   'POST /portal-api/products/:product/repo': ({ path, body }) => `Answer about the repo of ${shown(path.product)} (${shown(body.action)}), and let Flo protect its default branch`,
+  'POST /portal-api/fleet-approvals': ({ body, saved }) => `Approve what the fleet's agents may do, list ${shown(body.list)}: ${shown(saved?.words, 1500)}`,
   'POST /portal-api/fleet-models': ({ body }) => `Choose models: ${Object.entries(obj(body.models)).slice(0, 10).map(([who, model]) => `${shown(who, 40)} gets ${shown(model, 80)}`).join(', ') || '(none said)'}`,
   'POST /portal-api/github-sign-in': () => 'Let product teams set up their repos with one GitHub sign-in',
   'POST /portal-api/agent-jobs': () => 'Let Tessa and Thanos start their CI jobs for every product',

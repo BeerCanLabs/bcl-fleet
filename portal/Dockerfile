@@ -1,7 +1,7 @@
 # The Product Portal image, run by the Agent Factory as an add-on service at /fleet
 # (docs/portal-sign-in.md, "The Portal as a factory add-on service"; map demos d4 and d5).
 # Build from the repo root: docker build -f portal/Dockerfile -t bcl-fleet-portal .
-# The portal imports fleet code from the rest of the repo (access/, harness/, fleet/, thanos/, packages/, skills/,
+# The portal imports fleet code from the rest of the repo (access/, harness/, fleet/, installer/, thanos/, packages/, skills/,
 # process/, modules/), so the build context is the repo root. portal/Dockerfile.dockerignore keeps tests, docs,
 # git history, local data and secret files out of the image.
 # No secrets, keys or company names are in the image: the factory supplies everything at run time.
