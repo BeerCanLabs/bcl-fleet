@@ -6,12 +6,14 @@ the record of the report on GitHub, so the caller has nothing to remember.
 """
 from __future__ import annotations
 
+import re
+
 import fleet_attempts
 import jurors
 import merge_gate
 import pin_check
 import tally
-from fleet_github import GateReadError, assert_same_head, checks_not_green, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_github import GateReadError, assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, redact, with_marker
 from round_tally import SHORTENED, late_hints
 from fleet_write import WriteLost, check_text, comment, send
@@ -141,6 +143,25 @@ def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
     return {**done, "posted": True}
 
 
+def _approved_map(pull: dict) -> bool:
+    """Whether this pull request does nothing but save an intent map the product team approved in the Product Portal: Flo's own branch, an app as its
+    author, and the map's file alone. The team decided what is in it and it is locked, so nobody could act on a send-back
+    (process/review-loop.md). Flo merges it only while it is the map approved in the portal."""
+    if pull["changed_files"] != 1 or rec(pull["user"]).get("type") != "Bot":
+        return False
+    head = rec(rec(read(f"/repos/{pull['repo']}/pulls/{pull['number']}")).get("head"))
+    named = re.match(r"fleet/epic-map-(\d{1,9})-v", text(head.get("ref")))
+    if named is None or not same_login(text(rec(head.get("repo")).get("full_name")), pull["repo"]):
+        return False
+    return [rec(f).get("filename") for f in read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")] == [f"docs/epic-maps/epic-{int(named.group(1))}.json"]
+
+
+def _as_notes(reviews: list[dict]) -> list[dict]:
+    """Everything below a blocker as a nit, which is written down and sends nothing back."""
+    note = lambda f: f if f.get("severity") == "blocker" else {**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"}
+    return [{**r, "findings": [note(f) for f in r.get("findings") or []]} for r in reviews]
+
+
 def _count_again(pull: dict, settings: dict, last: dict, ids: list[str], max_loops) -> dict:
     """The same round without the late blockers a person accepted (process/severity-rubric.md). They were all it held against the
     pull request, so it is clean now, and no juror is asked again."""
@@ -193,8 +214,11 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         return {**none, "outcome": waits}
     if (pin := _pin(pull, settings, reviewer)):
         return pin
-    records = _records(pull, reviewer)
+    records, notes_only = _records(pull, reviewer), _approved_map(pull)
     here = [r for r in records if r[1]["head_sha"] == pull["head"] and r[1]["outcome"] not in ("review_error", "needs_split")]
+    if notes_only and here and here[-1][1]["outcome"] == "send_back" and not any(k.get("severity") == "blocker" for k in _carry(here)["kept"]):
+        # Sent back for what is a note on an approved map. Nobody may change that file, so no new commit would come.
+        here = []
     if here:
         # A second wake for a finished round pays for nothing. An approval whose report was lost gets its comment now.
         record, said = here[-1][1:]
@@ -208,12 +232,15 @@ def run(repo, pr, config=None, config_version=0) -> dict:
                 **({"posted": True, **comment(repo, pr, said)} if missing else {})}
 
     before = _carry(records)
+    if notes_only:
+        before["open_questions"] = []
     accepted = _accepted(pull, reviewer, before["late_blockers"])
     before["late_blockers"] = [{**f, "open": False} if f.get("id") in accepted else f for f in before["late_blockers"]]
     # Found late on an earlier commit in a round that failed: it went back to nobody, and no juror would look there again.
     # One of this commit is counted again as it is.
     earlier = [f for f in before["late_blockers"] if f.get("open") and f.get("head_sha") != pull["head"] and not any(f.get("id") == k.get("id") for k in before["kept"])]
-    everything = bool(earlier) or before["everything"]
+    # Nothing on an approved map changes between rounds, so a finding "outside the change" must not cost the round its juror.
+    everything = bool(earlier) or before["everything"] or (notes_only and bool(records))
     hints = late_hints([*before["late_seen"], *earlier]) if everything else None
     first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints)
     if hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
@@ -227,6 +254,8 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
                "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "accepted_late_blockers": accepted, "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
                "config": given}
+    if notes_only:
+        counted["reviews"] = _as_notes(first["reviews"])
     started = first["started"]
     try:
         # A panel that is not full is a failed round; nobody votes on it.
@@ -257,6 +286,8 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         if "late_seen" in first or before["everything"]:
             carry.update(everything=True, late_seen=first.get("late_seen") or before["late_seen"])
     said = with_carry(result["report"], carry)
+    if notes_only and result["outcome"] == "approve":
+        said = said.replace("\n### Pass 1", "\nThe product team approved this map, so what the jurors found is a note for the team and holds nothing up.\n\n### Pass 1", 1)
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
     # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.
