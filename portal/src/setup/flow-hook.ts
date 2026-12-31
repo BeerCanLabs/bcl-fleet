@@ -111,11 +111,11 @@ export class FlowHook {
     return null;
   }
 
-  /** Wakes Flo with `input`. The factory starts one run for one `key`, however often it is sent. */
-  async wake(input: Record<string, unknown>, key: string): Promise<WakeAnswer & { state?: string }> {
+  /** Wakes Flo with `input`, for the product's team when it has one. The factory starts one run for one `key`, however often it is sent. */
+  async wake(input: Record<string, unknown>, key: string, teamId?: string): Promise<WakeAnswer & { state?: string }> {
     const kept = this.kept();
     if (!kept?.stored) return { kind: 'not-sent' };
-    const body = JSON.stringify(wakeInput(input));
+    const body = JSON.stringify({ ...wakeInput(input), ...(teamId ? { teamId } : {}) });
     let status: number, said: Record<string, unknown>;
     try {
       const res = await this.fetchImpl(`${this.origin}/api/v1/hooks/${encodeURIComponent(kept.agent)}`, {
@@ -147,6 +147,7 @@ export class FlowHook {
       200: 'the factory took the call and did not act on it',
       401: 'the factory did not accept the call. It can be a short fault, so the portal tries again',
       402: 'Flo\'s budget is spent. A person raises it on the factory',
+      403: 'the factory does not let the portal start Flo for this product\'s team. A fleet admin approves product setup again in fleet setup',
       404: 'Flo is not installed on the factory',
       409: 'Flo is paused or isolated on the factory',
       412: 'a secret that Flo needs is missing on the factory',

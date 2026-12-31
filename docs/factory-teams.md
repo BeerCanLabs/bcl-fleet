@@ -1,0 +1,62 @@
+# Each product has its own team on the factory
+
+Product teams do not wait for each other, and what an agent learns for one product is not known in a job for another. For that each product
+has a team of its own on the factory, `fleet-<product id>`, and every job for the product belongs to it.
+
+## The one approval
+
+Making a team, and letting agents work for it, takes a factory admin. So that not every product needs one, a fleet admin approves it once, in fleet
+setup under **Each product has its own team**. It approves:
+
+- that the portal makes teams whose id begins with `fleet-`, for people who sign in to the portal, and lets the six fleet agents work for them;
+- that Tessa starts `fleet-tessa.yml` and Thanos `fleet-thanos.yml` in the repos of a product, always on the default branch;
+- that the portal may wake Flo for a product's team when nobody is signed in. Only the portal has the secret for that. Thanos's
+  webhook has no such right, because its secret is in the cloud of every product.
+
+Nothing else: the factory refuses another agent, file, team or repo. Products that are there already get their team at once.
+
+**New products in 24 hours.** There is no limit on how many products a fleet has. The admin says how many new ones in 24 hours are normal (20 when
+nothing is changed). When more are added, new ones pause until a fleet admin has looked and presses **Switch new products on again**. Products
+that are there are not affected. Fleet setup shows the pause to every fleet admin; neither the portal nor the factory sends a message about it.
+
+**Withdraw the approval.** Products keep their team, agents and jobs. A new product, or another repo for one that is there, then waits, and the page says that a fleet
+admin has to approve again.
+
+## What the portal does
+
+| When | What |
+|---|---|
+| A product is added | It makes the team, as the person who adds it: the people of the product, and its repos |
+| People or repos change | It tells the factory, at once or at the next start |
+| Someone starts Flo or Archie | The job carries the product's team. A person on several teams is not asked: the job belongs to the product it was started for |
+| The portal wakes Flo by itself | The same, in the signed call |
+| An agent wakes another one, or a helper or schedule starts | The factory keeps the team of the job that starts it |
+
+- **Not approved yet, or an older factory:** products work as before, without a team. Fleet setup says what to do.
+- **The factory refuses a team** (paused, withdrawn, no answer): a new product waits, and the page says who can do what. One that is under way goes on.
+- **A repo the fleet's GitHub Apps are not on:** the product gets its team, without the jobs in that repo. The page says so, and the next start tries again.
+- **Somebody deleted the team on the factory:** its id is never used again, so the product gets the next one, such as `fleet-shop-2`, with an empty memory.
+- **Not covered by the approval:** the repos Cody may work in. An admin still allows those for each product ([it/install-path.md](it/install-path.md), "Cody's workspace").
+- **A product cannot be removed in the portal,** so its team is not either. An admin deletes it on the factory.
+
+## Memory
+
+Flo and Archie remember a product from one job to the next. The approval switches that on, and only when every product has its team: jobs without
+a team would share one memory. Cody, Rev, Tessa and Thanos start each job with nothing. The team keeps memories apart, and the factory enforces it. Each
+wake from the portal also names the product (`project_id`), so that a job without a team does not open the notebook of another product.
+
+Work that was going on before the approval has no team until someone tells Flo to go again, or the portal wakes her.
+
+## Within one product
+
+An agent that works for teams does all its jobs at the same time, also Flo, Archie and Thanos. What must happen once is kept in order by the fleet:
+
+- **A story starts once.** The portal gives each story out once (`portal/src/stories/board.ts`).
+- **One run of Flo's at a time looks at an approved map** (`portal/src/stories/flow-turns.ts`). A second one waits until the first has found the step and written it
+  down, and then finds that somebody was woken. A run that ended without a word holds the turn for 20 minutes at most.
+- **Deploys do not overlap.** GitHub runs Thanos's jobs in a repo one after the other, and each deploy takes the environment's turn, which the CI/CD
+  job takes too ([agent-ci-jobs.md](agent-ci-jobs.md)). GitHub keeps one job waiting: a third one that comes meanwhile takes its place.
+- **A failed deploy** in the cloud starts Thanos without a team. He keeps no memory, and the two rules above hold for him.
+
+Code: `portal/src/setup/product-teams.ts` (all calls to the factory about it). Tests: `portal/test/product-teams.test.ts`, `portal/test/approved-map-chain.test.ts`,
+`skills/flow-ops/tests/test_next.py`, `thanos/test/turns.test.ts`.

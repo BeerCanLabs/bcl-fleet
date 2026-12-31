@@ -549,8 +549,7 @@ many stories are in progress is still the limit of the product ([workflow.md](..
 - **Chat channels of other teams.** An agent that serves a team no longer answers in a channel that an admin gave to another
   team. When the factory has such channels, the install does not set this and says so. Whoever gives a channel to a team later also chooses that team for
   the agents that answer there; then only members of the team are answered in it, and their jobs belong to that team.
-- **Flo and Thanos stay one at a time.** Flo hands out the stories, and two of her jobs at once could start one twice. Two
-  deploys must not overlap. Archie stays one at a time for now.
+- **Flo, Archie and Thanos stay one at a time** until each product has its own team (below).
 - **It takes `groups.manage` and `policy.set`.** When the person has not got them, or the factory has no teams yet, the report says so and who does what
   next. The install goes on, and its exit code does not change.
 - An agent that serves a team already is left as it is. To opt out for good, take the fleet's team off the
@@ -561,9 +560,8 @@ many stories are in progress is still the limit of the product ([workflow.md](..
 - **Two jobs on the same story** do not wait for each other in the factory any more, so the fleet keeps them apart itself: the portal lets one commit
   wake Cody once, and the merge gate does not take Rev's approval while another report of the same round kept a finding.
 
-**Later: one team for each product,** so that a product's jobs share a memory of their own. Two things are missing in the
-factory for it: a job that a GitHub event starts has no team, and `wake_agent` cannot name one for the job it starts. Without them
-one product's work would be split between two memories, and a person in several teams would be asked each time which one is meant.
+**Each product has a team of its own** once a fleet admin has approved it in fleet setup. Then Flo, Archie and Thanos do several jobs at once too,
+and Flo and Archie remember each product ([factory-teams.md](../factory-teams.md)).
 
 ### What agents cannot do on a factory yet
 

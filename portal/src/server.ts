@@ -43,7 +43,9 @@ import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type Arch
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
 import { endedWithoutWork, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
-import { FactoryClient } from './setup/factory-client.ts';
+import { FactoryClient, rec as recordOf } from './setup/factory-client.ts';
+import { ProductTeams } from './setup/product-teams.ts';
+import { FlowTurns } from './stories/flow-turns.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
@@ -247,6 +249,8 @@ export interface PortalDeps {
   roleAgents?: unknown;
   /** Starts a Flo run with the signed-in person's authorization. The portal never creates repos or boards. */
   flowRunner?: FlowRunner;
+  /** The portal's name as an add-on of the factory. Default: ADDON_NAME, which the factory sets. */
+  addonName?: string;
   /** Codes that prove a repo is a product team's (setup/repo-ownership.ts). Kept in the data folder by the running portal. */
   repoOwnership?: RepoOwnership;
   /**
@@ -1243,6 +1247,13 @@ export function createPortal(deps: PortalDeps) {
   const startAttempts = deps.startAttempts ?? new StartAttempts();
   const repoOwnership = deps.repoOwnership ?? new RepoOwnership();
   const serviceToken = deps.runChecks?.serviceToken;
+  // Each product's own team on the factory (docs/factory-teams.md).
+  const teamsClient = factoryUrl ? new FactoryClient({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+  const productTeams = teamsClient ? new ProductTeams({
+    registry: deps.registry, addon: deps.addonName ?? process.env.ADDON_NAME?.trim(),
+    send: async (sessionId, method, path, body) => { const grant = teamsClient.grant(sessionId); return grant ? teamsClient.send(sessionId, grant, method, path, body) : null; },
+    agents: (by) => appSetupFactory!.fleetAgents(by),
+  }) : null;
   // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
     ? new GuidedFlowRunner({
@@ -1253,6 +1264,7 @@ export function createPortal(deps: PortalDeps) {
       sessions,
       startAttempts,
       ownership: repoOwnership,
+      ...(productTeams ? { teams: productTeams } : {}),
       ...(serviceToken ? { serviceToken } : {}),
       mapData: (productId, mapId, revision) => {
         const found = resolveProductMap({ productId, mapId, drafts });
@@ -1273,6 +1285,8 @@ export function createPortal(deps: PortalDeps) {
   const goInFlight = new Map<string, Promise<void>>();
   /** A POST that is making or restarting the fleet's test product, so concurrent POSTs get one answer. */
   let testProductInFlight: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
+  /** Which of Flo's runs is looking at an approved map now. */
+  const flowTurns = new FlowTurns();
   /** Sends to Archie in progress, per map, so concurrent sends start Archie once (section 6). */
   const archieSendInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
@@ -1364,7 +1378,7 @@ export function createPortal(deps: PortalDeps) {
         data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at,
       });
     } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
-    const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`);
+    const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, product.factoryTeam?.id);
     if (answer.kind !== 'started' || !answer.runId) return answer;
     const started: FlowRunRecord = applyRunState({
       runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true,
@@ -1416,7 +1430,7 @@ export function createPortal(deps: PortalDeps) {
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
     ? new FactoryArchieRunner({
       archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...factoryFetchOpt,
-      startAttempts, ...(serviceToken ? { serviceToken } : {}),
+      startAttempts, ...(serviceToken ? { serviceToken } : {}), ...(productTeams ? { teams: productTeams } : {}),
       ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
     })
     : null);
@@ -1674,6 +1688,8 @@ export function createPortal(deps: PortalDeps) {
   // As part of adding a product and of a go. It never stops either: what is missing is shown in fleet setup.
   const allowJobsFor = async (signedIn: PortalSession, product: Product | null): Promise<boolean> => {
     if (!appSetupFactory || !product?.repos.length) return true;
+    // The factory allowed them together with the product's team.
+    if (product.factoryTeam?.told && !product.factoryTeam.problem) return true;
     return (await appSetupFactory.allowAgentJobs(signedIn, [product], jobsBranch()).catch(() => ['not known'])).length === 0;
   };
   // Products as product teams see them: the fleet's test product is left out (it still holds its repo claim).
@@ -1701,9 +1717,11 @@ export function createPortal(deps: PortalDeps) {
   };
   /** What adding a product needs in the agents' policies, as the person who added it: Cody's repos and the CI jobs. False when something is missing. */
   const allowAgents = async (by: PortalSession, product: Product): Promise<boolean> => {
-    if (!appSetupFactory || !product.repos.length) return true;
-    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product), setUpFlowHook(by)]);
-    return cody.state === 'ready' && jobs;
+    if (!appSetupFactory) return true;
+    const team = await productTeams?.sync({ sessionId: by.id }, product.productId) ?? '';
+    if (!product.repos.length) return !team;
+    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, await deps.registry.get(product.productId)), setUpFlowHook(by)]);
+    return cody.state === 'ready' && jobs && !team;
   };
   const flowHookItem = (flow: string, read: FactoryRead) =>
     (flowHook ?? new FlowHook({ factoryUrl: factoryUrl! })).item(flow, read, Boolean(flowHook), Boolean(serviceToken?.()));
@@ -1711,11 +1729,12 @@ export function createPortal(deps: PortalDeps) {
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
-    const [real, fleet] = await Promise.all([
+    const [real, fleet, teams] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
       readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }, flowHookItem) ?? null,
+      session?.factoryGrant && productTeams ? deadline.within(productTeams.item(session), undefined) : undefined,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(teams ? [teams] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -1751,6 +1770,7 @@ export function createPortal(deps: PortalDeps) {
         const teamErrors = await teamIdentityErrors({ pm: registration.pm, techLead: registration.techLead }, signedIn.principal);
         if (teamErrors.length) return { status: 400, body: { error: 'team_not_factory_identity', errors: teamErrors } };
         const product = await deps.registry.register(askForRepos(registration), maxRepos);
+        await productTeams?.sync({ sessionId: signedIn.id }, product.productId);
         // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
         if (product.reposToProve?.length) {
           return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
@@ -2156,6 +2176,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
           return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
+        }
+        // A fleet admin approves once that each product gets its own team on the factory (docs/factory-teams.md).
+        if (parts[1] === 'setup-approval' && (parts.length === 2 || (parts.length === 3 && parts[2] === 'resume'))) {
+          if (!productTeams) return send(res, 409, { message: 'This portal is not pointed at a factory, so there is nothing to approve.' });
+          if (req.method === 'GET' && parts.length === 2) return send(res, 200, await productTeams.view(session));
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          const done = parts.length === 3 && req.method === 'POST' ? await productTeams.resume(session)
+            : parts.length === 2 && req.method === 'PUT' ? await productTeams.approve(session, recordOf(await body(req)).perDay)
+              : parts.length === 2 && req.method === 'DELETE' ? await productTeams.withdraw(session) : null;
+          setupReads.forget(session.id + ' ');
+          return done ? send(res, done.status, { message: done.message }) : send(res, 405, { error: 'method_not_allowed' });
         }
         // Lets the portal wake Flo when work stands still (docs/flow-handoff.md, "Lost wakes"). The secret is made here and shown nowhere.
         if (url.pathname === '/portal-api/flow-hook' && req.method === 'POST') {
@@ -2937,6 +2968,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         const before = beforeRepair(target);
         const product = await deps.registry.repairTeam(id, { team: newTeam, ...repairedLeads(target, newTeam, known) });
+        await productTeams?.sync({ sessionId: session.id }, id);
         return send(res, 200, { productId: id, product, before, repairedBy: session.principal });
       }
       // Thanos and Tessa on a factory; the access table lets each use only its own addresses.
@@ -3096,6 +3128,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const teamErrors = await teamIdentityErrors(registration, session.principal);
         if (teamErrors.length) return send(res, 400, { error: 'team_not_factory_identity', errors: teamErrors });
         const product = await deps.registry.register(askForRepos(registration), config.repos.max_per_product, extra);
+        await productTeams?.sync({ sessionId: session.id }, product.productId);
         if (st.ns) {
           await (costFn(st.ns, 'requestBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
             { productId: product.productId, requestedBy: product.pm },
@@ -3590,6 +3623,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (unknown.length) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknownTeamIdsMessage(unknown)] });
         }
         const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        await productTeams?.sync({ sessionId: session.id }, id);
         return send(res, 200, { productId: id, team: updated.team });
       }
 
@@ -3763,6 +3797,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
           return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
         }
+        const run = caller?.kind === 'agent' ? caller.run : undefined;
+        const turn = `${id}::${mapId}`;
+        if (said.step === 'turn') {
+          if (said.do === 'start') return send(res, 200, flowTurns.take(turn, run, clockNow()));
+          flowTurns.end(turn, run);
+          return send(res, 200, { turn: false });
+        }
+        flowTurns.found(turn, run, { step: said.step, do: said.do }, clockNow());
         lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said') });
         // The factory signs which run is calling: this one is about to end, which a portal without a token cannot read.
         if (caller?.kind === 'agent' && caller.run === lock.flow.runId && isUnfinished(lock.flow.state)) {

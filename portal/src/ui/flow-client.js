@@ -867,6 +867,9 @@
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
+  function hasTeamsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'setup-approval' && r.canAllow; }); }
+  function teamsMissing() { return hasTeamsAction() && (readinessItem('setup-approval') || {}).state !== 'ready'; }
+  var TEAMS_LABEL = 'Give each product its own team';
   var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
   var letCodyWork = async function () {
@@ -884,6 +887,7 @@
       var id = ctx.readiness[i].id;
       if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowOnce('/portal-api/agent-jobs'); } };
       if (id === 'flow-hook' && hasFlowHookAction()) return { label: FLOW_HOOK_LABEL, cls: 'primary', go: function () { return allowOnce('/portal-api/flow-hook'); } };
+      if (id === 'setup-approval' && teamsMissing()) return { label: TEAMS_LABEL, cls: 'primary', go: showSetupApproval };
       if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
     }
     return null;
@@ -899,6 +903,7 @@
     }
     var jobs = hasAgentJobsAction();
     if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
+    if (hasTeamsAction()) list.push({ label: teamsMissing() ? TEAMS_LABEL : 'See how products get their team', go: showSetupApproval });
     if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -937,6 +942,59 @@
     say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
     await refreshContext();
     showReadiness();
+    markAsk();
+  }
+
+  // One approval for all products (docs/factory-teams.md): each gets its own team on the factory, now and later.
+  async function sendApproval(method, path, body) {
+    if (busy) return;
+    busy = true;
+    var r = await api(method, '/portal-api/setup-approval' + path, body || {});
+    busy = false;
+    say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    await refreshContext();
+    await showSetupApproval();
+  }
+  async function showSetupApproval() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/setup-approval', undefined, true);
+    var v = r.body;
+    if (r.status !== 200 || !v || v.state === 'too-old' || v.state === 'not-an-addon' || v.state === 'unread') {
+      say((v && v.message) || 'I couldn\'t read this from the factory just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var approved = v.state === 'approved';
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Each product gets its own team on the factory. Its jobs do not wait for other products, and what an agent learns for one product is not known to another. A fleet admin approves this once; after that a new product needs no admin for it.'));
+    var ul = el('ul', 'status');
+    v.agents.forEach(function (a) {
+      var li = el('li');
+      li.appendChild(el('strong', '', a.agent));
+      li.appendChild(el('small', '', 'works for each product\'s team' + (a.jobs.length ? ' and starts ' + a.jobs.join(', ') + ' in the product\'s repos' : '')));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    if (v.approvedBy) say('Approved by ' + v.approvedBy + (v.approvedAt ? ' on ' + v.approvedAt.slice(0, 10) : '') + '. Normal is up to ' + v.perDay + ' new products in 24 hours; ' + (v.addedToday || 0) + ' were added in the last 24 hours.');
+    if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
+    if (v.missing.length) say('Not finished: ' + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: 'warn' });
+    var list = [];
+    if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
+    if (!approved || v.missing.length) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
+    if (v.approvedBy) list.push({ label: 'Withdraw the approval', go: function () {
+      say('Products that have their team keep working. A new product, or another repo, then waits until a fleet admin approves again. Withdraw?');
+      chips([{ label: 'Withdraw', go: function () { return sendApproval('DELETE', ''); } }, { label: 'Keep it', cls: 'primary', go: showSetupApproval }]);
+      markAsk();
+    } });
+    list.push(backToReadiness());
+    if (!approved) say('How many new products in 24 hours are normal? When more are added, new ones pause until an admin looks. ' + v.perDay + ' is set when you press Approve; type another number to approve with that.');
+    chips(list);
+    nameField({
+      label: 'New products in 24 hours', max: 3, placeholder: String(v.perDay), button: approved ? 'Change' : 'Approve with this',
+      check: function (n) { return /^[1-9][0-9]{0,2}$/.test(n) && Number(n) <= 500 ? '' : 'Enter a whole number from 1 to 500.'; },
+      go: function (n) { return sendApproval('PUT', '', { perDay: Number(n) }); },
+    });
     markAsk();
   }
 

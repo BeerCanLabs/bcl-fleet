@@ -188,7 +188,18 @@ export interface Product extends RegistrationInput {
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
   flowRun?: FlowRunRecord;
+  /** The product's own team on the factory (setup/product-teams.ts). */
+  factoryTeam?: FactoryTeamRecord;
   team: TeamMember[];
+}
+
+export interface FactoryTeamRecord {
+  /** Left out while the factory has none for this product. */
+  id?: string;
+  /** What the factory was last told: its members and repos. When the product has others, it is told again. */
+  told?: string;
+  /** What keeps the team from being as it should be, for the people of the product. */
+  problem?: string;
 }
 
 export interface RepoChange {
@@ -463,6 +474,15 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return next;
   }
 
+  async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    assertNoSecrets(factoryTeam);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, factoryTeam: structuredClone(factoryTeam) };
+    this.products.set(productId, next);
+    return next;
+  }
+
   async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {
     assertNoSecrets(flowRun);
     const current = this.products.get(productId);
@@ -644,6 +664,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
     return this.change(() => super.claimRepo(productId, repo));
+  }
+
+  override async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    return this.change(() => super.recordFactoryTeam(productId, factoryTeam));
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {

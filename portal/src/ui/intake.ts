@@ -140,6 +140,9 @@ function repoNotice(product: Product, repoSetup = false): string {
   return `<div class="alert" role="alert">${escapeHtml(text)} <a href="/ui/setup/product?repo=${encodeURIComponent(product.productId)}">Carry on with Flo</a></div>`;
 }
 
+/** What keeps the product's team on the factory from being as it should be (setup/product-teams.ts). */
+const teamNotice = (p: Product): string => (p.factoryTeam?.problem ? `<div class="alert" role="alert">${escapeHtml(p.factoryTeam.problem)}</div>` : '');
+
 /** Whether an agent could merge its own work, on every product that has a repo. Unknown is a warning too. */
 function protectionNotice(p: Product): string {
   const look = p.branchLook;
@@ -253,6 +256,7 @@ export function productPage(opts: {
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${repoNotice(opts.product, opts.repoSetup)}
       ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo</a></p>` : ''}
+      ${teamNotice(opts.product)}
       ${protectionNotice(opts.product)}
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}

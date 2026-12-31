@@ -18,6 +18,7 @@ import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
+import { sendForTeam, teamRefusal, type TeamSource } from './product-teams.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
 import { wakeFits, wakeInput } from './wake-message.ts';
 import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
@@ -42,6 +43,8 @@ export interface FactoryFlowOptions {
   ownership?: RepoOwnership;
   /** The service token run checks read with, when one is configured (docs/flow-handoff.md, section 7). */
   serviceToken?: () => string | undefined;
+  /** Each product's team on the factory (product-teams.ts). */
+  teams?: TeamSource;
 }
 
 /** Flo's agent id on the factory: explicit, else <company>-flow with the installer's company rule. */
@@ -384,11 +387,14 @@ export class FactoryFlowRunner implements FlowRunner {
       ?? (archie ? skillsTooOld('archie', 'Archie', adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`)), again) : undefined);
     if (old) return this.failure(by, 'Flo was not started.', old);
     if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
+    const product = String(rec(input.event).product ?? '');
+    const team = await this.o.teams?.forJob(auth, product) ?? {};
+    if (team.wait) return this.failure(by, 'Flo was not started.', team.wait);
     const outcome = await this.attempts.start({
       scope, agentId: flow, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
-      send: (key) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
-        { input: wakeInput({ ...input, startKey: key }) }, { 'idempotency-key': key }),
+      send: (key) => sendForTeam(() => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
+        { input: wakeInput({ ...input, startKey: key }), ...(team.teamId ? { teamId: team.teamId } : {}) }, { 'idempotency-key': key }), () => this.o.teams?.tellAgain(auth, product)),
     });
     if (outcome.kind === 'unknown') {
       return { runId: '', state: 'unknown', progress: unknownStart('Flo', again, outcome.again), startedBy: by, ...extra,
@@ -419,7 +425,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const reasons: Record<number, string> = {
       401: `Your factory sign-in has expired. Sign in again, then ${again}.`,
-      403: `The factory refused: you are not allowed to start Flo (${flow}).`,
+      403: teamRefusal(res.body, 'Flo', again) ?? `The factory refused: you are not allowed to start Flo (${flow}).`,
       404: `Flo (${flow}) is not installed on the factory.`,
       409: `Flo (${flow}) is paused or isolated on the factory.`,
       402: "The factory refused: Flo's budget is exceeded.",

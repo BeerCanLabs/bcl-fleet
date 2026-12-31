@@ -4,6 +4,8 @@ import { createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import type { TeamsFactory } from './teams-factory.ts';
+
 export type Call = { method: string; path: string; auth: string; body: unknown };
 
 export interface FactoryOpts {
@@ -15,6 +17,10 @@ export interface FactoryOpts {
   expireFirstToken?: boolean;
   /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
   cody?: { policy: Record<string, unknown>; put?: number };
+  /** The factory makes a team for each product, once an admin approved it. */
+  teams?: TeamsFactory;
+  /** Who signs in. */
+  who?: string;
   /** The fleet's agents are listed, and Flo has the webhook the installer gives her. */
   flowHook?: boolean;
 }
@@ -33,7 +39,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const agents = { down: false };
   /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
    * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
-  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>() };
+  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>(), teams: [] as Array<string | undefined> };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -82,7 +88,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
     if (url.pathname === '/api/v1/whoami') {
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      return json(200, { actor: 'user:pat.po', roles: [] });
+      return json(200, { actor: opts.who ?? 'user:pat.po', roles: [] });
     }
     if (opts.cody && tokens.has(bearer)) {
       if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
@@ -105,6 +111,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       }
       const before = hook.runs.get(id) ?? (hook.claimed.has(id) ? '' : undefined);
       hook.calls.push({ status: !signed ? 401 : before !== undefined ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
+      hook.teams.push((JSON.parse(raw) as { teamId?: string }).teamId);
       if (!signed) return json(401, { error: 'bad_signature' });
       if (before !== undefined) return json(200, { ok: true, duplicate: true, ...(before ? { runId: before } : {}) });
       hook.claimed.add(id);
@@ -124,11 +131,17 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
         return json(hook.store, {});
       }
     }
+    if (opts.teams && tokens.has(bearer)) {
+      const said = opts.teams.handle(req.method ?? '', url.pathname, raw ? JSON.parse(raw) : {}, opts.who ?? 'user:pat.po');
+      if (said) return json(...said);
+    }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
     if (wake && agents.down) return void req.socket.destroy();
     if (wake && req.method === 'POST') {
       calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const refused = opts.teams?.refusal(wake[1]!, (JSON.parse(raw) as { teamId?: string }).teamId, opts.who ?? 'user:pat.po');
+      if (refused) return json(403, { error: refused });
       if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
       const runId = `run-${calls.length}`;
       const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };

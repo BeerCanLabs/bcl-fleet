@@ -6,10 +6,7 @@
 
 import { changePolicy, type PolicyAnswer } from './agent-policy.ts';
 
-/**
- * Flo hands out the stories, so two of her jobs at once could start one twice; Thanos's deploys must not overlap. Both stay one at
- * a time, and so does Archie for now.
- */
+/** The others do one job at a time until each product has its own team (docs/factory-teams.md). */
 export const SIDE_BY_SIDE_ROLES = ['cody', 'rev', 'tessa'] as const;
 export const fleetTeamId = (company: string): string => `${company}-fleet`;
 
