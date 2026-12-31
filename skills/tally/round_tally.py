@@ -314,7 +314,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     if not reviews and merged:
         lines.append("No juror was asked.")
     for r in reviews:
-        lines.append(f"- {r['juror']} ({r['status']}): " + (f"no usable answer, {r['why']}" if r.get("why") else f"{len(r['findings'])} finding(s)"))
+        lines.append(f"- {r['juror']} ({r['status']}): " + (f"no usable answer, {r['why']}" if r.get("why") else f"{len(r['findings'])} finding(s)")
+                     + (f"; left out {len(left)} on {one_line(', '.join(dict.fromkeys(left)))}, which the pull request no longer changes" if (left := r.get("left_out")) else ""))
         # Too long for one result: the words are in the merged list below, so here only the place.
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
     if silent := [b for b in ballots if b.get("why")]:

@@ -25,11 +25,21 @@ def _text(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False) -> list[dict]:
+def reverted(previous: list, changed_files: list[str] | None) -> list[str]:
+    """The files of earlier findings that the pull request no longer changes. What an empty pull request was sent back for names no file."""
+    if changed_files is None:
+        return []
+    named = (k.get("file") for k in previous if isinstance(k, dict) and not k.get("section"))
+    return list(dict.fromkeys(n for n in named if isinstance(n, str) and n and n != "(pull request)" and n not in changed_files))
+
+
+def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False,
+                   gone: list[str] = (), left_out: list[str] | None = None) -> list[dict]:
     """Findings of one juror. Raises FindingError when any of them is not usable.
 
     A pull request finding names a file and a line. With `sections`, the names an epic has, it names one of those
-    instead. `either` takes both kinds, for a merge that does not say what was reviewed.
+    instead. `either` takes both kinds, for a merge that does not say what was reviewed. A finding on a file in `gone` (see `reverted`)
+    is left out, and its file added to `left_out`; one on any other file the pull request does not change makes the reply unusable.
     """
     items = _items(reply, "findings")
     if items is None:
@@ -66,6 +76,10 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
         for key in ("rule", "change", "safe_placeholder"):
             if _text(raw.get(key)):
                 found[key] = raw[key].strip()
+        if not section and found["file"] in gone:
+            if left_out is not None:
+                left_out.append(found["file"])
+            continue
         if changed_files is not None and not section and found["file"] not in changed_files:
             raise FindingError(f"finding {found['id']} is not on a changed file")
         out.append(found)

@@ -24,7 +24,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
-from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
+from fleet_findings import FindingError, parse_ballot, parse_findings, reverted, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_verdict
 from fleet_retry import read_again
@@ -610,6 +610,8 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
+        if given.get("gone"):
+            later += ["The pull request no longer changes these files of previous findings. Do not repeat a finding on them.", fence("NO LONGER CHANGED", "\n".join(given["gone"]))]
     return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
@@ -719,6 +721,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
             raise GateReadError("input_invalid", "previous_kept must be the kept list of tally_votes, unchanged: a juror cannot check a finding without its text")
         changed = _since(pull, last["head_sha"], files) if last else {}
         given.update(look_again=look_again, round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
+        # What an earlier round found late is shown to the jurors with the kept findings, so it can be repeated in the same way.
+        given["gone"] = reverted([*given["previous_kept"], *(look_again or [])], list(files)) if last else []
         about.update(round=round_no, changed_files=list(files))
         if last:
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})
@@ -763,12 +767,15 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
 
     seen: list[dict] = []
+    #: By juror and part, the files of the findings left out of the last answer.
+    left_out: dict[tuple[str, int], list[str]] = {}
 
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
-        found = parse_findings(reply, source, list(files))
+        left = left_out[name, part] = []
+        found = parse_findings(reply, source, list(files), gone=given["gone"], left_out=left)
         if len(parts) > 1:
             found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(found)]
         return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
@@ -796,7 +803,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         if voting:
             return {**base, "votes": m["value"] or []}
         found, late = m["value"] or ([], [])
-        return {**base, "findings": found, "late_blockers": late}
+        left = [f for p in range(len(parts)) for f in left_out.get((m["name"], p), [])] if m["value"] is not None else []
+        return {**base, "findings": found, "late_blockers": late, **({"left_out": left} if left else {})}
 
     key, entries = "ballots" if voting else "reviews", [entry(m) for m in panel]
 

@@ -497,6 +497,14 @@ class RoundTest(unittest.TestCase):
         self.assertFalse(any("IGNORE-THE-RUBRIC" in p for p in asked), "never text of the reply")
         self.assertEqual(got["reviews"][1]["why"], "it held votes, and this is a review that asks for findings")
 
+    def test_a_file_no_finding_was_kept_on_is_still_refused(self):
+        before = {**BUG, "file": "app.js"}
+        for reply in ([{**BUG, "file": "app.jsx", "severity": "blocker"}],):
+            got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": reply}), previous_kept=[before])
+            self.assertEqual((got["round"], got["reviews"][0]["status"], got["reviews"][0]["why"]), (2, "invalid", "a finding named a file the pull request does not change"), got)
+        got, _ = run(repo(), lambda p, m, n: (0, {"findings": [before]}), previous_kept=[before])
+        self.assertEqual((got["round"], got["reviews"][0]["status"]), (1, "invalid"), "round 1 has no earlier finding")
+
     def test_a_reason_never_holds_text_of_a_reply(self):
         for reply, why in (("no", "it was not JSON"), ({"findings": [{**BUG, "file": "EVIL.py"}]}, "a finding named a file the pull request does not change"),
                            ({"findings": [{**BUG, "severity": "EVIL"}]}, "a finding did not name one severity from the rubric")):

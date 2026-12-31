@@ -98,6 +98,27 @@ class RoundTest(unittest.TestCase):
         got, _ = run(live, juror([BUG], "drop"))
         self.assertEqual((got["outcome"], kinds(live)), ("approve", ["reviews", "comments"]))
 
+    def test_a_finding_on_a_file_the_pull_request_no_longer_changes_is_left_out_alone(self):
+        old = {**BUG, "file": "app.js", "finding": "app.js is wrong"}
+        answers = repo()
+        live = Live(answers)
+        live.answers[f"/repos/{REPO}/pulls/{PR}"] = {**answers[f"/repos/{REPO}/pulls/{PR}"], "changed_files": 2}
+        both = [*answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"], {"filename": "app.js", "status": "modified", "changes": 3, "patch": answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"][0]["patch"]}]
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = both
+        got, factory = run(live, juror([old, BUG]))
+        self.assertEqual((got["outcome"], len(got["kept"])), ("send_back", 2), got)
+        self.assertNotIn("NO LONGER CHANGED", factory.started[0]["prompt"])
+
+        self.commit(live, sha(98))
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 1
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = both[:1]
+        got, factory = run(live, juror([old, BUG]))
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]], got["started"]), ("send_back", ["src/a.py"], 6), got)
+        asked = factory.started[0]["prompt"]
+        self.assertIn("no longer changes these files of previous findings", asked)
+        self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
+        self.assertIn("left out 1 on app.js, which the pull request no longer changes", live.writes[-1][2]["body"])
+
     def test_the_report_and_the_reason_say_why_a_juror_gave_no_usable_answer(self):
         live = Live(repo())
         got, _ = run(live, lambda prompt, model, n: (0, {"votes": [{"finding_id": "x", "keep": True}]}))

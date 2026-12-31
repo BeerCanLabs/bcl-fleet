@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from fleet_epic import hash_epic_text, sections
-from fleet_findings import FindingError, parse_ballot, parse_findings
+from fleet_findings import FindingError, parse_ballot, parse_findings, reverted
 from fleet_markers import is_int, is_sha
 from round_tally import EPIC_OUTCOMES, SHORTENED, WHY, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
 
@@ -94,14 +94,21 @@ def _reviews(arguments: dict, head_sha: str | None = None, names: list[str] | No
     files = arguments.get("changed_files")
     if files is not None and not (isinstance(files, list) and all(isinstance(f, str) for f in files)):
         raise InputError("changed_files must be a list of paths")
+    kept = arguments.get("previous_kept")
+    round_no = arguments.get("round")
+    gone = reverted(kept, files) if isinstance(kept, list) and is_int(round_no) and round_no > 1 else []
     out = []
     for r in _panel(arguments.get("reviews"), "juror", JUROR, head_sha):
         status = r.get("status", "ok")
         usable = status in ("ok", "replaced")
-        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either)
+        said = r.get("left_out")
+        # Only what really is gone is taken from the caller, so nothing else of it gets into the report.
+        left = [f for f in said if f in gone] if isinstance(said, list) else []
+        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either, gone, left)
         if any(f["severity"] != "blocker" for f in late):
             raise InputError(f"{r['juror']} lists a late blocker that is not a blocker")
-        out.append({"juror": r["juror"], "status": status, "findings": parse_findings(r, r["juror"], files, names, either) if usable else [], "late_blockers": late, **_why(r, status)})
+        found = parse_findings(r, r["juror"], files, names, either, gone, left) if usable else []
+        out.append({"juror": r["juror"], "status": status, "findings": found, "late_blockers": late, **_why(r, status), **({"left_out": left} if left else {})})
     return with_unique_ids(out)
 
 
@@ -301,6 +308,7 @@ REVIEWS = {
             "status": {"type": "string", "enum": list(STATUSES)},
             "head_sha": {"type": "string"},
             "findings": {"type": "array", "items": FINDING},
+            "left_out": {"type": "array", "items": {"type": "string"}, "description": "From review_run_jurors, unchanged: the file of each finding left out because the pull request no longer changes it."},
             "why": {"type": "string", "description": "From review_run_jurors, unchanged: why a juror gave no usable answer."},
             "late_blockers": {"type": "array", "items": FINDING},
         },
