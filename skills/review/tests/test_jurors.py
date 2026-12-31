@@ -1,5 +1,6 @@
 """The jurors of a round, started by the installed tool against local stand-ins for the factory and GitHub."""
 import http.client
+import base64
 import json
 import os
 import re
@@ -323,6 +324,149 @@ class RoundTest(unittest.TestCase):
         missing = repo()
         del missing[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"][0]["patch"]
         self.assertEqual(run(missing, nothing)[0]["error"], "incomplete_diff")
+
+    def without_diff(self, name, content, status="added", **more):
+        """GitHub lists one changed file and leaves its diff out, as it does for a long one."""
+        answers = repo(**more)
+        answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = [{"filename": name, "status": status, "changes": 5000}]
+        answers[f"/repos/{REPO}/contents/{name}?ref={HEAD}"] = {"encoding": "base64", "content": base64.b64encode(content.encode()).decode()}
+        return answers
+
+    NPM, SUM = "https://registry.npmjs.org", "sha512-" + "a" * 86 + "=="
+
+    def package(self, name, version="1.0.0", **more):
+        return {"version": version, "resolved": f"{self.NPM}/{name}/-/{name.rsplit('/')[-1]}-{version}.tgz", "integrity": self.SUM, **more}
+
+    def lock(self, packages, **more):
+        return json.dumps({"name": "shop", "lockfileVersion": 3, "requires": True, "packages": {"": {"name": "shop"}, **packages}, **more})
+
+    def facts(self, before, after):
+        said = jurors._npm_facts(jurors._npm_packages(self.lock(before)), jurors._npm_packages(self.lock(after)))
+        return {what: rest for what, rest in (line.split("): ", 1) for line in "\n".join(said).split("\n")) if rest != "none"}
+
+    def usual(self, before, after):
+        """The facts without the registry, when that is the one every package here should come from."""
+        said = self.facts(before, after)
+        registries = [said.pop(k) for k in list(said) if k.startswith("come from these registries")]
+        self.assertTrue(all(r.startswith('"registry.npmjs.org: ') for r in registries), registries)
+        return said
+
+    def test_a_long_npm_lock_file_is_checked_and_not_shown(self):
+        packages = {f"node_modules/p{n}": self.package(f"p{n}") for n in range(150)}
+        answers = self.without_diff("web/package-lock.json", self.lock(packages))
+        got, factory = run(answers, lambda p, m, n: (0, {"findings": [{**BUG, "file": "web/package-lock.json", "line": 1}]}))
+        self.assertEqual((got["outcome"], got["parts"], [len(r["findings"]) for r in got["reviews"]]), ("answered", 1, [1, 1, 1]), got)
+        prompt = factory.started[0]["prompt"]
+        for said in ("Its 5000 changed lines are not shown", "added (151): ", '"node_modules/p149@1.0.0"', "without a sha512 checksum (0): none", "with fields or values that npm does not write (0): none"):
+            self.assertIn(said, prompt)
+        self.assertNotIn(self.SUM, prompt)
+
+    def test_nothing_unusual_in_a_lock_file_is_left_unsaid(self):
+        own, checksum, odd = "not from the address that a registry gives this package and version (1", "without a sha512 checksum (1", "with fields or values that npm does not write (1"
+        inside = "said to come inside another package, so without address or checksum (1"
+        cases = (
+            (self.package("a", resolved="https://evil.example/a.tgz", inBundle=True), {own}), (self.package("a", resolved="https://[x/y.tgz"), {own}),
+            (self.package("a", resolved="local.tgz"), {own}), (self.package("a", resolved=f"{self.NPM}/b/-/b-1.0.0.tgz"), {own}), ({"version": "1.0.0", "integrity": self.SUM}, {own}),
+            (self.package("a", resolved=f"{self.NPM}/a/-/../../evil/-/evil-1.0.0.tgz"), {own}), (self.package("a", resolved=f"{self.NPM}/a/-/a-0.0.1.tgz"), {own}),
+            ({**self.package("a", link=False), "resolved": "https://evil.example/a.tgz"}, {own, odd}), ({"version": "https://evil.example/a.tgz", "inBundle": True}, {odd, inside}),
+            (self.package("a", "1.0.0-rc.1"), set()),
+            (self.package("a", integrity="zz"), {checksum}), (self.package("a", integrity="sha1-abc="), {checksum}), (self.package("a", scripts={"postinstall": "x"}), {odd}),
+            (self.package("a", hasInstallScript=True), {"that run a script when installed (1"}), ({"resolved": "vendor/a", "link": True}, {"linked to a folder (1"}),
+            ({**self.package("b"), "name": "b"}, {"installed under another name (an npm alias) (1"}), ({"version": "1.0.0", "inBundle": True}, {inside}),
+            ({"version": "1.0.0", "name": "evil", "inBundle": True}, {inside, "installed under another name (an npm alias) (1"}), (self.package("a"), set()))
+        for entry, expected in cases:
+            self.assertEqual(set(self.usual({}, {"node_modules/a": entry})) - {"added (1"}, expected, entry)
+
+    def test_every_registry_of_a_changed_package_is_told(self):
+        def at(host):
+            return {**self.package("a"), "resolved": f"https://{host}/a/-/a-1.0.0.tgz"}
+        what, odd = "come from these registries, judge each one", "not from the address that a registry gives this package and version (1"
+        said = self.facts({}, {"node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/a": at("evil.example")})
+        self.assertEqual((said[f"{what} (2"], said["from another registry than most of the file so far (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
+        self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": at("evil.example")})[f"{what} (1"], '"evil.example: 1"')
+        before = {f"node_modules/o{n}": self.package(f"o{n}") for n in range(3)}
+        after = {**before, "node_modules/b": self.package("b"), "node_modules/a": at("evil.example"), "node_modules/x/node_modules/a": at("evil.example")}
+        self.assertEqual(self.facts(before, after)["from another registry than most of the file so far (2"], '"node_modules/a: evil.example", "node_modules/x/node_modules/a: evil.example"')
+        for host in ("registry.npmjs.org@evil.example", "evil.example:8080", "registry.npmjs.org\\@evil.example", "REGISTRY.npmjs.org", "", "registry.npm\u0458s.org"):
+            self.assertIn(odd, self.facts({}, {"node_modules/a": at(host)}), host)
+        self.assertIn(odd, self.facts({}, {"node_modules/a": {**at("x"), "resolved": "http://registry.npmjs.org/a/-/a-1.0.0.tgz"}}))
+
+    def test_a_place_cannot_hide_which_package_is_installed(self):
+        address, place = "not from the address that a registry gives this package and version (1", "with fields or values that npm does not write (1"
+        for name in ("evil/-/evil-1.0.0.tgz#/../../../good", "evil/-/evil-1.0.0.tgz?/good", "evil%2fgood", "@a/b/c", "..", ""):
+            said = self.facts({}, {f"node_modules/{name}": self.package(name)})
+            self.assertTrue({address, place} <= set(said), (name, said))
+            self.assertIn(address, self.facts({}, {"node_modules/good": {**self.package(name or "..", ), "name": name or ".."}}))
+        for key in ("node_modules/x/../good", "/node_modules/good", "node_modules/x\\..\\y/node_modules/good", "packages/../../out/node_modules/good"):
+            self.assertIn(place, self.facts({}, {key: self.package("good")}), key)
+        for key, name in (("node_modules/@a/b", "@a/b"), ("packages/x/node_modules/_.c-d", "_.c-d"), ("node_modules/JSONStream", "JSONStream")):
+            self.assertEqual(set(self.usual({}, {key: self.package(name)})), {"added (1"}, key)
+
+    def test_a_lock_file_says_what_changed_and_not_what_was_there(self):
+        before = {"node_modules/a": self.package("a", integrity="zz"), "node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/d": self.package("d")}
+        after = {"node_modules/a": self.package("a", integrity="zz"), "node_modules/b": self.package("b", "2.0.0"), "node_modules/c": self.package("c", integrity="sha512-" + "b" * 86 + "==")}
+        self.assertEqual(self.usual(before, after), {"other version (1": '"node_modules/b 1.0.0 -> 2.0.0"', "same version, but another address or checksum (1": '"node_modules/c"', "removed (1": '"node_modules/d"'})
+        self.assertEqual(self.usual({"node_modules/a": self.package("a")}, {"node_modules/a": self.package("a", bin={"a": "x"}, funding="y")}), {"changed in another way (1": '"node_modules/a: bin, funding"'})
+
+    def test_a_long_list_of_packages_goes_out_whole(self):
+        packages = {f"node_modules/{'n' * 60}{i}": self.package(f"{'n' * 60}{i}") for i in range(300)}
+        got, factory = run(self.without_diff("package-lock.json", self.lock(packages)), nothing)
+        self.assertEqual((got["outcome"], got["parts"] > 1), ("answered", True), got)
+        said = "".join(r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-1")
+        self.assertEqual([k for k in packages if f'"{k}@1.0.0"' not in said], [])
+        # A finding about a name is put on the line its list gives, and is voted on by who sees that list.
+        last = f'"{list(packages)[-1]}@1.0.0"'
+        line = int(re.search(r"on line (\d+)", said[:said.index(last)].rsplit("What a program", 1)[0].rsplit("Report", 1)[1]).group(1))
+        self.assertGreater(line, 1)
+
+        def voter(prompt, model, n):
+            assert last in prompt
+            return 0, {"votes": [{"finding_id": "m1", "vote": "keep"}]}
+        got, _ = run(self.without_diff("package-lock.json", self.lock(packages)), voter, stage="vote", head_sha=HEAD, voter_list=[{"id": "m1", **BUG, "file": "package-lock.json", "line": line}])
+        self.assertEqual((got["outcome"], [b["status"] for b in got["ballots"]]), ("answered", ["ok"] * 3), got)
+
+    def test_a_lock_file_that_cannot_be_read_is_shown_when_github_gives_its_diff(self):
+        answers = self.without_diff("package-lock.json", "")
+        answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"][0]["patch"] = "@@ -0,0 +1,300 @@\n" + "\n".join(f"+line {n} {'x' * 20}" for n in range(300))
+        answers[f"/repos/{REPO}/contents/package-lock.json?ref={HEAD}"] = {"encoding": "none", "content": ""}
+        self.assertIn("+line 299", run(answers, nothing)[1].started[0]["prompt"])
+
+    def test_only_what_npm_writes_is_taken_for_a_lock_file(self):
+        for content in ("#!/bin/sh\nrm -rf /", self.lock({}, scripts={}), self.lock({}).replace('": 3', '": 1'), self.lock({"node_modules/a": "x"})):
+            self.assertIsNone(jurors._npm_packages(content))
+            self.assertIn("+" + content.split("\n")[0], run(self.without_diff("package-lock.json", content), nothing)[1].started[0]["prompt"])
+        self.assertIn("+a:", run(self.without_diff("yarn.lock", "a:\n  b"), nothing)[1].started[0]["prompt"])
+        big = self.without_diff("package-lock.json", "")
+        big[f"/repos/{REPO}/contents/package-lock.json?ref={HEAD}"] = {"encoding": "none", "content": ""}
+        got, factory = run(big, nothing)
+        self.assertEqual((got["outcome"], factory.started), ("needs_split", []))
+
+    def test_a_short_lock_diff_is_shown_and_a_changed_lock_file_counts_as_changed(self):
+        answers = repo()
+        answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"][0]["filename"] = "package-lock.json"
+        self.assertIn("+three", run(answers, nothing)[1].started[0]["prompt"])
+        later = self.without_diff("package-lock.json", self.lock({}), posts=[(REV, verdict("send_back", 1))])
+        later[f"/repos/{REPO}/compare/{BEFORE}...{HEAD}"]["files"] = [{"filename": "package-lock.json", "status": "modified", "changes": 5000}]
+        got, factory = run(later, lambda p, m, n: (0, {"findings": [{**BUG, "file": "package-lock.json", "line": 1}]}), previous_kept=[])
+        self.assertEqual((got["outcome"], got["changed_lines"]), ("answered", {"package-lock.json": "1"}), got)
+
+    def test_a_diff_that_github_leaves_out_is_made_from_the_files(self):
+        old = [f"line {n}" for n in range(400)]
+        new = [*old[:200], "put in between", *old[200:]]
+        answers = self.without_diff("src/a.py", "\n".join(new), "modified", **{
+            f"/repos/{REPO}/compare/main...{HEAD}": {"merge_base_commit": {"sha": BEFORE}},
+            f"/repos/{REPO}/contents/src/a.py?ref={BEFORE}": {"encoding": "base64", "content": base64.b64encode("\n".join(old).encode()).decode()}})
+        got, factory = run(answers, nothing)
+        self.assertEqual(got["outcome"], "answered", got)
+        self.assertIn("@@ -198,6 +198,7 @@\n line 197\n line 198\n line 199\n+put in between\n line 200", factory.started[0]["prompt"])
+        added = self.without_diff("src/a.py", "one\ntwo")
+        self.assertIn("@@ -0,0 +1,2 @@\n+one\n+two", run(added, nothing)[1].started[0]["prompt"])
+        self.assertIn("+one\n+two\n\\ No newline at end of file\n-----", run(added, nothing)[1].started[0]["prompt"])
+        ended = run(self.without_diff("src/a.py", "one\ntwo\n"), nothing)[1].started[0]["prompt"]
+        self.assertIn("@@ -0,0 +1,2 @@\n+one\n+two\n-----", ended)
+        self.assertEqual(run(added, nothing, config={"diff_split_limit_bytes": 9_999})[0]["outcome"], "needs_split", "5000 changed lines cannot fit")
+        added[f"/repos/{REPO}/contents/src/a.py?ref={HEAD}"] = {"encoding": "none", "content": ""}
+        self.assertEqual(run(added, nothing)[0]["outcome"], "needs_split")
 
     def test_without_enough_models_nobody_starts(self):
         got, factory = run(repo(), nothing, models=("model-a", "model-b"))

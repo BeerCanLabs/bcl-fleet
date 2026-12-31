@@ -8,6 +8,8 @@ gives no usable reply is asked once more, then replaced, and the panel never shr
 """
 from __future__ import annotations
 
+import base64
+import difflib
 import http.client
 import json
 import os
@@ -18,11 +20,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
 from fleet_findings import FindingError, parse_ballot, parse_findings, scope_later_round
-from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_verdict
 from fleet_retry import read_again
 from round_tally import late_hints
@@ -234,15 +237,180 @@ def ranges(lines: list[int]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
 
 
-def _files(listed: list[dict]) -> dict[str, dict]:
-    out = {}
+#: npm writes these. GitHub shows no diff of a long one and nobody reviews thousands of generated lines, so the jurors get what changed
+#: in it, package by package. Every other file is shown as it is, or not reviewed at all.
+NPM_LOCK_FILES = ("package-lock.json", "npm-shrinkwrap.json")
+#: A lock file's diff up to this size is shown as it is.
+LOCK_DIFF_CHARS = 6_000
+#: What is said of a lock file goes out in pieces of about this size, so that a long list of names is never cut.
+LOCK_PIECE_CHARS = 5_000
+NPM_TOP = {"name", "version", "lockfileVersion", "requires", "packages", "dependencies"}
+NPM_FIELDS = {"name", "version", "resolved", "integrity", "link", "dev", "optional", "devOptional", "peer", "inBundle", "extraneous", "hasInstallScript", "hasShrinkwrap", "license",
+              "engines", "os", "cpu", "libc", "bin", "funding", "deprecated", "workspaces", "dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
+              "peerDependenciesMeta", "bundleDependencies", "acceptDependencies", "ideallyInert"}
+NPM_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+NPM_NAME = re.compile(r"(?:@[A-Za-z0-9~_-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~_-][A-Za-z0-9._~-]*")
+NPM_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+NPM_CHECKSUM = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
+#: The most files whose left-out diff is made here: each costs up to two reads.
+MAX_OWN_DIFFS = 40
+#: The time to compare two files grows with the square of their length.
+MAX_OWN_DIFF_LINES = 20_000
+
+
+def _whole_file(repo: str, path: str, ref: str) -> str:
+    """The file at a commit. Raises _TooBig where GitHub gives no content, which it does not above 1 MB."""
+    answer = rec(read(f"/repos/{repo}/contents/{'/'.join(segment(p) for p in path.split('/'))}?ref={ref}"))
+    if answer.get("encoding") != "base64" or not isinstance(answer.get("content"), str):
+        raise _TooBig(path)
+    return base64.b64decode(answer["content"]).decode("utf-8", errors="replace")
+
+
+def _npm_packages(content: str) -> dict[str, dict] | None:
+    """The packages of an npm lock file, or None when the file is not exactly what npm 7 and later write."""
+    try:
+        data = json.loads(content)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or not set(data) <= NPM_TOP or data.get("lockfileVersion") not in (2, 3):
+        return None
+    packages = data.get("packages")
+    return packages if isinstance(packages, dict) and all(isinstance(p, dict) for p in packages.values()) else None
+
+
+def _named(what: str, names: list[str]) -> list[str]:
+    """The names, in as many texts as their length needs."""
+    rows: list[list[str]] = [[]]
+    for name in names:
+        shown = json.dumps(name if len(name) <= 200 else name[:200] + "...")
+        if rows[-1] and sum(map(len, rows[-1])) + 2 * len(rows[-1]) + len(shown) > LOCK_PIECE_CHARS:
+            rows.append([])
+        rows[-1].append(shown)
+    return [f"{what} ({len(names)}{f', list {n + 1} of {len(rows)}' if len(rows) > 1 else ''}): {', '.join(row) or 'none'}" for n, row in enumerate(rows)]
+
+
+def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
+    """What changed in an npm lock file. A list holds only entries that are new or changed, and everything unusual about them."""
+    said: dict[str, list[str]] = {k: [] for k in (
+        "come from these registries, judge each one", "from another registry than most of the file so far",
+        "not from the address that a registry gives this package and version", "without a sha512 checksum", "with fields or values that npm does not write",
+        "that run a script when installed", "same version, but another address or checksum", "installed under another name (an npm alias)", "linked to a folder",
+        "said to come inside another package, so without address or checksum",
+        "changed in another way", "other version", "added", "removed")}
+    said["removed"] = [k for k in before if k not in after]
+    hosts: dict[str, list[str]] = {}
+    for key, p in after.items():
+        old = before.get(key)
+        if p == old:
+            continue
+        version = text(p.get("version"))
+        if old is None:
+            said["added"].append(f"{key}@{version}" if key else "the project itself")
+        elif old.get("version") != p.get("version"):
+            said["other version"].append(f"{key or 'the project itself'} {text(old.get('version'))} -> {version}")
+        elif any(old.get(k) != p.get(k) for k in ("resolved", "integrity", "link", "name")):
+            said["same version, but another address or checksum"].append(key)
+        else:
+            said["changed in another way"].append(f"{key or 'the project itself'}: {', '.join(sorted(k for k in {*p, *old} if p.get(k) != old.get(k)))}")
+        odd = sorted(set(p) - NPM_FIELDS)
+        if "version" in p and not NPM_VERSION.fullmatch(version):
+            odd.append(f"version {p['version']}")
+        odd += [f"{k} {p[k]}" for k in ("link", "inBundle", "hasInstallScript") if k in p and p[k] is not True]
+        if key and ("\\" in key or {"", ".", ".."} & set(key.split("/")) or ("node_modules/" in key and not NPM_NAME.fullmatch(key.rsplit("node_modules/", 1)[-1]))):
+            odd.append("a place that npm does not write")
+        if odd:
+            said["with fields or values that npm does not write"].append(f"{key}: {', '.join(odd)}")
+        if p.get("hasInstallScript"):
+            said["that run a script when installed"].append(key)
+        if p.get("link") is True:
+            said["linked to a folder"].append(f"{key} -> {p.get('resolved')}")
+            continue
+        if "node_modules/" not in key and "resolved" not in p:
+            continue  # the project itself and the folders of its workspaces
+        name = key.rsplit("node_modules/", 1)[-1]
+        real = text(p.get("name")) or name
+        if real != name:
+            said["installed under another name (an npm alias)"].append(f"{key} is {real}")
+        if p.get("inBundle") is True and "resolved" not in p:
+            said["said to come inside another package, so without address or checksum"].append(key)  # npm may still download it
+            continue
+        host, _, path = text(p.get("resolved")).removeprefix("https://").partition("/")
+        # Without a real name, one odd text in both the place and the address would pass here and install something else.
+        if NPM_NAME.fullmatch(real) and text(p.get("resolved")).startswith("https://") and NPM_HOST.fullmatch(host) and path == f"{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz":
+            hosts.setdefault(host, []).append(key)
+        else:
+            said["not from the address that a registry gives this package and version"].append(f"{key}: {p.get('resolved')}")
+        if not NPM_CHECKSUM.fullmatch(text(p.get("integrity"))):
+            said["without a sha512 checksum"].append(key)
+    # Which registry is right is the juror's to judge: a skill names no host in its code. So every one is told.
+    known = [h for h in (text(p.get("resolved")).removeprefix("https://").partition("/")[0] for p in before.values()) if NPM_HOST.fullmatch(h)] or [h for h, keys in hosts.items() for _ in keys]
+    most = max((counts := Counter(known)), key=lambda h: counts[h], default="")
+    said["come from these registries, judge each one"] = [f"{h}: {len(keys)}" for h, keys in hosts.items()]
+    said["from another registry than most of the file so far"] = [f"{key}: {h}" for h, keys in hosts.items() if h != most for key in keys]
+    out: list[str] = []
+    for row in (row for what, names in said.items() for row in _named(what, names)):
+        if out and len(out[-1]) + len(row) < LOCK_PIECE_CHARS:
+            out[-1] += "\n" + row
+        else:
+            out.append(row)
+    return out
+
+
+def _lines(content: str) -> list[str]:
+    """The lines as git shows them: the last one says so when nothing ends it."""
+    rows = content.split("\n")
+    last = rows.pop()
+    return [*rows, f"{last}\n\\ No newline at end of file"] if last else rows
+
+
+def _files(listed: list[dict], pull: dict, limit: int) -> dict[str, dict]:
+    out, repo, forked, own, size = {}, pull["repo"], [], 0, 0
+
+    def base() -> str:
+        """Where the pull request parted from its base: what GitHub's own diff starts from."""
+        if not forked:
+            answer = rec(read(f"/repos/{repo}/compare/{segment(pull['base'])}...{pull['head']}", (404,)))
+            forked.append(text(rec(answer.get("merge_base_commit")).get("sha")))
+        if not forked[0]:
+            raise GateReadError("incomplete_diff", "GitHub did not say where the pull request parted from its base")
+        return forked[0]
+
     for f in listed:
-        name, patch = text(f.get("filename")), f.get("patch")
+        name, patch, status, note = text(f.get("filename")), f.get("patch"), text(f.get("status")), []
         if not name:
             raise GateReadError("github_failed", "GitHub listed a changed file without a name")
-        if not isinstance(patch, str) and f.get("changes") != 0:
-            raise GateReadError("incomplete_diff", f"GitHub did not give the diff of {name}")
-        out[name] = {"patch": patch if isinstance(patch, str) else "", "status": text(f.get("status")), "before": text(f.get("previous_filename")) or name}
+        before, changes = text(f.get("previous_filename")) or name, f.get("changes")
+        missing = not isinstance(patch, str) and changes != 0
+        lock = name.rsplit("/", 1)[-1] in NPM_LOCK_FILES and status != "removed" and (missing or (isinstance(patch, str) and len(patch) > LOCK_DIFF_CHARS))
+        if missing or lock:
+            own += 1
+            # A changed line is at least two bytes of diff, so a longer change need not be read to know that it does not fit.
+            if own > MAX_OWN_DIFFS or (not lock and is_int(changes) and changes * 2 > limit):
+                raise _TooBig(name)
+            try:
+                old = "" if status == "added" else _whole_file(repo, before, base())
+                new = "" if status == "removed" else _whole_file(repo, name, pull["head"])
+            except _TooBig:
+                if missing:
+                    raise
+                lock = False  # GitHub gave the diff, so it is shown
+            was, now = ({} if status == "added" else _npm_packages(old), _npm_packages(new)) if lock else (None, None)
+            if was is not None and now is not None:
+                patch = ""
+                note = [f"(An npm lock file. Its {changes} changed lines are not shown. Report a finding about what follows on line {n}. What a program found in the changed packages:)\n{part}" for n, part in enumerate(_npm_facts(was, now), 1)]
+            elif missing:
+                if is_int(changes) and changes * 2 > limit:
+                    raise _TooBig(name)
+                gone, come = _lines(old), _lines(new)
+                if gone and come and len(gone) + len(come) > MAX_OWN_DIFF_LINES:
+                    raise _TooBig(name)
+                patch = "\n".join(list(difflib.unified_diff(gone, come, lineterm=""))[2:])
+                size += len(patch.encode("utf-8", "surrogatepass"))
+                if size > limit:
+                    raise _TooBig(name)
+                if not patch:
+                    raise GateReadError("incomplete_diff", f"GitHub did not give the diff of {name}")
+        out[name] = {"patch": patch if isinstance(patch, str) else "", "note": note, "status": status, "before": before}
     return out
 
 
@@ -276,9 +444,9 @@ def _pieces(files: dict[str, dict]) -> list[dict]:
     out = []
     for name, f in files.items():
         head = f"--- {f['before']}\n+++ {name} ({f['status']})\n"
-        for hunk in _hunks(f["patch"]) if f["patch"] else ["(no text diff: a binary file, a move or a mode change)"]:
+        for n, hunk in enumerate(_hunks(f["patch"]) if f["patch"] else f["note"] or ["(no text diff: a binary file, a move or a mode change)"], 1):
             start = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?", hunk)
-            first, size = (int(start.group(1)), int(start.group(2) or 1)) if start else (1, 0)
+            first, size = (int(start.group(1)), int(start.group(2) or 1)) if start else (n, 1) if f["note"] else (1, 0)
             out.append({"file": name, "lines": (first, first + size), "head": head, "text": hunk})
     return out
 
@@ -323,7 +491,7 @@ def _last_reviewed(pull: dict, reviewer: str) -> dict | None:
 
 def _since(pull: dict, before: str, files: dict[str, dict]) -> dict[str, list[int]]:
     """The lines changed since the last reviewed head, in the files the pull request changes. More, never fewer."""
-    everything = {name: changed_lines(f["patch"]) for name, f in files.items()}
+    everything = {name: list(range(1, len(f["note"]) + 1)) if f["note"] else changed_lines(f["patch"]) for name, f in files.items()}
     if before == pull["head"]:
         return {}
     answer = rec(read(f"/repos/{pull['repo']}/compare/{before}...{pull['head']}", (404,)))
@@ -335,7 +503,7 @@ def _since(pull: dict, before: str, files: dict[str, dict]) -> dict[str, list[in
     for f in map(rec, compared):
         name = text(f.get("filename"))
         if name in files:
-            out[name] = changed_lines(f["patch"]) if isinstance(f.get("patch"), str) else everything[name]
+            out[name] = changed_lines(f["patch"]) if isinstance(f.get("patch"), str) and not files[name]["note"] else everything[name]
     return {name: lines for name, lines in out.items() if lines}
 
 
@@ -473,7 +641,10 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     listed = read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")
     if len(listed) != pull["changed_files"]:
         raise GateReadError("incomplete_diff", "GitHub did not list every changed file")
-    files = _files(listed)
+    try:
+        files = _files(listed, pull, config["diff_split_limit_bytes"])
+    except _TooBig as err:
+        return {**none, "outcome": "needs_split", "reason": f"GitHub leaves out the diff of {err}, and the change is too long to be reviewed whole."}
     pieces = _pieces(files)
     diff = _diff(pieces)
     if len(diff.encode("utf-8", "surrogatepass")) > config["diff_split_limit_bytes"]:
