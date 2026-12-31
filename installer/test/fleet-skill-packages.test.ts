@@ -202,3 +202,11 @@ test('a fleet skill folder that is not a valid package gets no package, and the 
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('review: the jurors hear of everything the deploy needs, as the definition of done lists it', () => {
+  const done = readFileSync(join(REPO_ROOT, 'process', 'definition-of-done.md'), 'utf8').split('What a product that deploys looks like')[1]!.split('\n## ')[0]!;
+  const jurors = readFileSync(join(skillDir('review'), 'jurors.py'), 'utf8').split('DEPLOYS = """')[1]!.split('"""')[0]!;
+  const named = [...new Set([...done.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter((n) => /^(?:Dockerfile|GET \/\S+|[A-Z]+_[A-Z]+|0\.0\.0\.0)$/.test(n)))];
+  assert.ok(named.length >= 8, named.join(', '));
+  assert.deepEqual(named.filter((n) => !jurors.includes(n)), []);
+});

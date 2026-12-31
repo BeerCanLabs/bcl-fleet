@@ -56,6 +56,13 @@ RUBRIC = """Severity rubric:
 - a finding may also name rule (a stable rule id), change (the change asked for, for example require-auth) and safe_placeholder (what ships until the owner answers)
 Each finding names one severity, one file, and one line."""
 
+#: The juror sees the story, not the fleet's rules. Without this it sends back what the deploy needs, and Cody and Thanos go in a circle.
+DEPLOYS = """What every product that the fleet deploys must have (process/definition-of-done.md). These are in scope of every story, also when the story does not name them. Never ask to remove them or to move them to another story; review how they are made like any other code:
+- a Dockerfile at the root of the repo, with a base image pinned to an exact version
+- a server that listens on port 8080 on every address (0.0.0.0)
+- GET /health: 200 with JSON {status: "ok", sha: BUILD_SHA, database: "reachable"} when the database answers, 503 when it does not
+- the database connection from DB_HOST (also a folder with a socket file), DB_PORT, DB_NAME, DB_USER and DB_PASSWORD, with the driver it needs, and the tables the product makes itself"""
+
 
 # --- the factory's helper runs --------------------------------------------------------------------------------------
 
@@ -562,14 +569,14 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
-    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, *_part_note(given, fence), *later,
+    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_part_note(given, fence),
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, *_part_note(given, fence),
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
