@@ -317,6 +317,8 @@ export function validateSettings(input: unknown): string[] {
   if (p.repo_visibility && !(REPO_VISIBILITIES as readonly string[]).includes(p.repo_visibility))
     errors.push('Repo visibility must be private, internal or public.');
   if (p.repo_template && !REPO.test(p.repo_template)) errors.push('The template repo must be owner/name.');
+  if (p.repo_template && p.repo_visibility === 'internal')
+    errors.push('GitHub cannot copy a template repo into an internal repo. Choose private or public repos, or start new repos empty.');
   if (p.backlog_tool && !(BACKLOG_TOOLS as readonly string[]).includes(p.backlog_tool))
     errors.push('The board tool must be github or jira.');
   if (p.board_template_project && !BOARD.test(p.board_template_project))

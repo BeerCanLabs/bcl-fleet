@@ -600,6 +600,20 @@
       markAsk();
     },
   };
+  // GitHub copies a template only into a private or public repo.
+  FLEET.templateOrInternal = {
+    ask: function () {
+      var n = f.new_product;
+      say('GitHub cannot copy a template repo into an internal repo. Which one do you want?');
+      var pick = function (k, v) { return function () { n[k] = v; changing = false; fleetRecap(); }; };
+      chips([
+        { label: 'Internal repos that start empty', go: pick('repo_template', '') },
+        { label: 'Private copies of ' + n.repo_template, go: pick('repo_visibility', 'private') },
+        { label: 'Public copies of ' + n.repo_template, go: pick('repo_visibility', 'public') },
+      ]);
+      markAsk();
+    },
+  };
   FLEET.branch = pickQuestion('branch', 'new_product.base_branch', 'Which branch do changes merge into?', function () {
     return [{ label: 'main', value: 'main' }, { label: 'master', value: 'master' }];
   }, {
@@ -760,6 +774,7 @@
     return dl;
   }
   function fleetRecap() {
+    if (f.new_product.repo_template && f.new_product.repo_visibility === 'internal') return askFleet('templateOrInternal');
     if (cloudCannotBeSaved()) {
       changing = false;
       say('The cloud in these answers is "' + f.cloud.target + '", which can no longer be saved. Pick AWS or Google Cloud (GCP).');
@@ -866,6 +881,9 @@
     return '';
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
+  function hasSignInAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'github-sign-in' && r.canAllow; }); }
+  var ALLOW_SIGN_IN = 'Allow the GitHub sign-in in the factory';
+  function allowSignIn() { return allowOnce('/portal-api/github-sign-in', 'github-sign-in'); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
   var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
@@ -899,6 +917,8 @@
     }
     var jobs = hasAgentJobsAction();
     if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
+    var signIn = readinessItem('github-sign-in');
+    if (signIn && !isDone(signIn)) list.push({ label: 'Set up the GitHub sign-in for product teams', go: function () { return openStep('github-sign-in'); } });
     if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -929,12 +949,13 @@
 
   // What the readiness list shows as missing, set up with the admin's own rights: the CI jobs of every product
   // (docs/agent-ci-jobs.md), or the portal's own wake of Flo (docs/flow-handoff.md, "Lost wakes").
-  async function allowOnce(path) {
+  async function allowOnce(path, then) {
     if (busy) return;
     busy = true;
     var r = await api('POST', path, {});
     busy = false;
     say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    if (then) return openStep(then);
     await refreshContext();
     showReadiness();
     markAsk();
@@ -1339,6 +1360,7 @@
     agents: 'The fleet agents run on the factory. When no step here fixes it, a factory admin looks at the agents named above.',
     finley: 'Chuck Finley comes with the factory. There is nothing to set up for him here; a factory admin checks that he is available.',
     'github-apps': 'Create, install or fix each agent\'s GitHub App.',
+    'github-sign-in': 'A fleet admin does this once. Then a product\'s team creates or connects its repos itself.',
     'github-org': 'Each agent\'s GitHub App has to be installed on the fleet\'s GitHub organization.',
     thanos: 'Thanos is checked against the fleet\'s test product and its environment.',
     tessa: 'Tessa is checked against the fleet\'s test product, once Thanos has deployed its test environment.',
@@ -1352,6 +1374,9 @@
     if (!r) return showReadiness();
     var done = isDone(r);
     say(r.label + ': ' + (STATE_TEXT[r.state] || r.state) + '.\n' + (r.detail || ''), done ? {} : { cls: 'warn' });
+    (r.steps || []).forEach(function (s) {
+      say(s.text, { links: (s.links || []).filter(function (l) { return /^https?:\/\//.test(l.url); }).map(function (l) { return { label: l.label, url: l.url, away: true }; }) });
+    });
     (r.permissions || []).forEach(function (h) { sayPermission(h); });
     var list = [];
     var needs = r.needs || [];
@@ -1363,6 +1388,7 @@
     });
     if ((id === 'github-apps' || id === 'github-org') && ctx.settings && ctx.settings.new_product && !ctx.settings.new_product.github_org) own('Save the GitHub organization', function () { return startFleetConfig(); });
     else if (id === 'github-apps' || id === 'github-org') own(done ? 'See the GitHub Apps' : 'Open the GitHub Apps step', function () { return showGitHubApps(); });
+    if (id === 'github-sign-in' && hasSignInAction()) own(ALLOW_SIGN_IN, allowSignIn);
     if (id === 'agents') {
       if (needs.indexOf('budget') >= 0) own('Set the fleet budget', function () { return showFleetBudget(); });
       if (needs.indexOf('model') >= 0) own('About the agents\' models', function () { say(NEXT_STEPS.model.text); stepChips([backToReadiness()]); });

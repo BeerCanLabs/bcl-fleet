@@ -340,6 +340,9 @@ The portal wakes her when nothing has happened for an hour. On the factory it ca
 
 ### Setup shows whether Tessa and Thanos may start their CI jobs
 
+The readiness list has "Product teams set up repos with one GitHub sign-in" on a factory that offers it ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)): what is missing, each exact value, and
+the button that allows it on the factory as the signed-in admin (`POST /portal-api/github-sign-in`).
+
 The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
 both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
 

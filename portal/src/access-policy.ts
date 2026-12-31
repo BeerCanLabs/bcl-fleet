@@ -182,6 +182,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: 'POST', path: '/portal-api/github-sign-in', access: 'admin', adminOnly: 'allow the GitHub sign-in of product teams', confirm: true },
   { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: 'POST', path: '/portal-api/flow-hook', access: 'admin', adminOnly: 'let the portal wake Flo by itself', confirm: true },
   { methods: '*', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget', confirm: true },

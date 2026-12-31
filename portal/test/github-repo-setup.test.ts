@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
@@ -14,9 +17,10 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, SESSION_COOKIE } from '../src/session.ts';
 import { FairUse } from '../src/fair-use.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
+import { KnownFleetStore } from '../src/setup/known-fleet.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
 import { PENDING_TTL_MS } from '../src/setup/github-app-create.ts';
-import { connectable, GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
+import { BUSY_TRIES, connectable, GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
@@ -40,6 +44,11 @@ interface Opts {
   notAdminOf?: string[];
   /** The factory cannot start the step for this repo. */
   noStartFor?: string;
+  /** The factory shows this person neither its agents nor their GitHub Apps, as a plain member of a product's team. */
+  plain?: string;
+  knownFleet?: KnownFleetStore;
+  /** How often a finish is answered busy first. */
+  busy?: number;
 }
 
 async function world(o: Opts = {}) {
@@ -58,6 +67,7 @@ async function world(o: Opts = {}) {
     calls.push({ method: req.method!, path: u.pathname, body });
     await hook.before?.(u.pathname);
     if (u.pathname === '/api/v1/whoami') return reply(200, { actor: String(req.headers.authorization).replace('Bearer tok-', 'user:') });
+    if (req.headers.authorization === `Bearer tok-${o.plain}` && /\/registry\/agents$|\/installations$/.test(u.pathname)) return reply(403, { error: 'forbidden', required: 'agents.read' });
     if (u.pathname === '/api/v1/registry/agents') return reply(200, ROLES.map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
     if (u.pathname.endsWith('/wake')) { wakes.push(wokenWith(body.input)); return reply(202, { runId: `run-${wakes.length}`, state: 'STARTING' }); }
     if (u.pathname.startsWith('/api/v1/runs/')) return reply(200, { state: 'WORKING' });
@@ -77,6 +87,7 @@ async function world(o: Opts = {}) {
       return reply(200, { authorizeUrl: to.toString(), state });
     }
     if (o.offers && u.pathname === '/api/v1/keymaster/github-app/repo-setup/finish') {
+      if (o.busy) { o.busy -= 1; return reply(409, { error: 'busy' }); }
       if (o.finish === null) return void req.socket.destroy();
       if (o.finish) return reply(o.finish.status, o.finish.body);
       const start = calls.findLast((c) => c.path.endsWith('/repo-setup/start'))!.body;
@@ -104,7 +115,7 @@ async function world(o: Opts = {}) {
     factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts: draftsWithOwnMaps('widget-shop'),
     // The repo check looks at GitHub's public page of the repo. Here GitHub shows none.
     fetch: (async (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith('https://api.github.com/') ? new Response('{}', { status: 404 }) : fetch(input, init))) as typeof fetch,
-    ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
+    busyPauseMs: 1, ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -144,7 +155,7 @@ async function world(o: Opts = {}) {
   };
   const go = async () => { const r = await press('github'); assert.equal(r.status, 303, r.text); return new URL(r.to).searchParams.get('state')!; };
   const asked = (end: string) => calls.filter((c) => c.path.endsWith(end));
-  return { people: known, installed, notOnOrg, calls, wakes, hook, settings, registry, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
+  return { opts: o, factoryUrl, people: known, installed, notOnOrg, calls, wakes, hook, settings, registry, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const withWorld = (name: string, o: Opts, body: (w: World) => Promise<void>) =>
@@ -508,7 +519,7 @@ for (const [error, said] of [
   ['may_not_create', /GitHub does not let you create a repo in acme/],
   ['not_repo_admin', /You are not an admin of acme\/widget-shop/],
   ['sso_required', /acme asks for single sign-on.*href="https:\/\/github\.com\/orgs\/acme\/sso\?authorization_request=x"/s],
-  ['app_lacks_permission', /does not have the permissions for this step/],
+  ['template_failed', /could not be made from the company/],
   ['<b>new</b>', /The factory could not finish this step/],
 ] as const) {
   withWorld(`GitHub refuses (${error}): it is said plainly, Flo is not started, and the person can try again`,
@@ -948,7 +959,7 @@ withWorld('the test product is not started again while its repo is being set up'
 
 for (const [code, said] of [
   ['not_repo_admin', /not an admin/], ['may_not_create', /does not let you create/], ['repo_exists', /already exists/], ['repo_not_marked', /could not be marked/],
-  ['repo_missing', /GitHub shows no repo acme\/widget-shop/], ['template_failed', /template repo/], ['github_unavailable', /GitHub is not answering or asks to wait/],
+  ['repo_missing', /Flo&#39;s GitHub App is not on acme\/widget-shop yet, or there is no such repo/], ['template_failed', /template repo/], ['github_unavailable', /GitHub is not answering or asks to wait/],
 ] as const) {
   // As the contract says it, and with the code in `error` under another status.
   for (const finish of [refusal(code), { status: 409, body: { error: code, login: 'pat-example' } }]) {
@@ -967,9 +978,9 @@ for (const [code, said] of [
 
 for (const [status, error, said] of [
   [400, 'state_invalid', /took too long or was used already/], [400, 'bad_input', /did not accept this step/], [403, 'forbidden', /does not let you do this step/],
-  [409, 'busy', /Someone else is doing this step/], [503, 'not_ready', /not ready for this step/],
+  [409, 'busy', /Someone else is doing this step/], [401, 'unauthorized', /sign-in has ended, so nothing was done\. Sign in to this portal again, then start this step again/],
 ] as const) {
-  for (const body of [{ error }, ...(error === 'state_invalid' || error === 'not_ready' ? [] : ['no JSON'])]) {
+  for (const body of [{ error }, ...(error === 'state_invalid' ? [] : ['no JSON'])]) {
     withWorld(`HTTP ${status} ${error}${typeof body === 'string' ? ' without a code' : ''}: nothing was done, nothing is kept, and the person can start again`, { offers: true, finish: { status, body } }, async (w) => {
       await w.save();
       const r = await w.back(await w.go());
@@ -1080,3 +1091,108 @@ for (const [offers, connect, signIn] of [[true, true, true], [true, undefined, u
     assert.deepEqual([r.status, r.json.signIn, typeof r.json.verdict], [200, signIn, signIn ? 'undefined' : 'string'], r.text);
   });
 }
+
+// The factory's real answers (its github-repo-setup.ts), and people it shows little to.
+
+const KNOWN = { agents: Object.fromEntries(ROLES.map((r) => [r, `acme-${r}`])), links: { acme: Object.fromEntries(ROLES.map((r) => [r, `https://github.com/apps/acme-${r}-app/installations/new`])) } };
+const knownFleet = () => { const k = new KnownFleetStore(); void k.note(structuredClone(KNOWN)); return k; };
+
+withWorld('someone who may not read the factory\'s agents creates the repo, by the names a fleet admin read before', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
+  await w.save();
+  assert.match((await w.page()).text, /Continue to GitHub/);
+  const done = await w.back(await w.go());
+  assert.match(done.text, /acme\/widget-shop is created\..*Flo now sets up the rest/s);
+  assert.deepEqual(w.asked('/start')[0]!.body.apps, ROLES.map((r) => `acme-${r}`));
+  assert.equal(w.asked('/acme-flow/wake').length, 1, 'and it is the fleet\'s Flo that is started');
+  // The factory does not show the apps, so what the sign-in did counts.
+  assert.match((await w.page()).text, /All six agents are on it\./);
+});
+
+withWorld('without kept names the usual ones are tried, and the factory says whether they are right', { offers: true, plain: 'pat' }, async (w) => {
+  await w.save();
+  assert.doesNotMatch((await w.page()).text, /Continue to GitHub/, 'no agent of that name');
+  assert.ok(w.calls.some((c) => /agents\/127-flow\/github-app\/repo-setup$|agents\/fleet-flow\/github-app\/repo-setup$/.test(c.path)));
+});
+
+withWorld('someone who may not see the apps connects an existing repo: Flo\'s link first, then the sign-in', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const { text } = await w.page();
+  assert.match(text, /Add Flo to your repo\..*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new".*You can skip this if she is on it already\..*Sign in with GitHub once\./s);
+  const done = await w.back(await w.go());
+  assert.match(done.text, /All six agents are on it\./);
+  assert.deepEqual((await w.registry.get('widget-shop'))!.repos, ['acme/old-shop']);
+  assert.equal(w.wakes.length, 1);
+});
+
+withWorld('an existing repo without Flo\'s app: her link is shown first, and the sign-in can be done again', { offers: true, plain: 'pat', knownFleet: knownFleet(), finish: refusal('repo_missing') }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/widget-shop'] });
+  const { text } = await w.back(await w.go());
+  assert.match(text, /Flo&#39;s GitHub App is not on acme\/widget-shop yet.*Add Flo to it first.*acme-flow-app\/installations\/new.*Sign in with GitHub once/s);
+  assert.equal(w.wakes.length, 0);
+});
+
+withWorld('an app the last sign-in could not add is named, and the sign-in is offered again', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  w.notOnOrg.add('rev');
+  await w.back(await w.go());
+  await w.registry.recordFlowRun('widget-shop', { runId: 'run-1', state: 'finished', progress: 'Done', startedBy: 'user:pat' } as never);
+  const s = await w.state('pat');
+  assert.deepEqual(s.repos[0].agents.filter((a: any) => a.state !== 'on').map((a: any) => [a.name, a.state]), [['Rev', 'missing']]);
+  assert.deepEqual(s.signIn, { repos: ['acme/old-shop'] });
+});
+
+withWorld('a fleet admin\'s look at the GitHub Apps is what a team member goes by, also after a restart', { offers: true, plain: 'pat', isAdmin: true }, async (w) => {
+  const dir = mkdtempSync(join(tmpdir(), 'known-fleet-'));
+  try {
+    const keep = new KnownFleetStore(dir);
+    const session = { id: 's', principal: 'user:lee', factoryGrant: { accessToken: 'tok-lee', clientId: 'c', tokenEndpoint: '', resource: '' } } as never;
+    const ready = new FactoryReadiness({ factoryUrl: w.factoryUrl, sessions: new MemorySessionStore(), known: keep, env: {} });
+    await ready.fleetAppRows(session, 'acme');
+    assert.deepEqual(await new KnownFleetStore(dir).get(), KNOWN);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+withWorld('a busy factory is asked again with the same code, and the person gets the result', { offers: true, busy: 2 }, async (w) => {
+  await w.save();
+  const done = await w.back(await w.go());
+  assert.match(done.text, /acme\/widget-shop is created\./);
+  const sent = w.asked(FINISH).map((c) => c.body);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[2], sent[0]);
+});
+
+withWorld('a factory that stays busy is not asked for ever', { offers: true, busy: 99 }, async (w) => {
+  await w.save();
+  assert.match((await w.back(await w.go())).text, /Someone else is doing this step/);
+  assert.equal(w.asked(FINISH).length, BUSY_TRIES);
+});
+
+withWorld('a repo that could not be marked: doing it again finishes it', { offers: true }, async (w) => {
+  await w.save();
+  const o = { ...refusal('repo_not_marked').body, createdNow: true };
+  w.opts.finish = { status: 200, body: o };
+  assert.match((await w.back(await w.go())).text, /could not be marked.*Do this step again: it goes on with the same repo and adds the agents that are missing/s);
+  assert.equal(w.wakes.length, 0);
+  w.opts.finish = { status: 200, body: { ...CREATE_ANSWER().body, createdNow: false, madeEarlier: true } };
+  assert.match((await w.back(await w.go())).text, /created for this product in an earlier try.*Flo now sets up the rest/s);
+  assert.equal(w.wakes.length, 1);
+});
+
+withWorld('the factory is not ready when the step starts: it is said, and nobody is sent to GitHub', { offers: true, noStartFor: 'acme/widget-shop' }, async (w) => {
+  await w.save();
+  const r = await w.press('github');
+  assert.equal(r.status, 502);
+  assert.match(r.text, /not ready for this step, so nothing was done/);
+});
+
+withWorld('an internal repo from a template, saved before fleet setup refused it, is left to Flo', { offers: true }, async (w) => {
+  const { updated: _, ...now } = (await w.settings.get())!;
+  const old = { ...now, new_product: { ...now.new_product, repo_visibility: 'internal', repo_template: 'acme/template' } };
+  await assert.rejects(w.settings.put(old, 'user:boss'), /GitHub cannot copy a template repo into an internal repo/);
+  w.settings.get = async () => ({ ...structuredClone(old), updated: null }) as never;
+  await w.save();
+  const { text } = await w.page();
+  assert.doesNotMatch(text, /Continue to GitHub/);
+  assert.match(text, /Flo creates acme\/widget-shop \(internal\)/);
+  assert.equal((await w.press('github')).status, 409);
+});

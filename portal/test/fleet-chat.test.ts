@@ -334,6 +334,21 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
   } finally { c.close(); }
 });
 
+for (const [pick, template, visibility] of [['Internal repos that start empty', '', 'internal'], ['Private copies of acme/template', 'acme/template', 'private']] as const) {
+  test(`a template and internal repos do not go together, so the admin chooses: ${pick}`, async () => {
+    const c = await startChat({ saved: savedFleet, stored: (settings: any) => ({ step: 'fleet:recap', fBase: JSON.stringify(settings),
+      f: { ...settings, new_product: { ...settings.new_product, repo_visibility: 'internal', repo_template: 'acme/template' } } }) });
+    try {
+      assert.equal(c.lastSaid(), 'GitHub cannot copy a template repo into an internal repo. Which one do you want?');
+      await c.click(pick);
+      c.recap().querySelector('button.save')!.click();
+      await c.settle();
+      const { new_product: n } = await c.settings.get();
+      assert.deepEqual([n.repo_template, n.repo_visibility || 'private'], [template, visibility]);
+    } finally { c.close(); }
+  });
+}
+
 test('a bare repo name for the drafting table is a repo in the chosen organization', async () => {
   const c = await startChat({ saved: savedFleet, stored: (settings) => ({ step: 'fleet:recap', f: settings, fBase: JSON.stringify(settings) }) });
   try {

@@ -17,6 +17,7 @@ import { keptText } from '../secrets/kept.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
+import { keptAgent, type KnownFleetStore } from './known-fleet.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
@@ -37,6 +38,8 @@ export interface FactoryFlowOptions {
   timeoutMs?: number;
   /** Look up the installed Flo on the factory agent list when no id or company was set. Default true. */
   findInstalled?: boolean;
+  /** The agents' ids for a person who may not read the factory's list. */
+  known?: KnownFleetStore;
   /** Starts with no certain outcome. Give it the portal data folder so they survive a restart. */
   startAttempts?: StartAttempts;
   /** Codes that prove a repo is the product team's, and the marks of repos Flo makes. */
@@ -335,10 +338,12 @@ export class FactoryFlowRunner implements FlowRunner {
   private readonly attempts: StartAttempts;
   private readonly now: () => number;
   private readonly findInstalled: boolean;
+  private readonly known?: KnownFleetStore;
   private readonly ownership: RepoOwnership;
 
   constructor(opts: FactoryFlowOptions) {
     this.findInstalled = opts.findInstalled ?? true;
+    this.known = opts.known;
     this.o = opts;
     this.ownership = opts.ownership ?? new RepoOwnership(opts.now ? { now: opts.now } : {});
     this.flowAgentId = opts.flowAgentId;
@@ -372,7 +377,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     if (this.findInstalled) {
       const list = await this.factory.read(auth.sessionId, grant, '/api/v1/registry/agents');
-      const pick = pickInstalledAgent('flow', flow, list);
+      const pick = pickInstalledAgent('flow', flow, list, await keptAgent(this.known, 'flow'));
       if (pick.kind === 'ambiguous') {
         return this.failure(by, 'Flo was not started.', ambiguousMessage('flow', flow, pick.candidates));
       }

@@ -118,6 +118,8 @@ import {
 import type { EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import type { Exec } from '../../thanos/src/exec.ts';
+import { allowSignIn, signInItem, type SignInSetup } from './setup/github-sign-in.ts';
+import { KnownFleetStore } from './setup/known-fleet.ts';
 import { type KnownPeopleStore, FileKnownPeopleStore, InMemoryKnownPeopleStore } from './setup/known-people.ts';
 import { knownFactoryIdentities, unknownTeamIds, unknownTeamIdsMessage } from './setup/team-identities.ts';
 import { beforeRepair, repairedLeads, unknownStoredIds } from './setup/team-repair.ts';
@@ -223,6 +225,8 @@ export interface PortalDeps {
   isAdmin?: (req: IncomingMessage) => boolean;
   /** People who have signed in, offered as picks for team members in guided setup (#103). Default: in memory. */
   knownPeople?: KnownPeopleStore;
+  /** The fleet's agents, for people whom the factory does not show them. */
+  knownFleet?: KnownFleetStore;
   /** Fleet state directory shared with Thanos and Tessa (#108, #111). Default: BCL_FLEET_STATE_DIR or .bcl-fleet-state/. */
   fleetStateDir?: string;
   /** Credential check used by the readiness list. Default: Thanos's check against the cloud. Tests inject one. */
@@ -288,6 +292,10 @@ export interface PortalDeps {
   fairUse?: FairUse | null;
   /** How long a setup page waits for everything it asks, in milliseconds. */
   setupLimitMs?: number;
+  /** The portal's add-on name on the factory. Default: ADDON_NAME, which the factory sets. */
+  addonName?: string;
+  /** The pause before a busy factory is asked again (setup/github-repo-setup.ts). */
+  busyPauseMs?: number;
   /** How long any other page waits for the factory to say how a run is going, in milliseconds. */
   pageWaitMs?: number;
   /** Whether the portal can take work, for /readyz. Default: always. */
@@ -1151,6 +1159,7 @@ export function createPortal(deps: PortalDeps) {
   // An install from before the setting, and settings changed while the portal was stopped.
   void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
+  const knownFleet = deps.knownFleet ?? new KnownFleetStore();
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const startCheckModules = deps.startCheckModules ?? [];
   const productStartState = deps.productStartState ?? new InMemoryProductStartState();
@@ -1262,6 +1271,7 @@ export function createPortal(deps: PortalDeps) {
       factoryUrl,
       flowAgentId: flowAgentIdFromEnv(process.env, factoryUrl),
       findInstalled: !agentIdIsExplicit(process.env, 'flow'),
+      known: knownFleet,
       registry: deps.registry,
       sessions,
       startAttempts,
@@ -1429,7 +1439,7 @@ export function createPortal(deps: PortalDeps) {
   // The local stand-in drafts the map itself only when no factory is configured.
   const archieRunner: FactoryArchieRunner | null = deps.archieRunner ?? (factoryUrl
     ? new FactoryArchieRunner({
-      archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), factoryUrl, sessions, ...factoryFetchOpt,
+      archieAgentId: archieAgentIdFromEnv(process.env, factoryUrl), findInstalled: !agentIdIsExplicit(process.env, 'archie'), known: knownFleet, factoryUrl, sessions, ...factoryFetchOpt,
       startAttempts, ...(serviceToken ? { serviceToken } : {}),
       ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
     })
@@ -1455,10 +1465,10 @@ export function createPortal(deps: PortalDeps) {
   const thanosChecks = new SharedReads();
   /** Whose rights were used for what a product needs in the agents' policies, so that looking at a product does not ask the factory each time. */
   const jobsTried = new Map<string, number>();
-  const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, ...factoryFetchOpt }) : null;
+  const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, known: knownFleet, reads: setupReads, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
-  const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase }) : null;
+  const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase, busyPauseMs: deps.busyPauseMs }) : null;
   /** Held while a product is read again and Flo is started for it, or its repo's name is changed. */
   const productLock = new ProductLock();
   const REPO_BUSY = 'The product\'s repo is being set up on GitHub now, so nothing was changed. Try again in a few minutes.';
@@ -1668,7 +1678,7 @@ export function createPortal(deps: PortalDeps) {
   // Readiness list with Thanos and Tessa from the real checks (#108, #111).
   // Readiness of the fleet agents and Chuck Finley from the factory, on a portal pointed at a factory
   // (docs/guided-setup.md, "Readiness checks the fleet agents and Chuck Finley from the factory").
-  const readinessUntil = (deadline: Deadline) => (factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, deadline, ...factoryFetchOpt }) : null);
+  const readinessUntil = (deadline: Deadline) => (factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, known: knownFleet, reads: setupReads, deadline, ...factoryFetchOpt }) : null);
   const factoryReadiness = readinessUntil(setupDeadline);
   // "Check again" in the chat asks for answers that have not been shown yet.
   if (session && /\bno-cache\b/.test(String(req.headers['cache-control'] ?? ''))) setupReads.refresh(session.id + ' ');
@@ -1695,7 +1705,7 @@ export function createPortal(deps: PortalDeps) {
   const productRepos = async (): Promise<string[]> => [...new Set((await deps.registry.list()).flatMap((p) => p.repos))];
   /** Adds repos to those Cody may work in on the factory, as this person. */
   const allowCody = async (by: PortalSession, repos: readonly string[]): Promise<WorkspaceAnswer> => {
-    const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+    const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, known: knownFleet, ...factoryFetchOpt }) : null;
     if (!factory || !repos.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
     const found = await factory.fleetAgents(by);
     if ('problem' in found) return { state: 'unknown', missing: [...repos], detail: found.problem.replace(/\.$/, '') };
@@ -1719,17 +1729,29 @@ export function createPortal(deps: PortalDeps) {
     const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product), setUpFlowHook(by)]);
     return cody.state === 'ready' && jobs;
   };
+  /** What the one GitHub sign-in of product teams needs on the factory. Null where it cannot work: only the factory's own add-on may use it. */
+  const signInSetup = async (by: PortalSession, org: string, factory: FactoryReadiness | null): Promise<SignInSetup | null> => {
+    const addon = deps.addonName ?? process.env.ADDON_NAME?.trim();
+    if (!addon || !githubRepoSetup || !factory || !org) return null;
+    const fleet = await factory.fleetIds(by);
+    return 'problem' in fleet ? null : { addon, agents: fleet.agents.map((a) => a.id), org, callback: publicBase + GITHUB_REPO_CALLBACK_PATH, systemsPage: `${new URL(publicBase).origin}/?view=systems`, github: githubWebOrigin() };
+  };
+  const signInReadiness = async (by: PortalSession | null, org: string, factory: FactoryReadiness | null): Promise<ReadinessItem | undefined> => {
+    const setup = by && await signInSetup(by, org, factory);
+    return setup ? signInItem((method, path, body) => factory!.request(by, method, path, body), setup) : undefined;
+  };
   const flowHookItem = (flow: string, read: FactoryRead) =>
     (flowHook ?? new FlowHook({ factoryUrl: factoryUrl! })).item(flow, read, Boolean(flowHook), Boolean(serviceToken?.()));
   // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
-    const [real, fleet] = await Promise.all([
+    const [real, signIn, fleet] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
+      signInReadiness(session, st.new_product.github_org, readinessUntil(deadline)),
       readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }, flowHookItem) ?? null,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(signIn ? [signIn] : []), ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -2176,6 +2198,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
           return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
+        }
+        // The factory lets product teams set up repos with one GitHub sign-in (docs/github-repo-setup.md, "Once for the factory").
+        if (url.pathname === '/portal-api/github-sign-in' && req.method === 'POST') {
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          const setup = await signInSetup(session, settings.new_product.github_org, appSetupFactory);
+          if (!setup) return send(res, 200, { message: 'This portal is not an add-on of a factory with the fleet on it, so there is nothing to allow.' });
+          const problem = await allowSignIn((method, path, body) => appSetupFactory!.request(session, method, path, body), setup);
+          setupReads.forget(session.id + ' ');
+          return problem ? send(res, 502, { message: `The GitHub sign-in is not allowed yet: ${problem}.` }) : send(res, 200, { message: 'The factory now allows the GitHub sign-in.' });
         }
         // Lets the portal wake Flo when work stands still (docs/flow-handoff.md, "Lost wakes"). The secret is made here and shown nowhere.
         if (url.pathname === '/portal-api/flow-hook' && req.method === 'POST') {
@@ -2837,16 +2868,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const working = githubRepoSetup?.holds(productId);
         const createdBy = (repo: string) => saved.repoSetups?.findLast((x) => x.createdNow && sameRepo(x.repo, repo));
         // Read in this request, after whatever the authorization did, with this page's own time limit.
-        const readRepos = (): Promise<RepoOnPage[]> => {
+        const readRepos = async (): Promise<RepoOnPage[]> => {
           const inspector = inspectorFor(req, setupDeadline);
+          const links = (await knownFleet.get().catch(() => null))?.links ?? {};
           return Promise.all([...(create && !createdBy(plan.repos[0]!) && outcome?.finish.kind !== 'done' ? plan.taken : plan.all)].map(async (repo) => {
             const by = createdBy(repo)?.githubLogin;
-            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo) }) };
+            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo, { links: links[repo.split('/')[0]!.toLowerCase()], results: saved.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, repo))?.apps }) }) };
           }));
         };
         const maxRepos = resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).repos.max_per_product;
         const count = saved.repos.length + (saved.reposToProve?.length ?? 0);
-        const offeredFor = (repo: string): Promise<boolean> => (create && saved.fleetTest ? Promise.resolve(false) : onPage(repoSetupOffered(session, repo.split('/')[0]!), false));
+        const offeredFor = (repo: string): Promise<boolean> => (create && (saved.fleetTest || (create.template && create.visibility === 'internal')) ? Promise.resolve(false) : onPage(repoSetupOffered(session, repo.split('/')[0]!), false));
         const waited = saved.repos.length ? mainRepoWaited(saved) : undefined;
         const floCanStart = !create && !going && floIsDue(saved) && !outcome?.goOn;
         if (req.method === 'POST') {
@@ -4212,6 +4244,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
+    knownFleet: new KnownFleetStore(dataDir),
     // Local development (no factory): every signed-in person is a fleet admin. Pointed at a factory: a fleet admin
     // is a factory admin, or a person named in PORTAL_FLEET_ADMINS (docs/guided-setup.md, "Fleet admin check").
     ...(process.env.PORTAL_FACTORY_URL?.trim() ? {} : { isAdmin: () => true }),
