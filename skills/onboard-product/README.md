@@ -31,7 +31,8 @@ Flo calls the tools in this order:
    It also adds the two files Tessa and Thanos start their jobs with ([docs/agent-ci-jobs.md](../../docs/agent-ci-jobs.md)) and answers
    `jobs: {repo, branch, state, url?, reason?}`. `failed` is said and does not stop onboarding.
 5. It then protects the default branch with the ruleset `fleet-default-branch`: a pull request with one approval,
-   approvals dismissed on new commits, the status check `test`, no force push, no deletion and no bypass. It comes last
+   approvals dismissed on new commits, the status check `test`, no force push and no deletion. In a repo Flo or the
+   portal created only the repo's admins can get around it; on a repo that was there before, nobody can. It comes last
    so that it does not block the commits. The tool reads back the rules in force and answers `protection: {protected,
    branch, ruleset, reason}`. When the GitHub plan or the app's permission does not allow a ruleset, `protected` is
    false and `reason` says so. Pull requests cannot merge until a workflow reports a check named `test`.

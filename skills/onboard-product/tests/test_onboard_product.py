@@ -645,7 +645,8 @@ class OnboardProductSkillTest(unittest.TestCase):
         order = [(c["method"], c["path"]) for c in self.gh.calls]
         self.assertLess(order.index(("PUT", "/repos/acme/acme-widgets/contents/sdlc.yaml")), order.index(("POST", "/repos/acme/acme-widgets/rulesets")))
         ruleset = self.gh.rulesets["acme/acme-widgets"][0]
-        self.assertEqual((ruleset["target"], ruleset["enforcement"], ruleset["bypass_actors"]), ("branch", "active", []))
+        self.assertEqual((ruleset["target"], ruleset["enforcement"], ruleset["bypass_actors"]),
+                         ("branch", "active", [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]))
         self.assertEqual(ruleset["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
         rules = {r["type"]: r.get("parameters", {}) for r in ruleset["rules"]}
         self.assertEqual(set(rules), {"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
@@ -725,6 +726,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertFalse(any("/rulesets" in c["path"] or "/topics" in c["path"] or "/workflows" in c["path"] for c in self.gh.calls))
         # A person said yes: the branch is protected, and still no workflow is added.
         yes = self.commit(protect_existing=True, **own)
+        self.assertEqual(self.gh.rulesets[own.get("repo", "acme/acme-widgets")][0]["bypass_actors"], [], "nobody gets around the rules on a repo that was there before")
         self.assertTrue(yes["protection"]["protected"], yes)
         self.assertFalse(yes["workflow"]["added"])
         # Read back later without the yes: it is protected, and nothing is changed.
