@@ -10,6 +10,8 @@ result holds a credential.
 from __future__ import annotations
 
 import json
+import os
+import time
 from pathlib import Path
 
 import fleet_attempts
@@ -21,7 +23,7 @@ import pin_check
 import portal_record
 from fleet_epic import changed_sections, sections
 from fleet_findings import FindingError, parse_findings, scope_later_round
-from fleet_github import answer, is_dry
+from fleet_github import answer, is_dry, read_all, text
 from fleet_markers import format_marker, is_int
 
 HERE = Path(__file__).resolve().parent
@@ -98,18 +100,26 @@ def run_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: _one_pass(jurors.run(given.pop("repo", None), given.pop("pr", None), **given)), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
-def _say_so(answered: str) -> str:
-    """A round that could not be held is not on GitHub, so Flo knows it only when Rev says it. Without that the work waits for a review nobody does."""
+def _say_so(answered: str, repo, pr=None, epic=None) -> str:
+    """The answer with the wake for Flo, word for word: one that names no repo, or that is never sent, leaves the work standing. A round that
+    could not be held is not on GitHub, so Flo knows it only from that wake."""
     got = json.loads(answered)
-    if got.get("ok") is False:
-        got["payload_for_flow"] = {"outcome": "review_error", "reason": got.get("reason") or got.get("error")}
-        got["next"] = "No review was held, and nobody knows it yet. When Flo woke you, wake her now with this payload beside the one she gave you. She asks again, or tells the team."
+    if got.get("dryRun") or not isinstance(repo, str) or not (pr or epic):
+        return answered
+    held = got.get("ok") is not False
+    said = {"outcome": got.get("outcome")} if held else {"outcome": "review_error", "reason": str(got.get("reason") or got.get("error"))[:600]}
+    sha = got.get("text_sha256" if epic else "head_sha") or ""
+    event = {"type": "epic-review-outcome" if epic else "review-outcome", "id": f"review-{epic or pr}-{sha[:40]}-{got.get('round') or 0}", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+             "repo": repo, **({"issue": epic, "epic": epic} if epic else {"pr": pr, **({"head_sha": sha} if sha else {}), "agent": "rev", "outcome": said["outcome"], "run": os.environ.get("FACTORY_RUN_ID") or ""}), "payload": said}
+    what = f"epic #{epic}" if epic else f"pull request #{pr}"
+    got["wake_flow"] = f"Rev reviewed {what} of {repo}: {said['outcome']}. {'When the map of this epic is approved, call flow_ops_next_step with repo and epic. ' if epic else ''}{json.dumps(event, ensure_ascii=False)}"
+    got["next"] = "Call wake_agent for Flo in your next step, with wake_flow as the message, unchanged. " + ("Nothing goes on without it." if held else "No review was held, and nobody knows it yet. She asks again, or tells the team.")
     return json.dumps(got, ensure_ascii=False)
 
 
 def run_epic_round(arguments: dict, context: dict) -> str:
     given = {k: arguments[k] for k in ("repo", "epic", "config", "config_version", "product_id") if arguments.get(k) is not None}
-    return _say_so(answer(lambda: epic_round.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")}))
+    return _say_so(answer(lambda: epic_round.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")}), arguments.get("repo"), epic=arguments.get("epic"))
 
 
 def run_epic_jurors(arguments: dict, context: dict) -> str:
@@ -118,10 +128,35 @@ def run_epic_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: _one_pass(epic_jurors.run(given.pop("repo", None), given.pop("epic", None), **given)), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
 
 
+#: How long a round waits for checks that still run, and for the first one to begin. Nothing wakes anybody when they end.
+CHECKS_SECONDS, BEGIN_SECONDS, LOOK_SECONDS = 20 * 60, 3 * 60, 15
+_sleep, _now = time.sleep, time.monotonic
+
+
+def _still_run(repo: str, sha: str, names: list[str]) -> bool | None:
+    """True while every one of these checks can still pass; None when none has begun."""
+    over = {text(r.get("name")): r.get("status") == "completed" for r in read_all(f"/repos/{repo}/commits/{sha}/check-runs", "check_runs")}
+    over.update({text(s.get("context")): s.get("state") != "pending" for s in read_all(f"/repos/{repo}/commits/{sha}/status", "statuses")})
+    return not any(over.get(n) for n in names) if over else None
+
+
+def _when_checked(repo, pr, **given) -> dict:
+    """The round, once the checks of the pull request have ended."""
+    began = _now()
+    while True:
+        got = review_round.run(repo, pr, **given)
+        if got.get("outcome") != "checks_not_green":
+            return got
+        waits, waited = _still_run(repo, got["head_sha"], got["not_green"]), _now() - began
+        if waits is False or waited >= (BEGIN_SECONDS if waits is None else CHECKS_SECONDS):
+            return got
+        _sleep(LOOK_SECONDS)
+
+
 def run_round(arguments: dict, context: dict) -> str:
     keys = ("repo", "pr", "config", "config_version")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
-    return _say_so(answer(lambda: review_round.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")}))
+    return _say_so(answer(lambda: _when_checked(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")}), arguments.get("repo"), pr=arguments.get("pr"))
 
 
 def tools() -> list[dict]:
@@ -134,7 +169,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "review_run_round",
-            "description": "Runs a whole review round on a pull request in one call: the jurors of both passes, the count of their votes, the report on the pull request, and, when the outcome is approve, the approval of exactly the commit they read. Everything a round needs, also from the rounds before, comes from GitHub. This is the only way to approve. posted false means that no round was held, and outcome says why (checks_not_green, not_the_default_branch, pull_request_is_draft, self_check_not_current, story_stopped, needs_split, no_jurors, head_moved, pull_request_not_open). A pin-only pull request of the deploy repo gets the pin check and no jurors. Calling it again for a commit that has its verdict starts nobody; when a person accepted its late blockers since, the same round is counted again without them.",
+            "description": "Runs a whole review round on a pull request in one call: the jurors of both passes, the count of their votes, the report on the pull request, and, when the outcome is approve, the approval of exactly the commit they read. Everything a round needs, also from the rounds before, comes from GitHub. It waits up to 20 minutes for checks that still run. This is the only way to approve. posted false means that no round was held, and outcome says why (checks_not_green, not_the_default_branch, pull_request_is_draft, self_check_not_current, story_stopped, needs_split, no_jurors, head_moved, pull_request_not_open). A pin-only pull request of the deploy repo gets the pin check and no jurors. Calling it again for a commit that has its verdict starts nobody; when a person accepted its late blockers since, the same round is counted again without them.",
             "parameters": {
                 "type": "object",
                 "properties": {

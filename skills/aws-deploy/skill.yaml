@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; aws_deploy.py serves it to the agent.
 spec: 1
 id: aws-deploy
-version: 0.0.12
+version: 0.0.13
 name: AWS Deploy
 description: "Deploy a merged head SHA to an AWS target the adopter declares, then report health."
 language: python
@@ -87,10 +87,20 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/commits/{id}/status
     hold: false
+  - id: github-get-compare
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/compare/**
+    hold: false
   - id: github-get-contents-github-workflows-one
     route: github
     method: GET
     path: /repos/{owner}/{repo}/contents/.github/workflows/{id}
+    hold: false
+  - id: github-get-contents-dockerfile
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/Dockerfile
     hold: false
   - id: github-patch-issues-comments-one
     route: github

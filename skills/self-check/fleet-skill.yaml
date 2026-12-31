@@ -1,5 +1,5 @@
 id: self-check
-version: 0.3.6
+version: 0.3.7
 summary: Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review.
 needs:
   access:
@@ -8,8 +8,8 @@ needs:
   models: none
   runtime: on a factory, the agent's workspace, where an admin allowed the repo. Elsewhere the agent's working copy, git, and whatever the repo's own tests need, installed outside the home folder (tests get an empty one; browser caches there are not seen)
 tools:
-  self_check_ready_for_review: { inputs: { required: [repo, story, branch, title, body, test_command, criteria], optional: [checkout, timeout_seconds, dryRun] }, outputs: { required: [ok, passed, ready_for_review, pr, head_sha, checks, isolated], optional: [failed] } }
-  self_check_open_draft: { inputs: { required: [repo, story, branch, title, body], optional: [dryRun] }, outputs: { required: [ok, opened, pr] } }
+  self_check_ready_for_review: { inputs: { required: [repo, story, branch, title, body, test_command, criteria], optional: [checkout, timeout_seconds, dryRun] }, outputs: { required: [ok, passed, ready_for_review, pr, head_sha, checks, isolated], optional: [failed, wake_flow] } }
+  self_check_open_draft: { inputs: { required: [repo, story, branch, title, body], optional: [dryRun] }, outputs: { required: [ok, opened, pr], optional: [wake_flow] } }
 rules:
   - with a workspace, work only through its tools: workspace_open with the repo, workspace_run for commands, workspace_push to push. It ends with the run, and what is not pushed is lost, so push before you finish. For a fix round, or when you go on after a run that ended, give workspace_open the story's branch, or it starts a new one and the story gets a second pull request. After the first push open the draft at once, so the next run finds the branch there
   - no_workspace and a workspace_failed that comes twice are not yours to fix. Say on the story what the tool said and stop; never mark the pull request ready another way
@@ -17,7 +17,7 @@ rules:
   - test_command is the repo's own full test command. Never weaken it, skip a test or name a command that checks nothing to get a pass
   - give every acceptance criterion of the story its own check. When one cannot be checked by a command although the story asks for a test, stop and say so on the story
   - the tool turns a ready pull request into a draft before it checks anything, unless this same commit passed before, so an error leaves a draft. Fix the error and run it again
-  - at the end of every run for a story, whatever came of it, wake Flo once with wake_agent and the message {"type":"coder-ended","id":"coder-<run>","at":"<now>","repo":...,"issue":...,"pr":...,"payload":{"run":...}} (harness/contract.md). She decides who goes on
+  - at the end of every run for a story, whatever came of it, wake Flo once with wake_agent. The message is wake_flow of the last answer of a self_check tool, unchanged. When you called none, it is the wake_flow of the message that woke you, with outcome failed and needs: one sentence that says what stopped you, with the error of the tool, word for word. Without that either, it is {"type":"coder-ended","id":"coder-<run>","at":"<now>","repo":...,"issue":...,"pr":...,"payload":{"run":...}} (harness/contract.md). She decides who goes on
   - passed false keeps or makes the pull request a draft, and nobody reviews a draft. Fix what failed, push, and run it again. It is not one of the story's failed attempts
   - one command gets at most 20 minutes in a workspace. Tests that need longer do not pass, and the pull request stays a draft
   - the tests get an environment without the run token. In a workspace they run apart from this agent (isolated true), in a new copy of the pushed commit with an empty home folder. Beside the commit it has only the packages you installed (node_modules, .venv, venv), so anything else a test needs must be in the repo or made by test_command. The copy is a git worktree without a branch. Tests and checks that change files of the commit do not pass, also when they commit the change in the copy; commit the change instead. In a checkout they get an empty home folder. Where the machine allows it they also run in a process space of their own (isolated true). Where it does not, code under test could still read another process's environment, so do not run code you have not read. They can always write to the checkout, .git/hooks included

@@ -15,7 +15,13 @@ The reference gate is `portal/src/qa/`.
 Tessa runs when Flo asks her to QA a story pull request. Flo emits `qa-requested` for that story,
 repo, PR and head SHA. Tessa does not pick up work on her own.
 
-On that request she:
+**For a story of an approved map she tests after the merge**, where the product's CI/CD job deployed it (event `story-deployed`). A failure opens the
+story again and Cody repairs it in a new pull request. It counts as a failed attempt like any other. A product that is not deployed has no such test.
+
+A criterion that cannot be seen from outside (verified by a unit or integration test, or by hand) passes when the checks of the merged pull request are green: Rev
+reviewed the test or the evidence there. A demo's own checks have passed when each of its stories passed.
+
+On a request before the merge she:
 
 1. Reads the Ready story and derives test cases from its acceptance criteria.
 2. Runs those cases against the pull request head in a non-production environment: browser and UI

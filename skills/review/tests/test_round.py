@@ -378,9 +378,9 @@ class RoundTest(unittest.TestCase):
     def test_a_round_that_could_not_be_held_is_said_to_flo(self):
         with mock.patch.object(review_round, "run", side_effect=review_round.GateReadError("helpers_unavailable", "The factory could not be reached.")):
             got, _ = run(Live(repo()), juror())
-        self.assertEqual((got["ok"], got["payload_for_flow"]["outcome"]), (False, "review_error"), got)
-        self.assertTrue(got["payload_for_flow"]["reason"])
-        self.assertIn("wake her now", got["next"])
+        self.assertEqual((got["ok"], json.loads(got["wake_flow"].partition(". ")[2])["payload"]["outcome"]), (False, "review_error"), got)
+        self.assertTrue(json.loads(got["wake_flow"].partition(". ")[2])["payload"]["reason"])
+        self.assertIn("No review was held", got["next"])
         self.assertNotIn("review_error", json.dumps(run(Live(repo()), juror())[0]))
 
     def test_only_a_pull_request_into_the_default_branch_is_reviewed(self):
@@ -456,6 +456,22 @@ class RoundTest(unittest.TestCase):
         got, _ = run(live, juror([{**BUG, "finding": f"{leak} is in the file"}]))
         self.assertNotIn(leak, json.dumps(live.writes))
         self.assertEqual(kinds(live), ["comments"])
+
+    def test_a_round_waits_for_checks_that_still_run_and_for_no_others(self):
+        for looks, held, slept in (
+            [[{"name": "test", "status": "in_progress"}], [{"name": "test", "status": "completed"}]], "approve", 1), (
+            [[{"name": "test", "status": "completed"}]], "checks_not_green", 0), (
+            [[{"name": "lint", "status": "completed"}, {"name": "test", "status": "in_progress"}]] * 200, "checks_not_green", review.CHECKS_SECONDS // review.LOOK_SECONDS), (
+            [[]] * 200, "checks_not_green", review.BEGIN_SECONDS // review.LOOK_SECONDS):
+            at, clock = [0], [0.0]
+
+            def sleep(seconds):
+                at[0] += 1
+                clock[0] += seconds
+            ran = lambda *a, **k: {"outcome": "approve" if at[0] and held == "approve" else "checks_not_green", "head_sha": HEAD, "not_green": ["test"]}  # noqa: E731
+            with mock.patch.object(review.review_round, "run", ran), mock.patch.object(review, "_sleep", sleep), mock.patch.object(review, "_now", lambda: clock[0]), \
+                    mock.patch.object(review, "read_all", lambda path, key: looks[at[0]] if key == "check_runs" else []):
+                self.assertEqual((review._when_checked(REPO, PR)["outcome"], at[0]), (held, slept))
 
 
 if __name__ == "__main__":

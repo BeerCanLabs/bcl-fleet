@@ -1,5 +1,5 @@
 id: stories
-version: 0.4.6
+version: 0.4.7
 summary: Flo asks the Product Portal which Ready stories may start now. Independent stories start side by side, up to stories.max_parallel; a story that needs another one waits until that one is done. A spent phase or round budget stops new work. Plain code decides; no model.
 needs:
   access: none
@@ -119,6 +119,7 @@ actions:
     inputs: { type: object, required: [product_id], properties: { product_id: { type: string } } }
     outputs: { type: object, required: [productId, limit, stories, maps], properties: { maps: { type: array, description: "each approved map with its demos: state (not_started, in_progress, waiting, done), to_check, changed (it is another demo than on the map before), and try_it with its delegates" } } }
 rules:
+  - for the stories and demos of an epic whose map was approved in the Product Portal call none of these tools: flow_ops_next_step (flow-ops) makes these calls itself. The rules below are for every other story, and for that tool's answer not_a_map
   - call stories_next when a phase starts, when a story becomes Ready, when a run of Cody ends (coder-ended; pass its story and run as ended, so the story is in check at once), after a story is done, released or dropped, when a demo turned green (stories_demo_check answered state done, or the event is demo-changed), except as the refusal rule below says
   - offer only stories that are Ready, each with map and demo from its header. A story on an approved map that needs a demo which is not green comes back in waiting; for a story that is not on one, list it only when the demos its slice needs are green (process/phases.md)
   - when map_problems names a story, its map or demo is wrong; say so on the story and have its header corrected

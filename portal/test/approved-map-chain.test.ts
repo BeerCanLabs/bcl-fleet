@@ -28,7 +28,8 @@ function arrived(w: ChainWorld, pulls = 1): void {
   assert.equal(new Set(cody.map((c) => c.story)).size, cody.length, 'once for each story');
   const [epic, phase] = [labelled('epic')[0]!.number, labelled('phase')[0]!.number];
   for (const c of cody) {
-    assert.deepEqual({ ...c, story: 0 }, { task: 'build-story', repo: REPO, story: 0, epic, phase, product_id: 'widget-shop', map_id: MAP_ID });
+    const about = { repo: REPO, story: 0, epic, product_id: 'widget-shop', map_id: MAP_ID };
+    assert.deepEqual({ ...c, story: 0, needs: '', wake_flow: { ...c.wake_flow, story: 0 } }, { task: 'build-story', ...about, phase, needs: '', wake_flow: { type: 'coder-ended', agent: 'cody', ...about } });
     assert.match(w.github.issues.get(c.story)!.body, /^demo: "?d[123]"?$/m, 'a story of the first phase');
   }
   const most = Math.max(...w.runs.map((r) => r.rounds));

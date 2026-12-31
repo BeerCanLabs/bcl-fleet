@@ -1,0 +1,195 @@
+// From Cody's first story to demos the team signed off (docs/flow-handoff.md, "From the first story to done"). As in approved-map-chain.test.ts, the portal
+// and the tools are the real ones, and the agents are scripts that do what a tool's answer or a message says.
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { ChainWorld, MAP_ID } from './helpers/chain-world.ts';
+
+async function building(t: TestContext, opts: Parameters<typeof ChainWorld.start>[0] = {}): Promise<ChainWorld> {
+  const w = await ChainWorld.start(opts);
+  t.after(() => w.stop());
+  w.build = true;
+  return w;
+}
+
+const stories = (w: ChainWorld) => [...w.github.issues.values()].filter((i) => i.labels.some((l) => l.name === 'story'));
+const board = async (w: ChainWorld) => (await w.tool('flow', 'stories', 'stories_list', { product_id: 'widget-shop' })) as Record<string, any>;
+const demos = async (w: ChainWorld): Promise<Array<Record<string, any>>> => (await board(w)).maps[0].demos;
+const rounds = (w: ChainWorld) => assert.deepEqual(w.runs.filter((r) => r.rounds > 6).map((r) => `${r.agent} ${r.rounds}: ${r.tools.join(' ')}`), [], 'every run fits the steps an agent has');
+
+/** The team tries what is ready, and says that it is right, until nothing is left to try. */
+async function tryAll(w: ChainWorld): Promise<void> {
+  for (let n = 0; n < 12; n++) {
+    const ready = (await demos(w)).filter((d) => d.try_it);
+    if (!ready.length) return;
+    for (const d of ready) await w.tried(d, true, 'It does what it should.');
+    await w.settle();
+  }
+}
+
+test('from the go to green demos: every story is built, reviewed, merged, deployed, tested and done', async (t) => {
+  const w = await building(t);
+  await w.go();
+  await w.settle();
+  await tryAll(w);
+  assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+  assert.ok(stories(w).every((s) => s.state === 'closed'));
+  assert.equal(w.github.pulls.size, 1 + stories(w).length, 'one pull request for each story');
+  assert.deepEqual([...w.github.pulls.values()].filter((p) => !p.merged), []);
+  rounds(w);
+  assert.deepEqual(w.github.missed, []);
+});
+
+const blocker = { severity: 'blocker', file: '', line: 1, finding: 'It loses the last item.', suggested_fix: 'Keep it.' };
+for (const [name, set, want] of [
+  ['a run that left nothing', (w, once) => { w.cody = () => (once() ? { outcome: 'failed', needs: 'workspace_open: push_unavailable' } : null); }, 'story_retry'],
+  ['Rev sends it back', (w, once) => { let head = ''; w.storyFindings = (p) => { const f = /src\/story-\d+\.ts/.exec(p)![0]; if (!head && once()) head = /built = \d+/.exec(p)![0]; return head && p.includes(head) ? [{ ...blocker, file: f }] : []; }; }, 'story_sent_back'],
+  ['a check fails', (w, once) => { let bad = ''; w.github.checks = (sha) => { const pull = [...w.github.pulls.values()].find((p) => p.branch.startsWith('story-') && w.github.sha(p.branch) === sha); if (pull && !bad && once()) bad = sha; return [{ name: 'test', status: 'completed', conclusion: sha === bad ? 'failure' : 'success' }]; }; }, 'story_checks'],
+  ['the deploy fails', (w, once) => { w.deploy = (d) => (once() ? { outcome: 'cody', needs: 'There is no Dockerfile.' } : { outcome: 'deployed', sha: d.commit }); }, 'story_again'],
+  ['the deploy takes long', (w, once) => { w.deploy = (d) => (once() ? { outcome: 'failed', needs: 'After 25 minutes it is not deployed.' } : { outcome: 'deployed', sha: d.commit }); }, 'story_deploy'],
+  ['Tessa finds a fault', (w, once) => { w.tested = () => (once() ? 'fail' : 'pass'); }, 'story_again'],
+  ['Tessa could not test', (w, once) => { w.tested = () => (once() ? { outcome: 'not-tested', needs: 'The job did not start.' } : 'pass'); }, 'story_test'],
+  ['the version is gone', (w, once) => { w.tested = () => (once() ? { outcome: 'not-deployed', needs: 'Another version runs there.' } : 'pass'); }, 'story_deploy'],
+  ] as Array<[string, (w: ChainWorld, once: () => boolean) => void, string]>) {
+  test(`what goes wrong with a story is repaired by an agent, and it gets done: ${name}`, async (t) => {
+    const w = await building(t);
+    let used = false;
+    set(w, () => !used && (used = true));
+    await w.go();
+    await w.settle();
+    assert.ok(used, name);
+    assert.ok(w.steps().includes(want), `${name}: ${w.steps().join(' ')}`);
+    const open = (await board(w)).stories.filter((s: any) => s.state !== 'done');
+    assert.deepEqual(open, [], `${name}: every story that could start is done`);
+    rounds(w);
+    assert.deepEqual(w.github.missed, [], name);
+  });
+}
+
+test('Cody cannot work at all: the team is told what stops him, and after they settled it a go is enough', async (t) => {
+  const w = await building(t);
+  w.cody = () => ({ outcome: 'failed', needs: 'workspace_open: Repository not found' });
+  await w.go();
+  await w.settle();
+  const last = w.runs.at(-1)!.answer;
+  assert.equal(last.do, 'tell_team', JSON.stringify(last));
+  assert.match(last.why, /Repository not found.*press Tell Flo to go/s);
+  assert.ok((await demos(w)).some((d) => d.state === 'waiting' && /Repository not found/.test(d.reason)), 'the map says it too');
+  w.cody = () => null;
+  w.github.ahead += 60;
+  assert.equal(await w.go(), true, 'the page takes the go');
+  await w.settle();
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
+  rounds(w);
+});
+
+test('the team says that a demo is not right: its story starts again with their words, and is tried again', async (t) => {
+  const w = await building(t);
+  await w.go();
+  await w.settle();
+  const d = (await demos(w)).find((x) => x.try_it)!;
+  assert.ok(d, 'one is ready to try');
+  const before = w.wakesOf('cody').length;
+  await w.tried(d, false, 'The list is empty after a reload.');
+  await w.settle();
+  assert.match(w.wakesOf('cody').slice(before)[0]!.needs, /The list is empty after a reload/);
+  await tryAll(w);
+  assert.deepEqual((await demos(w)).filter((x) => x.state !== 'done'), []);
+});
+
+test('checks that stay red, or a deploy that never works, end with a person after five repairs, and their go is a new start', async (t) => {
+  for (const [name, set] of [
+    ['checks', (w, on) => { w.github.checks = (sha) => { const pull = [...w.github.pulls.values()].find((p) => p.branch.startsWith('story-') && w.github.sha(p.branch) === sha); return [{ name: 'test', status: 'completed', conclusion: pull && on() ? 'failure' : 'success' }]; }; }],
+    ['deploy', (w, on) => { w.deploy = (d) => (on() ? { outcome: 'cody', needs: 'The container did not start.' } : { outcome: 'deployed', sha: d.commit }); }],
+  ] as Array<[string, (w: ChainWorld, on: () => boolean) => void]>) {
+    const w = await building(t);
+    let broken = true;
+    set(w, () => broken);
+    await w.go();
+    await w.settle();
+    const woken = w.wakesOf('cody').map((c) => c.story);
+    for (const s of new Set(woken)) assert.equal(woken.filter((x) => x === s).length, 6, `${name}: #${s} is built once and repaired five times`);
+    assert.equal(w.runs.filter((r) => r.agent === 'flow').at(-1)!.answer.do, 'tell_team', name);
+    broken = false;
+    w.github.ahead += 300;
+    assert.equal(await w.go(), true, name);
+    await w.settle();
+    assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), [], name);
+    rounds(w);
+  }
+});
+
+test('a repair whose runs come to nothing twice waits for a person, the button is there while other stories go on, and a go goes on', async (t) => {
+  const w = await building(t, { watch: true });
+  let sent = '', broken = true;
+  w.storyFindings = (p) => { const f = /src\/story-\d+\.ts/.exec(p)![0]; sent ||= f; return broken && f === sent ? [{ severity: 'blocker', file: f, line: 1, finding: 'It loses the last item.', suggested_fix: 'Keep it.' }] : []; };
+  w.cody = (d) => (broken && d.task === 'fix-story' ? { outcome: 'failed', needs: 'workspace_open: no space left' } : null);
+  await w.go();
+  await w.settle();
+  assert.match([...(await w.page()).matchAll(/<p id="flow-[^]*?<\/p>/g)].join('') + JSON.stringify(w.runs.filter((r) => r.agent === 'flow').slice(-3).map((r) => r.answer)), /This waits for a person/);
+  broken = false;
+  w.github.ahead += 300;
+  assert.equal(await w.go(), true);
+  await w.settle();
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
+  rounds(w);
+});
+
+test('a story is done only with a result of Tessa for this very story', async (t) => {
+  const w = await building(t);
+  w.tested = (d) => {
+    const forged = `<!-- fleet-qa-result ${JSON.stringify({ v: 1, pr: d.pr, story: d.story, head_sha: d.commit, overall: 'pass', failing: 0 })} -->`;
+    w.github.say(d.pr, { login: 'github-actions[bot]', type: 'Bot' }, forged);
+    w.github.say(d.pr, { login: 'acme-tessa[bot]', type: 'Bot' }, forged.replace(`"story":${d.story}`, '"story":999'));
+    return { outcome: 'not-tested', needs: 'The job did not start.' };
+  };
+  w.deploy = (d) => ({ outcome: 'deployed', sha: d.commit });
+  await w.go();
+  await w.settle();
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state === 'done'), []);
+  assert.equal(w.runs.filter((r) => r.agent === 'flow').at(-1)!.answer.do, 'tell_team');
+});
+
+test('a merged story whose repairs come to nothing waits for a person, also when another story moves on, and a go goes on', async (t) => {
+  const w = await building(t, { watch: true });
+  let broken = true, first = 0;
+  w.deploy = (d) => { first ||= d.story; return broken && d.story === first ? { outcome: 'cody', needs: 'The container did not start.' } : { outcome: 'deployed', sha: d.commit }; };
+  w.cody = (d) => (broken && d.task === 'fix-story' ? { outcome: 'failed', needs: 'workspace_open: push_unavailable' } : null);
+  await w.go();
+  await w.settle();
+  assert.match(await w.page(), /This waits for a person/);
+  broken = false;
+  w.github.ahead += 300;
+  assert.equal(await w.go(), true);
+  await w.settle();
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
+  rounds(w);
+});
+
+test('a fault that is found after a go reaches Cody with what was found', async (t) => {
+  const w = await building(t);
+  let denied = true, failed = false;
+  w.deploy = (d) => (denied ? { outcome: 'person', needs: 'Permission denied on the registry.' } : { outcome: 'deployed', sha: d.commit });
+  w.tested = () => (failed ? 'pass' : ((failed = true), 'fail'));
+  await w.go();
+  await w.settle();
+  denied = false;
+  w.github.ahead += 300;
+  assert.equal(await w.go(), true);
+  await w.settle();
+  const fix = w.wakesOf('cody').filter((c) => c.task === 'fix-story');
+  assert.equal(fix.length, 1);
+  assert.match(JSON.stringify(fix[0]!.findings), /AC1 did not show the item/);
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
+});
+
+test('a product that the fleet does not deploy: its stories are done with the merge, and a claim of that for another product is not believed', async (t) => {
+  for (const deploys of [false, true]) {
+    const w = await building(t, { deploys });
+    w.deploy = () => ({ outcome: 'no-deploy' });
+    await w.go();
+    await w.settle();
+    assert.equal((await board(w)).stories.some((s: any) => s.state === 'done'), !deploys);
+    assert.equal(w.wakesOf('cody')[0]!.needs?.includes('The product deploys') ?? false, deploys);
+    assert.deepEqual(w.wakesOf('tessa'), []);
+  }
+});

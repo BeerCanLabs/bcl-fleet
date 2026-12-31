@@ -278,8 +278,8 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
 4. **Merged** by Flo at the reviewed head SHA.
 5. **Deployed** (only if `deploy.enabled`). The merge deployed to `deploy.environment`, and the smoke check passed
-   there. A failed deploy or smoke check means the story is not Done: Flo reopens it and files a fix-forward or
-   revert story.
+   there. A failed deploy or smoke check means the story is not Done: Flo reopens it, and Cody repairs it in a new pull
+   request that closes the same story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).

@@ -25,7 +25,7 @@ class QaSkillTest(unittest.TestCase):
 
     def test_the_tools_and_the_smoke_action(self):
         names = [t["name"] for t in qa.tools()]
-        self.assertEqual(names, ["qa_instructions", "qa_result_gate", "read_environment", "demo_sign_off", "tessa_start", "tessa_result"])
+        self.assertEqual(names, ["qa_instructions", "qa_result_gate", "read_environment", "demo_sign_off", "tessa_start", "tessa_result", "tessa_test_story"])
         self.assertRegex((HERE / "skill.yaml").read_text(encoding="utf-8"), r"(?m)^  action: read_environment$")
 
     def test_a_demo_is_signed_off_in_the_portal_and_a_refusal_is_reported(self):

@@ -1,12 +1,14 @@
 """Thanos's commands as CI jobs: thanos_start and thanos_result (docs/agent-ci-jobs.md). The job checks the request again."""
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
 import urllib.parse
 
 import fleet_portal
-from fleet_jobs import JobError, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
+from fleet_jobs import REPO, JobError, _ci, _object, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
 
 WORKFLOW = "fleet-thanos.yml"
 OUTPUT = "fleet-thanos"
@@ -237,6 +239,84 @@ def _fix_checks(arguments: dict) -> dict:
             + (" Only when you can solve it yourself in one step do that before, and call this tool again." if said["checks"] == "person" else "")}
 
 
+#: A build and a deploy take up to about fifteen minutes, and another version may have the test environment first.
+DEPLOY_SECONDS, LOOK_SECONDS = 25 * 60, 45
+#: What no change in the repo repairs.
+_ACCESS = re.compile(r"permission|denied|forbidden|unauthor|credential|quota|billing|not enabled|\b40[13]\b", re.I)
+
+
+def _holds(repo: str, version: str, commit: str) -> bool:
+    """Whether this version has the commit in it."""
+    return version == commit or _object(_ci("GET", f"/repos/{repo}/compare/{commit}...{version}")).get("status") in ("ahead", "identical")
+
+
+def _has_dockerfile(repo: str, commit: str) -> bool:
+    try:
+        _ci("GET", f"/repos/{repo}/contents/Dockerfile?ref={commit}")
+    except JobError as err:
+        if err.error == "http_404":
+            return False
+        raise
+    return True
+
+
+def _deployed(product: str, repo: str, commit: str) -> dict:
+    """Waits until the product's CI/CD job has deployed the commit: {outcome, sha?, needs?}."""
+    until = time.monotonic() + DEPLOY_SECONDS
+    try:
+        now = read_product(product)
+    except JobError as err:
+        # Nothing was recorded because nothing is deployed, or a fleet admin still has to do it.
+        if err.error == "environment_missing" and fleet_portal.call("GET", f"/api/agent/products/{urllib.parse.quote(product, safe='')}/environment")[1].get("deploy") is False:
+            return {"outcome": "no-deploy"}
+        raise
+    if now.get("deploy") is False:
+        return {"outcome": "no-deploy"}
+    if not _has_dockerfile(repo, commit):
+        return {"outcome": "cody", "needs": "There is no Dockerfile at the root of the repo, so the product cannot be deployed. The section 'What a product that deploys looks like' of your rule sheet says what it needs."}
+    name, last = now["environment"].get("environment"), "no deploy of it was recorded"
+    while True:
+        try:
+            record = _kept(product, name)["deployment"] or {}
+            version = str(record.get("sha") or "")
+            if re.fullmatch(r"[0-9a-f]{40}", version) and _holds(repo, version, commit):
+                if record.get("status") == "deployed":
+                    return {"outcome": "deployed", "sha": version}
+                why = " ".join(str(record.get("reason") or "no reason was recorded").split())[:400]
+                last = f"{version[:12]}, a later version that holds it, failed: {why}"
+                if version == commit:  # else it is the story of the later one that is repaired, and brings this one along
+                    return {"outcome": "person" if _ACCESS.search(why) else "cody", "needs": f"The deploy of {version[:12]} failed: {why}"}
+            if time.monotonic() >= until:
+                return {"outcome": "failed", "needs": f"After {DEPLOY_SECONDS // 60} minutes the commit is not deployed: {last}"}
+            # The CI/CD job cannot reach the portal. This job reads what it left, and the portal keeps it.
+            job = _start({"product_id": product, "action": "deployment"})
+            if job["run_id"] is not None:
+                got = _finished(product, read_product(product), job["run_id"], 300)
+                if got.get("reason"):
+                    last = str(got["reason"])[:300]
+        except (JobError, fleet_portal.PortalError) as err:
+            if not _passes(err) or time.monotonic() >= until:
+                raise
+            last = err.reason
+        time.sleep(min(LOOK_SECONDS, max(until - time.monotonic(), 0)))
+
+
+def _wait_deployed(arguments: dict) -> dict:
+    """What follows the merge of a story, in one call. Every answer holds what to wake Flo with."""
+    known = {key: arguments.get(key) for key in ("repo", "epic", "product_id", "map_id", "story", "pr")}
+    commit = arguments.get("commit")
+    if not all(isinstance(known[k], int) and not isinstance(known[k], bool) and known[k] > 0 for k in ("epic", "story", "pr")) or not isinstance(known["repo"], str) or not REPO.fullmatch(known["repo"]) or not isinstance(known["map_id"], str) or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise JobError("input_invalid", "repo, epic, map_id, story, pr and commit are those of Flo's data")
+    product = product_of(arguments)
+    try:
+        said = _deployed(product, known["repo"], commit)
+    except (JobError, fleet_portal.PortalError) as err:
+        said = {"outcome": "failed" if _passes(err) else "person", "needs": f"{err.error}: {' '.join(err.reason.split())[:400]}"}
+    back = {"type": "story-deploy", "agent": "thanos", **known, "run": os.environ.get("FACTORY_RUN_ID") or "", **said}
+    return {**said, "wake_flow": f"Thanos is done with the deploy of story #{known['story']} of {known['repo']}. {json.dumps(back, ensure_ascii=False)}",
+            "next": "Call wake_agent for Flo in your next step, with wake_flow as the message, unchanged, whatever the outcome is. She has the cause repaired by the one who can."}
+
+
 _TEXT, _YES = {"type": "string"}, {"type": "boolean"}
 
 
@@ -258,6 +338,11 @@ def tools() -> list[dict]:
          "parameters": {"type": "object", "required": ["repo", "epic", "product_id", "map_id", "pr"], "properties": {
              "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "pr": {"type": "integer", "minimum": 1},
              "failed": {**_YES, "description": "true when the conclusion of a check in Flo's data is failure: its build ran and did not work. Not for action_required, cancelled or stale."}, "dryRun": _YES}}},
+        {"name": "thanos_wait_deployed", "handler": handler(_wait_deployed),
+         "description": "For Flo's story-merged: waits up to 25 minutes until the product's CI/CD job has deployed the merged commit, keeps its record in the portal, and returns what to wake Flo with. It deploys nothing itself.",
+         "parameters": {"type": "object", "required": ["repo", "epic", "product_id", "map_id", "story", "pr", "commit"], "properties": {
+             "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1},
+             "commit": {**_TEXT, "description": "The commit that merged the story."}, "dryRun": _YES}}},
         {"name": "thanos_previews", "handler": handler(_previews),
          "description": "Turns previews of pull requests on or off for a product. Only when a person asked: each preview costs money while it exists. On Google Cloud a pull request is built, and Tessa can test it before the merge, only while they are on.",
          "parameters": {"type": "object", "required": ["product_id", "enabled"], "properties": {

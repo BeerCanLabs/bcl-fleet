@@ -18,7 +18,7 @@ export const MAP_SKILLS = ['epic-map', 'initiative-map'];
 /** Shared file -> the copy to edit, and the skills that hold a copy of it. */
 export const SHARED_FILES = {
   'fleet_markers.py': { from: 'skills/review/fleet_markers.py', to: ['tally', 'board-ops', 'flow-ops', 'qa', 'rules', 'self-check', 'plan-ops'] },
-  'fleet_write.py': { from: 'skills/review/fleet_write.py', to: ['flow-ops', 'plan-ops'] },
+  'fleet_write.py': { from: 'skills/review/fleet_write.py', to: ['flow-ops', 'plan-ops', 'qa'] },
   'tally.py': { from: 'skills/tally/tally.py', to: ['review'] },
   'round_tally.py': { from: 'skills/tally/round_tally.py', to: ['review'] },
   'fleet_issues.py': { from: 'skills/flow-ops/fleet_issues.py', to: ['plan-ops'] },

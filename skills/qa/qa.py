@@ -14,6 +14,7 @@ from pathlib import Path
 import fleet_portal
 import qa_gate
 import tessa_jobs
+import tessa_story
 from fleet_github import answer, is_dry
 
 HERE = Path(__file__).resolve().parent
@@ -96,4 +97,5 @@ def tools() -> list[dict]:
             "handler": demo_sign_off,
         },
         *tessa_jobs.tools(),
+        tessa_story.tool(),
     ]

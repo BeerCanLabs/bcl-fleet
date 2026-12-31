@@ -10,7 +10,8 @@ from tests.fake_jobs import REPO, FakeJobs
 ENV = {"product": "notes", "cloud": "aws", "account": "123456789012", "region": "us-east-1", "environment": "test", "credentialRef": "keymaster:acme-thanos/aws-role"}
 INFRA = {"product": "notes", "environment": "test", "cloud": "aws", "status": "ready", "resources": [], "appliedAt": "2026-12-28T12:00:00.000Z"}
 BASE = "/api/agent/products/notes"
-START, FIX, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
+START, FIX, WAIT, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
+COMMIT = "d" * 40
 FLOW = {"repo": REPO, "epic": 1, "map_id": "epic-1", "pr": 2}
 
 
@@ -265,6 +266,74 @@ class ThanosJobsTest(unittest.TestCase):
     def test_a_dry_run_asks_nobody(self):
         self.assertTrue(json.loads(START({}, {"dryRun": True}))["dryRun"])
         self.assertEqual(self.fake.seen, [])
+
+    def wait(self, *left, **over):
+        """thanos_wait_deployed for a merged story; each job it starts leaves the next of these deploy records."""
+        given = {"repo": REPO, "epic": 1, "map_id": "epic-1", "story": 3, "pr": 8, "commit": COMMIT, **over}
+        ends, usual, rest, clock = self.fake.add, self.fake.answer, list(left), [0.0]
+
+        def add(**run):
+            number = ends(**{**run, "status": "completed"})
+            record = rest.pop(0) if len(rest) > 1 else rest[0] if rest else None
+            self.fake.left[number] = {"ok": True, "product": "notes", "environment": "test", "action": "deployment", "output": {}, "account": ENV["account"],
+                                      "before": {"infrastructure": INFRA, "deployment": self.kept["deployments"].get("test"), "cicdJob": None}, "records": {"infrastructure": INFRA, "deployment": record, "cicdJob": None}}
+            return number
+
+        def keeps(method, path, body):
+            if method == "PUT" and path.endswith("/deployments/test"):
+                self.kept["deployments"]["test"] = body
+            return usual(method, path, body)
+        sleep = lambda s: clock.__setitem__(0, clock[0] + max(s, 1))  # noqa: E731
+        with mock.patch.object(self.fake, "add", add), mock.patch.object(self.fake, "answer", keeps), mock.patch.object(thanos_jobs.time, "sleep", sleep), mock.patch.object(thanos_jobs.time, "monotonic", lambda: clock[0]):
+            out = self.ask(WAIT, **given)
+        said = json.loads(out["wake_flow"].partition(". ")[2])
+        self.assertEqual({k: said[k] for k in ("type", "agent", "repo", "epic", "product_id", "map_id", "story", "pr", "outcome")},
+                         {"type": "story-deploy", "agent": "thanos", "repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "story": 3, "pr": 8, "outcome": out["outcome"]})
+        return said
+
+    def test_a_merged_story_is_waited_for_until_it_is_deployed(self):
+        self.fake.github[f"/repos/{REPO}/contents/Dockerfile"] = {"name": "Dockerfile"}
+        old, new = {"sha": "a" * 40, "status": "deployed"}, {"sha": COMMIT, "status": "deployed"}
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...{'a' * 40}"] = {"status": "behind"}
+        self.kept["deployments"]["test"] = old
+        self.assertEqual(self.wait(old, old, new)["sha"], COMMIT)
+        self.assertEqual(self.kept["deployments"]["test"], new, "the portal has it, for Tessa")
+        started = len(self.fake.runs)
+        self.assertEqual(self.wait()["sha"], COMMIT)
+        self.assertEqual(len(self.fake.runs), started, "what the portal knows starts no job")
+        # A later merge was deployed instead: it holds the commit.
+        self.kept["deployments"]["test"] = {"sha": "f" * 40, "status": "deployed"}
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...{'f' * 40}"] = {"status": "ahead"}
+        self.assertEqual(self.wait()["sha"], "f" * 40)
+
+    def test_a_deploy_that_does_not_come_says_who_can_repair_it(self):
+        self.assertEqual(self.wait()["outcome"], "cody", "there is no Dockerfile")
+        self.fake.github[f"/repos/{REPO}/contents/Dockerfile"] = {"name": "Dockerfile"}
+        for why, who in (("The container did not listen on port 8080.", "cody"), ("Permission denied on the registry", "person")):
+            self.kept["deployments"].clear()
+            said = self.wait({"sha": COMMIT, "status": "failed", "reason": why})
+            self.assertEqual((said["outcome"], why in said["needs"]), (who, True))
+        # The failure of a later commit belongs to that story.
+        later = {"sha": "f" * 40, "status": "failed", "reason": "x"}
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...{'f' * 40}"] = {"status": "ahead"}
+        self.kept["deployments"].clear()
+        said = self.wait(later)
+        self.assertEqual((said["outcome"], "a later version that holds it, failed" in said["needs"]), ("failed", True), said)
+        self.kept["deployments"].clear()
+        said = self.wait()
+        self.assertEqual((said["outcome"], "After 25 minutes" in said["needs"]), ("failed", True))
+        self.fake.jobs[0]["ref"] = "develop"
+        self.assertEqual(self.wait()["outcome"], "person", "a job nobody approved")
+
+    def test_a_product_that_is_not_deployed_says_so(self):
+        at = ("GET", f"{BASE}/environment")
+        self.fake.portal[at] = (200, {**self.fake.portal[at][1], "deploy": False})
+        self.assertEqual(self.wait()["outcome"], "no-deploy")
+        self.fake.portal[at] = (200, {"product": "notes", "environment": None})
+        self.assertEqual(self.wait()["outcome"], "person", "it should be deployed, and nobody said where")
+        self.fake.portal[at] = (200, {"product": "notes", "environment": None, "deploy": False})
+        self.assertEqual(self.wait()["outcome"], "no-deploy")
+        self.assertEqual(self.ask(WAIT, repo=REPO, epic=1, map_id="epic-1", story=3, pr=8, commit="main")["error"], "input_invalid")
 
 
 if __name__ == "__main__":

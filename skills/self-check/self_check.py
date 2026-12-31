@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+import json
+import os
+import time
 from pathlib import Path
 
 import open_checked
@@ -24,14 +27,32 @@ def instructions(arguments: dict, context: dict) -> str:
     return f"Instructions for the fleet skill {SKILL_ID}.\n\n" + "\n\n".join(parts)
 
 
+def _came_to(got: dict) -> dict:
+    """How the run ended: ready for review, or what stopped it. A draft that was only opened says nothing yet."""
+    if got.get("ready_for_review") is True:
+        return {"outcome": "ready"}
+    why = got.get("reason") if got.get("ok") is False else "; ".join(f"{f.get('check')} ({str(f.get('problem')).splitlines()[0][:120]})" if isinstance(f, dict) else str(f) for f in got.get("failed") or [])
+    return {"outcome": "failed", "needs": f"{'the self-check could not run' if got.get('ok') is False else 'the self-check did not pass'}: {why}"[:480]} if why else {}
+
+
+def _with_wake(answered: str, arguments: dict) -> str:
+    """The answer with the wake for Flo at the end of the run, word for word: one without the repo leaves the story standing."""
+    got, repo, story = json.loads(answered), arguments.get("repo"), arguments.get("story")
+    if got.get("dryRun") or not isinstance(repo, str) or not isinstance(story, int):
+        return answered
+    run = os.environ.get("FACTORY_RUN_ID") or ""
+    event = {"type": "coder-ended", "id": f"coder-{run}", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "repo": repo, "issue": story, "story": story, "agent": "cody", "run": run, **({"pr": got["pr"]} if got.get("pr") else {}), **_came_to(got), "payload": {"run": run}}
+    return json.dumps({**got, "wake_flow": f"Cody ended a run for story #{story} of {repo}. {json.dumps(event)}"}, ensure_ascii=False)
+
+
 def ready_for_review(arguments: dict, context: dict) -> str:
     keys = ("repo", "story", "branch", "checkout", "title", "body", "test_command", "criteria", "timeout_seconds")
-    return answer(open_checked.run, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")})
+    return _with_wake(answer(open_checked.run, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")}), arguments)
 
 
 def open_draft(arguments: dict, context: dict) -> str:
     keys = ("repo", "story", "branch", "title", "body")
-    return answer(open_checked.open_draft, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")})
+    return _with_wake(answer(open_checked.open_draft, *(arguments.get(k) for k in keys), dry=is_dry(arguments, context), plan={k: arguments.get(k) for k in ("repo", "story", "branch")}), arguments)
 
 
 def tools() -> list[dict]:

@@ -733,9 +733,14 @@ class SelfCheckTest(unittest.TestCase):
         given = {"repo": REPO, "story": STORY, "branch": "story-41", "title": "Add numbers", "body": "**Next:** the sum"}
         answers = {f"/repos/{REPO}": {"default_branch": "main"}}
         with GitHub(answers) as github:
-            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": True, "pr": 7})
+            got = json.loads(tool(given, {}))
+            said = json.loads(got.pop("wake_flow").partition(". ")[2])
+            self.assertEqual(got, {"ok": True, "opened": True, "pr": 7})
+            self.assertEqual((said["type"], said["repo"], said["issue"], said["pr"]), ("coder-ended", given["repo"], given["story"], 7))
             self.assertEqual((github.writes[0][2]["draft"], github.writes[0][2]["body"]), (True, f"Closes #{STORY}\n\n**Next:** the sum"))
-            self.assertEqual(json.loads(tool(given, {})), {"ok": True, "opened": False, "pr": 7})
+            again = json.loads(tool(given, {}))
+            self.assertIn('"pr": 7', again.pop("wake_flow"))
+            self.assertEqual(again, {"ok": True, "opened": False, "pr": 7})
             self.assertEqual(moves(github.writes), ["opened"], "one pull request for the branch")
         for wrong in ({"branch": "main"}, {"title": " "}, {"body": "<!-- fleet-self-check {} -->"}, {"body": "gh" + "p_" + "a" * 36}):
             with GitHub(answers) as github:
