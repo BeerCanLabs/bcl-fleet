@@ -29,6 +29,9 @@ export const MAP_ID = 'epic-104';
 const PRODUCT = 'widget-shop';
 const file = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 const ENTRY: Record<string, string> = { stories: 'stories', 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules', 'onboard-product': 'onboard_product' };
+/** What a skill says of itself. It depends on the arguments alone, so it is asked for once. */
+const SAID = new Map<string, Promise<Json>>();
+const says = (name: string) => name.endsWith('_instructions') || name === 'rules_sheet';
 /** What Rev's jurors want to see in the epic, and what they say when it is not there. */
 const MEASURED = 'counted each week';
 const HOW_OFTEN = 'The success measure does not say how often anybody looks at it.';
@@ -314,10 +317,18 @@ export class ChainWorld {
 
   /** Runs one tool of a skill as this agent, and gives its answer. */
   async tool(agent: string, skill: string, name: string, args: Json, runId = 'run-of-a-wake'): Promise<Json> {
+    if (!says(name)) return this.call(agent, skill, name, args, runId);
+    const key = JSON.stringify([skill, name, args]);
+    if (!SAID.has(key)) SAID.set(key, this.call(agent, skill, name, args, runId));
+    return SAID.get(key)!;
+  }
+
+  private async call(agent: string, skill: string, name: string, args: Json, runId: string): Promise<Json> {
     const env = this.gateway.run(`acme-${agent}`, runId);
     this.github.tokens.set(env.FACTORY_RUN_TOKEN, { login: `acme-${agent}[bot]`, type: 'Bot' });
+    // Everything here is plain http, and Python would read all of the computer's certificates for each request: half the time of a call.
     const child = spawn('python3', [fileURLToPath(new URL('run-skill-tool.py', import.meta.url)), skill, ENTRY[skill]!, name], {
-      env: { PATH: process.env.PATH, ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
+      env: { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
     });
     let out = '', err = '';
     child.stdout.on('data', (c) => { out += c; });
@@ -325,7 +336,7 @@ export class ChainWorld {
     child.stdin.end(JSON.stringify(args));
     const code = await new Promise((r) => child.on('close', r));
     assert.equal(code, 0, `${name}: ${err}`);
-    assert.ok(out.length < 20_000 || name.endsWith('_instructions') || name === 'rules_sheet', `the factory cuts an answer of ${out.length} characters (${name})`);
+    assert.ok(out.length < 20_000 || says(name), `the factory cuts an answer of ${out.length} characters (${name})`);
     try { return JSON.parse(out) as Json; } catch { return { text: out }; }
   }
 
