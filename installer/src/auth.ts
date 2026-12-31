@@ -21,6 +21,8 @@ export interface AuthDiscovery {
   registrationEndpoint?: string;
   resource: string;
   factoryLogin: boolean;
+  /** Where the browser sign-in starts. The factory ends it at its sign-in address, which can be another host. */
+  loginUrl: string;
 }
 
 export interface AuthDeps {
@@ -60,6 +62,14 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
 
+/** The factory's sign-in address when it has a login page of its own, else the factory URL. */
+async function signInAddress(fetchImpl: typeof fetch, url: string, issuer: string, answers: (status: number) => boolean): Promise<string> {
+  let at: string;
+  try { at = new URL(normalizeFactoryUrl(issuer)).origin; } catch { return url; }
+  if (at === new URL(url).origin) return url;
+  return answers((await getJson(fetchImpl, `${at}/login`)).status) ? at : url;
+}
+
 /** Probe well-known documents and the factory login page. No credential is sent. */
 export async function discoverAuth(factoryUrl: string, deps: AuthDeps = {}): Promise<AuthDiscovery> {
   const url = normalizeFactoryUrl(factoryUrl);
@@ -77,7 +87,11 @@ export async function discoverAuth(factoryUrl: string, deps: AuthDeps = {}): Pro
   const issuer = str(meta.issuer) ?? issuerHint.replace(/\/$/, '');
 
   const login = await getJson(fetchImpl, `${url}/login`);
-  const factoryLogin = login.status === 200 || login.status === 302 || login.status === 401;
+  const answers = (status: number) => status === 200 || status === 302 || status === 401;
+  const factoryLogin = answers(login.status);
+  // The factory ends a sign-in on the host where it started only when it allows that host, else at its sign-in address.
+  // Its cookie stays on the first host, so a sign-in that starts elsewhere can be lost. Start it at the sign-in address.
+  const loginUrl = factoryLogin ? await signInAddress(fetchImpl, url, issuer, answers) : url;
   if (factoryLogin) methods.push('factory-login');
 
   const grants = Array.isArray(meta.grant_types_supported) ? meta.grant_types_supported.map(String) : [];
@@ -101,6 +115,7 @@ export async function discoverAuth(factoryUrl: string, deps: AuthDeps = {}): Pro
     registrationEndpoint: registrationEndpoint ?? `${issuer}/api/v1/auth/register`,
     resource: `${issuer}/api`,
     factoryLogin,
+    loginUrl,
   };
 }
 
@@ -182,7 +197,7 @@ async function factoryLoginPkce(discovery: AuthDiscovery, deps: AuthDeps): Promi
   try {
     const state = b64url(randomBytes(24));
     const verifier = newVerifier();
-    const login = new URL('/login', discovery.factoryUrl);
+    const login = new URL('/login', discovery.loginUrl);
     login.search = new URLSearchParams({
       cli_port: String(loop.port),
       cli_state: state,
