@@ -295,10 +295,10 @@ export class FactoryReadiness {
    * docs/guided-setup.md, "Guided setup creates each fleet agent's GitHub App"). Null when the session has no
    * factory authorization or the factory did not answer. The authorization is never logged or returned.
    */
-  async post(session: PortalSession, path: string, body: unknown): Promise<Answer | null> {
+  async post(session: PortalSession, path: string, body: unknown, timeoutMs?: number): Promise<Answer | null> {
     const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return null;
-    return this.call(session, grant, path, 'POST', body);
+    return this.call(session, grant, path, 'POST', body, timeoutMs);
   }
 
   /**
@@ -674,9 +674,9 @@ export class FactoryReadiness {
     return refreshFactoryGrant({ sessions: this.sessions, fetch: this.fetchImpl, timeoutMs: this.timeoutMs, now: this.now }, session.id, grant);
   }
 
-  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
+  private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown, timeoutMs?: number): Promise<Answer | null> {
     if (method !== 'GET') {
-      try { return await this.ask(session, grant, path, method, body); } finally { this.reads?.forget(session.id + ' '); }
+      try { return await this.ask(session, grant, path, method, body, timeoutMs); } finally { this.reads?.forget(session.id + ' '); }
     }
     const read = () => this.ask(session, grant, path);
     if (this.reads) return this.reads.get(`${session.id} ${path}`, read, (a) => a?.status === 200 || (a?.status === 404 && (path.endsWith('/action-grants') || path === '/api/v1/teams')), this.deadline);
@@ -684,7 +684,7 @@ export class FactoryReadiness {
     return this.deadline ? this.deadline.within(read(), null) : read();
   }
 
-  private async ask(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown): Promise<Answer | null> {
+  private async ask(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown, timeoutMs = this.timeoutMs): Promise<Answer | null> {
     let g = this.sessions.get(session.id)?.factoryGrant ?? grant;
     if (g.expiresAt && g.expiresAt <= this.now() + 5_000) g = (await this.refresh(session, g)) ?? g;
     const send = (token: string) => this.fetchImpl(this.apiOrigin + path, {
@@ -692,7 +692,7 @@ export class FactoryReadiness {
       headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       redirect: 'manual',
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     try {
       let res = await send(g.accessToken);
