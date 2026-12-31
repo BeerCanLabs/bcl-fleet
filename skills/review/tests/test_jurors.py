@@ -171,6 +171,11 @@ class RoundTest(unittest.TestCase):
             self.assertEqual(jurors._factory("POST", "/spawn", {}, 600), (0, {}), "an answer that was cut off is a lost one")
         self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 600)
 
+    def test_the_factory_is_asked_directly_and_not_through_the_containers_proxy(self):
+        dead = {k: "http://127.0.0.1:1" for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy")}
+        with FakeFactory(nothing), mock.patch.dict(os.environ, {**dead, "FACTORY_RUN_TOKEN": "t", "NO_PROXY": "", "no_proxy": ""}):
+            self.assertEqual(jurors._factory("GET", "/subagents")[0], 200)
+
     def test_a_factory_that_is_down_is_not_paid_for(self):
         with FakeFactory(nothing) as factory:
             pass  # Closed again: its address refuses connections.

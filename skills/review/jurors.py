@@ -66,7 +66,8 @@ def _factory(method: str, path: str, body: dict | None = None, timeout: float = 
 
     def once(seconds: float) -> tuple[int, bytes]:
         try:
-            with urllib.request.build_opener(NoRedirect).open(req, timeout=max(0.05, seconds)) as resp:
+            # The factory is this network's own service. The container's proxy is for other hosts and refuses it.
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open(req, timeout=max(0.05, seconds)) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as err:
             try:

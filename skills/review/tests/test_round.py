@@ -341,6 +341,14 @@ class RoundTest(unittest.TestCase):
         live.refuse = None
         self.assertEqual((run(live, juror())[0]["posted"], kinds(live)), (True, ["reviews", "comments", "comments"]), "the report of the approval follows")
 
+    def test_a_round_that_could_not_be_held_is_said_to_flo(self):
+        with mock.patch.object(review_round, "run", side_effect=review_round.GateReadError("helpers_unavailable", "The factory could not be reached.")):
+            got, _ = run(Live(repo()), juror())
+        self.assertEqual((got["ok"], got["payload_for_flow"]["outcome"]), (False, "review_error"), got)
+        self.assertTrue(got["payload_for_flow"]["reason"])
+        self.assertIn("wake her now", got["next"])
+        self.assertNotIn("review_error", json.dumps(run(Live(repo()), juror())[0]))
+
     def test_only_a_pull_request_into_the_default_branch_is_reviewed(self):
         path = f"/repos/{REPO}/pulls/{PR}"
         live = Live(repo())

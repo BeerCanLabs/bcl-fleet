@@ -100,7 +100,7 @@ fleet writes the entries as part of adding it. Otherwise setup shows an admin th
 
 ## The agents' tools
 
-`thanos_start`, `thanos_result` and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
+`thanos_start`, `thanos_result`, `thanos_fix_checks` (the repair of a build job in one call) and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
 
 - The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
   story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which
