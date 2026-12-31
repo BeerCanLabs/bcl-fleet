@@ -25,11 +25,28 @@ def _text(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False) -> list[dict]:
+#: The place of a finding about the pull request as a whole, such as that it changes nothing. It is never a changed file.
+NO_FILE = "(pull request)"
+#: The id of the finding that a pull request changes nothing.
+NOTHING_ID = "no-changes"
+
+
+def reverted(previous: list, changed_files: list[str] | None) -> list[str]:
+    """The files of earlier findings that the pull request does not change now, NO_FILE among them."""
+    if changed_files is None:
+        return []
+    named = (k.get("file") for k in previous if isinstance(k, dict) and not k.get("section"))
+    return list(dict.fromkeys(n for n in named if isinstance(n, str) and n and n not in changed_files))
+
+
+def parse_findings(reply, juror: str, changed_files: list[str] | None = None, sections: list[str] | None = None, either: bool = False,
+                   gone: list[str] = ()) -> list[dict]:
     """Findings of one juror. Raises FindingError when any of them is not usable.
 
     A pull request finding names a file and a line. With `sections`, the names an epic has, it names one of those
-    instead. `either` takes both kinds, for a merge that does not say what was reviewed.
+    instead. `either` takes both kinds, for a merge that does not say what was reviewed. A pull request finding may also name a file
+    in `gone` (see `reverted`): reverting a file need not fix what was found in it. Any other file the pull request does not change
+    makes the reply unusable.
     """
     items = _items(reply, "findings")
     if items is None:
@@ -66,27 +83,29 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
         for key in ("rule", "change", "safe_placeholder"):
             if _text(raw.get(key)):
                 found[key] = raw[key].strip()
-        if changed_files is not None and not section and found["file"] not in changed_files:
+        if changed_files is not None and not section and found["file"] not in changed_files and found["file"] not in gone:
             raise FindingError(f"finding {found['id']} is not on a changed file")
         out.append(found)
     return out
 
 
-def _in_scope(finding: dict, changed: list[dict], previous_kept: list[dict]) -> bool:
+def _in_scope(finding: dict, changed: list[dict], previous_kept: list[dict], gone: list[str]) -> bool:
     if any(c.get("file") == finding["file"] and c.get("line") == finding["line"] for c in changed):
         return True
+    if not finding.get("section") and finding["file"] in gone:
+        return True  # None of its lines is in the pull request now, so no line can put it out of scope.
     if finding.get("section"):
         return any((k.get("section") or k.get("file")) == finding["section"] for k in previous_kept)
     return any(k.get("file") == finding["file"] and is_int(k.get("line")) and abs(k["line"] - finding["line"]) <= 5 for k in previous_kept)
 
 
-def scope_later_round(findings: list[dict], round_no: int, changed: list[dict], previous_kept: list[dict]) -> tuple[list[dict], list[dict]]:
+def scope_later_round(findings: list[dict], round_no: int, changed: list[dict], previous_kept: list[dict], gone: list[str] = ()) -> tuple[list[dict], list[dict]]:
     """(findings in scope, late blockers). A new finding on an unchanged line is refused unless it is a blocker."""
     if round_no <= 1:
         return findings, []
     kept, late = [], []
     for f in findings:
-        if _in_scope(f, changed, previous_kept):
+        if _in_scope(f, changed, previous_kept, gone):
             kept.append(f)
         elif f["severity"] == "blocker":
             late.append(f)

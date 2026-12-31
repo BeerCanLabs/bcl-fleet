@@ -530,8 +530,10 @@ export class FakeFactory {
         return this.json(res, 400, { error: 'invalid_subagent', errors: [...unknown.map((k) => ({ field: k, message: 'unknown field' })), ...(typeof body.prompt === 'string' && body.prompt.trim() ? [] : [{ field: 'prompt', message: 'a helper needs a prompt' }])] });
       }
       const id = String(body.id);
-      this.helpers.set(id, body);
-      return this.json(res, 201, body);
+      // Posted again, a helper is replaced; the models an admin approved for it stay.
+      const before = this.helpers.get(id);
+      this.helpers.set(id, { ...body, ...(before?.approvedModels ? { approvedModels: before.approvedModels } : {}) });
+      return this.json(res, before ? 200 : 201, this.helpers.get(id));
     }
 
     const addonPath = /^\/api\/v1\/addons\/([^/]+)$/.exec(path);

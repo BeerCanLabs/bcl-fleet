@@ -22,7 +22,7 @@ import review_round
 import pin_check
 import portal_record
 from fleet_epic import changed_sections, sections
-from fleet_findings import FindingError, parse_findings, scope_later_round
+from fleet_findings import FindingError, parse_findings, reverted, scope_later_round
 from fleet_github import answer, is_dry, read_all, text
 from fleet_markers import format_marker, is_int
 
@@ -61,7 +61,8 @@ def check_findings(arguments: dict, context: dict) -> str:
             raise FindingError("changed_lines and previous_kept must be lists of objects")
         reply = arguments.get("reply")
         reply = jurors._json_of(reply) if isinstance(reply, str) else reply
-        found, late = scope_later_round(parse_findings(reply, juror, files, names), int(round_no), changed or [], kept)
+        gone = reverted(kept, files) if round_no > 1 else []
+        found, late = scope_later_round(parse_findings(reply, juror, files, names, gone=gone), int(round_no), changed or [], kept, gone)
     except FindingError as err:
         return json.dumps({"ok": False, "error": "finding_out_of_scope" if str(err).startswith("finding_out_of_scope") else "model_reply_invalid", "reason": str(err)[:500]})
     return json.dumps({"ok": True, "juror": juror, "findings": found, "late_blockers": late}, ensure_ascii=False)

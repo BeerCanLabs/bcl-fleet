@@ -1,6 +1,6 @@
 // Apply a plan through the factory API only. Looks before it creates, and writes a policy only as it was read for the plan. Never deletes.
 
-import type { FactoryTransport } from './factory.ts';
+import { readHelper, type FactoryTransport } from './factory.ts';
 import { redact } from './secrets.ts';
 import type { FleetPlan, LastApplied, PlanWrite } from './types.ts';
 
@@ -88,6 +88,16 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     if (created.status !== 200 && created.status !== 201) throw new Error(`helper ${w.id} failed (HTTP ${created.status})`);
     return 'created';
   }
+  if (w.kind === 'helper-update' && w.helper) {
+    const have = await readHelper(t, w.id);
+    if (!have) throw new Error(`could not read helper ${w.id}; run the command again`);
+    if (have.prompt === w.helper.prompt) return 'kept';
+    // The POST replaces the record, so what an admin added to it goes along. Its approved models the factory keeps itself.
+    const put = await t.request('POST', '/api/v1/registry/subagents', { ...have, prompt: w.helper.prompt });
+    if (put.status === 403) return `refused (HTTP ${put.status})`;
+    if (put.status !== 200 && put.status !== 201) throw new Error(`helper ${w.id} failed (HTTP ${put.status})`);
+    return 'updated';
+  }
   if (w.kind === 'skill-register' && w.skill) {
     const label = `${w.skill.id} ${w.skill.version}`;
     // Registered already (by an earlier install or by anyone): versions are immutable, so there is nothing to send.
@@ -122,7 +132,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
   return 'skipped';
 }
 
-const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'name', 'soul', 'policy', 'skill-register', 'skill-adopt'];
+const ORDER: PlanWrite['kind'][] = ['agent-create', 'helper-create', 'helper-update', 'name', 'soul', 'policy', 'skill-register', 'skill-adopt'];
 
 export async function applyFleet(opts: {
   plan: FleetPlan;

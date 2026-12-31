@@ -39,6 +39,8 @@ export interface FleetHelper {
   name: string;
   /** The helper prompt the factory registers (`prompt` in the factory helper contract). */
   prompt: string;
+  description?: string;
+  egress?: unknown;
 }
 
 export interface ChatSurface {
@@ -110,6 +112,10 @@ export interface LiveState {
   addonCalls?: AddonCallSupport;
   agents: Record<string, LiveAgent>;
   helpers: string[];
+  /** What the factory holds for the fleet's own helpers, for those that were read. */
+  helperRecords?: Record<string, FleetHelper>;
+  /** The fleet's own helpers the factory lists but gave no text for. */
+  helpersUnread?: string[];
   /** The ids of the connected systems an admin approved on the factory. Absent when the factory did not say. */
   systems?: string[];
   apps: Record<string, LiveApp>;
@@ -153,7 +159,7 @@ export interface PlanCheck {
 }
 
 export interface PlanWrite {
-  kind: 'agent-create' | 'policy' | 'helper-create' | 'skill-register' | 'skill-adopt' | 'name' | 'soul';
+  kind: 'agent-create' | 'policy' | 'helper-create' | 'helper-update' | 'skill-register' | 'skill-adopt' | 'name' | 'soul';
   id: string;
   role?: string;
   record?: Record<string, unknown>;

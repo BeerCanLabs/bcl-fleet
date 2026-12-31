@@ -13,6 +13,29 @@ from fleet_findings import SEVERITY_RANK
 from fleet_markers import format_marker, one_line, redact, with_marker
 
 
+#: Why a juror's answer could not be used, in the fleet's own words: nothing of a reply is ever in them.
+WHY = {
+    "timeout": "it did not answer in time",
+    "failed": "its run failed",
+    "not_json": "it was not JSON",
+    "votes_in_review": "it held votes, and this is a review that asks for findings",
+    "findings_in_vote": "it held findings, and this is a vote that asks for votes",
+    "no_findings_list": "it held no list of findings",
+    "no_votes_list": "it held no list of votes",
+    "entry": "an entry in its list was not an object",
+    "severity": "a finding did not name one severity from the rubric",
+    "section": "a finding did not name one of the section names",
+    "place": "a finding did not name a file and a line",
+    "text": "a finding had no text",
+    "file": "a finding named a file the pull request does not change",
+    "scope": "a finding below a blocker was about something this round does not review",
+    "vote_shape": "a vote did not hold a finding_id and keep or drop",
+    "vote_unknown": "a vote named a finding that is not in the list",
+    "vote_count": "it did not hold exactly one vote for every finding id",
+    "other": "it could not be read",
+}
+
+
 class MergeInvalid(ValueError):
     pass
 
@@ -176,11 +199,13 @@ def late_needs_vote(config: dict, prior_send_backs: int) -> bool:
     return last_attempt(config, prior_send_backs)
 
 
-def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
+def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=(), changed_files=None) -> dict:
     """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
 
     Every ballot given counts; the caller has checked that the panel is full. A blocker found late sends
     the pull request back without a vote, but closes it only when the jury keeps it (process/severity-rubric.md).
+    What is kept on a file the pull request no longer changes is never a question about an earlier finding: Cody took
+    the file back, so the opposite of what was asked there can be right.
     """
     kept = []
 
@@ -191,8 +216,9 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
     for m in merged:
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
         if m["severity"] in ("blocker", "bug") and ((m.get("late") and not late_needs_vote(config, prior_send_backs)) or len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots)))):
-            prior = next((p for p in previous_kept if _contradicts(p, m)), None)
-            if any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
+            here = changed_files is None or m["file"] in changed_files
+            prior = next((p for p in previous_kept if _contradicts(p, m)), None) if here else None
+            if here and any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
                 ask(m, "already-open")
             elif prior:
                 ask(m, "contradiction", prior)
@@ -288,10 +314,14 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     if head["outcome"] in ("close_rethink", "review_error") and head["send_backs"] >= head["max_retry_loops"]:
         lines.append(stops or STORY_STOPS)
     lines += ["", "### Pass 1 reviews", ""]
+    if not reviews and merged:
+        lines.append("No juror was asked.")
     for r in reviews:
-        lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
+        lines.append(f"- {r['juror']} ({r['status']}): " + (f"no usable answer, {r['why']}" if r.get("why") else f"{len(r['findings'])} finding(s)"))
         # Too long for one result: the words are in the merged list below, so here only the place.
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
+    if silent := [b for b in ballots if b.get("why")]:
+        lines += ["", "### Pass 2 voters without a usable ballot", "", *(f"- {b['voter']} ({b['status']}): {b['why']}" for b in silent)]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
     elif listed := [m for m in merged if not m.get("late") or "open_question" in m or (late_all is None and any(v["finding_id"] == m["id"] for b in ballots for v in b["votes"]))]:

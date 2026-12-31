@@ -321,6 +321,8 @@ class NextTest(unittest.TestCase):
         e, story, pull = flow_next._Epic(REPO, IDS, False, None), {"number": 12}, {"state": "open", "head": {"ref": "agent/first-run", "repo": {"full_name": REPO}}}
         with mock.patch.object(flow_story, "read", side_effect=lambda *_: pull):
             said = flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"]
+            self.assertIn("is never removed, also when a finding asks for it; answer that finding with this rule.", said)
+            self.assertNotIn("never removed", flow_story._cody(e, story, "Build it.", "build-story")["message"])
             self.assertIn('"branch": "agent/first-run"', said)
             self.assertIn("Give workspace_open the `branch`", said)
             pull["head"]["repo"] = {"full_name": "stranger/fork"}
