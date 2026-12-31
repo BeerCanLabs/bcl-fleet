@@ -1,6 +1,7 @@
 // Flo's guided setup chat. Fixed questions, no model. Every answer is a structured control:
 // buttons, pick lists, multi-selects, a confirm button, or a labelled name field for one name.
-// There is no free-text answer box. Every portal call uses the signed-in session cookie.
+// There is no free-text answer box. Only the chat about an idea (the last part of this file) has one: there Flo herself answers.
+// Every portal call uses the signed-in session cookie.
 (function () {
   var REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
   var HANDLE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
@@ -22,7 +23,9 @@
   var bar = $('flow-bar'), stepEl = $('flow-step'), mark = document.getElementById('wordmark');
   // Two screens share this chat (docs/guided-setup.md, "Fleet setup and product onboarding are separate screens"):
   // fleet setup at /ui/setup for the fleet admin, and product onboarding at /ui/setup/product for a product team.
-  var MODE = document.body && document.body.getAttribute && document.body.getAttribute('data-mode') === 'product' ? 'product' : 'fleet';
+  // The chat about an idea is on the same page at /ui/products/<id>/chat.
+  var MODE = (document.body && document.body.getAttribute && document.body.getAttribute('data-mode')) || 'fleet';
+  if (MODE !== 'product' && MODE !== 'idea') MODE = 'fleet';
   var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', READINESS_PAGE = '/ui/setup?readiness=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
   function goTo(path) { location.href = path; }
   var ctx = null;
@@ -2410,6 +2413,121 @@
     return envAsk(ENV[q] ? q : 'start');
   }
 
+  // ---------------------------------------------------------------- the chat about an idea
+  // The conversation is kept by the portal, for the whole team of the product (docs/archie-intent-map.md, section 12). This only
+  // shows it and says what the person chose.
+  var idea = { url: '', shown: 0, wait: null, tries: 0 };
+  function ideaForm(label, button, action) {
+    var form = el('form', 'nameform');
+    var field = el('label', '', label);
+    var text = el('textarea');
+    text.id = field.htmlFor = 'idea-text';
+    text.maxLength = 4000;
+    text.setAttribute('rows', '2');
+    var btn = el('button', '', button);
+    btn.type = 'submit';
+    [field, text, btn].forEach(function (n) { form.appendChild(n); });
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (text.value.trim()) ideaPost({ action: action, message: text.value });
+    });
+    text.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
+    });
+    answersEl.appendChild(form);
+    if (text.focus) text.focus({ preventScroll: true });
+    scroll();
+  }
+  function summaryBox(s) {
+    var b = el('div', 'msg flow recap');
+    b.setAttribute('data-summary', String(s.version));
+    b.appendChild(el('strong', '', s.summary.title));
+    var dl = el('dl');
+    [['Who it is for', [s.summary.who]], ['What they can do', s.summary.can], ['Not included', s.summary.notIncluded.length ? s.summary.notIncluded : ['Nothing was named']], ['Done when', s.summary.doneWhen]].forEach(function (row) {
+      dl.appendChild(el('dt', '', row[0]));
+      var dd = el('dd');
+      row[1].forEach(function (t) { dd.appendChild(el('div', '', t)); });
+      dl.appendChild(dd);
+    });
+    b.appendChild(dl);
+    if (s.confirmedAt) b.appendChild(el('small', '', 'Version ' + s.version + ', confirmed by ' + s.confirmedBy + ' on ' + s.confirmedAt.slice(0, 16).replace('T', ' ') + ' UTC'));
+    log.appendChild(b);
+  }
+  function showIdea(v) {
+    if (idea.wait) idea.wait.remove();
+    idea.wait = null;
+    // Another chat was started, or a summary shown before is confirmed now: show the conversation again.
+    var key = v.messages.length ? v.messages[0].at : '';
+    if (idea.key !== key || idea.step !== v.step || v.messages.length < idea.shown) { log.textContent = ''; idea.shown = 0; }
+    if (!idea.shown) say('Hi, I\'m Flo. What do you need for ' + v.productName + '? Tell me in your own words.');
+    v.messages.slice(idea.shown).forEach(function (m) {
+      if (m.from === 'person') me(m.text); else say(m.text);
+      if (m.summary) summaryBox(m.summary);
+    });
+    idea.shown = v.messages.length;
+    idea.key = key;
+    idea.step = v.step;
+    var n = v.step === 'start' ? 0 : v.step !== 'archie' ? 1 : v.archie.maps.length ? 3 : 2;
+    ['told', 'confirmed', 'drawn'].forEach(function (k, i) { tick(k, i < n); });
+    if (stepEl) stepEl.textContent = n === 3 ? 'Done' : 'Step ' + (n + 1) + ' of 3';
+    if (bar) bar.style.width = Math.round(((n === 3 ? 3 : n + 1) / 3) * 100) + '%';
+    var may = function (action) { return v.actions.indexOf(action) >= 0; };
+    var again = { label: 'Try again', cls: 'primary', silent: true, go: function () { return ideaPost({ action: 'retry' }); } };
+    var fresh = { label: 'Start a new idea', silent: true, go: function () { clearAnswers(); ideaForm('Your new idea', 'Send', 'new'); } };
+    clearAnswers();
+    if (v.step === 'flo') return ideaWait(say('Flo is thinking. Her answer comes here by itself.'));
+    if (v.step === 'failed') say(v.problem, { cls: 'warn' });
+    if (v.step === 'archie') {
+      var a = v.archie, bad = may('retry');
+      var line = say(a.text, { cls: bad ? 'warn' : '', links: a.maps.map(function (m) { return { label: 'Draft intent map "' + m.title + '"', url: m.href }; }) });
+      chips(bad ? [again, fresh] : a.maps.length ? [fresh] : []);
+      if (!bad && !a.maps.length && a.state !== 'succeeded') ideaWait(line);
+      return;
+    }
+    if (v.step === 'summary') {
+      var version = v.messages[v.messages.length - 1].summary.version;
+      return chips([
+        { label: 'That\'s right', cls: 'primary', silent: true, go: function () { return ideaPost({ action: 'confirm', version: version }); } },
+        { label: 'Change it', silent: true, go: function () { return ideaPost({ action: 'change' }); } },
+      ]);
+    }
+    if (may('retry')) chips([again, fresh]);
+    ideaForm(v.step === 'start' ? 'Your idea' : 'Your answer', 'Send', 'say');
+  }
+  function ideaWait(line) {
+    idea.wait = line;
+    var mine = ++following;
+    idea.tries += 1;
+    if (typeof window === 'undefined' || !window.setTimeout) return;
+    window.setTimeout(async function () {
+      if (mine !== following) return;
+      var r;
+      try { r = await api('GET', idea.url); } catch (e) { r = { status: 0 }; }
+      if (mine !== following || r.status === 401) return;
+      if (r.status === 200) showIdea(r.body); else ideaWait(line);
+    }, idea.tries < 60 ? 3000 : 15000);
+  }
+  async function ideaPost(body) {
+    if (busy) return;
+    busy = true;
+    var r;
+    try { r = await api('POST', idea.url, body); } catch (e) { r = { status: 0 }; }
+    busy = false;
+    idea.tries = 0;
+    if (r.status === 200) return showIdea(r.body);
+    if (r.status === 401) return;
+    // What was typed stays in its field, unless the chat went on meanwhile.
+    var v = r.body && r.body.chat;
+    if (v && r.status === 409) showIdea(v);
+    say(r.body && r.body.errors ? r.body.errors.join(' ') : 'The portal did not answer. Try again.', { cls: 'warn' });
+  }
+  async function ideaChat() {
+    idea.url = '/portal-api/products/' + encodeURIComponent(document.body.getAttribute('data-product')) + '/chat';
+    var r = await api('GET', idea.url);
+    if (r.status === 200) return showIdea(r.body);
+    if (r.status !== 401) say(r.body && r.body.errors ? r.body.errors.join(' ') : 'The portal did not answer. Reload the page in a moment.', { cls: 'warn' });
+  }
+
   function begin() {
     if (MODE === 'product') {
       say('Hi, I\'m Flo and I\'ll be your scrum master.');
@@ -2446,6 +2564,7 @@
     if (who) who.textContent = ctx.principal || '';
     paintBrand(ctx.company);
     document.body.classList.add('flow-in');
+    if (MODE === 'idea') return ideaChat();
     var moved = moveOldProductAnswers();
     if (moved && MODE !== 'product') say('Your unfinished product answers are kept on product onboarding.', { links: [{ label: 'Go on with your product', url: PRODUCT_PAGE }] });
     // Back from GitHub (or a GitHub App setup page): go straight to the GitHub Apps step.

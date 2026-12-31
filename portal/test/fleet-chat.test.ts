@@ -64,9 +64,10 @@ class El {
   querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
 }
 
-function page(mode: 'fleet' | 'product' = 'fleet') {
+function page(mode: 'fleet' | 'product' | 'idea' = 'fleet', product = '') {
   const root = new El('body');
   root.setAttribute('data-mode', mode);
+  root.setAttribute('data-product', product);
   const add = (parent: El, tag: string, id: string) => { const e = new El(tag); e.id = id; parent.appendChild(e); return e; };
   for (const [tag, id] of [['div', 'flow-log'], ['div', 'who'], ['div', 'flow-bar'], ['div', 'flow-step'], ['a', 'wordmark']] as const) add(root, tag, id);
   const answers = add(root, 'div', 'flow-answers');
@@ -76,7 +77,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
     const card = add(root, 'div', 'fleet-card');
     for (const id of ['fleet-config', 'draft', 'agents', 'finley', 'github-apps', 'github-org', 'thanos', 'tessa']) { const li = new El('li'); li.setAttribute('data-fleet', id); card.appendChild(li); }
   } else {
-    for (const id of ['kind', 'name', 'code', 'people']) { const li = new El('li'); li.setAttribute('data-check', id); root.appendChild(li); }
+    for (const id of mode === 'idea' ? ['told', 'confirmed', 'drawn'] : ['kind', 'name', 'code', 'people']) { const li = new El('li'); li.setAttribute('data-check', id); root.appendChild(li); }
   }
   const document = {
     body: root,
@@ -92,7 +93,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown>; intercept?: (path: string, init: RequestInit, response: Response) => Promise<Response> | Response } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product' | 'idea'; product?: string; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown>; intercept?: (path: string, init: RequestInit, response: Response) => Promise<Response> | Response } = {}) {
   const registry = opts.registry ?? new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -155,7 +156,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
     store.set('portal-setup:user:admin', JSON.stringify(opts.stored(ctx.settings)));
   }
   const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
-  const p = page(opts.mode);
+  const p = page(opts.mode, opts.product);
   const src = await readFile(new URL('../src/ui/flow-client.js', import.meta.url), 'utf8');
   const location: { search: string; href?: string } = { search: opts.search ?? '' };
   const win = opts.timers ? { setTimeout: (f: () => unknown) => { opts.timers!.push(f); return 0; } } : undefined;
@@ -1301,4 +1302,56 @@ test('giving many products their team: the page shows how far it is until it has
     await c.click('Withdraw');
     assert.ok(c.messages().includes('There is no approval now. Products that have their team keep it.'));
   } finally { c.close(); }
+});
+
+test('the chat about an idea shows what the portal keeps: a question with a text field, the summary with two answers, and the map', async () => {
+  const at = '2027-01-04T10:00:00.000Z';
+  const summary = { version: 1, at, summary: { title: 'Show members their late books', who: 'Members', can: ['See the books they have late'], notIncluded: [], doneWhen: ['A member sees them'] } };
+  const said = [{ from: 'person', who: 'tester', text: 'A page for late books.', at }, { from: 'flo', text: 'Who should see it?', at }];
+  const view = (step: string, actions: string[], more: Record<string, unknown> = {}) => ({ productId: 'library', productName: 'Library', step, actions, messages: said, ...more });
+  let next: unknown = view('start', ['say'], { messages: [] });
+  let status = 200;
+  const timers: Array<() => unknown> = [];
+  const c = await startChat({ mode: 'idea', product: 'library', timers, intercept: (path, _init, res) => (path === '/portal-api/products/library/chat' ? Response.json(next, { status }) : res) });
+  const field = () => c.p.answers.querySelector('textarea');
+  const posts = () => c.bodies.filter((b) => b.path.endsWith('/chat')).map((b) => b.body);
+  const send = async (text: string) => { field()!.value = text; c.p.answers.querySelector('form.nameform')!.dispatch('submit'); await c.settle(); };
+  try {
+    assert.match(c.lastSaid(), /What do you need for Library\? Tell me in your own words\./);
+    await send('  ');
+    assert.deepEqual(posts(), [], 'nothing is sent without words');
+    next = view('flo', [], { messages: said.slice(0, 1) });
+    await send('A page for late books.');
+    assert.deepEqual(posts(), [{ action: 'say', message: 'A page for late books.' }]);
+    assert.match(c.lastSaid(), /Flo is thinking/);
+    assert.equal(field(), null, 'no second message while she thinks');
+    next = view('person', ['say', 'new']);
+    await timers.at(-1)!(); await c.settle();
+    assert.equal(c.lastSaid(), 'Who should see it?');
+    // A refused message stays in its field.
+    status = 400; next = { error: 'secret_rejected', errors: ['That looks like it holds a password.'], chat: view('person', ['say', 'new']) };
+    await send('Members.');
+    assert.equal(field()!.value, 'Members.');
+    assert.match(c.lastSaid(), /holds a password/);
+    status = 200; next = view('summary', ['confirm', 'change', 'say', 'new'], { messages: [...said, { from: 'flo', text: 'Here is what I understood:', at, summary }] });
+    await send('Members.');
+    const box = c.p.log.querySelectorAll('div.recap').at(-1)!;
+    assert.deepEqual(box.querySelectorAll('dt').map((d) => d.textContent), ['Who it is for', 'What they can do', 'Not included', 'Done when']);
+    assert.deepEqual(box.querySelectorAll('dd').map((d) => d.textContent), ['Members', 'See the books they have late', 'Nothing was named', 'A member sees them']);
+    assert.deepEqual(c.chipLabels(), ['That\'s right', 'Change it']);
+    next = view('archie', ['retry', 'new'], { archie: { state: 'failed', text: 'Archie could not draw the map this time. Press "Try again".', maps: [] } });
+    await c.click('That\'s right');
+    assert.deepEqual(posts().at(-1), { action: 'confirm', version: 1 });
+    assert.deepEqual(c.chipLabels(), ['Try again', 'Start a new idea']);
+    next = view('archie', ['new'], { archie: { state: 'running', text: 'Archie is drawing your map. It will be on this page.', maps: [] } });
+    await c.click('Try again');
+    assert.deepEqual(posts().at(-1), { action: 'retry' });
+    next = view('archie', ['new'], { archie: { state: 'succeeded', text: 'Archie has drawn your map.', maps: [{ title: 'Late books', href: '/ui/products/library/maps/epic-1' }] } });
+    await timers.at(-1)!(); await c.settle();
+    assert.match(c.lastSaid(), /Draft intent map "Late books"/);
+    await c.click('Start a new idea');
+    next = view('flo', [], { messages: [{ ...said[0], text: 'Renew a book.', at: '2027-01-05T10:00:00.000Z' }] });
+    await send('Renew a book.');
+    assert.deepEqual(posts().at(-1), { action: 'new', message: 'Renew a book.' });
+  } finally { await c.close(); }
 });

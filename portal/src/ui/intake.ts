@@ -235,6 +235,8 @@ export function productPage(opts: {
   factoryArchie?: boolean;
   /** The portal is pointed at a factory, which knows the fleet's GitHub Apps. */
   repoSetup?: boolean;
+  /** Flo can be told about an idea in a chat. */
+  ideaChat?: boolean;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -252,7 +254,7 @@ export function productPage(opts: {
     isAdmin: opts.isAdmin,
     body: `
       <h1>${escapeHtml(opts.product.name)}</h1>
-      <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
+      <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD to open a session with Archie. Planning starts here, with Archie.'}</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${repoNotice(opts.product, opts.repoSetup)}
       ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo</a></p>` : ''}
@@ -261,6 +263,9 @@ export function productPage(opts: {
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}
       ${archieRunCard(opts.product.productId, opts.archieRun)}
+      ${opts.ideaChat ? `<div class="card" id="idea-chat"><h2>Tell Flo your idea</h2>
+        <p class="sub">No PRD needed. Flo asks a few questions and writes a short summary. Archie starts when you say it is right.</p>
+        <p><a href="/ui/products/${escapeHtml(opts.product.productId)}/chat">Chat with Flo</a></p></div>` : ''}
       <div class="card">
         <h2>Submit a PRD</h2>
         <p class="sub">${opts.factoryArchie ? 'Submitting the PRD starts Archie in the factory with the intent map skill. Archie turns it into an intent map, which is published here as a draft for the team to review.' : 'No factory is configured, so a local stand-in drafts the map. It needs the structured PRD header.'}</p>

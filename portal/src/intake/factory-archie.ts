@@ -97,6 +97,19 @@ export interface RevisionRequest {
   authorization: FlowRunAuthorization;
 }
 
+/** A message in the talk on a map's page (docs/archie-intent-map.md, section 12). */
+export interface TalkRequest {
+  product: Product;
+  /** The record this start is kept on. The same one is started again after a failure. */
+  id: string;
+  mapId: string;
+  revision: number;
+  map: unknown;
+  /** The conversation on this map, its last message the one to answer. */
+  chat: Array<{ from: 'person' | 'archie'; text: string }>;
+  authorization: FlowRunAuthorization;
+}
+
 export const WAKE_TOO_LARGE =
   'The PRD is too large to send to Archie: the factory gives an agent at most 200,000 characters.';
 
@@ -154,14 +167,7 @@ export class FactoryArchieRunner {
       event: { type: 'prd-submitted', product: product.productId },
       source: 'product-portal',
       submittedBy,
-      product: {
-        id: product.productId,
-        name: product.name,
-        ...(product.kind ? { kind: product.kind } : {}),
-        ...(product.purpose ? { purpose: product.purpose } : {}),
-        repos: product.repos ?? [],
-        ...(product.board ? { board: product.board } : {}),
-      },
+      product: this.productOf(product),
       prd,
       skill: SKILL,
       message: `${submittedBy} submitted a PRD for ${product.name} in the Product Portal. Please draw its intent map with the intent-map skill.`,
@@ -185,6 +191,32 @@ export class FactoryArchieRunner {
       `comments:${opts.product.productId}:${opts.mapId}:r${opts.revision}:${comments}`);
   }
 
+  /** Archie's next turn in the talk on a map's page: an answer, or an answer and a changed map. */
+  async startTalk(opts: TalkRequest): Promise<ArchieStartResult> {
+    const by = opts.authorization.principal, product = opts.product;
+    return this.wake(opts.authorization, {
+      event: { type: 'map-chat', product: product.productId, map: opts.mapId, revision: opts.revision },
+      source: 'product-portal',
+      submittedBy: by,
+      product: this.productOf(product),
+      map: { id: opts.mapId, revision: opts.revision, data: opts.map },
+      chat: opts.chat,
+      skill: SKILL,
+      message: `${by} wrote to you on the page of draft map ${opts.mapId} (revision ${opts.revision}) for ${product.name} in the Product Portal. Please answer there.`,
+    }, 'press "Try again"', `talk:${opts.id}`, true);
+  }
+
+  private productOf(product: Product): Record<string, unknown> {
+    return {
+      id: product.productId,
+      name: product.name,
+      ...(product.kind ? { kind: product.kind } : {}),
+      ...(product.purpose ? { purpose: product.purpose } : {}),
+      repos: product.repos ?? [],
+      ...(product.board ? { board: product.board } : {}),
+    };
+  }
+
   /** The wake input handed to Archie when the team sends comments on an epic map. */
   revisionInput(opts: RevisionRequest): Record<string, unknown> {
     const product = opts.product;
@@ -193,14 +225,7 @@ export class FactoryArchieRunner {
       event: { type: 'map-comments-sent', product: product.productId, map: opts.mapId, revision: opts.revision },
       source: 'product-portal',
       submittedBy: sentBy,
-      product: {
-        id: product.productId,
-        name: product.name,
-        ...(product.kind ? { kind: product.kind } : {}),
-        ...(product.purpose ? { purpose: product.purpose } : {}),
-        repos: product.repos ?? [],
-        ...(product.board ? { board: product.board } : {}),
-      },
+      product: this.productOf(product),
       map: { id: opts.mapId, revision: opts.revision, data: opts.map },
       comments: opts.comments.map((c) => ({ author: c.author, target: { kind: c.target.kind, id: c.target.id }, text: c.text })),
       skill: SKILL,
@@ -218,16 +243,16 @@ export class FactoryArchieRunner {
   }
 
   /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
-  private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string): Promise<ArchieStartResult> {
+  private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string, chat = false): Promise<ArchieStartResult> {
     return this.attempts.once(scope, async () => {
       const used: { id: string; skill?: IntentMapUsed; skillsUnread?: true } = { id: '' };
-      const result = await this.wakeInner(authorization, input, again, used, scope);
+      const result = await this.wakeInner(authorization, input, again, used, scope, chat);
       const withId = { ...result, ...(used.id && !result.agentId ? { agentId: used.id } : {}), ...(used.skillsUnread ? { skillsUnread: true as const } : {}) };
       return used.skill ? { ...withId, intentMap: used.skill } : withId;
     });
   }
 
-  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: IntentMapUsed; skillsUnread?: true }, scope: string): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: IntentMapUsed; skillsUnread?: true }, scope: string, chat: boolean): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
@@ -247,7 +272,7 @@ export class FactoryArchieRunner {
       used.id = archie;
     }
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`));
-    const old = skillsTooOld('archie', 'Archie', adopted, again);
+    const old = skillsTooOld('archie', 'Archie', adopted, again, chat);
     if (old) return failed('Archie was not started.', old);
     if (skillsUnread('archie', adopted)) used.skillsUnread = true;
     const row = adopted?.find((r) => (r.id ?? r.skillId) === SKILL.id);
@@ -348,10 +373,10 @@ export class FactoryArchieRunner {
     if (read.state === 'DONE' || ARCHIE_END_FAILED.has(read.state)) return { run: { ...current, state: 'running', watch }, finished: true, read };
     if (current.state === 'stuck' && current.watch?.factoryState === read.state) return { run: { ...current, watch }, finished: false, read };
     const queued = read.state === 'QUEUED';
-    const mapId = (current as { mapId?: string }).mapId; // set on a revision of a map
+    const { mapId, said } = current as { mapId?: string; said?: unknown }; // set on a revision of a map
     const progress = queued
-      ? `Archie is queued in the factory (run ${current.runId})${mapId ? ` to revise ${mapId}` : ''}.`
-      : `Archie is ${mapId ? `revising ${mapId}` : 'running'} in the factory (run ${current.runId}, ${read.state}).`;
+      ? `Archie is queued in the factory (run ${current.runId})${mapId ? ` to ${said ? 'answer about' : 'revise'} ${mapId}` : ''}.`
+      : `Archie is ${mapId ? `${said ? 'answering about' : 'revising'} ${mapId}` : 'running'} in the factory (run ${current.runId}, ${read.state}).`;
     return { run: { ...current, state: queued ? 'queued' : 'running', progress, watch }, finished: false, read };
   }
 }

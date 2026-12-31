@@ -197,6 +197,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
   { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
+  { methods: 'GET POST', path: '/portal-api/products/:product/chat', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/drafts', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/drafts/:revision', access: 'member' },

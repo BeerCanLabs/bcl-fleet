@@ -354,14 +354,14 @@ export class FactoryFlowRunner implements FlowRunner {
   }
 
   /** Wake Flo for one start. `scope` names what is started, so the same start is never sent twice at once. */
-  private wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go' | 'tell', scope: string, extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
+  private wake(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go' | 'tell' | 'chat', scope: string, extra: Partial<FlowRunRecord> = {}): Promise<FlowRunRecord> {
     return this.attempts.once(scope, () => this.wakeOnce(auth, input, what, scope, extra));
   }
 
-  private async wakeOnce(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go' | 'tell', scope: string, extra: Partial<FlowRunRecord>): Promise<FlowRunRecord> {
+  private async wakeOnce(auth: FlowRunAuthorization, input: Record<string, unknown>, what: 'start' | 'go' | 'tell' | 'chat', scope: string, extra: Partial<FlowRunRecord>): Promise<FlowRunRecord> {
     const by = auth.principal;
     let flow = this.flowAgentId;
-    const again = { go: 'tell Flo to go', start: 'save the product again', tell: 'press "Tell Flo"' }[what];
+    const again = { go: 'tell Flo to go', start: 'save the product again', tell: 'press "Tell Flo"', chat: 'press "Try again"' }[what];
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
@@ -383,7 +383,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(flow)}/skills`));
     // On a go Flo's first step is often to wake Archie, and with old skills he would stop there unseen.
     const archie = what === 'go' && flow.endsWith('-flow') ? flow.replace(/-flow$/, '-archie') : null;
-    const old = skillsTooOld('flow', 'Flo', adopted, again)
+    const old = skillsTooOld('flow', 'Flo', adopted, again, what === 'chat')
       ?? (archie ? skillsTooOld('archie', 'Archie', adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`)), again) : undefined);
     if (old) return this.failure(by, 'Flo was not started.', old);
     if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
@@ -407,7 +407,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     if (outcome.kind === 'not-sent') {
       return this.failure(by, 'Flo was not started.',
-        `The factory could not be reached, so Flo was not started. ${{ go: 'Press Tell Flo to go', start: 'Save again', tell: 'Press "Tell Flo"' }[what]} when it is back.`);
+        `The factory could not be reached, so Flo was not started. ${{ go: 'Press Tell Flo to go', start: 'Save again', tell: 'Press "Tell Flo"', chat: 'Press "Try again"' }[what]} when it is back.`);
     }
     const res = outcome.answer;
     const b = rec(res.body);
@@ -706,6 +706,42 @@ export class FactoryFlowRunner implements FlowRunner {
       demo: { ...change, by: authorization.principal },
       message: `The team of ${p.name} changed a demo of map ${change.map} in the Product Portal (${change.change}). Please see which stories may start now.`,
     }, 'tell', `demo:${p.productId}:${id}`, {});
+  }
+
+  /** Flo's next turn in the chat about an idea (intake/idea-chat.ts). She is given the whole conversation. */
+  async answerIdea(o: { product: Product; chatId: string; messages: Array<{ from: 'person' | 'flo'; text: string }>; summary?: unknown; authorization: FlowRunAuthorization }): Promise<FlowRunRecord> {
+    const p = o.product, by = o.authorization.principal;
+    return this.wake(o.authorization, {
+      event: { type: 'idea-chat', product: p.productId },
+      source: 'product-portal',
+      submittedBy: by,
+      product: productContext(p),
+      chat: o.messages.map(({ from, text }) => ({ from, text })),
+      ...(o.summary ? { summary: o.summary } : {}),
+      message: `${by} wrote to you in the chat about a new idea for ${p.name} in the Product Portal. Please answer in that chat.`,
+    }, 'chat', `idea:${o.chatId}:${o.messages.length}`);
+  }
+
+  /** Read a run whose answer goes to a chat. `finished`: it ended, with its result or with why there is none. */
+  async watchAnswer(run: FlowRunRecord, auth: FlowRunAuthorization): Promise<{ run: FlowRunRecord; finished: boolean; result?: unknown; error?: string }> {
+    const grant = this.factory.readerGrant(auth);
+    if (!grant) return { run, finished: false };
+    let current = run;
+    if (run.state === 'unknown') {
+      const found = await this.attempts.resolve(run.watch?.scope, async (attempt) =>
+        findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key));
+      if (!found) return { run, finished: false };
+      current = applyRunState({ ...run, runId: String(found.runId) }, { state: 'STARTING' }, this.flowAgentId, this.now());
+    }
+    const res = await this.factory.read(auth.sessionId, grant, `/api/v1/runs/${encodeURIComponent(current.runId)}`);
+    if (res?.status === 404) return { run: sawMissing(current, 'Flo', this.now()), finished: false };
+    if (!res || res.status !== 200) return { run: current, finished: false };
+    const read = rec(res.body);
+    const next = applyRunState(current, read, this.flowAgentId, this.now());
+    if (next.state === 'failed') return { run: next, finished: true, error: next.failure ?? '' };
+    if (next.state !== 'succeeded') return { run: next, finished: false };
+    const { result: _kept, ...ended } = next;
+    return { run: ended, finished: true, result: read.result };
   }
 
   /** Refresh a recorded factory run. Returns the record unchanged when it cannot be read. */

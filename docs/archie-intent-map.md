@@ -496,3 +496,39 @@ another drawing of it.
   the skill too, with the skill's objection above it.
 - A map that does not follow the map rules, such as one stored before them or one from the local stand-in, keeps the
   earlier design (`packages/map-design-system`), and the page says so. The `sdlc-map` command still draws that design.
+
+## 12. The chats: an idea with Flo, the draft map with Archie (intent, December 31, 2026)
+
+**Intent.** Nobody has to write a PRD to get a map. A person tells Flo the idea in a few answers and confirms a short summary,
+and talks with Archie about the draft he drew from it. Uploading a PRD works as before (section 1).
+
+**With Flo**, on `/ui/products/<id>/chat`, linked from the product page:
+
+1. The person writes what they need. Flo asks one question at a time, a few in all.
+2. She shows a summary: who it is for, what they can do, what is not included, and when it is done. **That's right** confirms it. After **Change it**
+   she asks what to change and shows a new one.
+3. Only a confirmed summary starts Archie. He is given exactly its text, on the path of a submitted PRD. The map is linked in the chat when it is drawn.
+
+**With Archie**, in "Talk to Archie" on the page of a draft epic map: a question gets an answer there and the map stays as it is. A change makes the next
+revision of the draft, and his answer is one line on what changed. A talk and comments that were sent (section 6) go one after the other,
+because both can change the map. Comments not sent yet move to the new revision. An approved map takes no message.
+
+Answers show up without reloading the page. The page asks the portal every 3 seconds, and every 15 after 3 minutes.
+
+**For a person's own AI.** The pages use these addresses, and so can an AI that is signed in for the person. `GET` says how it stands, in `step`, and what may
+be posted now, in `actions`. `POST` does one step and answers with the same view, and a refused one has `errors` in plain words. Only the product's team gets an answer.
+
+| Address | `action` in the body of a `POST` |
+|---|---|
+| `/portal-api/products/<id>/chat` | `say` with `message`; `confirm` with the `version` of the summary that was read; `change`; `retry`; `new` with `message` for another idea |
+| `/api/products/<id>/maps/<map>/talk` | `say` with `message`; `retry` |
+
+**What is kept.** The chat is in `idea-chats.json` in the portal's data folder, with the product and its team: each message, each version of the summary, who confirmed
+which one and when, the words Archie was given, and his session. A turn of the talk with Archie is a revision request in `archie-revisions.json`. A message is
+stored before an agent is asked, so a restart loses none. A text with a password or key in it is refused and not stored.
+
+**When an answer does not come.** A run that failed, was lost or cannot be read shows why, with **Try again**. That sends the same message, or the same confirmed summary.
+
+**How the agents know it.** Each message is one wake, `idea-chat` for Flo and `map-chat` for Archie, with the conversation as data, for the product's team and project.
+[process/portal-wakes.md](../process/portal-wakes.md) says how they answer. They learn that with the rules skill 0.4.13, and the portal says so when the
+factory reports an older one. Submitting a PRD and sending comments do not need it.
