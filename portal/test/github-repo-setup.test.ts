@@ -656,7 +656,7 @@ for (const [status, error, said] of [
   [400, 'state_invalid', /took too long or was used already/], [400, 'bad_input', /did not accept this step/], [403, 'forbidden', /does not let you do this step/],
   [409, 'busy', /Someone else is doing this step/], [503, 'not_ready', /not ready for this step/],
 ] as const) {
-  for (const body of [{ error }, ...(error === 'state_invalid' ? [] : ['no JSON'])]) {
+  for (const body of [{ error }, ...(error === 'state_invalid' || error === 'not_ready' ? [] : ['no JSON'])]) {
     withWorld(`HTTP ${status} ${error}${typeof body === 'string' ? ' without a code' : ''}: nothing was done, nothing is kept, and the person can start again`, { offers: true, finish: { status, body } }, async (w) => {
       await w.save();
       const r = await w.back(await w.go());
@@ -716,7 +716,7 @@ withWorld('back from GitHub after a rename: it is said that the name changed', {
   assert.match(r.text, /name was changed while you were at GitHub, so nothing was done there/);
 });
 
-for (const [name, finish] of [['no answer', null], ['a gateway that gave up', { status: 504, body: '<html>' }]] as const) {
+for (const [name, finish] of [['no answer', null], ['a gateway that gave up', { status: 504, body: '<html>' }], ['a gateway that is overloaded', { status: 503, body: '<html>' }]] as const) {
   withWorld(`${name}: the product is held, and the page says when to try again`, { offers: true, finish }, async (w) => {
     await w.save();
     const r = await w.back(await w.go());
@@ -739,4 +739,24 @@ test('a held product frees itself after five minutes', async () => {
   a.wait(1);
   assert.equal(a.setup.busy('widget-shop'), false);
   assert.ok(HOLD_MS <= 5 * 60_000);
+});
+
+withWorld('a repo decision that fails gets an answer, and the portal goes on', { offers: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  // Shaped like a GitHub token, so the registry refuses it. Put together here so that no scanner takes it for one.
+  const secret = await decide(w, { action: 'other-repo', repo: `acme/${'gh' + 'p_'}${'a1B2'.repeat(9)}` });
+  assert.deepEqual([secret.status, secret.json?.error], [400, 'secret_rejected'], secret.text);
+  w.registry.recordRepo = async () => { throw new Error('disk-full-detail'); };
+  const failed = await decide(w, { action: 'other-repo', repo: 'acme/new-shop' });
+  assert.equal(failed.status, 500);
+  assert.equal((await w.send('pat', 'GET', '/ui/products')).status, 200);
+});
+
+test('finish without a factory sign-in sends nothing, so it does not say that the factory may be working', async () => {
+  const a = await alone(1);
+  const p = a.setup.take(a.session, 'signed')!;
+  const r = await a.setup.finish(a.other, p, { code: 'c', state: 'signed' });
+  assert.equal(r.kind, 'problem');
+  assert.ok(r.kind === 'problem' && !r.unanswered && !r.used);
+  assert.match((r as { message: string }).message, /sign-in has ended, so nothing was done/);
 });

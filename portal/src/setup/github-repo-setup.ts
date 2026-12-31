@@ -96,7 +96,7 @@ function problemText(error: string, repo: string): string | undefined {
 /** Refusals that come before anything is done with the person's authorization. */
 const NOT_USED = new Set(['busy', 'state_invalid', 'not_ready', 'forbidden', 'bad_input', 'code_refused']);
 /** What a refusal without a code of the contract means. */
-const BY_STATUS: Record<number, string> = { 400: 'bad_input', 401: 'forbidden', 403: 'forbidden', 409: 'busy', 503: 'not_ready' };
+const BY_STATUS: Record<number, string> = { 400: 'bad_input', 401: 'forbidden', 403: 'forbidden', 409: 'busy' };
 
 export class GitHubRepoSetup {
   private readonly factory: FactoryReadiness;
@@ -202,12 +202,14 @@ export class GitHubRepoSetup {
 
   /** Hands the code to the factory, which does what was asked for with it. */
   async finish(session: PortalSession, p: Pending, back: { code: string; state: string }): Promise<RepoSetupFinish> {
+    // Without the person's factory sign-in nothing is sent, so nothing can be going on there.
+    if (!this.factory.signedIn(session)) return { kind: 'problem', message: 'Your factory sign-in has ended, so nothing was done. Sign in again, then start this step again.' };
     const res = await this.factory.post(session, '/api/v1/keymaster/github-app/repo-setup/finish', { code: back.code, state: back.state }, this.finishTimeoutMs).catch(() => null);
     const b = rec(res?.body);
     const said = typeof b.code === 'string' ? b.code : typeof b.error === 'string' ? b.error : '';
     const known = problemText(said, p.repo) !== undefined;
     // An answer of something in between, such as a gateway that gave up, says nothing about the factory's work.
-    if (!res || (res.status >= 500 && res.status !== 503 && !said)) {
+    if (!res || (res.status >= 500 && !said)) {
       return { kind: 'problem', used: 'no_answer', unanswered: true, message: `The factory's answer did not arrive, so it is not known what was done for ${p.repo}. The factory may still be working on it.` };
     }
     const login = typeof b.login === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(b.login) ? b.login : undefined;

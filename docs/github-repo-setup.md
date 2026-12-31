@@ -97,8 +97,8 @@ when the portal has stopped waiting, or a later try goes on where it stopped.
    - **It is there, and `create` is asked.** It is this product's when it has the same mark, or when its **id** is the one stored
      for this owner, name and mark. When an intent is stored without an id, the answer to the create call was lost. Then the
      **same person** may adopt a repo without any mark, only if it was created after the intent was stored, the person is its
-     admin, it has no commits beyond the one GitHub makes or those of the template, and no other product holds it. In every
-     other case change nothing and answer `repo_exists`.
+     admin, it has no commits beyond the one GitHub makes or those of the template, and the factory
+     has no other intent, id or mark for it (it does not know the portal's products). In every other case change nothing and answer `repo_exists`.
    - **It is there, and `create` is not asked:** go on with it.
 3. **Check the admin.** For every repo that was there before this call, with `create` or without, the person must have
    `permissions.admin`, else `not_repo_admin`.

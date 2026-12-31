@@ -2203,7 +2203,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           // The fleet's test product gets its repo from Flo.
           const offered = input.action === 'rename' && !found.fleetTest && await repoSetupOffered(session);
           // Looked at and written in one go, so that a refused decision changes nothing and none is taken on an old answer.
-          return productLock.run(found.productId, async () => {
+          // Awaited here: an error must reach this request's catch, or it ends the whole portal.
+          return await productLock.run(found.productId, async () => {
             const saved = await deps.registry.get(found.productId) ?? found;
             const question = repoQuestion(saved);
             const asksForRepo = Boolean(saved.reposToProve?.length);
@@ -2396,7 +2397,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           // An agent that signs off has no sign-in to wake Flo with; it tells her itself (skills/qa).
           ...(product && session && flowRunner.demoChanged ? { tellFlo: async (change) => {
             try {
-              const run = await flowRunner.demoChanged!({ product, change, authorization: { principal: session.principal, sessionId: session.id } });
+              const run = await productLock.run(product.productId, async () => githubRepoSetup?.busy(product.productId) ? null
+                : flowRunner.demoChanged!({ product, change, authorization: { principal: session.principal, sessionId: session.id } }));
+              if (!run) return 'The product\'s repo is being set up on GitHub now.';
               return run.state === 'failed' || run.state === 'unknown' ? run.failure ?? run.progress : null;
             } catch (err) { logError(req, err); return 'Something went wrong.'; }
           } } : {}),

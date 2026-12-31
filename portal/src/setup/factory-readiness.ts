@@ -290,6 +290,9 @@ export class FactoryReadiness {
     return this.orgAccess(await this.appReads((agentListOf(list.body) ?? []).map(rec), call), org);
   }
 
+  /** Whether the portal holds this person's factory authorization. */
+  signedIn(session: PortalSession): boolean { return Boolean(this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant); }
+
   /**
    * A factory write as the signed-in fleet admin, with their own factory authorization (guided setup step d8,
    * docs/guided-setup.md, "Guided setup creates each fleet agent's GitHub App"). Null when the session has no
