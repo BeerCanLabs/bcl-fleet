@@ -159,7 +159,7 @@ export const ROUTES: readonly RouteRule[] = [
 
   // What Thanos and Tessa read and record on a factory (setup/agent-records.ts). None of these changes what a fleet
   // admin decides: the environment record and "Let Thanos create and deploy" are only read.
-  { methods: 'GET', path: '/api/agent/products/:product/environment', access: 'agent', agents: ['thanos', 'tessa'], onFactory: true },
+  { methods: 'GET', path: '/api/agent/products/:product/environment', access: 'agent', agents: ['thanos', 'tessa', 'flow'], onFactory: true },
   { methods: 'GET', path: '/api/agent/products/:product/results', access: 'agent', agents: ['thanos'], onFactory: true },
   { methods: 'PUT DELETE', path: '/api/agent/products/:product/infrastructure/:environment', access: 'agent', agents: ['thanos'], onFactory: true },
   { methods: 'GET', path: '/api/agent/products/:product/deployments/:environment', access: 'agent', agents: ['tessa'], onFactory: true },

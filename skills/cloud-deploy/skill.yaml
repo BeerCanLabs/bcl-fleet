@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; cloud_deploy.py serves it to the agent.
 spec: 1
 id: cloud-deploy
-version: 0.1.11
+version: 0.1.12
 name: Cloud Deploy
 description: "Provision, deploy, record and destroy a product's infrastructure with the cloud-neutral thanos/ commands, in the product's recorded environment on AWS or GCP."
 language: python
@@ -87,10 +87,20 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/commits/{id}/status
     hold: false
+  - id: github-get-compare
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/compare/**
+    hold: false
   - id: github-get-contents-github-workflows-one
     route: github
     method: GET
     path: /repos/{owner}/{repo}/contents/.github/workflows/{id}
+    hold: false
+  - id: github-get-contents-dockerfile
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/contents/Dockerfile
     hold: false
   - id: github-patch-issues-comments-one
     route: github

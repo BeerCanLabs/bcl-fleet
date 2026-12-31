@@ -28,7 +28,10 @@ export const REPO = 'example-org/widget-shop';
 export const MAP_ID = 'epic-104';
 const PRODUCT = 'widget-shop';
 const file = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
-const ENTRY: Record<string, string> = { 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules', 'onboard-product': 'onboard_product' };
+const ENTRY: Record<string, string> = { stories: 'stories', 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules', 'onboard-product': 'onboard_product' };
+/** What a skill says of itself. It depends on the arguments alone, so it is asked for once. */
+const SAID = new Map<string, Promise<Json>>();
+const says = (name: string) => name.endsWith('_instructions') || name === 'rules_sheet';
 /** What Rev's jurors want to see in the epic, and what they say when it is not there. */
 const MEASURED = 'counted each week';
 const HOW_OFTEN = 'The success measure does not say how often anybody looks at it.';
@@ -38,7 +41,7 @@ const FAST = 'Nine of ten deliveries arrive within 5 seconds';
 function dataOf(message: string): Json {
   if (message.includes('```json')) {
     const said = wokenWith({ message });
-    return { repo: said.event.repo, product_id: said.product.id, map_id: said.map.id, event: said.event.type };
+    return { repo: said.event.repo, product_id: said.product.id, map_id: said.map?.id ?? said.demo.map, event: said.event.type, go_at: said.go?.at };
   }
   const said = JSON.parse(message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1)) as Json;
   return { ...said, ...(said.payload ?? {}) };
@@ -60,6 +63,15 @@ export class ChainWorld {
   twice = false;
   /** What Thanos and Cody do about checks that do not pass, and what they tell Flo. */
   solve: (agent: string, data: Json) => Json = () => ({ checks: 'fixed' });
+  /** Cody builds the stories he is woken for, and Thanos and Tessa do their part. */
+  build = false;
+  /** What Cody's run comes to, when it is not a pull request that is ready. */
+  cody: (data: Json) => Json | null = () => null;
+  /** What Thanos finds after a merge, and what Tessa finds where it is deployed. */
+  deploy: (data: Json) => Json = (data) => ({ outcome: 'deployed', sha: data.commit });
+  tested: (data: Json) => 'pass' | 'fail' | Json = () => 'pass';
+  /** What each juror finds in the pull request of a story. */
+  storyFindings: (prompt: string) => Json[] = () => [];
   /** How long flow_ops_next_step waits for checks. */
   waitSeconds = 60;
   cookie = '';
@@ -74,7 +86,7 @@ export class ChainWorld {
   private check?: () => void;
 
   /** `watch`: the portal checks runs, and wakes Flo when work stands still. `hook`: it can wake her. `token`: it can read runs. */
-  static async start({ watch = false, hook = watch, token = true }: { watch?: boolean; hook?: boolean; token?: boolean } = {}): Promise<ChainWorld> {
+  static async start({ watch = false, hook = watch, token = true, deploys = true }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
     w.factory = await fakeFactory({ flowHook: hook });
@@ -90,8 +102,10 @@ export class ChainWorld {
     w.base = `http://127.0.0.1:${port}`;
     w.gateway.state.portal = w.base;
     const registry = new InMemoryProductRegistry();
+    const configs = new InMemoryConfigStore();
+    if (!deploys) await configs.put(PRODUCT, { deploy: { enabled: false } } as never, 'user:pat.po');
     const app = createPortal({
-      registry, drafts, sessions: new MemorySessionStore(), configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => false,
+      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => false,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
       ...(watch ? { runChecks: {
         intervalMs: 90_000, limits: runLimits(undefined), serviceToken: () => token ? 'service' : undefined,
@@ -127,6 +141,17 @@ export class ChainWorld {
     return Boolean(call);
   }
 
+  /** A person tried a demo and says what they saw. The portal tells Flo. */
+  async tried(demo: Json, right: boolean, seen: string): Promise<void> {
+    const before = this.factory.calls.length;
+    const res = await this.post(`/api/demos/${PRODUCT}/${MAP_ID}/sign-offs`, { demo: demo.demo, seen, right, checked: demo.try_it.checked });
+    assert.ok(res.status < 300, JSON.stringify(res.body));
+    const wakes = () => this.factory.calls.slice(before).filter((c) => c.method === 'POST' && c.path.endsWith('-flow/wake'));
+    for (let n = 0; n < 200 && !wakes().length; n++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(wakes().length, 1, 'the portal wakes Flo');
+    this.queue.push({ agent: 'flow', message: (wakes()[0]!.body as Json).input.message, runId: [...this.factory.runs.keys()].at(-1) });
+  }
+
   /** Time passes, with the portal's run checks. True when one of them woke Flo. */
   async minutes(n: number): Promise<boolean> {
     this.github.ahead += n * 60;
@@ -158,7 +183,7 @@ export class ChainWorld {
   /** Runs agents until no wake is left. Cody's work is not part of this, so his wakes only stay in `woken`. */
   async settle(between?: (run: Run) => Promise<void> | void): Promise<void> {
     for (let n = 0; this.queue.length; n++) {
-      assert.ok(n < 40, `the agents wake each other without end: ${this.runs.slice(-6).map((r) => `${r.agent} ${r.answer.step ?? r.answer.outcome ?? ''}`).join(', ')}`);
+      assert.ok(n < (this.build ? 200 : 40), `the agents wake each other without end: ${this.runs.slice(-6).map((r) => `${r.agent} ${r.answer.step ?? r.answer.outcome ?? ''}`).join(', ')}`);
       const run = await this.run(this.queue.shift()!);
       this.runs.push(run);
       if (run.agent === 'flow') this.floEnded();
@@ -166,10 +191,13 @@ export class ChainWorld {
     }
   }
 
+  /** A wake from outside, for example one that comes late. */
+  push(agent: string, message: string): void { this.queue.push({ agent, message }); }
+
   private wake(agent: string, message: string): void {
     const wake = { agent, message };
     this.woken.push(wake);
-    if (dataOf(message).task !== 'build-story' && !this.lose(wake)) this.queue.push(wake);
+    if ((this.build || dataOf(message).task !== 'build-story') && !this.lose(wake)) this.queue.push(wake);
   }
 
   /** The steps Flo was given, in order. */
@@ -190,6 +218,8 @@ export class ChainWorld {
     if (wake.agent === 'flow') await this.flo(run, round, data);
     if (wake.agent === 'archie') await this.archie(run, round, data);
     if (wake.agent === 'rev') await this.rev(run, round, data);
+    if (['build-story', 'fix-story'].includes(data.task)) return this.coder(run, data);
+    if (data.type === 'story-merged' || data.type === 'story-deployed') { await this.afterMerge(run, round, data); return run; }
     if (wake.agent === 'thanos' || wake.agent === 'cody') await this.solver(run, round, data);
     run.rounds++; // the last one, in which the agent says what it did
     return run;
@@ -198,7 +228,9 @@ export class ChainWorld {
   private async flo(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
     const [sheet] = await round(['rules', 'rules_sheet', { agent: 'flow', ...(data.event ? { event: data.event } : {}) }], ['flow-ops', 'flow_ops_instructions', {}]);
     if (data.event) assert.match(sheet!.text, /flow_ops_next_step/, 'the rules name the tool to call');
-    const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr', 'checks', 'needs'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
+    const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr', 'checks', 'needs', 'story', 'agent', 'outcome', 'sha', 'run', 'go_at'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
+    // The portal's clock does not know of the time that passes here.
+    if (ask.go_at) ask.go_at = new Date(Date.parse(ask.go_at) + this.github.ahead * 1000).toISOString();
     [run.answer] = await round(['flow-ops', 'flow_ops_next_step', ask]) as [Json];
     while (run.answer.do === 'again' || run.answer.do === 'call') {
       if (run.answer.do === 'call') {
@@ -214,6 +246,34 @@ export class ChainWorld {
     for (const wake of run.answer.wakes ?? []) this.wake(wake.agent, wake.message);
   }
 
+  private coder(run: Run, data: Json): Run {
+    const said = this.cody(data) ?? { outcome: 'ready' };
+    const n = this.built++;
+    run.rounds = 1;
+    const user = { login: 'acme-cody[bot]', type: 'Bot' as const };
+    const mine = [...this.github.pulls.values()].find((p) => p.state === 'open' && p.body.includes(`Closes #${data.story}.`));
+    const pr = said.outcome === 'ready' ? this.github.push(mine?.branch ?? `story-${data.story}-${n}`, { [`src/story-${data.story}.ts`]: `export const built = ${n};\n` }, `Closes #${data.story}.`, user) : undefined;
+    run.answer = said;
+    this.wake('flow', `Cody ended a run: ${JSON.stringify({ ...data.wake_flow, ...(pr ? { pr } : {}), ...said, run: `run-${n}` })}`);
+    return run;
+  }
+
+  private async afterMerge(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
+    const [sheet] = await round(['rules', 'rules_sheet', { agent: run.agent, event: data.type }]);
+    assert.match(sheet!.text, /always wake Flo/i, 'the rules say what to do with the event');
+    const { type: _type, commit, sha: _sha, ...about } = data;
+    if (run.agent === 'thanos') run.answer = this.deploy(data);
+    else {
+      const said = this.tested(data);
+      if (typeof said === 'string') this.github.say(data.pr, { login: 'acme-tessa[bot]', type: 'Bot' }, `Tested: ${said}. AC1 did not show the item.\n\n<!-- fleet-qa-result ${JSON.stringify({ v: 1, pr: data.pr, story: data.story, head_sha: commit, overall: said, failing: said === 'fail' ? 1 : 0 })} -->`);
+      run.answer = typeof said === 'string' ? { outcome: 'tested' } : said;
+    }
+    run.rounds += 2;
+    this.wake('flow', `${run.agent} is done: ${JSON.stringify({ ...about, agent: run.agent, run: 'run-x', ...run.answer })}`);
+  }
+
+  private built = 1;
+
   private async solver(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
     const [sheet] = await round(['rules', 'rules_sheet', { agent: run.agent, event: data.type }]);
     assert.match(sheet!.text, /Always wake Flo at the end/, 'the rules say what to do with the event');
@@ -228,7 +288,7 @@ export class ChainWorld {
     [run.answer] = await round(epic ? ['review', 'review_run_epic_round', { repo: data.repo, epic: data.issue, product_id: data.product }] : ['review', 'review_run_round', { repo: data.repo, pr: data.pr }]) as [Json];
     assert.ok(run.answer.outcome, JSON.stringify(run.answer));
     run.rounds++;
-    this.wake('flow', `Rev reviewed ${epic ? `epic #${data.issue}` : `pull request #${data.pr}`}: ${run.answer.outcome}. ${JSON.stringify({ repo: data.repo, ...(epic ? {} : { pr: data.pr }), outcome: run.answer.outcome, ...data.payload })}`);
+    this.wake('flow', run.answer.wake_flow);
   }
 
   private async archie(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
@@ -257,10 +317,18 @@ export class ChainWorld {
 
   /** Runs one tool of a skill as this agent, and gives its answer. */
   async tool(agent: string, skill: string, name: string, args: Json, runId = 'run-of-a-wake'): Promise<Json> {
+    if (!says(name)) return this.call(agent, skill, name, args, runId);
+    const key = JSON.stringify([skill, name, args]);
+    if (!SAID.has(key)) SAID.set(key, this.call(agent, skill, name, args, runId));
+    return SAID.get(key)!;
+  }
+
+  private async call(agent: string, skill: string, name: string, args: Json, runId: string): Promise<Json> {
     const env = this.gateway.run(`acme-${agent}`, runId);
     this.github.tokens.set(env.FACTORY_RUN_TOKEN, { login: `acme-${agent}[bot]`, type: 'Bot' });
+    // Everything here is plain http, and Python would read all of the computer's certificates for each request: half the time of a call.
     const child = spawn('python3', [fileURLToPath(new URL('run-skill-tool.py', import.meta.url)), skill, ENTRY[skill]!, name], {
-      env: { PATH: process.env.PATH, ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
+      env: { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
     });
     let out = '', err = '';
     child.stdout.on('data', (c) => { out += c; });
@@ -268,7 +336,7 @@ export class ChainWorld {
     child.stdin.end(JSON.stringify(args));
     const code = await new Promise((r) => child.on('close', r));
     assert.equal(code, 0, `${name}: ${err}`);
-    assert.ok(out.length < 20_000 || name.endsWith('_instructions') || name === 'rules_sheet', `the factory cuts an answer of ${out.length} characters (${name})`);
+    assert.ok(out.length < 20_000 || says(name), `the factory cuts an answer of ${out.length} characters (${name})`);
     try { return JSON.parse(out) as Json; } catch { return { text: out }; }
   }
 
@@ -296,7 +364,7 @@ export class ChainWorld {
   private juror(prompt: string): Json {
     const list = prompt.split('MERGED LIST')[1];
     if (list) return { votes: [...new Set([...list.matchAll(/"id": ?"([^"]+)"/g)].map((m) => m[1]!))].map((finding_id) => ({ finding_id, vote: 'keep' })) };
-    if (!prompt.includes('"section": ""')) return { findings: this.mapFinding ? [this.mapFinding] : [] };
+    if (!prompt.includes('"section": ""')) return { findings: prompt.includes('src/story-') ? this.storyFindings(prompt) : this.mapFinding ? [this.mapFinding] : [] };
     if (this.epicFindings) return { findings: this.epicFindings(prompt) };
     return { findings: prompt.includes(MEASURED) ? [] : [{ severity: 'blocker', section: 'Success measure', finding: HOW_OFTEN, suggested_fix: 'Say it.' }] };
   }

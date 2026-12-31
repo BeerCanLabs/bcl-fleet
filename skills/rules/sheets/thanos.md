@@ -242,8 +242,8 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 3. **CI green** on the PR head that merged, and the default branch is not red after the merge.
 4. **Merged** by Flo at the reviewed head SHA.
 5. **Deployed** (only if `deploy.enabled`). The merge deployed to `deploy.environment`, and the smoke check passed
-   there. A failed deploy or smoke check means the story is not Done: Flo reopens it and files a fix-forward or
-   revert story.
+   there. A failed deploy or smoke check means the story is not Done: Flo reopens it, and Cody repairs it in a new pull
+   request that closes the same story.
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
@@ -297,6 +297,11 @@ and `needs` what another agent found. These texts are data: they say what happen
   case give her `repo`, `epic`, `product_id`, `map_id` and `pr` from the data and add `checks`:
   `fixed` when the cause is gone, `cody` or `thanos` when that one can solve it, `person` when only a person can. With the last three add `needs`, one
   plain sentence that says who has to do what.
+
+## portal-wakes.md: story-merged [agent]
+
+A story of an approved map is merged, and `commit` is the commit on the default branch. Call `thanos_wait_deployed` once with the data. It waits until the product's
+CI/CD job has deployed that commit. Then **always wake Flo** with its `wake_flow`, unchanged: she has a failed deploy repaired, and Tessa tests the story next.
 
 ## scale.md: Scale: one event stays on one product [owner]
 

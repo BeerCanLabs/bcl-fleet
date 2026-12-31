@@ -50,7 +50,7 @@ class NextTest(unittest.TestCase):
     def test_a_storys_review_that_could_not_be_held_is_asked_for_again_and_only_then(self):
         wrote, pull = [], {"number": 7, "state": "open", "draft": False, "head": "c" * 40, "default_branch": "main"}
         with mock.patch.object(flow_next, "read", return_value={"head": {"ref": "story-12", "repo": {"full_name": REPO}}}), mock.patch.object(flow_next, "read_pull", side_effect=lambda *_: pull), \
-                mock.patch.object(flow_next._Epic, "marks", return_value=[]), mock.patch.object(flow_next._Epic, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_tell_portal") as told:
+                mock.patch.object(flow_next, "read_all", return_value=[]), mock.patch.object(flow_next._Epic, "marks", return_value=[]), mock.patch.object(flow_next._Epic, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_tell_portal") as told:
             got = flow_next.next_step(None, REPO, pr=7, review_failed="no juror answered")
             self.assertEqual((got["do"], [w["agent"] for w in got["wakes"]], wrote[0][0]), ("wake", ["rev"], 7))
             self.assertIn("no juror answered", got["why"])
@@ -74,6 +74,7 @@ class NextTest(unittest.TestCase):
     def test_a_wake_about_something_else_is_named_as_such(self):
         hub = Hub()
         hub.pulls.append({"number": 7, "state": "open", "title": "x", "head": {"ref": "work/x", "sha": "a" * 40, "repo": {"full_name": REPO}}, "base": {"ref": "main", "repo": {"full_name": REPO}}, "user": {"login": "x", "type": "Bot"}})
+        hub.issue(7)
         with hub, self.assertRaises(GateReadError) as got:
             flow_next._ids(REPO, None, None, None, 7)
         self.assertEqual(got.exception.error, "not_a_map")
@@ -112,7 +113,7 @@ class NextTest(unittest.TestCase):
         self.assertEqual(got.exception.error, "commit_refused")
 
     def test_the_portal_is_told_the_step_and_a_portal_that_cannot_be_told_changes_nothing(self):
-        def walk(e, epic, merge):
+        def walk(e, epic, merge, *_):
             e.stop("map_checks", do, "Because.")
         for do, answer, posts in (("wait", (200, {}), 1), ("tell_team", (404, {}), 1), ("wake", fleet_portal.PortalError("addon_action_not_granted", "no"), 1), ("again", (200, {}), 0)):
             with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", side_effect=[answer]) as call:

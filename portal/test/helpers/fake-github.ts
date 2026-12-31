@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 
 type User = { login: string; type: 'Bot' | 'User' };
 interface Issue { number: number; title: string; body: string; state: string; state_reason?: string; labels: Array<{ name: string }>; user: User; html_url: string }
-interface Pull { number: number; title: string; body: string; state: string; merged: boolean; user: User; branch: string; draft: boolean }
+interface Pull { number: number; title: string; body: string; state: string; merged: boolean; user: User; branch: string; draft: boolean; merge_commit_sha?: string; merged_at?: string }
 type Check = { name: string; status: string; conclusion: string | null; details_url?: string; output?: { title: string }; app?: { slug: string } };
 
 export const PAT: User = { login: 'pat', type: 'User' };
@@ -69,6 +69,20 @@ export class FakeGitHub {
     this.branches.set('main', { ...this.branches.get('main')!, ...this.branches.get(pull.branch)! });
     pull.state = 'closed';
     pull.merged = true;
+    pull.merged_at = this.now();
+    // Every merge is a commit of its own, also one that brings no new file.
+    pull.merge_commit_sha = createHash('sha1').update(`merge ${number}`).digest('hex');
+    for (const [, n] of pull.body.matchAll(/\bcloses #(\d+)/gi)) if (this.issues.has(Number(n))) this.issues.get(Number(n))!.state = 'closed';
+  }
+
+  /** An agent pushes a branch and opens its pull request, or pushes to the one it has. */
+  push(branch: string, files: Record<string, string>, body: string, user: User): number {
+    const there = [...this.pulls.values()].find((p) => p.branch === branch && p.state === 'open');
+    this.branches.set(branch, { ...(this.branches.get(branch) ?? this.branches.get('main')!), ...files });
+    if (there) return there.number;
+    const number = this.next();
+    this.pulls.set(number, { number, title: body, body, state: 'open', merged: false, draft: false, user, branch });
+    return number;
   }
 
   private changed(pull: Pull): string[] {
@@ -78,7 +92,7 @@ export class FakeGitHub {
 
   private pull(p: Pull): Record<string, unknown> {
     const repo = { full_name: this.repo, default_branch: 'main' };
-    return { ...p, merged_at: p.merged ? '2026-12-30T00:00:00Z' : null, html_url: `https://github.example/${this.repo}/pull/${p.number}`, changed_files: this.changed(p).length, head: { ref: p.branch, sha: this.sha(p.branch), repo }, base: { ref: 'main', repo } };
+    return { ...p, merged_at: p.merged_at ?? null, html_url: `https://github.example/${this.repo}/pull/${p.number}`, changed_files: this.changed(p).length, head: { ref: p.branch, sha: this.sha(p.branch), repo }, base: { ref: 'main', repo } };
   }
 
   private get(path: string[], query: URLSearchParams): unknown {

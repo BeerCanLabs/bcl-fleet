@@ -17,7 +17,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## aws-deploy
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
 - Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
@@ -31,7 +31,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## cloud-deploy
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/contents/.github/workflows/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
 - Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
@@ -43,11 +43,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## flow-ops
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/Dockerfile`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
 - GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/git/refs/heads/fleet/epic-map-{}-{}`, `PATCH /repos/{}/issues/{}`, `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/git/commits`, `POST /repos/{}/git/refs`, `POST /repos/{}/git/trees`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
 - GraphQL queries: `organization.projectV2`, `repository.issue`
 - GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
-- Product Portal, tools: `GET /api/products/{}/epic-reviews/{}`, `GET /api/products/{}/map-approvals/{}`, `GET /api/products/{}/stories`, `POST /api/products/{}/map-steps/{}`, `POST /api/products/{}/ready`, `POST /api/products/{}/stories/next`
+- Product Portal, tools: `GET /api/agent/products/{}/environment`, `GET /api/products/{}/epic-reviews/{}`, `GET /api/products/{}/map-approvals/{}`, `GET /api/products/{}/stories`, `POST /api/products/{}/map-steps/{}`, `POST /api/products/{}/ready`, `POST /api/products/{}/stories/demo-check`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/products/{}/stories/waiting`, `POST /api/runs/finish`
 - GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
@@ -67,12 +67,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## qa
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/statuses`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`
-- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/commits/{}/statuses`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
+- GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`, `POST /repos/{}/issues/{}/comments`
 - Product Portal, tools: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `POST /api/demos/{}/{}/sign-offs`
 - Product Portal, commands: `GET /api/agent/products/{}/deployments/{}`, `GET /api/agent/products/{}/environment`, `POST /api/agent/products/{}/turns/{}/release`, `PUT /api/agent/tessa-setup`
-- GitHub permissions the tools need: `actions: write`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
-- Declared beyond the tools: `checks: read`, `pull_requests: write`
+- GitHub permissions the tools need: `actions: write`, `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`
 
 ## qa-browser
 

@@ -43,6 +43,9 @@ class EpicRoundTest(unittest.TestCase):
     def test_a_clean_round_passes_once(self):
         got, factory = self.round(juror())
         self.assertEqual((got["outcome"], got["posted"], len(factory.started), got["recorded"]), ("pass_to_approval", True, 3, False), got)
+        said, event = got["wake_flow"], json.loads(got["wake_flow"][got["wake_flow"].index("{"):])
+        self.assertIn(f"epic #{EPIC} of {REPO}: pass_to_approval", said)
+        self.assertEqual((event["type"], event["repo"], event["epic"], event["payload"]), ("epic-review-outcome", REPO, EPIC, {"outcome": "pass_to_approval"}))
         got, factory = self.round(juror())
         self.assertEqual((got["already_reviewed"], factory.started, self.posts), (True, [], 1))
 

@@ -115,7 +115,7 @@ def _sync_stop(repo, pr, limit=None) -> dict:
 
 
 def _next_step(*given) -> dict:
-    return flow_next.next_step(_merge, *given)
+    return flow_next.next_step(_merge, *given, sync=_sync_stop)
 
 
 def _comment(repo, number, said) -> dict:
@@ -143,15 +143,19 @@ def tools() -> list[dict]:
         },
         {
             "name": "flow_ops_next_step",
-            "description": "For an epic whose map the team approved in the Product Portal: finds the one next step from what GitHub and the portal say, does what is yours to do (saves, merges and shows the map, opens the phase issue, takes a place for the stories that may start), and answers with do: wake (call wake_agent for each of wakes, with its message unchanged; its agent is a role, and wake_agent takes the id in your list that is this role or ends in it), again (call this tool again now with the same values, but without checks and needs), call (call the tool in call with its arguments, then do what why says), wait, tell_team (say why to the team; it is on GitHub already) or none. Call it on every wake about such an epic, until its first stories are with Cody. It waits up to 15 minutes for the checks of the map, and sends checks that do not pass to the agent who can solve them. Calling it twice does nothing twice.",
+            "description": "For an epic whose map the team approved in the Product Portal, and every story of it until it is done: finds the next step from what GitHub and the portal say, does what is yours to do (saves, merges and shows the map, opens the phase issue, takes a place for the stories that may start, merges their pull requests, says that a story is done and that the checks of a demo passed), and answers with do: wake (call wake_agent for each of wakes, with its message unchanged; its agent is a role, and wake_agent takes the id in your list that is this role or ends in it), again (call this tool again now with the same values, but without checks and needs), call (call the tool in call with its arguments, then do what why says), wait, tell_team (say why to the team; it is on GitHub already) or none. Call it on every wake about such an epic or one of its stories, with every value of the wake that has the name of a parameter here (issue of a coder-ended is story). When the answer has then: again, call it again after you gave the wakes. It waits up to 15 minutes for checks, and sends what does not pass to the agent who can solve it. Calling it twice does nothing twice.",
             "parameters": {"type": "object", "properties": {
                 "repo": repo, "product_id": {"type": "string", "description": "product.id of a phase-start, or the product_id your wake gave."}, "map_id": {"type": "string", "description": "map.id of a phase-start, or the map_id your wake gave."},
                 "epic": epic, "pr": {"type": "integer", "minimum": 1, "description": "The pull request a review-outcome names, when the wake gives neither the epic nor the map."},
                 "again": {"type": "boolean", "description": "true only when the factory refused the wake of the last answer, or that agent's run is known to have failed: then the wake is given again at once."},
                 "checks": {"type": "string", "enum": ["fixed", "cody", "thanos", "person"], "description": "Only when your wake gives it: what the agent you sent the checks to says. fixed: the cause is gone, so they run again. cody or thanos: that one can solve it. person: only a person can."},
-                "needs": {"type": "string", "description": "The needs your wake gives with checks, word for word."},
+                "needs": {"type": "string", "description": "The needs your wake gives, word for word."},
+                "story": {"type": "integer", "minimum": 1, "description": "The story the wake is about: its story, or the issue of a coder-ended."},
+                "agent": {"type": "string", "description": "The agent the wake names: cody, rev, thanos or tessa."}, "outcome": {"type": "string", "description": "The outcome the wake gives, word for word."},
+                "sha": {"type": "string", "description": "The sha the wake gives."}, "run": {"type": "string", "description": "The run the wake names."},
+                "go_at": {"type": "string", "description": "go.at of the wake, when its data holds go: when a person told you to go. What waited for a person then goes on."},
                 "review_failed": {"type": "string", "description": "Only when a review-outcome or epic-review-outcome says review_error with a reason: that reason. The review was not held, so Rev is woken again, a few times at most."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
-            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops", "checks", "needs", "review_failed"),
+            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops", "checks", "needs", "review_failed", "story", "agent", "outcome", "sha", "run", "go_at"),
         },
         {
             "name": "flow_ops_merge",
