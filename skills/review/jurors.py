@@ -57,11 +57,13 @@ RUBRIC = """Severity rubric:
 Each finding names one severity, one file, and one line."""
 
 #: The juror sees the story, not the fleet's rules. Without this it sends back what the deploy needs, and Cody and Thanos go in a circle.
-DEPLOYS = """What every product that the fleet deploys must have (process/definition-of-done.md). These are in scope of every story, also when the story does not name them. Never ask to remove them or to move them to another story; review how they are made like any other code:
-- a Dockerfile at the root of the repo, with a base image pinned to an exact version
+DEPLOYS = """What a product that the fleet deploys needs (process/definition-of-done.md). A pull request may add or repair these for any story, also when the story does not name them:
+- a Dockerfile at the root of the repo that builds the whole product, with a base image pinned to an exact version
 - a server that listens on port 8080 on every address (0.0.0.0)
-- GET /health: 200 with JSON {status: "ok", sha: BUILD_SHA, database: "reachable"} when the database answers, 503 when it does not
-- the database connection from DB_HOST (also a folder with a socket file), DB_PORT, DB_NAME, DB_USER and DB_PASSWORD, with the driver it needs, and the tables the product makes itself"""
+- GET /health: 200 with JSON where status is "ok", sha is the value of BUILD_SHA and database is "reachable" when the database answers; 503 when it does not
+- the database connection from DB_HOST (also a folder with a socket file), DB_PORT (5432 when not set), DB_NAME, DB_USER and DB_PASSWORD, with the driver it needs, and code that creates the tables the product needs
+Never ask to remove these or to move them to another story. A previous finding that asks for that no longer counts, and a vote on one is drop. How they are made is reviewed like any other code.
+You see only what this pull request changes, and not every product deploys. So never report one of these as missing: the deploy checks that."""
 
 
 # --- the factory's helper runs --------------------------------------------------------------------------------------

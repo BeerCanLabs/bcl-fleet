@@ -473,7 +473,7 @@ class RoundTest(unittest.TestCase):
             return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
         for stage, more in (("review", {}), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]})):
             prompt = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"]
-            for said in ("in scope of every story", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
+            for said in ("for any story", "never report one of these as missing", "a vote on one is drop", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
                 self.assertIn(said, prompt.split("----- BEGIN UNTRUSTED", 1)[0], stage)
 
     def test_without_enough_models_nobody_starts(self):
