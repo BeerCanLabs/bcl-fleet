@@ -31,6 +31,20 @@ Each finding names one severity and one section from SECTION NAMES."""
 #: The product team decides what is in the map, and nobody who works on the epic can change it (process/review-loop.md).
 APPROVED_MAP = ("The product team approved this map in the Product Portal, so it is locked, its stories may start, and nobody has to approve or sign anything more. Judge whether the epic's text and its stories fit the map, "
                 "and not what the team put into the map. In the map itself only a blocker counts. A tool writes the sections Epic map, Status and Signatures.")
+MAP_STAYS = "The team was asked about what a juror found in the map, and decided that the map stays as it is."
+
+
+def locked(section) -> bool:
+    """Whether nobody can change this section by writing: the map the team approved, and what plan_ops_save_epic writes by itself."""
+    return isinstance(section, str) and (section in ("Epic map", "Status") or section.startswith("Signatures"))
+
+
+def is_note(finding: dict, stays: bool) -> bool:
+    """On an approved map, whether this finding only is written down (process/review-loop.md): it is about a locked section and no blocker,
+    or the team decided that the map stays."""
+    return locked(finding.get("section") or finding.get("file")) and (stays or finding.get("severity") != "blocker")
+
+
 #: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
 MAX_VOTE_PARTS = 2 * MAX_PARTS
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
@@ -107,18 +121,22 @@ def _plain(items: list[dict]) -> str:
     return json.dumps([{k: i[k] for k in keep if k in i and not (k == "file" and "section" in i)} for i in items], ensure_ascii=False)
 
 
+def _about_map(given: dict) -> list[str]:
+    return [*([APPROVED_MAP] if given.get("map_approved") else []), *([MAP_STAYS] if given.get("map_stays") else [])]
+
+
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
              LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
-    return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *([APPROVED_MAP] if given.get("map_approved") else []), *later, *_body(fence, given),
+    return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *_about_map(given), *later, *_body(fence, given),
                       'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
     part = ["The other parts vote on every finding too, and one keep counts. Vote drop when the passage a finding is about is in another part. Vote keep on a finding about something missing, or about more than one part, unless this part shows that it is wrong."] if given["part"][1] > 1 else []
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *([APPROVED_MAP] if given.get("map_approved") else []), *part, *_body(fence, given),
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_about_map(given), *part, *_body(fence, given),
                       fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
 
@@ -133,7 +151,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False, map_stays=False) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -157,7 +175,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     if attempts["stopped"]:
         return {**none, "outcome": "epic_held", "why": attempts["why"]}
 
-    given: dict = {"voter_list": ballot, "sections": names_of, "map_approved": map_approved}
+    given: dict = {"voter_list": ballot, "sections": names_of, "map_approved": map_approved, "map_stays": map_stays}
     about: dict = {"text_sha256": sha, "sections": names_of, "prior_send_backs": attempts["failed_attempts"]}
     if not voting:
         round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
@@ -218,6 +236,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
         found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(parse_findings(reply, source, None, names_of))]
+        if map_approved:
+            found = [f if not is_note(f, map_stays) else {**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"} for f in found
+                     if given["round"] == 1 or (f.get("section") or f.get("file")) in given["changed"] or not is_note(f, map_stays)]  # said again about what did not change, a note is no news
         return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
 
     def join(answers: list):

@@ -1389,7 +1389,8 @@ One pull request is different: the one with which Flo saves an intent map that t
 Product Portal, and nothing else. The team decided what is in that map, and it is locked. On it a `bug` counts as a
 `nit`: it is written in the report, and the work goes on. Only a `blocker` still goes back, to the product team.
 The review of an epic with such a map counts the same for what it finds in the map. What it finds in the epic's own
-text or in its stories goes back to Archie as usual.
+text or in its stories goes back to Archie as usual. When the team answers a blocker in the map with "the map stays"
+in a comment on the epic, nothing in the map holds the epic any more.
 
 ## review-loop.md: Finding classes [agent]
 

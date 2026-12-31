@@ -404,7 +404,8 @@ test('an epic sent back by a review that did not know of the approval is reviewe
   assert.match(String(report.body), /"map_approved":true/);
   report.body = String(report.body).replace(',"map_approved":true', '').replace('"kept":[', `"kept":[${JSON.stringify({ id: 'm9', severity: 'bug', section: 'Epic map', finding: IN_THE_MAP.finding })},`);
   let asked = '';
-  w.epicFindings = (prompt) => { asked = prompt; return []; };
+  // The same words again, and one more, are notes: they make no round fail.
+  w.epicFindings = (prompt) => { asked = prompt; return [IN_THE_MAP, { severity: 'nit', section: 'Status', finding: 'Short.' }]; };
   w.lose = () => false;
   await w.go();
   await w.settle();
@@ -413,7 +414,7 @@ test('an epic sent back by a review that did not know of the approval is reviewe
   assert.ok(asked.includes(NOT_APPROVED.finding) && !asked.includes(IN_THE_MAP.finding), 'only the blocker is looked at again');
 });
 
-test('a blocker in the approved map itself is for the team, and Archie is not asked for what he may not change', async (t) => {
+test('a blocker in the approved map itself is for the team, and their answer that the map stays is enough', async (t) => {
   const w = await world(t);
   w.epicFindings = () => [{ ...IN_THE_MAP, severity: 'blocker' }];
   await w.go();
@@ -422,6 +423,14 @@ test('a blocker in the approved map itself is for the team, and Archie is not as
   assert.deepEqual([answer.step, answer.do], ['epic_map_sent_back', 'tell_team']);
   assert.match(answer.why, /locked[\s\S]*changed map in the Product Portal[\s\S]*A criterion of the second demo/);
   assert.equal(w.wakesOf('archie').length, 2);
+  await w.go();
+  await w.settle();
+  assert.equal(w.runs.at(-1)!.answer.step, 'epic_map_sent_back', 'nobody answered yet');
+  w.github.say(epics(w)[0]!.number, { login: 'pat', type: 'User' }, 'The map stays. The criterion is meant so.');
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(w.wakesOf('archie').length, 2, 'the text was never the problem');
 });
 
 test('a wake that names only the pull request or only the epic is enough', async (t) => {
