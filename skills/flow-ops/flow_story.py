@@ -74,12 +74,19 @@ def _branch(repo: str, pr: int) -> str:
     return text(head.get("ref")) if here and pull.get("state") == "open" else ""
 
 
+#: A review finding once asked Cody to remove these, and his pull request then changed nothing.
+NEVER_REMOVED = ("What a deployed product needs (process/definition-of-done.md: the Dockerfile, port 8080, GET /health and the database connection) is never removed, "
+                 "also when a finding asks for it; answer that finding with this rule.")
+
+
 def _cody(e, s: dict, first: str, task: str, **more) -> dict:
     """The wake of Cody, with what he wakes Flo with at the end. An open pull request is named with its branch: every run starts in a workspace
     of its own, and on a new branch the work never reaches that pull request."""
     if is_int(more.get("pr")) and (branch := _branch(e.repo, int(more["pr"]))):
         more["branch"] = branch
         first = f"{first} Give workspace_open the `branch` named here."
+    if task == "fix-story":
+        first = f"{first} {NEVER_REMOVED}"
     back = {"type": "coder-ended", "agent": "cody", **_data(e, s)}
     data = _data(e, s, task=task, **more, wake_flow=back)
     return {"agent": "cody", "message": f"{first} {json.dumps(data, ensure_ascii=False)} At the end of your run wake Flo once: with wake_flow of the last answer of a self_check tool or, when you called none, with the wake_flow above and in it outcome (failed) and needs (one sentence: what stopped you)."}
