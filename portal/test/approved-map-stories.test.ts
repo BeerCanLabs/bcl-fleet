@@ -109,6 +109,11 @@ test('checks that stay red, or a deploy that never works, end with a person afte
     const woken = w.wakesOf('cody').map((c) => c.story);
     for (const s of new Set(woken)) assert.equal(woken.filter((x) => x === s).length, 6, `${name}: #${s} is built once and repaired five times`);
     assert.equal(w.runs.filter((r) => r.agent === 'flow').at(-1)!.answer.do, 'tell_team', name);
+    // Another wake finds the same, and wakes nobody.
+    const last = w.runs.length;
+    w.push('flow', `A demo changed. ${JSON.stringify({ repo: w.github.repo, product_id: 'widget-shop', map_id: MAP_ID })}`);
+    await w.settle();
+    assert.deepEqual(w.runs.slice(last).map((r) => [r.agent, r.answer.do]), [['flow', 'tell_team']], name);
     broken = false;
     w.github.ahead += 300;
     assert.equal(await w.go(), true, name);

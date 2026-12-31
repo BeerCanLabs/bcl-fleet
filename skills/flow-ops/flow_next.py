@@ -36,7 +36,7 @@ NO_CHECKS_SECONDS = 3 * 60
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
 #: Cody has longer: his repair has to be reviewed and merged before the checks can pass. Rev and Archie can work for more than
 #: half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
-LONGER = {"cody": 2 * 3600, "tessa": 3600, "rev": 3600, "archie": 3600, "story_deploy": 40 * 60}
+LONGER = {"cody": 2 * 3600, "story_deploy": 40 * 60, "tessa": 3600, "rev": 3600, "archie": 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
 #: The team's answer to a blocker in the approved map. Rev reads it by the same rule (epic_round.py).

@@ -103,10 +103,10 @@ def _person(e, s: dict, step: str, on: int, key: str, why: str, **more):
     e.tell(step, on, digest(key)[:32], why, story=s["number"], **more)
 
 
-def _still_waits(e, s: dict, on: int, step: str) -> None:
+def _still_waits(e, s: dict, on: int, *steps: str) -> None:
     """The last thing said there is that a person has to act, and nobody told Flo to go since."""
     last = (flow_next.since_go(e.marks(on)) or [("", "", 0.0)])[-1][0]
-    if last == step:
+    if last in steps:
         said = told(e, on, (last,))[-1].replace("**This waits for a person.**", "").strip()
         e.stop(last, "tell_team", said, said_on=on, posted=False, story=s["number"])
 
@@ -287,7 +287,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
         _again(e, s, pull, commit, f"Tessa tested story #{n} where it is deployed, and it did not pass ({text(qa[1].get('html_url'))}).", heard, [{"finding": one_line(text(qa[1].get("body")).split("<!-- fleet-")[0])[:3000]}])
     if not qa:
         if by not in ("thanos", "tessa"):
-            _still_waits(e, s, pr, "story_not_deployed")
+            _still_waits(e, s, pr, "story_held", "story_not_deployed")
         if by == "thanos" and outcome == "no-deploy" and e.deploys():
             outcome, needs = "failed", needs or "the portal says that the fleet deploys this product"
         there = next((key for st, key, _ in reversed(marks) if st == DEPLOYED and key.startswith(commit)), "")

@@ -188,6 +188,9 @@ export class ChainWorld {
     }
   }
 
+  /** A wake from outside, for example one that comes late. */
+  push(agent: string, message: string): void { this.queue.push({ agent, message }); }
+
   private wake(agent: string, message: string): void {
     const wake = { agent, message };
     this.woken.push(wake);
