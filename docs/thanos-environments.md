@@ -425,17 +425,42 @@ test data.
 **Google Cloud** has one job. It runs only for pushes to the configured branch, so everything it builds is merged, and
 its build may share a machine with the deploy role. It follows the same rules for the deploy tool (pinned copy,
 checksum, outside the checkout), for images and for downloads. State and the tool are on a volume, `/bcl`, not in
-`/workspace`, which is the Docker build context. It never runs for a pull request.
+`/workspace`, which is the Docker build context. It never runs for another branch or a pull request.
 
 Pull requests are built on Google Cloud only when previews are on (section 5b), by a job of their own that holds to the same
 rule. `cicd --create` makes it then, and removes its trigger when it runs after previews were turned off:
 
-- The trigger `<prefix>-pr` builds pull requests to the configured branch. One from an outside contributor waits for a comment
-  by someone with write access. Its commands are held by the trigger, not read from the repository.
+- The trigger `<prefix>-branch` builds every push to a branch of the repository itself, except the configured branch. Pushing there needs
+  write access, so what the fleet's apps and the team push is built at once, in a private and in a public repository. The check is on
+  the commit, so the pull request shows it. Its commands are held by the trigger, not read from the repository.
+- **A pull request from a fork is not built**: no trigger acts on pull requests. It has no check from this job and no preview. To
+  test one, someone with write access reads it and pushes its commits to a branch of the repository.
+- Until version 0.45.1 the trigger was `<prefix>-pr` and acted on pull requests. Google held each one of a GitHub App, which it does not
+  count as a collaborator, until a person wrote `/gcbrun`. `cicd --create` makes the new trigger first and then removes that one;
+  `--status` says `outdated` until then. The name of the check changes with it: a branch rule that requires the old name needs the new one.
+- A branch is built also when it has no pull request, at each push and when it is made. A build stops after 30 minutes at most, and
+  its image goes after 14 days. A build costs machine time only; a preview is made for an open pull request, never for a branch.
 - It runs as the service account `<prefix>-pr`, which may write its own logs and push to the image store `<prefix>-pr`, and
   nothing else. It has no secret and no deploy tool. Images there are deleted after 14 days.
 - Nothing it writes is believed. `preview up` asks Cloud Build for its record of a successful build by that trigger, of that
-  commit, for that pull request, and runs the image by the digest in the record.
+  commit, and runs the image by the digest in the record. The build step hands that digest to Cloud Build
+  (`results.buildStepOutputs`) after its push.
+
+**A version without a `Dockerfile`.** The first pull request of a new product holds only its map, and the `Dockerfile` comes with
+the first story. Every check has to be green before the fleet merges, so on both clouds:
+
+- **The build** ends well, says "There is nothing to build yet" and pushes nothing. With a `Dockerfile`, a build or push that
+  fails still fails the job.
+- **A deleted `Dockerfile` fails the build**: the job looks for one in the version's history. Cloud Build fetches one commit only,
+  so the job asks for the rest first. When that is refused, the build ends well and its log says that the history could not be read.
+- **The deploy job** after a merge, and on AWS after any build, ends well with `status: "skipped"` and "there is nothing to deploy
+  yet". It writes no deployment record, posts nothing and starts nobody. When the last record is of a merge that was deployed, a
+  merge without a `Dockerfile` is a failed deploy, whatever the build could see.
+- **A preview** is left out: `preview up` answers `status: "skipped"` with the reason and exits 0, and `preview sync` lists the pull
+  request under `waiting`. On AWS both say that the image store has no build of it.
+
+A job made by an earlier version fails on such a version until `cicd --create` runs again. A check that failed before stays red: the
+build has to be run again, or the pull request needs a new commit.
 
 To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
 `Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each
@@ -448,7 +473,7 @@ with a credential that may also manage EventBridge rules. It turns the
 existing project into the deploy job, and creates the build job, the rule and the new webhook. The repository,
 branch and GitHub App are kept from the record; if the state directory has no `cicd/<product>/job.json`, give `--repo`,
 `--branch` and the GitHub flags again. Run `thanos apply` once to add the rule that deletes build output after 7 days, and to limit the task execution role.
-On GCP the same command updates the trigger in place. If it names an earlier build service account that the job no
+On GCP the same command replaces what the trigger of that name does, as a whole. If it names an earlier build service account that the job no
 longer uses, remove the roles that account was given.
 
 ### 4b. The deploy record on the pull request (GA gap 6)

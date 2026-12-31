@@ -29,7 +29,7 @@ WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
-GO_AGAIN = "on the map's page in the Product Portal, tell Flo to go again"
+GO_AGAIN = "on the map's page in the Product Portal, press Tell Flo to go"
 NO_CHECKS = "(no checks reported)"
 #: Reasons of the merge gate that Rev can settle with a round.
 FOR_REV = ("no_approval", "head_moved", "approval_has_no_verdict_record", "record_for_another_pull_request", "record_for_another_head", "late_blocker_accepted")

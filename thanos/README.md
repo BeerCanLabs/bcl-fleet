@@ -31,6 +31,9 @@ node --test thanos/test/*.test.ts
 portal/node_modules/.bin/tsc -p thanos/tsconfig.json   # type check; needs npm install --prefix portal first
 ```
 
+On Google Cloud, with previews on, `cicd --create` makes a job that builds every branch of the repository at each push; a pull request
+from a fork is not built. On AWS pull requests are built, and one from a fork waits for a comment by a maintainer.
+
 On AWS and Google Cloud, `apply`, `deploy`, `preview up` and `cicd --create` refuse until a fleet admin has answered yes to
 "Let Thanos create and deploy" in fleet setup and the product's deploys are on (section 3 of the design).
 

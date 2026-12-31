@@ -10,9 +10,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCicdJob, readCicdJob } from '../src/cicd-job.ts';
-import { awsBuildspec, gcpCloudBuild } from '../src/cicd.ts';
+import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild } from '../src/cicd.ts';
 import type { Exec } from '../src/exec.ts';
 import { validateEnvironment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
+import { setPreviewSettings } from '../src/previews.ts';
 import { packTool } from '../src/tool.ts';
 import { testedSince } from '../src/pr-post.ts';
 import { factoryAddress, wakeCommand, wakeThanos } from '../src/wake.ts';
@@ -74,14 +75,26 @@ after(() => { factory.close(); app.close(); });
 
 const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
+/** `none`: never had a Dockerfile; `deleted`: had one; `unread`: has none, and its history cannot be read. */
+type Repo = 'dockerfile' | 'none' | 'deleted' | 'unread';
+function checkout(dir: string, repo: Repo): void {
+  if (repo === 'dockerfile') return writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n');
+  if (repo === 'unread') return;
+  const git = (...args: string[]) => assert.equal(spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir }).status, 0, args.join(' '));
+  git('init', '-q');
+  if (repo === 'deleted') { writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n'); git('add', 'Dockerfile'); git('commit', '-qm', 'one'); git('rm', '-q', 'Dockerfile'); }
+  git('commit', '-q', '--allow-empty', '-m', 'the map');
+}
+
 /** A machine for one job: stand-in programs, the packed deploy tool, and what the state bucket holds. */
-async function machine(env: EnvironmentRecord, over: { build?: object; fail?: string; dies?: boolean } = {}) {
+async function machine(env: EnvironmentRecord, over: { build?: object; fail?: string; dies?: boolean; /** What the repository holds. Default: a Dockerfile. */ repo?: Repo } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'thanos-routine-'));
   const [bin, bucket, work] = [join(dir, 'bin'), join(dir, 'bucket'), join(dir, 'bcl')];
   for (const d of [bin, bucket, work]) mkdirSync(d);
   switchedOn(bucket);
   await writeEnvironment(bucket, env);
   await writeInfra(bucket, { product: 'notes', environment: 'test', cloud: env.cloud, stack: 'database-website', resources: [{ kind: 'x', name: 'y' }], appliedAt: new Date().toISOString() });
+  checkout(dir, over.repo ?? 'dockerfile');
   const tool = packTool();
   writeFileSync(join(dir, 'tool.tgz'), tool.bytes);
   // Downloads: Node is this Node, crane a stand-in.
@@ -93,7 +106,7 @@ async function machine(env: EnvironmentRecord, over: { build?: object; fail?: st
   assert.equal(spawnSync('tar', ['-czf', join(dir, 'node.tgz'), '-C', join(dir, 'node'), 'x']).status, 0);
   assert.equal(spawnSync('tar', ['-czf', join(dir, 'crane.tgz'), '-C', join(dir, 'crane'), 'crane']).status, 0);
   mkdirSync(join(dir, 'out'));
-  writeFileSync(join(dir, 'out/bcl-image.tar'), 'image data');
+  writeFileSync(join(dir, 'out/bcl-image.tar'), over.repo && over.repo !== 'dockerfile' ? '' : 'image data');
   assert.equal(spawnSync('python3', ['-c', 'import sys,zipfile\nz=zipfile.ZipFile(sys.argv[2],"w")\nz.write(sys.argv[1],"bcl-image.tar")\nz.close()', join(dir, 'out/bcl-image.tar'), join(dir, 'image.zip')]).status, 0);
   const sha256sum = createHash('sha256').update(readFileSync(join(dir, 'image.zip'))).digest('hex');
   writeFileSync(join(dir, 'build.json'), JSON.stringify({ builds: [{ arn: BUILD_ID, projectName: 'bcl-notes-test-build', buildStatus: 'SUCCEEDED', sourceVersion: 'refs/heads/main', resolvedSourceVersion: SHA, source: { location: `https://github.com/${REPO}.git` }, artifacts: { location: LOCATION, sha256sum }, ...over.build }] }));
@@ -221,6 +234,83 @@ for (const [cloud, env, job, fail, why] of [
     assert.ok(!Number.isNaN(Date.parse((wakes[0]!.input.event as unknown as { at: string }).at)));
   });
 }
+
+for (const [cloud, env, job] of [['AWS', aws, codeBuild], ['Google Cloud', gcp, cloudBuild]] as const) {
+  test(`${cloud}: a merge before the first story has nothing to deploy, says so and starts nobody`, async () => {
+    for (const repo of ['none', 'unread'] as const) {
+      wakes.length = 0; health = good;
+      const m = await machine(env, { repo });
+      const r = await job(m);
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /"status": "skipped",\s+"reason": "there is nothing to deploy yet: this version has no Dockerfile"/);
+      assert.deepEqual([wakes, m.published()], [[], undefined], 'no record says that something was deployed');
+    }
+  });
+
+  test(`${cloud}: a merge without a Dockerfile after one that was deployed is a failed deploy`, async () => {
+    wakes.length = 0; health = good;
+    const m = await machine(env, { repo: 'unread' });
+    mkdirSync(join(m.dir, 'bucket/environments/notes/deployments'), { recursive: true });
+    writeFileSync(join(m.dir, 'bucket/environments/notes/deployments/test.json'), JSON.stringify({ product: 'notes', environment: 'test', cloud: env.cloud, url: appUrl, sha: '4'.repeat(40), status: 'deployed', deployedBy: 'thanos', via: 'local', deployedAt: new Date().toISOString() }));
+    const r = await job(m);
+    assert.equal(r.code, 1, r.out);
+    assert.deepEqual(wakes.map((w) => w.input.event.head_sha), [SHA]);
+    assert.match(wakes[0]!.input.event.payload.reason, /the Dockerfile is missing/);
+  });
+}
+
+test('Google Cloud: a merge that deletes the Dockerfile starts Thanos', async () => {
+  wakes.length = 0; health = good;
+  const r = await cloudBuild(await machine(gcp, { repo: 'deleted' }));
+  assert.notEqual(r.code, 0);
+  assert.match(r.out, /The Dockerfile was deleted/);
+  assert.equal(wakes.length, 1);
+});
+
+/** Runs a job that builds a pull request, with a stand-in docker. */
+async function pullBuild(cloud: 'aws' | 'gcp', repo: Repo, fail?: string) {
+  const m = await machine(cloud === 'aws' ? aws : gcp, { repo, fail });
+  const pushed = `us-central1-docker.pkg.dev/my-project-1/bcl-notes-test-pr/app@${DIGEST}`;
+  const docker = join(m.dir, 'bin/docker');
+  writeFileSync(docker, readFileSync(docker, 'utf8') + `echo "$1" >> ${m.dir}/docker.log
+case "$1" in save) echo image > "$3" ;; inspect) echo "docker.io/library/base@${DIGEST}"; echo "${pushed}" ;; esac\n`);
+  const script = cloud === 'aws' ? parse(awsImageBuildspec(aws)).phases.build.commands.join('\n')
+    : (parse(gcpPullBuild(gcp)).steps[0].args[1] as string).replaceAll('$COMMIT_SHA', SHA).replaceAll('$$', '$');
+  const r = await m.run(script, { BUILDER_OUTPUT: m.dir, CODEBUILD_RESOLVED_SOURCE_VERSION: SHA });
+  const read = (f: string) => (existsSync(join(m.dir, f)) ? readFileSync(join(m.dir, f), 'utf8') : undefined);
+  return { ...r, pushed, ran: read('docker.log')?.trim().split('\n') ?? [], output: read(cloud === 'aws' ? 'bcl-image.tar' : 'output') };
+}
+
+for (const cloud of ['aws', 'gcp'] as const) {
+  test(`${cloud}: a pull request without a Dockerfile builds nothing and ends well; a build that fails and a deleted Dockerfile do not`, async () => {
+    const built = await pullBuild(cloud, 'dockerfile');
+    assert.equal(built.code, 0, built.out);
+    assert.deepEqual([built.ran, built.output], cloud === 'aws' ? [['build', 'save'], 'image\n'] : [['build', 'push', 'inspect'], built.pushed + '\n']);
+    for (const repo of ['none', 'unread'] as const) {
+      const r = await pullBuild(cloud, repo);
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /There is nothing to build yet: this version has no Dockerfile/);
+      assert.equal(/not known whether an earlier version had/.test(r.out), repo === 'unread');
+      assert.deepEqual([r.ran, r.output], [[], cloud === 'aws' ? '' : 'no-dockerfile\n']);
+    }
+    for (const fail of ['"docker build"*', cloud === 'aws' ? '"docker save"*' : '"docker push"*']) assert.notEqual((await pullBuild(cloud, 'dockerfile', fail)).code, 0, fail);
+    const deleted = await pullBuild(cloud, 'deleted');
+    assert.notEqual(deleted.code, 0);
+    assert.match(deleted.out, /The Dockerfile was deleted/);
+  });
+}
+
+test('Google Cloud: a preview asked for a pull request without a Dockerfile is left out, and the command does not fail', async () => {
+  const m = await machine(gcp);
+  const state = join(m.dir, 'bucket');
+  await setPreviewSettings(state, 'notes', { enabled: true });
+  const build = { buildTriggerId: 't-1', status: 'SUCCESS', substitutions: { COMMIT_SHA: SHA, _PR_NUMBER: '7' }, results: { buildStepOutputs: [Buffer.from('no-dockerfile\n').toString('base64')] } };
+  writeFileSync(join(m.dir, 'builds.json'), JSON.stringify([build]));
+  writeFileSync(join(m.dir, 'bin/gcloud'), `#!/bin/bash\ncase "$*" in "builds triggers describe"*) echo '{"id":"t-1"}' ;; "builds list"*) cat ${m.dir}/builds.json ;; *) echo "unexpected: $*" >&2; exit 1 ;; esac\n`);
+  const r = await m.run(`${process.execPath} ${join(import.meta.dirname, '../cli.ts')} preview up --product notes --pr 7 --sha ${SHA} --allow-real-cloud --state-dir ${state}`, {});
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /"environment": "pr-7",[\s\S]*"status": "skipped",\s+"reason": "pull request #7 has nothing to preview: 333333333333 has no Dockerfile"/);
+});
 
 test('AWS: a merge whose image does not build starts Thanos; a pull request that does not build starts nobody', async () => {
   wakes.length = 0; health = good;

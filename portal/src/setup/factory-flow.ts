@@ -365,7 +365,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     if (outcome.kind === 'not-sent') {
       return this.failure(by, 'Flo was not started.',
-        `The factory could not be reached, so Flo was not started. ${{ go: 'Tell Flo to go again', start: 'Save again', tell: 'Press "Tell Flo"' }[what]} when it is back.`);
+        `The factory could not be reached, so Flo was not started. ${{ go: 'Press Tell Flo to go', start: 'Save again', tell: 'Press "Tell Flo"' }[what]} when it is back.`);
     }
     const res = outcome.answer;
     const b = rec(res.body);
