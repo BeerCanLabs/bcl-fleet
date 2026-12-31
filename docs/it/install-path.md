@@ -477,7 +477,7 @@ to add-ons. No token for agents is asked for, made or stored.
 ### Thanos's deploy hook
 
 A failed CI/CD deploy starts Thanos with a signed call to the factory ([thanos-environments.md](../thanos-environments.md), section
-4d). The fleet definition gives him, and no other agent, `triggers: [{type: webhook, secretRef: DEPLOY_HOOK_SECRET}]`. That is the
+4d). The fleet definition gives him `triggers: [{type: webhook, secretRef: DEPLOY_HOOK_SECRET}]`. That is the
 name of the signing secret, never the secret.
 
 - **Set by install and upgrade,** as a change of its own after the agents are there. It needs `policy.set`, because it widens who
@@ -487,6 +487,17 @@ name of the signing secret, never the secret.
 - **A webhook that somebody else set on him stays.** The report names it.
 - **The secret is a person's to enter,** on his credentials page in the factory. The report, `factory fleet status` and fleet setup
   in the portal list the steps while it is missing. The install never asks for it, makes it or sees it.
+
+### Flo's hook
+
+The Product Portal wakes Flo by itself when work on an approved map stands still ([flow-handoff.md](../flow-handoff.md), "Lost wakes"). The fleet
+definition gives her `triggers: [{type: webhook, secretRef: FLOW_HOOK_SECRET}]`. Install and upgrade set it like Thanos's, with the same rules.
+
+- **The portal makes the secret,** not a person and not the install. It stores it on the factory with the rights of a signed-in admin (`credentials.agent.set`), the next
+  time one saves a product, tells Flo to go, or presses **Let the portal wake Flo when work stands still** in fleet setup. The report and `factory fleet status` say so while it is missing.
+- **At an existing installation:** run `factory fleet upgrade`, approve the new flow-ops skill when the factory asks for it, then press that button once.
+- **The portal keeps its copy** in `flow-hook.json` in its data folder. After a restore without that file, press the button again: it makes a new one.
+- A factory that cannot give an agent a webhook yet, or run checks that are turned off (`PORTAL_RUN_CHECK_SECONDS=0`), leave everything as it was: a person presses Tell Flo to go.
 
 ### Each agent's approved actions
 

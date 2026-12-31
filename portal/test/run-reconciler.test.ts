@@ -320,6 +320,9 @@ test('one run that cannot be checked does not stop the others, and a failure to 
   await new RunReconciler({ runs: async () => [run('a', async () => { throw new Error('bad'); }), run('b', async () => ({ runId: 'b', state: 'succeeded', progress: '' }))], canRead: () => true, log: (l) => lines.push(l) }).check();
   assert.deepEqual(saved, ['b']);
   await new RunReconciler({ runs: async () => { throw new Error('disk'); }, canRead: () => true, log: (l) => lines.push(l) }).check();
+  let looked = 0;
+  await new RunReconciler({ runs: async () => { throw new Error('disk'); }, canRead: () => true, lostWork: async () => { looked++; }, log: (l) => lines.push(l) }).check();
+  assert.equal(looked, 1, 'what comes after it is still done');
   assert.match(lines.join('\n'), /run a for p could not be checked \(bad\)[\s\S]*could not list runs \(disk\)/);
 });
 

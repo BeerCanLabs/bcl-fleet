@@ -642,6 +642,13 @@ export class FakeFactory {
       }
       return this.json(res, 200, { items: (a?.credentials ?? []).map((name) => ({ name, present: true })) });
     }
+    m = /^\/api\/v1\/keymaster\/agents\/([^/]+)\/credentials\/([^/]+)$/.exec(path);
+    if (m && method === 'POST') {
+      const a = this.agents.get(decodeURIComponent(m[1]!));
+      if (!a?.triggers?.some((t) => hookSecretName(a.id, t.secretRef) === decodeURIComponent(m![2]!))) return this.json(res, 404, { error: 'not_declared' });
+      a.hookSecret = true;
+      return this.json(res, 201, { ok: true });
+    }
     m = /^\/api\/v1\/keymaster\/agents\/([^/]+)\/github-app\/installations$/.exec(path);
     if (m) {
       const a = this.agents.get(decodeURIComponent(m[1]!));

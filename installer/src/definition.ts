@@ -15,7 +15,7 @@ export const REPO_ROOT = join(INSTALLER_ROOT, '..');
  * The published definition is versioned: a change to what it says (roles, skills, permissions, soul text, defaults)
  * takes a new version and a new artifact; a published artifact is not rewritten (installer/README.md).
  */
-export const DEFINITION_VERSION = '0.45.2';
+export const DEFINITION_VERSION = '0.45.3';
 
 const READ = { checks: 'read', statuses: 'read', metadata: 'read' } as const;
 
@@ -93,6 +93,8 @@ function roles(): FleetRole[] {
       // its default branch.
       github: { required: { ...READ, contents: 'write', pull_requests: 'write', issues: 'write', organization_projects: 'write', workflows: 'write', administration: 'write' }, optional: {} },
       secretRefs: githubAppSecrets('flow'),
+      // The Product Portal wakes her with a signed call when work stands still (docs/flow-handoff.md, "Lost wakes").
+      triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }],
     },
     {
       role: 'cody', identity: 'cody', name: 'Cody (Fleet Software Engineer)', required: true, kind: 'config-only',

@@ -14,6 +14,8 @@ export interface RunWatch {
   missingSince?: string;
   /** The start this record came from, while its outcome is unknown (start-attempts.ts). */
   scope?: string;
+  /** When Flo's tool found her next step in this run. She ends soon after, which a portal that cannot read runs does not see. */
+  stepAt?: string;
   /** The alert already raised, so one problem raises one alert. */
   alerted?: string;
 }
@@ -78,7 +80,8 @@ export function sawMissing<T extends WatchedRun>(run: T, who: string, now: numbe
   };
 }
 
-const at = (time: string): string => `${time.slice(0, 16).replace('T', ' ')} UTC`;
+const time = (text: string | undefined): number => Date.parse(text ?? '') || 0;
+const at = (text: string): string => `${text.slice(0, 16).replace('T', ' ')} UTC`;
 
 export interface RunAlert {
   kind: 'stuck' | 'lost' | 'unknown';
@@ -101,6 +104,10 @@ export function judgeRun<T extends WatchedRun>(run: T, who: string, now: number,
     if (run.state === 'unknown') {
       alert = { kind: 'unknown', key: `unknown:${watch.since}`, message: `${who} was asked to start at ${at(watch.since)} and the factory never confirmed it. Check ${who}'s runs in the factory.` };
     } else {
+      if (watch.stepAt && !(time(watch.readAt) > time(watch.stepAt))) {
+        const progress = `${who}'s run ${run.runId} found its next step at ${at(watch.stepAt)}. The portal has not read since whether it has ended.`;
+        return { run: run.progress === progress ? next : { ...next, progress } };
+      }
       const read = watch.readAt && now - Date.parse(watch.readAt) < 10 * 60_000;
       const message = read
         ? `${who}'s run ${run.runId} has been ${state} in the factory since ${at(watch.since)}.${state === 'BLOCKED_FOR_HUMAN' ? ` ${who} is waiting for a person.` : ''}`

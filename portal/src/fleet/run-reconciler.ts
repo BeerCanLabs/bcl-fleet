@@ -61,6 +61,8 @@ export interface RunReconcilerOptions {
   saveNoted?: () => Promise<void>;
   /** Reads what runs cost, at the end of each check. */
   costs?: () => Promise<void>;
+  /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
+  lostWork?: () => Promise<void>;
   onAlert?: (alert: RaisedAlert) => void | Promise<void>;
   log?: (line: string) => void;
   clock?: ReconcilerClock;
@@ -117,13 +119,14 @@ export class RunReconciler {
   /** One check of every unfinished run. A check in progress is shared, never doubled. Never throws. */
   check(): Promise<void> {
     this.going ??= this.checkAll()
-      .catch((e) => this.log(`Run checks: could not list runs (${e instanceof Error ? e.message : String(e)})`))
+      .catch((e) => this.log(`Run checks: stopped (${e instanceof Error ? e.message : String(e)})`))
       .finally(() => { this.going = undefined; });
     return this.going;
   }
 
   private async checkAll(): Promise<void> {
-    const todo = (await this.o.runs()).filter((t) => watched(t.run, this.clock.now()));
+    const listed = await this.o.runs().catch((e: unknown) => { this.log(`Run checks: could not list runs (${e instanceof Error ? e.message : String(e)})`); return []; });
+    const todo = listed.filter((t) => watched(t.run, this.clock.now()));
     // A few at a time, so one slow answer does not hold up the rest and the factory is not flooded.
     await Promise.all(Array.from({ length: 4 }, async () => {
       for (let t = todo.shift(); t; t = todo.shift()) {
@@ -143,6 +146,11 @@ export class RunReconciler {
       await this.o.costs?.();
     } catch (e) {
       this.log(`Run costs: could not be stored (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.lostWork?.();
+    } catch (e) {
+      this.log(`Lost work: could not be looked for (${e instanceof Error ? e.message : String(e)})`);
     }
   }
 
@@ -172,59 +180,64 @@ export function portalRuns(d: {
   /** Store a finished Archie run's maps, reading it as SERVICE_READER: the same functions a page view calls. */
   finishRun?: (run: ArchieRunRecord) => Promise<ArchieRunRecord>;
   finishRevision?: (record: ArchieRevisionRecord) => Promise<ArchieRevisionRecord>;
+  log?: (line: string) => void;
 }): () => Promise<TrackedRun[]> {
   return async () => {
     const out: TrackedRun[] = [];
     for (const productId of await d.registry.listIds()) {
-      const product = await d.registry.get(productId);
-      if (!product) continue;
-      const locks = d.locks.list(productId);
-      const own = product.flowRun;
-      const shared = (run: FlowRunRecord) => own && own.runId === run.runId && own.purpose === run.purpose;
-      const maps = locks.filter((l) => l.flow.runId || l.flow.state === 'unknown');
-      if (own && !maps.some((l) => shared(l.flow))) {
-        out.push({
-          productId, agent: 'Flo', about: own.purpose === 'map-handoff' ? 'an approved map' : 'onboarding the product', run: own,
-          read: async () => d.flow ? d.flow.refreshRun(own, SERVICE_READER, await d.registry.get(productId) ?? product) : own,
-          current: async () => (await d.registry.get(productId))?.flowRun ?? null,
-          save: async (run) => { await d.registry.recordFlowRun(productId, run as FlowRunRecord); },
-        });
-      }
-      for (const lock of maps) {
-        out.push({
-          productId, agent: 'Flo', about: `epic map ${lock.mapId}`, run: lock.flow,
-          read: async () => d.flow ? d.flow.refreshRun(lock.flow, SERVICE_READER) : lock.flow,
-          current: async () => d.locks.get(productId, lock.mapId)?.flow ?? null,
-          save: async (run) => {
-            d.locks.setFlow(productId, lock.mapId, run as FlowRunRecord);
-            // The go is recorded on the product too; keep the two alike.
-            const now = (await d.registry.get(productId))?.flowRun;
-            if (now && now.purpose === lock.flow.purpose && now.runId === lock.flow.runId) await d.registry.recordFlowRun(productId, run as FlowRunRecord);
-          },
-        });
-      }
-      for (const run of d.archieRuns.listForProduct(productId)) {
-        if (run.runner !== 'factory') continue;
-        const withStart = run.watch ? run : { ...run, watch: { since: run.submittedAt } };
-        out.push({
-          productId, agent: 'Archie', about: 'a submitted PRD', run: withStart,
-          read: async () => readArchie(d.archie, withStart, (next) => { d.archieRuns.put(next); }, d.finishRun),
-          current: async () => { const now = d.archieRuns.get(run.sessionId); return now && !now.watch ? { ...now, watch: withStart.watch } : now; },
-          save: async (next) => { d.archieRuns.put(next as ArchieRunRecord); },
-        });
-      }
-      for (const record of d.archieRevisions.listForProduct(productId)) {
-        const withStart = record.watch ? record : { ...record, watch: { since: record.sentAt } };
-        out.push({
-          productId, agent: 'Archie', about: `comments on ${record.mapId}`, run: withStart,
-          read: async () => readArchie(d.archie, withStart, (next) => { d.archieRevisions.put(next); }, d.finishRevision),
-          current: async () => { const now = d.archieRevisions.get(record.id); return now && !now.watch ? { ...now, watch: withStart.watch } : now; },
-          save: async (next) => { d.archieRevisions.put(next as ArchieRevisionRecord); },
-        });
-      }
+      // A product whose records cannot be read does not keep the others from being checked.
+      try { await add(productId, out); } catch (e) { (d.log ?? console.log)(`Run checks: the runs of ${productId} could not be listed (${e instanceof Error ? e.message : String(e)})`); }
     }
     return out;
   };
+  async function add(productId: string, out: TrackedRun[]): Promise<void> {
+    const product = await d.registry.get(productId);
+    if (!product) return;
+    const locks = d.locks.list(productId);
+    const own = product.flowRun;
+    const shared = (run: FlowRunRecord) => own && own.runId === run.runId && own.purpose === run.purpose;
+    const maps = locks.filter((l) => l.flow.runId || l.flow.state === 'unknown');
+    if (own && !maps.some((l) => shared(l.flow))) {
+      out.push({
+        productId, agent: 'Flo', about: own.purpose === 'map-handoff' ? 'an approved map' : 'onboarding the product', run: own,
+        read: async () => d.flow ? d.flow.refreshRun(own, SERVICE_READER, await d.registry.get(productId) ?? product) : own,
+        current: async () => (await d.registry.get(productId))?.flowRun ?? null,
+        save: async (run) => { await d.registry.recordFlowRun(productId, run as FlowRunRecord); },
+      });
+    }
+    for (const lock of maps) {
+      out.push({
+        productId, agent: 'Flo', about: `epic map ${lock.mapId}`, run: lock.flow,
+        read: async () => d.flow ? d.flow.refreshRun(lock.flow, SERVICE_READER) : lock.flow,
+        current: async () => d.locks.get(productId, lock.mapId)?.flow ?? null,
+        save: async (run) => {
+          d.locks.setFlow(productId, lock.mapId, run as FlowRunRecord);
+          // The go is recorded on the product too; keep the two alike.
+          const now = (await d.registry.get(productId))?.flowRun;
+          if (now && now.purpose === lock.flow.purpose && now.runId === lock.flow.runId) await d.registry.recordFlowRun(productId, run as FlowRunRecord);
+        },
+      });
+    }
+    for (const run of d.archieRuns.listForProduct(productId)) {
+      if (run.runner !== 'factory') continue;
+      const withStart = run.watch ? run : { ...run, watch: { since: run.submittedAt } };
+      out.push({
+        productId, agent: 'Archie', about: 'a submitted PRD', run: withStart,
+        read: async () => readArchie(d.archie, withStart, (next) => { d.archieRuns.put(next); }, d.finishRun),
+        current: async () => { const now = d.archieRuns.get(run.sessionId); return now && !now.watch ? { ...now, watch: withStart.watch } : now; },
+        save: async (next) => { d.archieRuns.put(next as ArchieRunRecord); },
+      });
+    }
+    for (const record of d.archieRevisions.listForProduct(productId)) {
+      const withStart = record.watch ? record : { ...record, watch: { since: record.sentAt } };
+      out.push({
+        productId, agent: 'Archie', about: `comments on ${record.mapId}`, run: withStart,
+        read: async () => readArchie(d.archie, withStart, (next) => { d.archieRevisions.put(next); }, d.finishRevision),
+        current: async () => { const now = d.archieRevisions.get(record.id); return now && !now.watch ? { ...now, watch: withStart.watch } : now; },
+        save: async (next) => { d.archieRevisions.put(next as ArchieRevisionRecord); },
+      });
+    }
+  }
 }
 
 async function readArchie<T extends WatchedRun>(runner: FactoryArchieRunner | null | undefined, run: T, store: (run: T) => void, finish?: (run: T) => Promise<T>): Promise<T> {

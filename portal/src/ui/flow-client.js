@@ -866,6 +866,8 @@
     return '';
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
+  function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
+  var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
   var letCodyWork = async function () {
     clearAnswers();
@@ -880,7 +882,8 @@
     if (key && NEXT_STEPS[key].go) return null;
     for (var i = 0; i < (ctx.readiness || []).length; i++) {
       var id = ctx.readiness[i].id;
-      if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowAgentJobs(); } };
+      if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowOnce('/portal-api/agent-jobs'); } };
+      if (id === 'flow-hook' && hasFlowHookAction()) return { label: FLOW_HOOK_LABEL, cls: 'primary', go: function () { return allowOnce('/portal-api/flow-hook'); } };
       if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
     }
     return null;
@@ -895,7 +898,8 @@
       list.push({ label: label, cls: 'primary', go: n.go || function () { say(n.text); readinessChips(); markAsk(); } });
     }
     var jobs = hasAgentJobsAction();
-    if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowAgentJobs(); } });
+    if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
+    if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (hasCodyAction()) list.push({ label: "Let Cody work in the products' repos", go: letCodyWork });
@@ -923,11 +927,12 @@
     markAsk();
   }
 
-  // The entries the readiness list shows, for every product at once (docs/agent-ci-jobs.md).
-  async function allowAgentJobs() {
+  // What the readiness list shows as missing, set up with the admin's own rights: the CI jobs of every product
+  // (docs/agent-ci-jobs.md), or the portal's own wake of Flo (docs/flow-handoff.md, "Lost wakes").
+  async function allowOnce(path) {
     if (busy) return;
     busy = true;
-    var r = await api('POST', '/portal-api/agent-jobs', {});
+    var r = await api('POST', path, {});
     busy = false;
     say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
     await refreshContext();

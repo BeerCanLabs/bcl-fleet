@@ -33,7 +33,7 @@ export async function factoryGateway(opts: { grants?: Grants } = {}) {
   const state = {
     key, keys: [key.jwk] as Array<Record<string, unknown>>, keysStatus: 200, keyReads: 0,
     /** Where the portal answers, base path included. */
-    portal: '', runs: new Map<string, string>(), grants: opts.grants,
+    portal: '', runs: new Map<string, string>(), runIds: new Map<string, string>(), grants: opts.grants,
     /** Answers every agent call with this instead of passing it on. */
     refuse: undefined as { status: number; error: string } | undefined,
     calls: [] as string[],
@@ -46,7 +46,8 @@ export async function factoryGateway(opts: { grants?: Grants } = {}) {
     if (!req.url?.startsWith(prefix + '/')) return answer(404, { error: 'not_found' });
     const path = req.url.slice(prefix.length);
     const body = await read(req);
-    const agent = state.runs.get(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    const [agent, runId] = [state.runs.get(token), state.runIds.get(token)];
     if (!agent) return answer(401, { error: 'invalid_run_token' });
     state.calls.push(`${agent} ${req.method} ${path}`);
     if (state.refuse) return answer(state.refuse.status, { error: state.refuse.error });
@@ -58,7 +59,7 @@ export async function factoryGateway(opts: { grants?: Grants } = {}) {
     if (!granted) return answer(403, { error: 'addon_action_not_granted' });
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !REMOVED.test(k))) as Record<string, string>;
     try {
-      const r = await fetch(state.portal + path, { method: req.method, headers: { ...headers, [ASSERTION_HEADER]: assertion(state.key, agent) }, redirect: 'manual', ...(body.length ? { body } : {}) });
+      const r = await fetch(state.portal + path, { method: req.method, headers: { ...headers, [ASSERTION_HEADER]: assertion(state.key, agent, runId ? { claims: { run_id: runId } } : {}) }, redirect: 'manual', ...(body.length ? { body } : {}) });
       res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/json' });
       res.end(Buffer.from(await r.arrayBuffer()));
     } catch { answer(502, { error: 'upstream_unreachable' }); }
@@ -69,9 +70,10 @@ export async function factoryGateway(opts: { grants?: Grants } = {}) {
     state, url, close: () => { server.closeAllConnections(); server.close(); },
     assertions: (now?: () => number) => new AgentAssertions({ issuer: ISSUER, audience: AUDIENCE, jwksUrl: `${url}/jwks`, agents: installedFleetAgents({ PORTAL_FLEET_COMPANY: 'acme' }), now }),
     /** What the factory puts in an agent's run. */
-    run(agent: string) {
+    run(agent: string, runId?: string) {
       const token = `run-${randomUUID()}`;
       state.runs.set(token, agent);
+      if (runId) state.runIds.set(token, runId);
       return { FACTORY_RUN_TOKEN: token, FACTORY_GATEKEEPER_EGRESS_URL: `${url}/egress`, FACTORY_ADDON_FLEET_URL: `${url}/egress/addons/fleet` };
     },
   };

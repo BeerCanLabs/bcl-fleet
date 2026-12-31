@@ -145,6 +145,42 @@ function branchCheckFor(p: Product): { payload: { branchCheck?: { repos: string[
   };
 }
 
+/** What Flo is told about an approved map: at a go, and when the portal wakes her again for it. */
+function approvedMapInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; go: { by: string; at: string; again?: true }; message: string }): Record<string, unknown> {
+  const p = o.product;
+  const repo = p.repos?.[0] ?? '';
+  return {
+    event: { type: 'phase-start', ...(repo ? { repo } : {}), product: p.productId },
+    source: 'product-portal',
+    go: o.go,
+    product: productContext(p),
+    map: {
+      id: o.mapId,
+      revision: o.revision,
+      ...(o.approvedBy ? { approvedBy: o.approvedBy } : {}),
+      ...(o.approvedRole ? { role: o.approvedRole } : {}),
+      ...(o.lockedAt ? { lockedAt: o.lockedAt } : {}),
+      ...(o.data !== undefined ? { data: o.data } : {}),
+    },
+    message: o.message,
+  };
+}
+
+/** A map too large for one wake is named without its content: her tool reads the approved map from the portal. */
+const fitted = (input: Record<string, unknown>): Record<string, unknown> =>
+  (!wakeFits(input) && rec(input.map).data !== undefined ? { ...input, map: { ...rec(input.map), data: undefined } } : input);
+
+/** The same as a go, for when the work stands still. It names who told Flo to go, and carries nobody's rights. */
+export function goAgainInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; by: string; at: string }): Record<string, unknown> {
+  const { by, at, ...map } = o;
+  const input = fitted(approvedMapInput({
+    ...map, go: { by, at, again: true },
+    message: `Nothing has happened for a while on epic map ${o.mapId} revision ${o.revision} for ${o.product.name}, so the Product Portal wakes you again by itself. ${o.approvedBy} approved the map and ${by} told Flo to go. Please look at what is there and take the next step.`,
+  }));
+  assertNoSecrets(input);
+  return input;
+}
+
 const NO_ACCESS_HELP = 'Either GitHub could not be asked, or no one who may write to the repo has posted the code in a new issue there. ' +
   "Flo's GitHub App must be installed on the repo, and its issues must be turned on. Check again, get a new code, or use another repo.";
 
@@ -326,8 +362,7 @@ export class FactoryFlowRunner implements FlowRunner {
     if (!auth.principal || !auth.sessionId)
       throw new FlowRunError('Starting a Flo run needs the signed-in person\'s factory authorization.');
     assertNoSecrets(input);
-    // A map too large for one wake is named without its content: her tool reads the approved map from the portal.
-    if (!wakeFits(input) && rec(input.map).data !== undefined) input = { ...input, map: { ...rec(input.map), data: undefined } };
+    input = fitted(input);
     if (!wakeFits(input)) return this.failure(by, 'Flo was not started.', 'What the portal has to tell Flo is more than the factory gives an agent at once (200,000 characters).');
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
@@ -638,24 +673,14 @@ export class FactoryFlowRunner implements FlowRunner {
   async takeOverApprovedMap(input: MapHandoffInput): Promise<FlowRunRecord> {
     const p = input.product;
     const data = this.o.mapData?.(p.productId, input.mapId, input.revision);
-    const repo = p.repos?.[0] ?? '';
     // Rules on GitHub change, so she looks again at each go.
     const look = branchCheckFor(p);
     const payload = {
       ...look.payload,
-      event: { type: 'phase-start', ...(repo ? { repo } : {}), product: p.productId },
-      source: 'product-portal',
-      go: { by: input.authorization.principal, at: new Date(this.now()).toISOString() },
-      product: productContext(p),
-      map: {
-        id: input.mapId,
-        revision: input.revision,
-        ...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
-        ...(input.approvedRole ? { role: input.approvedRole } : {}),
-        ...(input.lockedAt ? { lockedAt: input.lockedAt } : {}),
-        ...(data !== undefined ? { data } : {}),
-      },
-      message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} in the Product Portal and told Flo to go. Please build and deploy the product from it.`,
+      ...approvedMapInput({
+        ...input, data, go: { by: input.authorization.principal, at: new Date(this.now()).toISOString() },
+        message: `${input.authorization.principal} approved epic map ${input.mapId} revision ${input.revision} for ${p.name} in the Product Portal and told Flo to go. Please build and deploy the product from it.`,
+      }),
     };
     const marks: Partial<FlowRunRecord> = { purpose: 'map-handoff', ...look.mark };
     const run = await this.wake(input.authorization, payload, 'go', `go:${p.productId}:${input.mapId}:r${input.revision}`, marks);

@@ -23,7 +23,7 @@ import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-
 import { KeptFileError } from './kept-file.ts';
 import { FileStoryBoard, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
-import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace } from './stories/routes.ts';
+import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, storyKey } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
 import { costAgentsFrom, FactoryCosts, runCostsItem } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
@@ -41,7 +41,7 @@ import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
-import { portalRuns, reconcilerSettings, RunReconciler, type RaisedAlert, type ReconcilerSettings } from './fleet/run-reconciler.ts';
+import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
 import { endedWithoutWork, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
@@ -101,6 +101,8 @@ import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/setti
 import { ThanosSwitches, ThanosSwitchNotWrittenError } from './setup/thanos-switch.ts';
 import { fillSettings, repoCreationRefusal, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import type { FactoryRead } from './setup/factory-prices.ts';
+import { keptText } from './secrets/kept.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
@@ -143,7 +145,7 @@ interface BillingStoreLike {
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion, sameRepo } from './setup/repo-ownership.ts';
 import { maybeOldSkills } from './setup/skill-versions.ts';
-import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
+import { applyRunState, type FactoryFlowRunner, flowAgentIdFromEnv, goAgainInput, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
 import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
@@ -152,7 +154,7 @@ import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
 import { matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
-import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, type FleetAgent } from './agent-assertion.ts';
+import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, installedFleetAgents, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
@@ -165,10 +167,12 @@ import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEp
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
-import { goPanel, withGoPanel } from './maps/go-panel.ts';
+import { goPanel, standsStill, withGoPanel, type MapWatchView } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
-import { mapProgress, mapTitle } from './maps/progress.ts';
+import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
+import { LostWork, isLive, type MapFacts, type WakeAnswer } from './fleet/lost-work.ts';
+import { FlowHook } from './setup/flow-hook.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
 import { changesMap, draftMapId, listProductMaps, resolveProductMap } from './maps/resolve.ts';
@@ -265,7 +269,9 @@ export interface PortalDeps {
   /** Starts with no certain outcome (docs/flow-handoff.md, section 6). */
   startAttempts?: StartAttempts;
   /** Background run checks (section 7). They run while the portal listens. */
-  runChecks?: ReconcilerSettings & { onAlert?: (alert: RaisedAlert) => void };
+  runChecks?: ReconcilerSettings & { onAlert?: (alert: RaisedAlert) => void; clock?: ReconcilerClock };
+  /** Where lost work and the secret of Flo's webhook are kept (fleet/lost-work.ts, setup/flow-hook.ts). Default: in memory. */
+  lostWorkDir?: string;
   comments?: MapCommentStore;
   revisions?: MapRevisionStore;
   locks?: MapLockStore;
@@ -299,6 +305,16 @@ export interface PortalDeps {
    */
   devTypedLogin?: boolean;
 }
+/** The map, the epics and the stories that an agent's request names. */
+function storiesIn(said: unknown): { map?: string; epics: number[]; stories: unknown[] } {
+  const b = (said && typeof said === 'object' ? said : {}) as { map?: unknown; story?: unknown; stories?: unknown };
+  const list = [b.story, ...(Array.isArray(b.stories) ? b.stories : [])];
+  const part = (s: unknown) => (s && typeof s === 'object' ? s : {}) as { story?: unknown; markdown?: unknown; header?: { epic?: unknown } };
+  // The Ready check is asked with the text of an issue, whose header names its epic.
+  const epic = (s: unknown) => Number(/(\d+)["']?\s*$/.exec(String(part(s).header?.epic ?? /^epic:.*$/m.exec(String(part(s).markdown ?? '').slice(0, 4_000))?.[0] ?? ''))?.[1]);
+  return { ...(typeof b.map === 'string' ? { map: b.map } : {}), epics: list.map(epic).filter(Boolean), stories: list.map((s) => part(s).story ?? s) };
+}
+
 const FORM = readFileSync(new URL('./ui/registration.html', import.meta.url), 'utf8');
 const MODULE_OFF: StartedFleet = {
   modules: new Map(),
@@ -1280,9 +1296,110 @@ export function createPortal(deps: PortalDeps) {
     const begun = new Set(stories.list(productId).filter((s) => s.state !== 'released').map((s) => s.story));
     return demoRecords.get(productId).links.some((l) => l.map === mapId && begun.has(l.story));
   };
-  /** Flo may be told to go: she was not started, it failed, or she ended and no story of the map is being built or done. */
-  const mayGo = (productId: string, mapId: string, lock: MapLock): boolean =>
-    mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId));
+  /** What a story can say it waits for when that is an agent: its name, its role or its id. */
+  const agentNames = new Set([
+    ...['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].flatMap((role) => [role, isFactoryFlowRunner(flowRunner) ? flowRunner.flowAgentId.replace(/flow$/, role) : role]),
+    'flo', ...installedFleetAgents().keys(),
+  ].map((name) => name.toLowerCase()));
+  const clockNow = () => (deps.runChecks?.clock ?? systemClock).now();
+  /** What is known about the map's work, when Flo was told to go and nothing else is in the way of waking her. */
+  const mapFacts = async (productId: string, mapId: string): Promise<MapFacts | null> => {
+    const lock = locks.get(productId, mapId);
+    const product = lock && (lock.flow.runId || lock.flow.state === 'unknown') ? await deps.registry.get(productId) : null;
+    if (!lock || !product || (product.reposToProve?.length && !product.repos.length)) return null;
+    const maps = approvedMaps(productId);
+    const map = currentMaps(maps).find((m) => m.mapId === mapId);
+    if (!map || (map.contentHash && hashContent(map.data) !== map.contentHash)) return null;
+    const all = stories.list(productId);
+    const records = currentRecords(demoRecords.get(productId), maps);
+    const planned = planMap(map, all, records);
+    const mine = new Set(records.links.filter((l) => l.map === mapId).map((l) => l.story));
+    const own = all.filter((s) => mine.has(s.story));
+    const review = lock.epicIssue === undefined ? null : epicReviews.get(productId, lock.epicIssue);
+    return {
+      productId, mapId, flow: lock.flow, ...(product.flowRun ? { productRun: product.flowRun } : {}),
+      demos: [...planned.demos.values()], needs: planned.needs, stories: own,
+      progress: [
+        lock.lockedAt, ...own.flatMap((s) => [s.startedAt, s.updatedAt]), ...(review ? [review.recordedAt] : []),
+        ...[...records.changes, ...records.checks, ...records.signOffs].filter((x) => x.map === mapId).map((x) => x.at),
+      ],
+      heard: [...own.flatMap((s) => (s.checkedAt ? [s.checkedAt] : [])), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
+      agents: agentNames,
+      checkAfterMinutes: resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).stories.check_after_minutes,
+    };
+  };
+  const flowHook = factoryUrl && deps.runChecks && deps.runChecks.intervalMs > 0 && isFactoryFlowRunner(flowRunner)
+    ? new FlowHook({ factoryUrl, dataDir: deps.lostWorkDir, now: clockNow, ...factoryFetchOpt }) : null;
+  // Also where the portal cannot wake Flo: the map's page says that the work stands still.
+  const lostWork = isFactoryFlowRunner(flowRunner) ? new LostWork({
+    dataDir: deps.lostWorkDir, now: clockNow, log: (line) => console.log(line),
+    ready: () => Boolean(flowHook?.ready()),
+    maps: async () => {
+      const out: MapFacts[] = [];
+      for (const productId of await deps.registry.listIds()) {
+        const failed = (what: string, e: unknown) => console.log(`Lost work: ${what} could not be looked at (${e instanceof Error ? e.message : String(e)})`);
+        try {
+          for (const { mapId } of locks.list(productId)) {
+            try {
+              const facts = await mapFacts(productId, mapId);
+              if (facts) out.push(facts);
+            } catch (e) { failed(`${mapId} of ${productId}`, e); }
+          }
+        } catch (e) { failed(productId, e); }
+      }
+      return out;
+    },
+    wake: (map, at) => wakeForMap(map, at),
+  }) : null;
+  const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, forGo = false): Promise<WakeAnswer> => productLock.run(productId, async () => {
+    const [lock, product] = [locks.get(productId, mapId), await deps.registry.get(productId)];
+    // A person's go, or a repo that is being set up, comes first.
+    if (!lock || !product || lock.flow.runId !== flow.runId || (!forGo && goInFlight.has(`${productId}::${mapId}`)) || githubRepoSetup?.busy(productId)) return { kind: 'not-sent' as const };
+    let input: Record<string, unknown>;
+    try {
+      input = goAgainInput({
+        product, mapId, revision: lock.revision, approvedBy: lock.approvedBy, approvedRole: lock.role, lockedAt: lock.lockedAt,
+        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at,
+      });
+    } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
+    const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`);
+    if (answer.kind !== 'started' || !answer.runId) return answer;
+    const started: FlowRunRecord = applyRunState({
+      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true,
+    }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow());
+    locks.setFlow(productId, mapId, started);
+    // The go is recorded on the product too, unless Flo was started for something else since.
+    if (product.flowRun?.purpose === 'map-handoff' && product.flowRun.runId === flow.runId) await deps.registry.recordFlowRun(productId, started);
+    return answer;
+  });
+  /** What the portal does about a map whose work stands still, for its page and for a go. */
+  const watchOf = async (productId: string, mapId: string): Promise<MapWatchView | null> => {
+    const facts = lostWork ? await mapFacts(productId, mapId) : null;
+    if (!lostWork || !facts) return null;
+    const broken = Boolean(flowHook?.broken());
+    return { standing: lostWork.standing(facts), wakes: Boolean(flowHook?.ready()) && !broken, seesRuns: Boolean(serviceToken?.()), broken };
+  };
+  /** An agent asked or said something about these maps: the one that is named, that of an epic, or those of the stories. */
+  const heard = async (productId: string, about: { map?: string; epics?: number[]; stories?: unknown[] }): Promise<void> => {
+    if (!lostWork) return;
+    try {
+      const maps = new Set<string>();
+      if (about.map) maps.add(about.map);
+      if (about.epics?.length) for (const l of locks.list(productId)) if (l.epicIssue && about.epics.includes(l.epicIssue)) maps.add(l.mapId);
+      if (about.stories?.length) {
+        const repos = (await deps.registry.get(productId))?.repos ?? [];
+        const keys = new Set(about.stories.map((s) => storyKey(s, repos)));
+        for (const l of currentRecords(demoRecords.get(productId), approvedMaps(productId)).links) if (keys.has(l.story)) maps.add(l.map);
+      }
+      for (const mapId of maps) if (locks.get(productId, mapId)) lostWork.hear({ productId, mapId });
+    } catch (e) { console.log(`Lost work: a call about ${productId} was not noted (${e instanceof Error ? e.message : String(e)})`); }
+  };
+  /** Flo may be told to go: she was not started, it failed, she ended and no story of the map is being built or done, or it is a person's turn. */
+  const mayGo = async (productId: string, mapId: string, lock: MapLock): Promise<boolean> => {
+    if (mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId))) return true;
+    const watch = await watchOf(productId, mapId);
+    return Boolean(watch && standsStill(watch)) && !isLive(lock.flow, clockNow());
+  };
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -1516,6 +1633,7 @@ export function createPortal(deps: PortalDeps) {
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
+      if (agent && params.product) await heard(params.product, { map: params.map, epics: [Number(params.epic)] });
       if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
@@ -1566,21 +1684,34 @@ export function createPortal(deps: PortalDeps) {
     const cody = found.agents.find((x) => x.role === 'cody')!;
     return allowWorkspace((method, path, body) => factory.request(by, method, path, body), cody.id, repos);
   };
+  /** Lets the portal wake Flo when work stands still, with this person's rights. Null when it can, else why not. */
+  const setUpFlowHook = async (by: PortalSession, again = false): Promise<string | null> => {
+    if (!flowHook || !appSetupFactory || (!again && flowHook.ready() && !flowHook.broken())) return null;
+    try {
+      const flow = await appSetupFactory.agentIdFor(by, 'flow');
+      if ('problem' in flow) return flow.problem.replace(/\.$/, '');
+      const why = await flowHook.setUp(flow.id, (method, path, body) => appSetupFactory.request(by, method, path, body));
+      if (!why) lostWork?.tryAgain();
+      return why;
+    } catch { return 'the portal could not keep the secret in its data folder'; }
+  };
   /** What adding a product needs in the agents' policies, as the person who added it: Cody's repos and the CI jobs. False when something is missing. */
   const allowAgents = async (by: PortalSession, product: Product): Promise<boolean> => {
     if (!appSetupFactory || !product.repos.length) return true;
-    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product)]);
+    const [cody, jobs] = await Promise.all([allowCody(by, product.repos), allowJobsFor(by, product), setUpFlowHook(by)]);
     return cody.state === 'ready' && jobs;
   };
+  const flowHookItem = (flow: string, read: FactoryRead) =>
+    (flowHook ?? new FlowHook({ factoryUrl: factoryUrl! })).item(flow, read, Boolean(flowHook), Boolean(serviceToken?.()));
   // Thanos and Tessa are checked against the fleet's test product, not the product teams' products.
   const readinessFor = async (st: typeof settings, session: PortalSession | null = null, deadline = setupDeadline): Promise<ReadinessItem[]> => {
     const items = fleetReadiness(st, deps.apps);
     const testProduct = await fleetTestProduct();
     const [real, fleet] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
-      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }) ?? null,
+      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }, flowHookItem) ?? null,
     ]);
-    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
+    return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)
       : fleet && i.id === 'agents' ? fleet.agents : fleet && i.id === 'finley' ? fleet.finley
       : fleet && i.id === 'github-apps' ? fleet.githubApps : fleet && i.id === 'github-org' ? fleet.githubOrg : i));
   };
@@ -2021,6 +2152,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
           return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
+        }
+        // Lets the portal wake Flo when work stands still (docs/flow-handoff.md, "Lost wakes"). The secret is made here and shown nowhere.
+        if (url.pathname === '/portal-api/flow-hook' && req.method === 'POST') {
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          if (!flowHook) return send(res, 200, { message: 'This portal does not look after runs by itself, so there is nothing to set up.' });
+          setupReads.forget(session.id + ' ');
+          const problem = await setUpFlowHook(session, true);
+          setupReads.forget(session.id + ' ');
+          return problem ? send(res, 502, { message: `Lost work is not picked up by itself yet: ${problem}.` })
+            : send(res, 200, { message: 'Done. When work stands still, the portal now wakes Flo again by itself.' });
         }
         // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
         if (url.pathname === '/portal-api/cody-repos') {
@@ -2480,6 +2621,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
             factoryRunner: isFactoryFlowRunner(flowRunner),
             workBegun: workBegun(product.productId, mapId),
+            watch: await watchOf(product.productId, mapId),
+            now: clockNow(),
           });
           return html(res, 200, withGoPanel(shownPage, panel));
         } catch (err) {
@@ -3248,7 +3391,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             productId: id,
             mapId,
             revision: lock.revision,
-            alreadyStarted: !mayGo(id, mapId, lock),
+            alreadyStarted: !(await mayGo(id, mapId, lock)),
             flow: lock.flow,
             runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
             href: back,
@@ -3260,7 +3403,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const lock = locks.get(id, mapId);
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-        const already = !mayGo(id, mapId, lock);
+        let already = !(await mayGo(id, mapId, lock));
         if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
@@ -3268,9 +3411,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (githubRepoSetup?.busy(id)) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
           // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
           if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
+          const open = lostWork ? await mapFacts(id, mapId) : null;
+          if (open) await lostWork!.finishOpen(open, (map, at) => wakeForMap(map, at, true)).catch(() => {});
           const run = await productLock.run(id, async () => {
             if (githubRepoSetup?.busy(id)) return null;
-            const started = flowRunner.takeOverApprovedMap
+            // The portal may have woken her by itself meanwhile.
+            const now = locks.get(id, mapId);
+            if (now && !(await mayGo(id, mapId, now))) { already = true; return now.flow; }
+            const run = flowRunner.takeOverApprovedMap
               ? await flowRunner.takeOverApprovedMap({
                 product: await deps.registry.get(id) ?? product,
                 mapId,
@@ -3287,13 +3435,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 failure: 'No harness is configured to start a Flo run.',
                 startedBy: actor,
               };
+            const started: FlowRunRecord = lostWork ? { ...run, goAt: new Date(clockNow()).toISOString() } : run;
             locks.setFlow(id, mapId, started);
             await deps.registry.recordFlowRun(id, started);
             return started;
           });
           if (!run) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
           flow = run;
-          await allowJobsFor(session, await deps.registry.get(id));
+          await Promise.all([allowJobsFor(session, await deps.registry.get(id)), setUpFlowHook(session)]);
         } else if (flowRunner.refreshRun) {
           flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
           locks.setFlow(id, mapId, flow);
@@ -3594,6 +3743,23 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!lock && found?.map.kind !== 'epic-map') return send(res, 404, { error: 'map_not_found' });
         return send(res, 200, mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data));
       }
+      // What Flo's tool found to be the next step, so that the portal knows when a person has to decide.
+      if (req.method === 'POST' && parts[3] === 'map-steps' && parts.length === 5) {
+        const mapId = parts[4] ?? '';
+        const lock = locks.get(id, mapId);
+        if (!lock) return send(res, 404, { error: 'map_not_approved' });
+        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown } | null;
+        if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
+          return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
+        }
+        lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said') });
+        // The factory signs which run is calling: this one is about to end, which a portal without a token cannot read.
+        if (caller?.kind === 'agent' && caller.run === lock.flow.runId && isUnfinished(lock.flow.state)) {
+          const now = new Date(clockNow()).toISOString();
+          locks.setFlow(id, mapId, { ...lock.flow, watch: { ...(lock.flow.watch ?? { since: now }), stepAt: now } });
+        }
+        return send(res, 200, { recorded: Boolean(lostWork) });
+      }
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
@@ -3606,7 +3772,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, { productId: id, version: v.version, ...(notices.length ? { notices } : {}) });
       }
       if (parts[3] === 'stories') {
-        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: () => body(req), progress: { store: demoRecords, maps: () => approvedMaps(id) }, ...(factoryCosts?.on ? { ranFor: async (run: string, story: string) => { await sayRanFor(id, run, { story }); } } : {}) });
+        const answer = await answerStories(stories, runCosts, { method: req.method ?? '', path: parts.slice(4), product, config, body: async () => { const said = await body(req); if (agent) await heard(id, storiesIn(said)); return said; }, progress: { store: demoRecords, maps: () => approvedMaps(id) }, ...(factoryCosts?.on ? { ranFor: async (run: string, story: string) => { await sayRanFor(id, run, { story }); } } : {}) });
         return send(res, answer.status, answer.body);
       }
       if (req.method === 'POST' && parts[3] === 'review-rounds') {
@@ -3629,6 +3795,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, await validateRepos(inspectorFor(req, setupDeadline), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as { stories?: unknown };
+        if (agent) await heard(id, storiesIn(input));
         try { grooming.peek(id); } catch { /* as for items */ }
         const results = checkReady(input.stories, { productId: id, config, team: product.team ?? [] }, {
           approvals, reviews: epicReviews,
@@ -3701,6 +3868,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
     const checks = new RunReconciler({
       runs: trackedRuns,
       ...(factoryCosts ? { costs: () => factoryCosts.check() } : {}),
+      ...(lostWork ? { lostWork: () => lostWork.check() } : {}),
+      ...(deps.runChecks.clock ? { clock: deps.runChecks.clock } : {}),
       canRead: () => Boolean(deps.runChecks!.serviceToken()),
       saveNoted: async () => {
         // Each on its own, so that one that fails does not keep the others from being stored.
@@ -3796,6 +3965,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     repoOwnership: new RepoOwnership({ dataDir }),
     startAttempts: new StartAttempts({ dataDir }),
     runChecks: reconcilerSettings(process.env),
+    lostWorkDir: dataDir,
     // Grooming records, items and recorded approvals are kept in the data folder, so a restart keeps them
     // (docs/guided-setup.md, "Grooming records and recorded approvals survive a portal restart").
     ...(() => {

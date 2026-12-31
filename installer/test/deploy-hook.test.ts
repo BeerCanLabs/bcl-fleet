@@ -1,15 +1,18 @@
-// The install gives Thanos the webhook that a failed CI/CD deploy calls (docs/it/install-path.md, "Thanos's deploy hook").
+// The install gives Thanos the webhook that a failed CI/CD deploy calls, and Flo the one that the Product Portal calls
+// (docs/it/install-path.md, "Thanos's deploy hook" and "Flo's hook").
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runFleet, type CommandCtx } from '../src/command.ts';
 import { buildDefinition, validateDefinition } from '../src/definition.ts';
-import { DEPLOY_HOOK_SECRET } from '../../thanos/src/deploy-hook.ts';
+import { DEPLOY_HOOK_SECRET, FLOW_HOOK_SECRET } from '../../thanos/src/deploy-hook.ts';
+import { FlowHook } from '../../portal/src/setup/flow-hook.ts';
 import { deployHookItem } from '../../portal/src/setup/deploy-hook-item.ts';
 import { TEST_PORTAL_IMAGE, type FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 import { captureIo, tempHome, withFactory } from './helpers.ts';
 
 const HOOK = [{ type: 'webhook', secretRef: DEPLOY_HOOK_SECRET }];
+const FLOW_HOOK = [{ type: 'webhook', secretRef: FLOW_HOOK_SECRET }];
 const SETTINGS = '/api/v1/agents/acme-thanos/settings';
 const INSTALL = ['install', '--yes', '--portal-image', TEST_PORTAL_IMAGE];
 type Run = (...args: string[]) => Promise<{ code: number; text: string }>;
@@ -26,9 +29,9 @@ async function withFleet(opts: FakeFactoryOptions, work: (f: FakeFactory, run: R
 }
 const settingsWrites = (f: FakeFactory) => f.writes.filter((w) => w.method === 'PUT' && w.path === SETTINGS).length;
 
-test('only Thanos has a webhook in the definition, and a trigger that is not a named webhook is refused', () => {
+test('only Flo and Thanos have a webhook in the definition, and a trigger that is not a named webhook is refused', () => {
   const def = buildDefinition({ commit: 'abcdef1' });
-  assert.deepEqual(def.roles.filter((r) => r.triggers).map((r) => [r.role, r.triggers]), [['thanos', HOOK]]);
+  assert.deepEqual(def.roles.filter((r) => r.triggers).map((r) => [r.role, r.triggers]), [['flow', FLOW_HOOK], ['thanos', HOOK]]);
   for (const bad of [{ type: 'cron', secretRef: 'X' }, { type: 'webhook', secretRef: 'the value itself' }, { type: 'webhook' }]) {
     const roles = def.roles.map((r) => (r.role === 'thanos' ? { ...r, triggers: [bad] } : r));
     assert.match(validateDefinition({ ...def, roles }).join(), /a trigger is a webhook/, JSON.stringify(bad));
@@ -41,7 +44,9 @@ test('an install sets the webhook once and says in plain steps where its secret 
     assert.match(plan.text, /not on the factory yet/);
     const first = await run(...INSTALL);
     assert.deepEqual(f.agents.get('acme-thanos')!.triggers, HOOK);
-    assert.ok([...f.agents.values()].every((a) => a.id === 'acme-thanos' || !a.triggers), 'nobody else gets one');
+    assert.ok([...f.agents.values()].every((a) => ['acme-thanos', 'acme-flow'].includes(a.id) || !a.triggers), 'nobody else gets one');
+    assert.deepEqual(f.agents.get('acme-flow')!.triggers, FLOW_HOOK);
+    assert.match(first.text, /open step {2}acme-flow: the webhook is set and waits for its secret\. Until then lost work waits[^\n]*\n\s+1\. In the Product Portal, open fleet setup/);
     assert.match(first.text, /open step {2}acme-thanos: the webhook is set and waits for its secret/);
     assert.match(first.text, /1\. Make a secret[^\n]*\n\s+2\. In the Agent Factory, open the credentials page of acme-thanos[^\n]*\n\s+3\. Store the same value[^\n]*\n\s+4\. Have the product's CI\/CD job created again/);
     const writes = settingsWrites(f);
@@ -110,5 +115,21 @@ test('fleet setup in the portal says when the secret is missing, where it goes, 
     assert.match((await deployHookItem('acme-thanos', read)).detail, /has no webhook on the factory yet\. A factory admin runs factory fleet upgrade/);
     assert.equal((await deployHookItem('acme-thanos', async () => null)).state, 'not-checked');
     assert.equal((await deployHookItem('acme-thanos', async (p) => (/credentials/.test(p) ? { status: 403, body: {} } : { status: 200, body: { settings: { triggers: HOOK } } }))).state, 'not-checked');
+  });
+});
+
+test('the portal makes the secret of Flo\'s webhook on the factory the install set up, and both then say ready', async () => {
+  await withFleet({}, async (f, run) => {
+    const ask = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(f.url + path, { method, headers: { authorization: 'Bearer test-token', 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: r.status, body: await r.json() as unknown };
+    };
+    await run(...INSTALL);
+    const hook = new FlowHook({ factoryUrl: f.url });
+    const before = await hook.item('acme-flow', (p) => ask('GET', p), true);
+    assert.equal(before.canAllow, true, before.detail);
+    assert.equal(await hook.setUp('acme-flow', ask), null);
+    assert.equal((await hook.item('acme-flow', (p) => ask('GET', p), true)).state, 'ready');
+    assert.match((await run('status')).text, /ready {2}acme-flow: the Product Portal wakes it by itself/);
   });
 });

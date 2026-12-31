@@ -2,6 +2,7 @@
 // Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
 import { endedWithoutWork, mayStartAgain } from '../fleet/run-watch.ts';
+import { isLive, type Standing } from '../fleet/lost-work.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapLock } from './lock.ts';
 
@@ -17,6 +18,47 @@ function approvedLine(lock: MapLock): string {
   return `<p id="flow-go-approved"><strong>This map is approved.</strong>${lock.approvedBy ? ` ${escapeHtml(lock.approvedBy)} approved revision ${lock.revision}${when}.` : ''} Nobody has to approve it again.</p>`;
 }
 
+/** Nothing goes on by itself, or not surely: a person may tell Flo to go. */
+export const standsStill = ({ standing: s, wakes }: MapWatchView): boolean =>
+  s.state === 'stopped' || s.state === 'old' || (s.still && (s.state === 'person' || !wakes || Boolean(s.refused)));
+
+const when = (at: string): string => `<time datetime="${escapeHtml(at)}">${escapeHtml(at.slice(0, 16).replace('T', ' '))} UTC</time>`;
+
+/** What the portal does by itself about a map whose work stands still (docs/flow-handoff.md, "Lost wakes"). */
+export interface MapWatchView {
+  standing: Standing;
+  /** The portal can wake Flo by itself. */
+  wakes: boolean;
+  /** It has a token to read runs with. */
+  seesRuns: boolean;
+  /** The factory has refused for so long that it has to be set up again. */
+  broken?: boolean;
+}
+
+const GO = 'Press Tell Flo to go: she looks at what is there and takes the next step from it.';
+
+function standingLines(view: MapWatchView): string[] {
+  const s = view.standing, { refused } = s;
+  if (s.state === 'finished') return [];
+  const lines: string[] = [];
+  const said = s.said ? ` Flo last said: ${escapeHtml(s.said.why)}` : '';
+  if (s.state === 'person' && s.said?.do === 'tell_team') lines.push(`<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.said.at)}. Flo said: ${escapeHtml(s.said.why)}</p>`);
+  else if (s.state === 'stopped') {
+    lines.push(`<p id="flow-stopped"><strong>The work on this map stands still.</strong> Nothing has happened since ${when(s.since)}. The portal woke Flo ${s.wakes} times and nothing moved, so it stopped.${said}</p>`
+      + '<p>What you can do: look at the last runs of Flo and the other agents in the factory, and put right what ended them. Then press Tell Flo to go: she takes the next step from what is there.</p>');
+  } else if (standsStill(view)) {
+    const why = s.state === 'person' ? 'What is left waits for a person; the demos above say for whom. When that is done and the work does not go on, press Tell Flo to go.'
+      : `${s.state === 'old' ? 'After a week the portal does not wake Flo by itself. ' : view.wakes ? '' : 'This portal cannot wake Flo by itself. '}${GO}`;
+    lines.push(`<p id="flow-still"><strong>Nothing has happened on this map since ${when(s.since)}.</strong>${said} ${why}</p>`);
+  }
+  if (refused) {
+    lines.push(`<p id="flow-refused">The portal could not wake Flo by itself at ${when(refused.at)}: ${view.broken
+      ? 'the factory has not accepted its calls for over an hour. A fleet admin sets it up again in fleet setup. The portal goes on trying' : escapeHtml(refused.why)}.</p>`);
+  }
+  if (!view.seesRuns && lines.length) lines.push('<p>This portal cannot see whether a run of Flo\'s is still going. The factory shows it.</p>');
+  return lines;
+}
+
 export function goPanel(opts: {
   productId: string;
   mapId: string;
@@ -25,11 +67,15 @@ export function goPanel(opts: {
   factoryRunner: boolean;
   /** A story of this map is being built or done. */
   workBegun: boolean;
+  /** Null: Flo does not run in the factory, or this map does not count now. */
+  watch?: MapWatchView | null;
+  now?: number;
 }): string {
   const flow = opts.lock.flow;
   const action = `/api/products/${encodeURIComponent(opts.productId)}/maps/${encodeURIComponent(opts.mapId)}/go`;
   const idle = endedWithoutWork(flow, opts.workBegun);
-  const started = !mayStartAgain(flow) && !idle;
+  const still = Boolean(opts.watch && standsStill(opts.watch)) && !isLive(flow, opts.now ?? Date.now());
+  const started = !mayStartAgain(flow) && !idle && !still;
   const waiting = !flow.runId && flow.state !== 'failed' && flow.state !== 'unknown';
   const lines = [approvedLine(opts.lock)];
   if (waiting) {
@@ -39,7 +85,8 @@ export function goPanel(opts: {
     if (flow.result) lines.push(`<p>${escapeHtml(flow.result)}</p>`);
     if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
   }
-  if (idle) lines.push('<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. When nothing has come after half an hour, press Tell Flo to go: she looks at what is there and takes the next step from it.</p>');
+  if (idle && !still) lines.push(`<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. ${opts.watch?.wakes && !opts.watch.standing.refused ? 'When nothing has happened for an hour, the portal wakes Flo again by itself. You can also press Tell Flo to go' : 'When nothing has come after an hour, press Tell Flo to go'}: she looks at what is there and takes the next step from it.</p>`);
+  if (opts.watch) lines.push(...standingLines(opts.watch));
   if (!started && opts.canGo) {
     lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">Tell Flo to go</button></form>`);
   } else if (!started) {
