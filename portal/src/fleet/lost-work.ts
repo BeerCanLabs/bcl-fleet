@@ -220,9 +220,11 @@ export class LostWork {
       this.attempt(map, () => { if (this.standing(map).state === 'due') due.push({ map, at: progressOf(map, this.watchOf(map)) }); });
     }
     for (const { map } of due.sort((a, b) => a.at - b.at)) {
+      const again = this.watchOf(map).wakes.at(-1)?.open === true;
       let answer: WakeAnswer | null = null;
       try { answer = await this.wake(map); } catch (e) { this.failed(map, e); }
-      if (answer?.kind === 'started' || answer?.kind === 'unknown') return;
+      // A call that is only sent again and stays unclear does not hold up the maps after it.
+      if (answer?.kind === 'started' || (answer?.kind === 'unknown' && !again)) return;
     }
   }
 

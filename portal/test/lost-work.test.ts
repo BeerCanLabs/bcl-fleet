@@ -168,7 +168,7 @@ test('the page shows when the work last moved, not when Flo found the same step 
   assert.equal(lost.standing(w.facts).since, at(0));
 });
 
-test('one check asks for one map when no answer comes', async () => {
+test('one check asks for one map when no answer comes, and a map that stays without one does not hold up the next', async () => {
   const sent: string[] = [];
   const lost = new LostWork({
     now: () => START + 61 * MINUTE, ready: () => true, maps: async () => ['a', 'b'].map((mapId) => facts({ mapId })),
@@ -176,6 +176,8 @@ test('one check asks for one map when no answer comes', async () => {
   });
   await lost.check();
   assert.deepEqual(sent, ['a']);
+  await lost.check();
+  assert.deepEqual(sent, ['a', 'a', 'b']);
 });
 
 test('only a wake that is still open is changed by an answer, and one that was sent before is not forgotten', async () => {
