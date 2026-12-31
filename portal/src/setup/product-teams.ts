@@ -250,7 +250,10 @@ export class ProductTeams implements TeamSource {
     if (!problem && id && !took) problem = was?.told !== told ? UNSENT : was?.problem ?? '';
     // Whoever left and is on the team still can start its jobs, and the people of the product have to know.
     const gone = problem && id && answerCame(answer) ? (had?.members ?? []).filter((m) => !body.members.includes(m)) : [];
-    if (gone.length) problem += ` ${gone.join(', ')} still ${gone.length === 1 ? 'has' : 'have'} access until a fleet admin approves again or removes the team.`;
+    const still = `${gone.join(', ')} still ${gone.length === 1 ? 'has' : 'have'} access`;
+    // The portal tells the factory again by itself. Otherwise an admin has to do something first.
+    if (gone.length && !problem.startsWith(UNSENT)) problem += ` ${still} until a fleet admin approves again or removes the team.`;
+    else if (gone.length && problem === UNSENT) problem += ` ${still} until then.`;
     if (!problem && id && took) {
       this.unsure.delete(productId);
       await this.o.registry.recordFactoryTeam(productId, { id, told, has: had, ...(workspaces ? { workspaces } : {}) });

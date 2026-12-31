@@ -449,7 +449,7 @@ test('a map beside his words is used from whichever block it is in, and when the
     assert.equal(view.step, 'ready', view.note);
     return [view.revision, view.messages.at(-1).text, view.messages.at(-1).outcome];
   };
-  const NOT = 'The map did not change.';
+  const NOT = 'This answer did not change the map.';
   assert.deepEqual(await tell(reply({ answer: 'Done.' })), [1, 'Done.', NOT]);
   assert.deepEqual(await tell(reply({ answer: 'Done.', intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } })), [1, 'Done.', NOT], 'the same map again');
   assert.deepEqual(await tell({ reply: 'I left it out.' }), [1, 'I left it out.', NOT], 'plain words are an answer, never a map');
@@ -539,7 +539,7 @@ test('a long chat goes on: the agents get the summary or the map with the latest
   const chat = x.w.stores.ideaChats.current('library')!;
   chat.messages.push(...Array.from({ length: 80 }, (_, i) => ({ from: i % 2 ? 'flo' as const : 'person' as const, text: `${i} ${'"so" '.repeat(780)}`, at: chat.startedAt })));
   x.w.stores.ideaChats.put({ ...chat, asked: chat.messages.length });
-  assert.match((await x.look()).note, /^This chat is long/);
+  assert.match((await x.look()).note, /^This chat is long\. Flo may no longer read all of it/);
   const said = await x.say('Members only.');
   assert.equal(said.body.step, 'flo', said.body.problem);
   const given = x.w.data('flow');
@@ -558,7 +558,7 @@ test('a long chat goes on: the agents get the summary or the map with the latest
     x.w.stores.archieRevisions.put({ id: `t${i}`, productId: 'library', mapId, said: `${i} ${'"so" '.repeat(390)}`, answer: '"so" '.repeat(790), fromRevision: 1, sentBy: PAT, commentIds: [], archieAgentId: 'acme-archie', runId: `run-t${i}`, state: 'succeeded', progress: '', sentAt: at, updatedAt: at });
   }
   const TALK = `/api/products/library/maps/${mapId}/talk`;
-  assert.match((await x.pat('GET', TALK)).body.note, /^This talk is long/);
+  assert.match((await x.pat('GET', TALK)).body.note, /^This talk is long.*may no longer read all of the talk/);
   const talk = (await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' })).body;
   assert.equal(talk.step, 'archie', talk.note);
   assert.equal(x.w.data('archie').chat.at(-1).text, 'Leave out the staff page.');
@@ -599,4 +599,62 @@ test('one missing answer about Archie\'s run in the talk is not yet a lost run',
   const lost = (await x.pat('GET', TALK)).body;
   assert.deepEqual([lost.step, lost.actions], ['failed', ['say', 'retry']]);
   assert.match(lost.note, /got lost/);
+});
+
+test('while a message\'s start of Archie is not confirmed, only "Try again" is offered and accepted, so no second Archie wakes', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`, PAGE = `/ui/products/library/maps/${mapId}`;
+  await comment(x, mapId);
+  const wakes = x.w.wakes('archie').length;
+  x.factory.agents.down = true;
+  const asked = (await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' })).body;
+  x.factory.agents.down = false;
+  assert.deepEqual([asked.step, asked.actions], ['failed', ['retry']]);
+  assert.match(asked.note, /only "Try again"/);
+  assert.equal((await x.pat('POST', TALK, { action: 'say', message: 'Another.' })).body.error, 'start_unconfirmed');
+  const sent = await x.pat('POST', `${MAP}/send-to-archie`);
+  assert.deepEqual([sent.status, sent.body.error], [409, 'start_unconfirmed']);
+  assert.doesNotMatch((await x.pat('GET', PAGE)).text, /<button type="button" id="send-archie">/);
+  const again = (await x.pat('POST', TALK, { action: 'retry' })).body;
+  assert.deepEqual([again.step, again.actions, again.messages.length], ['failed', ['retry'], 1]);
+  assert.equal(x.w.wakes('archie').length, wakes, 'no second start');
+  x.w.clock.now += 16 * 60_000;
+  assert.deepEqual((await x.pat('GET', TALK)).body.actions, ['say', 'retry'], 'after 15 minutes one goes on');
+});
+
+test('while the start on sent comments is not confirmed, "Try again" sends the same comments as the same start', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`, PAGE = `/ui/products/library/maps/${mapId}`;
+  await comment(x, mapId);
+  const wakes = x.w.wakes('archie').length;
+  x.factory.agents.down = true;
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).body.archieRevision.state, 'unknown');
+  x.factory.agents.down = false;
+  const view = (await x.pat('GET', TALK)).body;
+  assert.deepEqual([view.step, view.actions], ['failed', []]);
+  assert.match(view.note, /press "Try again" by the comments/);
+  assert.equal((await x.pat('POST', TALK, { action: 'say', message: 'And?' })).body.error, 'start_unconfirmed');
+  const page = (await x.pat('GET', PAGE)).text;
+  assert.match(page, /<button type="button" id="send-archie">Try again</);
+  assert.match(page, /nothing new goes to him for now/);
+  await comment(x, mapId, 'A second one.');
+  const again = await x.pat('POST', `${MAP}/send-to-archie`);
+  assert.deepEqual([again.status, again.body.archieRevision.state], [202, 'unknown']);
+  assert.equal(x.w.wakes('archie').length, wakes, 'no second start, also with a new comment');
+  assert.equal(x.w.stores.archieRevisions.listForMap('library', mapId).length, 1);
+});
+
+test('a held-up Archie run is left when a new idea is started, so its map does not come later', async (t) => {
+  const x = await world(t);
+  await toSummary(x);
+  await x.pat('POST', CHAT, { action: 'confirm', version: 1 });
+  const slow = x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  assert.deepEqual((await x.look()).actions, ['retry', 'new']);
+  await x.pat('POST', CHAT, { action: 'new', message: 'Members renew a book.' });
+  x.factory.runs.set(slow, { runId: slow, state: 'DONE', result: reply({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } }) });
+  await x.pat('GET', '/ui/products/library/maps');
+  assert.equal(x.w.stores.archieRuns.listForProduct('library')[0]!.state, 'failed');
+  assert.equal(x.w.stores.drafts.history('library').length, 0);
 });

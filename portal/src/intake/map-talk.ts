@@ -51,24 +51,33 @@ export interface TalkView {
   teamId?: string;
 }
 
-export function talkView(o: { productId: string; mapId: string; revision: number; locked: boolean; turns: ArchieRevisionRecord[]; busy: ArchieRevisionRecord | null; heldUp?: ArchieRevisionRecord; map?: unknown; teamId?: string }): TalkView {
+export function talkView(o: { productId: string; mapId: string; revision: number; locked: boolean; turns: ArchieRevisionRecord[]; busy: ArchieRevisionRecord | null; heldUp?: ArchieRevisionRecord; unconfirmed?: ArchieRevisionRecord | null; map?: unknown; teamId?: string }): TalkView {
   const last = o.turns.at(-1);
-  const step = o.locked ? 'closed' : o.busy ? 'archie' : last && last.state !== 'succeeded' ? 'failed' : 'ready';
+  const step = o.locked ? 'closed' : o.busy ? 'archie' : o.unconfirmed ? 'failed' : last && last.state !== 'succeeded' ? 'failed' : 'ready';
   const note = step === 'closed' ? 'This map is approved, so it does not change any more.'
     : step === 'archie' ? (o.busy!.said === undefined ? 'Archie is revising this map from the comments that were sent. Write to him when that is done.' : 'Archie is reading your message. His answer comes here by itself.')
+      : o.unconfirmed ? unconfirmedProblem(o.unconfirmed)
       : step === 'failed' ? talkProblem(last!)
         : o.heldUp ? `${heldUpText(o.heldUp, 'Archie')} You can send the comments again, or write to him here.`
-          : o.turns.length > TALK_TURNS || (o.turns.length && isLong([o.map, talkFor(o.turns)])) ? 'This talk is long. Archie goes on from the map as it is now and the latest messages, and no longer reads all of it.' : undefined;
+          : o.turns.length > TALK_TURNS ? 'This talk is long. Archie goes on from the map as it is now and the latest messages, and no longer reads all of it.'
+            : o.turns.length && isLong([o.map, talkFor(o.turns)]) ? 'This talk is long, or the map is large. Archie goes on from the map as it is now and the latest messages, and may no longer read all of the talk.' : undefined;
   return {
     productId: o.productId, mapId: o.mapId, revision: o.revision, step, ...(note ? { note } : {}),
     messages: o.turns.flatMap((t) => [
       { from: 'person' as const, who: t.sentBy, text: t.said!, at: t.sentAt },
       ...(t.answer ? [{ from: 'archie' as const, text: t.answer, at: t.updatedAt, ...(t.publishedRevision
-        ? { revision: t.publishedRevision, href: `/ui/products/${o.productId}/maps/${o.mapId}${t.publishedRevision === o.revision ? '' : `/revisions/${t.publishedRevision}`}` } : { outcome: 'The map did not change.' }) }] : []),
+        ? { revision: t.publishedRevision, href: `/ui/products/${o.productId}/maps/${o.mapId}${t.publishedRevision === o.revision ? '' : `/revisions/${t.publishedRevision}`}` } : { outcome: 'This answer did not change the map.' }) }] : []),
     ]),
-    actions: step === 'ready' ? ['say'] : step === 'failed' ? ['say', 'retry'] : [],
+    actions: o.unconfirmed && step === 'failed' ? (o.unconfirmed.said === undefined ? [] : ['retry']) : step === 'ready' ? ['say'] : step === 'failed' ? ['say', 'retry'] : [],
     ...(o.teamId ? { teamId: o.teamId } : {}),
   };
+}
+
+/** Why only "Try again" is possible while Archie's start is not confirmed. */
+function unconfirmedProblem(record: ArchieRevisionRecord): string {
+  return record.said === undefined
+    ? 'The factory did not confirm that Archie started on the comments that were sent, so he may be working on this map. Until that is clear, nothing new goes to him: press "Try again" by the comments.'
+    : `${record.progress} Until then nothing new goes to him, no message and no comments: only "Try again".`;
 }
 
 function talkProblem(turn: ArchieRevisionRecord): string {

@@ -27,7 +27,7 @@ export interface IdeaChatView {
   teamId?: string;
 }
 
-const LONG = 'This chat is long. Flo goes on from your first message, her last summary and the latest messages, and no longer reads all of it. For something else, start a new idea.';
+const LONG = 'This chat is long. Flo may no longer read all of it: she then goes on from your first message, her last summary and the latest messages. For something else, start a new idea.';
 
 export interface MapsOfRun { (run: ArchieRunRecord): Array<{ title: string; href: string }> }
 

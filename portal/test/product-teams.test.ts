@@ -229,7 +229,9 @@ test('a removal the factory did not take is said, and sent again', async () => {
   // An answer that is no problem of the product's people in itself: this factory does not know the address now.
   w.factory.old = true;
   assert.match(await w.teams.sync(as(PAT), 'shop'), /does not know yet who and what belongs to this product now.* user:sam\.dev still has access/);
-  assert.match((await w.get('shop')).factoryTeam!.problem!, /user:sam\.dev still has access/);
+  assert.match((await w.get('shop')).factoryTeam!.problem!, /at the next change or start\. user:sam\.dev still has access until then\.$/);
+  await w.teams.sync(as(PAT), 'shop');
+  assert.match((await w.get('shop')).factoryTeam!.problem!, /at the next change or start\. user:sam\.dev still has access until then\.$/, 'said once');
   w.factory.old = false;
   assert.equal(await w.teams.sync(as(PAT), 'shop'), '');
   assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, (await w.get('shop')).factoryTeam!.problem], [[PAT], undefined]);

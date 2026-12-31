@@ -513,7 +513,7 @@ and talks with Archie about the draft he drew from it. Uploading a PRD works as 
 revision of the draft, and his answer is one line on what changed. A talk and comments that were sent (section 6) go one after the other,
 because both can change the map. Comments not sent yet move to the new revision. An approved map takes no message.
 
-When no new revision came of his answer, the portal says "The map did not change" under it, whatever he wrote. He knows the summary the person confirmed, when he drew
+When no new revision came of his answer, the portal says "This answer did not change the map" under it, whatever he wrote. He knows the summary the person confirmed, when he drew
 the map from one. An answer in plain words, without the JSON the portal asked for, is shown as Flo's question or Archie's answer, and never as a summary or a map.
 
 Answers show up without reloading the page. The page asks the portal every 3 seconds, and every 15 after 3 minutes. While it waits for a person it asks every
@@ -532,7 +532,8 @@ which one and when, the words Archie was given, and his session. A turn of the t
 stored before an agent is asked, so a restart loses none. A text with a password or key in it is refused and not stored.
 
 **When an answer does not come.** A run that failed, was lost or cannot be read shows why, with **Try again**. That sends the same message, or the same confirmed summary.
-While it is not known whether an agent started, trying again is the same start, so there is never a second run. A run that is stuck, or whose agent has no budget left,
+While it is not known whether an agent started, trying again is the same start, so there is never a second run. For Archie on a map this holds for 15 minutes: only
+**Try again** is offered and accepted then, for the message or for the comments that were sent (the same ones), and the page says why. A run that is stuck, or whose agent has no budget left,
 shows why and holds up nobody: people can try again, write on, send comments or start a new idea. What such a run brings later is not used then.
 A single "no such run" from the factory is not taken for a lost run; a second one a minute later is.
 

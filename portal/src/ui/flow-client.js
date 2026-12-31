@@ -911,15 +911,18 @@
   function pendingAgentAction() {
     var key = nextSetupStep();
     if (key && NEXT_STEPS[key].go) return null;
+    // The GitHub sign-in is listed first, but comes after the teams step, so it hides no other open step.
+    var signIn = readinessItem('github-sign-in');
+    var signInStep = signIn && !isDone(signIn) && signIn.state !== 'not-checked'
+      ? { label: SIGN_IN_LABEL, cls: 'primary', go: function () { return openStep('github-sign-in'); } } : null;
     for (var i = 0; i < (ctx.readiness || []).length; i++) {
       var id = ctx.readiness[i].id;
       if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowOnce('/portal-api/agent-jobs'); } };
       if (id === 'flow-hook' && hasFlowHookAction()) return { label: FLOW_HOOK_LABEL, cls: 'primary', go: function () { return allowOnce('/portal-api/flow-hook'); } };
-      if (id === 'github-sign-in' && !isDone(ctx.readiness[i])) return { label: SIGN_IN_LABEL, cls: 'primary', go: function () { return openStep('github-sign-in'); } };
       if (id === 'setup-approval' && teamsMissing()) return { label: TEAMS_LABEL, cls: 'primary', go: showSetupApproval };
-      if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
+      if (id === 'cody-workspace' && hasCodyAction()) return signInStep || { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
     }
-    return null;
+    return signInStep;
   }
   function readinessChips() {
     var list = [];
@@ -2555,6 +2558,8 @@
   // Somebody else on the team may be writing here too. What is typed stays when the chat goes on.
   function ideaWatch() {
     ideaLater(30000, function (v) {
+      // What is being sent now is not typed text to keep.
+      if (busy) return ideaWatch();
       if (!v || JSON.stringify(v) === idea.last) return ideaWatch();
       idea.typed = (idea.text && idea.text.value) || idea.typed;
       showIdea(v);
@@ -2582,7 +2587,10 @@
     try { r = await api('POST', idea.url, body); } catch (e) { r = { status: 0 }; }
     busy = false;
     idea.tries = 0;
-    if (r.status === 200) return showIdea(r.body);
+    if (r.status === 200) {
+      idea.typed = '';
+      return showIdea(r.body);
+    }
     if (r.status === 401) return;
     // What was typed stays in its field, unless the chat went on meanwhile.
     var v = r.body && r.body.chat;

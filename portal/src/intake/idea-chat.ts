@@ -189,6 +189,8 @@ export interface IdeaChatDeps {
   /** Hands the confirmed words to Archie, as a submitted PRD is. `before`: the session of an earlier try. */
   toArchie: (product: Product, words: string, auth: FlowRunAuthorization, before?: string) => Promise<{ session: { id: string } }>;
   archieRun: (session: string) => ArchieRunRecord | null;
+  /** Marks a held-up run as left. */
+  leaveArchie: (session: string) => void;
   now?: () => number;
 }
 
@@ -228,7 +230,11 @@ export class IdeaChats {
       if (step === 'flo') throw new ChatError(409, 'flo_is_answering', 'Flo is still answering the last message. Wait for her.');
       // The same new idea sent twice, while it is not known whether Flo got it, is one chat.
       if (fresh && chat && step === 'failed' && chat.messages.length === 1 && chat.messages[0]!.text === text) return this.ask(product, auth, chat);
-      if (fresh) chat = null;
+      if (fresh) {
+        const left = chat && confirmedSummary(chat)?.archieSession;
+        if (left) this.d.leaveArchie(left);
+        chat = null;
+      }
       else if (step === 'archie') throw new ChatError(409, 'already_confirmed', 'This summary is confirmed and Archie has it. Start a new idea to go on.');
       chat ??= { id: randomUUID(), productId: product.productId, startedBy: auth.principal, startedAt: now, updatedAt: now, messages: [], summaries: [] };
       chat.messages.push({ from: 'person', who: auth.principal, text, at: now });

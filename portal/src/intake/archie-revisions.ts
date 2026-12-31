@@ -11,6 +11,7 @@ import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
 import { epicIdOf, epicNumberIn } from './archie-result.ts';
 import { parseDataFile } from '../kept-file.ts';
+import { START_WAIT_MS } from '../setup/start-attempts.ts';
 
 export interface ArchieRevisionRecord {
   id: string;
@@ -120,6 +121,14 @@ export class ArchieRevisionStore {
   /** The run that Archie works on this map with now, whichever record it is on: a message can be sent again after later ones. */
   busy(productId: string, mapId: string): ArchieRevisionRecord | null {
     return this.listForMap(productId, mapId).findLast((r) => isUnfinished(r.state) && !isHeldUp(r)) ?? null;
+  }
+
+  /**
+   * A start the factory did not confirm, while the portal still looks for its run. Archie may be working on this map, and another
+   * start would be a second run, so until then only the same message or the same comments are sent again ("Try again").
+   */
+  unconfirmed(productId: string, mapId: string, now: number): ArchieRevisionRecord | null {
+    return this.listForMap(productId, mapId).findLast((r) => r.state === 'unknown' && now < Date.parse(r.watch?.since ?? r.sentAt) + START_WAIT_MS) ?? null;
   }
 
   /** The team goes on without a run that is held up, so what it still brings is not used. */

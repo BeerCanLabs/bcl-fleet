@@ -1243,7 +1243,7 @@ test('the test product step shows Fleet readiness, and a followed failure remove
 });
 
 test('after Flo succeeds, the main button is the first pending readiness action', async () => {
-  for (const pending of ['both', 'signin', 'cody', 'none'] as const) {
+  for (const pending of ['both', 'signin', 'cody', 'none', 'unchecked', 'teams'] as const) {
     const environment = { recorded: true, environment: { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'dev', credentialRef: 'env:THANOS' } };
     const c = await startChat({
       saved: complete, search: '?testproduct=1',
@@ -1255,7 +1255,9 @@ test('after Flo succeeds, the main button is the first pending readiness action'
         return Response.json({ ...b, fleetTestProduct: undefined, readiness: [
           { id: 'github-apps', label: 'GitHub Apps', state: 'ready' },
           ...(pending === 'both' ? [{ id: 'agent-jobs', label: 'CI jobs', state: 'missing', canAllow: true }] : []),
-          ...(pending === 'signin' ? [{ id: 'github-sign-in', label: 'GitHub sign-in', state: 'not-ready' }] : []),
+          ...(pending === 'signin' || pending === 'teams' ? [{ id: 'github-sign-in', label: 'GitHub sign-in', state: 'not-ready' }] : []),
+          ...(pending === 'unchecked' ? [{ id: 'github-sign-in', label: 'GitHub sign-in', state: 'not-checked' }] : []),
+          ...(pending === 'teams' ? [{ id: 'setup-approval', label: 'Teams', state: 'not-ready', canAllow: true }] : []),
           ...(pending !== 'none' ? [{ id: 'cody-workspace', label: 'Cody', state: 'missing', needs: ['repos'] }] : []),
         ] });
       },
@@ -1263,7 +1265,7 @@ test('after Flo succeeds, the main button is the first pending readiness action'
     try {
       await c.click("Create the fleet's test product");
       const primary = c.chipEls().filter((x) => x.classList.contains('primary')).map((x) => x.textContent);
-      const want = pending === 'both' ? 'Let Tessa and Thanos start their CI jobs' : pending === 'signin' ? 'Set up the GitHub sign-in for product teams' : pending === 'cody' ? "Let Cody work in the products' repos" : 'Next: set up a product';
+      const want = pending === 'both' ? 'Let Tessa and Thanos start their CI jobs' : pending === 'signin' ? 'Set up the GitHub sign-in for product teams' : pending === 'cody' || pending === 'unchecked' ? "Let Cody work in the products' repos" : pending === 'teams' ? 'Give each product its own team' : 'Next: set up a product';
       assert.deepEqual(primary, [want], c.chipLabels().join(' | '));
     } finally { c.close(); }
   }
@@ -1407,4 +1409,36 @@ test('the chat about an idea shows what the portal keeps: a question with a text
     await send('Renew a book.');
     assert.deepEqual(posts().at(-1), { action: 'new', message: 'Renew a book.' });
   } finally { await c.close(); }
+});
+
+test('the look at the idea chat does nothing while a message is being sent, so the sent words do not come back', async () => {
+  const at = '2027-01-04T10:00:00.000Z';
+  const view = (step: string, actions: string[], texts: string[]) => ({ productId: 'library', productName: 'Library', step, actions, messages: texts.map((text) => ({ from: 'flo', text, at })) });
+  let next = view('person', ['say', 'new'], ['Who is it for?']);
+  let hold: Promise<void> | undefined;
+  const timers: Array<() => unknown> = [];
+  const c = await startChat({ mode: 'idea', product: 'library', timers, intercept: async (path, init, res) => {
+    if (path !== '/portal-api/products/library/chat') return res;
+    const answer = next;
+    if (init.method === 'POST') await hold;
+    return Response.json(answer);
+  } });
+  const field = () => c.p.answers.querySelector('textarea')!;
+  try {
+    let release = () => {};
+    hold = new Promise<void>((r) => { release = r; });
+    next = view('flo', [], ['Who is it for?']);
+    field().value = 'Members.';
+    c.p.answers.querySelector('form.nameform')!.dispatch('submit');
+    await new Promise((r) => setTimeout(r, 20));
+    // The portal has the message already and says Flo is thinking.
+    next = view('flo', [], ['Who is it for?', 'Members.']);
+    void timers.at(-1)!();
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    await c.settle();
+    next = view('person', ['say', 'new'], ['Who is it for?', 'And staff?']);
+    await timers.at(-1)!(); await c.settle();
+    assert.equal(field().value, '');
+  } finally { c.close(); }
 });

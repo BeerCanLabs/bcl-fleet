@@ -1538,7 +1538,8 @@ export function createPortal(deps: PortalDeps) {
   const talkNow = (product: Product, mapId: string) => talkView({
     productId: product.productId, mapId, revision: revisions.stored(product.productId, mapId).at(-1)?.revision ?? 1, locked: locks.isLocked(product.productId, mapId),
     turns: archieRevisions.talk(product.productId, mapId), busy: archieRevisions.busy(product.productId, mapId), map: revisions.stored(product.productId, mapId).at(-1)?.data,
-    heldUp: archieRevisions.listForMap(product.productId, mapId).findLast((r) => r.said === undefined && isHeldUp(r)), teamId: product.factoryTeam?.id,
+    heldUp: archieRevisions.listForMap(product.productId, mapId).findLast((r) => r.said === undefined && isHeldUp(r)),
+    unconfirmed: archieRevisions.unconfirmed(product.productId, mapId, clockNow()), teamId: product.factoryTeam?.id,
   });
   /** What the person confirmed in the chat with Flo, when the map was drawn from that. */
   const confirmedFor = (productId: string, mapId: string): string | undefined => {
@@ -1551,6 +1552,13 @@ export function createPortal(deps: PortalDeps) {
     store: ideaChats, flow: flowRunner, product: (id) => deps.registry.get(id),
     toArchie: (product, prd, auth, before) => submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: auth.principal, sessionId: auth.sessionId, prd, chat: { before } }),
     archieRun: (sessionId) => archieRuns.get(sessionId),
+    /** The team starts a new idea: what a held-up run of the old one brings later is not used. */
+    leaveArchie: (sessionId) => {
+      const run = archieRuns.get(sessionId);
+      if (!run || !isHeldUp(run)) return;
+      const why = `Archie's run ${run.runId} was held up, and the team started a new idea.`;
+      archieRuns.put({ ...run, state: 'failed', progress: why, failure: why });
+    },
     now: clockNow,
   }) : null;
   const ideaView = (product: Product) => ideaChatView(product, ideas!.current(product.productId), {
@@ -2795,6 +2803,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 404, { error: 'not_found' });
         }
         try {
+          const held = archieRunner ? archieRevisions.unconfirmed(product.productId, mapId, clockNow()) : null;
           const page = await renderPortalMap({
             productId: product.productId,
             mapId,
@@ -2805,10 +2814,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             locks,
             team: product.team ?? [],
             authorityRoles: resolveConfig((await deps.configs.latest(product.productId))?.overrides ?? {}).approval_rule.roles,
+            ...(held ? { send: held.said === undefined ? 'retry' as const : 'none' as const } : {}),
           });
           if (!page) return send(res, 404, { error: 'not_found' });
           const latestRevisionRequest = archieRunner ? archieRevisions.latestSent(product.productId, mapId) : null;
-          let shownPage = latestRevisionRequest ? withGoPanel(page, revisionPanel(latestRevisionRequest)) : page;
+          let shownPage = latestRevisionRequest ? withGoPanel(page, revisionPanel(latestRevisionRequest, held?.id === latestRevisionRequest.id)) : page;
           const talk = revision === undefined && archieRunner && revisions.has(product.productId, mapId) && mapId !== 'initiative' ? talkNow(product, mapId) : null;
           if (talk && (talk.step !== 'closed' || talk.messages.length)) shownPage = withGoPanel(shownPage, talkPanel(talk));
           const lock = revision === undefined || locks.get(product.productId, mapId)?.revision === revision
@@ -3836,6 +3846,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const view = talkNow(product, mapId);
           if (view.step === 'closed') return no(409, 'map_locked', view.note!);
           if (view.step === 'archie') return no(409, 'revision_in_progress', view.note!);
+          const held = archieRevisions.unconfirmed(id, mapId, clockNow());
+          if (held && !view.actions.some((a) => a === input.action)) return no(409, 'start_unconfirmed', view.note!);
           const turns = archieRevisions.talk(id, mapId);
           const again = turns.at(-1);
           const said = typeof input.message === 'string' ? input.message.trim() : '';
@@ -3852,10 +3864,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             id: archieRevisions.newId(), productId: id, mapId, sentBy: actor, said, commentIds: [], archieAgentId: archieRunner.archieAgentId, sentAt: now,
           } as unknown as ArchieRevisionRecord;
           // Kept before Archie is asked, so that no message is lost when the portal stops now.
-          const asked = archieRevisions.put({ ...before, fromRevision: current.revision, runId: '', state: 'failed', progress: 'Archie has not got this message yet. Press "Try again".', updatedAt: now });
+          // A start that is not confirmed stays as it is until the factory says more.
+          const asked = held ? again! : archieRevisions.put({ ...before, fromRevision: current.revision, runId: '', state: 'failed', progress: 'Archie has not got this message yet. Press "Try again".', updatedAt: now });
           const started = await archieRunner.startTalk({
             product, id: asked.id, mapId, revision: current.revision, map: current.data, summary: confirmedFor(id, mapId), chat: talkFor(archieRevisions.talk(id, mapId)), authorization: { principal: actor, sessionId: session.id },
           });
+          if (held && started.state === 'failed' && !started.runId) return no(502, 'archie_not_started', started.failure ?? started.progress);
           const { agentId, ...run } = started;
           const teamId = (await deps.registry.get(id))?.factoryTeam?.id;
           archieRevisions.put({ ...asked, ...run, archieAgentId: agentId ?? asked.archieAgentId, ...(teamId ? { teamId } : {}) });
@@ -3901,9 +3915,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 errors: [latest.said !== undefined ? 'Archie is answering a message on this map. Send the comments when he has answered.' : `Archie is already revising this map from earlier comments (run ${latest.runId}). Wait for that revision before you send more comments.`],
                 archieRevision: publicArchieRevision(latest),
               });
+            const held = archieRevisions.unconfirmed(id, mapId, clockNow());
+            if (held && held.said !== undefined)
+              return send(res, 409, { error: 'start_unconfirmed', errors: ['The factory did not confirm that Archie started on a message about this map, so he may be working on it. Press "Try again" under Talk to Archie, then send the comments.'] });
             // Read now: what was just read from the factory may have made a new revision, and the open comments are on that one.
             if (locks.isLocked(id, mapId)) return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
-            const { current, pending } = open();
+            const { current, pending: unsent } = open();
+            // "Try again" sends exactly the comments of the start that was not confirmed, so it is the same start.
+            const pending = held ? unsent.filter((c) => held.commentIds.includes(c.id)) : unsent;
             if (!pending.length) return none();
             archieRevisions.leaveHeldUp(id, mapId);
             revisions.keep(id);
@@ -3916,12 +3935,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               authorization: { principal: actor, sessionId: session.id },
             });
             const now = new Date().toISOString();
+            if (held && started.state === 'failed' && !started.runId)
+              return send(res, 502, { error: 'archie_not_started', errors: [started.failure ?? started.progress], archieRevision: publicArchieRevision(held), href });
             const record = archieRevisions.put({
-              id: archieRevisions.newId(),
+              id: held?.id ?? archieRevisions.newId(),
               productId: id,
               mapId,
               fromRevision: current.revision,
-              sentBy: actor,
+              sentBy: held?.sentBy ?? actor,
               commentIds: pending.map((c) => c.id),
               archieAgentId: started.agentId ?? archieRunner.archieAgentId,
               runId: started.runId,
@@ -3931,7 +3952,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               ...(started.watch ? { watch: started.watch } : {}),
               ...(started.skillsUnread ? { skillsUnread: true as const } : {}),
               ...(started.intentMap ? { intentMap: started.intentMap } : {}),
-              sentAt: now,
+              sentAt: held?.sentAt ?? now,
               updatedAt: now,
             });
             return send(res, record.state === 'failed' ? 502 : 202, {
