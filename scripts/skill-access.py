@@ -12,6 +12,8 @@ actions in skill.yaml. GitHub calls are deliberately not in skill.yaml: see the 
 from __future__ import annotations
 
 import ast
+import functools
+import gc
 import itertools
 import re
 import sys
@@ -110,6 +112,12 @@ class AccessError(Exception):
     pass
 
 
+@functools.lru_cache(maxsize=None)
+def _parts(node: ast.AST) -> tuple[ast.AST, ...]:
+    """ast.walk, remembered: the same function or module is walked many times, and no tree is changed once parsed."""
+    return tuple(ast.walk(node))
+
+
 class Skill:
     """The Python modules of one skill, and what the functions its tools can reach ask for."""
 
@@ -126,7 +134,7 @@ class Skill:
                     self.functions.setdefault(node.name, []).append((file.name, node))
                 elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                        for name in ast.walk(target):
+                        for name in _parts(target):
                             if isinstance(name, ast.Name):
                                 self.constants.setdefault(name.id, []).append((file.name, node.value))
         self.entry = f"{entry}.py"
@@ -138,7 +146,7 @@ class Skill:
         for file, tree in self.modules.items():
             self._plain(file, tree)
             for caller in tree.body:
-                parts = list(ast.walk(caller))
+                parts = list(_parts(caller))
                 direct = {id(p.func) for p in parts if isinstance(p, ast.Call)}
                 for part in parts:
                     if isinstance(part, ast.Call):
@@ -160,11 +168,13 @@ class Skill:
     def _plain(self, file: str, tree: ast.Module) -> None:
         """Refuses what would hide a request from the reading below, anywhere in a module."""
         ours = {n for _, n in SENDERS | PASS_ON} | set(READS)
-        senders = {id(part) for node in tree.body if (file, getattr(node, "name", None)) in SENDERS for part in ast.walk(node)}
-        direct = {id(part.func) for part in ast.walk(tree) if isinstance(part, ast.Call)}
+        senders = {id(part) for node in tree.body if (file, getattr(node, "name", None)) in SENDERS for part in _parts(node)}
+        direct = {id(part.func) for part in _parts(tree) if isinstance(part, ast.Call)}
         # portal_record.py hands fleet_portal.call to its _portal, with the method and path beside it.
-        direct |= {id(part.args[0]) for part in ast.walk(tree) if isinstance(part, ast.Call) and (file, self._called(part.func)) in PASS_ON and part.args}
-        for part in ast.walk(tree):
+        direct |= {id(part.args[0]) for part in _parts(tree) if isinstance(part, ast.Call) and (file, self._called(part.func)) in PASS_ON and part.args}
+        # The words under a call are only gathered where they can matter: gathering them for every call walks each tree again and again.
+        pushes = any(isinstance(part, ast.Constant) and part.value == "push" for part in _parts(tree))
+        for part in _parts(tree):
             if isinstance(part, (ast.Import, ast.ImportFrom)):
                 module = getattr(part, "module", None) or ""
                 for name in part.names:
@@ -182,8 +192,8 @@ class Skill:
             elif isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value.rsplit("/", 1)[-1] in PROGRAMS and part.value.count(" ") == 0:
                 raise self._wrong(file, part, f"names the program {part.value}, which can send a request of its own")
             if isinstance(part, ast.Call):
-                words = [n.value for n in ast.walk(part) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
                 to = getattr(getattr(part.func, "value", None), "id", "")
+                words = [n.value for n in _parts(part) if isinstance(n, ast.Constant) and isinstance(n.value, str)] if pushes or to in ("subprocess", "os") else []
                 if to in ("subprocess", "os") and any(re.search(rf"(^|[\s;&|/])({'|'.join(PROGRAMS)}|git push)\s", w + " ") for w in words):
                     raise self._wrong(file, part, "starts a program that can send a request of its own")
                 name = part.func.id if isinstance(part.func, ast.Name) else getattr(part.func, "attr", "")
@@ -201,7 +211,7 @@ class Skill:
                 continue
             seen.add(id(node))
             self._read(file, node)
-            for part in ast.walk(node):
+            for part in _parts(node):
                 name = part.id if isinstance(part, ast.Name) else part.attr if isinstance(part, ast.Attribute) else None
                 if name in self.functions or name in self.constants:
                     waiting += self.functions.get(name, []) + self.constants.get(name, [])
@@ -212,7 +222,7 @@ class Skill:
             return
         # These pass on what they are given; a call of their own is read like any other.
         passes = (file, name) in PASS_ON or (file == "fleet_github.py" and name in READS)
-        for part in ast.walk(node):
+        for part in _parts(node):
             called = self._called(part.func) if isinstance(part, ast.Call) else ""
             if not self.functions.get(called):
                 continue
@@ -312,10 +322,10 @@ class Skill:
         if isinstance(node, ast.Lambda):
             return again(node.body)
         if isinstance(node, ast.Name):
-            if any(isinstance(n, ast.AugAssign) and getattr(n.target, "id", None) == node.id for n in ast.walk(scope)):
+            if any(isinstance(n, ast.AugAssign) and getattr(n.target, "id", None) == node.id for n in _parts(scope)):
                 return [CHANGED]
-            given = [n.value for n in ast.walk(scope) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets)]
-            for n in ast.walk(scope):
+            given = [n.value for n in _parts(scope) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets)]
+            for n in _parts(scope):
                 for t in n.targets if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple) else []:
                     given += [v for one, v in zip(t.elts, n.value.elts) if isinstance(one, ast.Name) and one.id == node.id] if isinstance(t, ast.Tuple) else []
             args = getattr(scope, "args", None)
@@ -638,4 +648,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    gc.disable()  # one short run: collecting while the trees are built takes a fifth of its time and frees nothing
     sys.exit(main(sys.argv[1:]))
