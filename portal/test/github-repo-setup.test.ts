@@ -1137,7 +1137,7 @@ withWorld('someone who may not read the factory\'s agents creates the repo, by t
   assert.deepEqual(w.asked('/start')[0]!.body.apps, ROLES.map((r) => `acme-${r}`));
   assert.equal(w.asked('/acme-flow/wake').length, 1, 'and it is the fleet\'s Flo that is started');
   // The factory does not show the apps, so what the sign-in did counts.
-  assert.match((await w.page()).text, /All six agents are on it\./);
+  assert.match((await w.page()).text, /All six agents were added\. This is from the last sign-in; it could not be checked/);
 });
 
 withWorld('without kept names the usual ones are tried, and the factory says whether they are right', { offers: true, plain: 'pat' }, async (w) => {
@@ -1151,7 +1151,7 @@ withWorld('someone who may not see the apps connects an existing repo: Flo\'s li
   const { text } = await w.page();
   assert.match(text, /Add Flo to your repo\..*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new".*You can skip this if she is on it already\..*Sign in with GitHub once\./s);
   const done = await w.back(await w.go());
-  assert.match(done.text, /All six agents are on it\./);
+  assert.match(done.text, /All six agents were added\. This is from the last sign-in; it could not be checked/);
   assert.deepEqual((await w.registry.get('widget-shop'))!.repos, ['acme/old-shop']);
   assert.equal(w.wakes.length, 1);
 });
