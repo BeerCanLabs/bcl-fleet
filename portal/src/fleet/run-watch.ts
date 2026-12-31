@@ -30,6 +30,12 @@ export interface WatchedRun {
 
 /** The factory still owes an answer about this run: keep reading it. */
 export const isUnfinished = (state: string): boolean => state === 'queued' || state === 'running' || state === 'stuck';
+/** Nobody waits for this run any more, though it may still go on: it is stuck, or its agent has no budget left. */
+export const isHeldUp = (run: { state: string; watch?: RunWatch }): boolean =>
+  run.state === 'stuck' || (isUnfinished(run.state) && run.watch?.factoryState === 'BLOCKED_BUDGET_EXCEEDED');
+/** Why it is held up, in plain words. */
+export const heldUpText = (run: { progress: string; watch?: RunWatch }, who: string): string =>
+  (run.watch?.factoryState === 'BLOCKED_BUDGET_EXCEEDED' ? `${who} has no budget left in the factory, so no answer comes. A factory admin can raise it.` : run.progress);
 /** Flo may be started: there is no run, or it failed, or the factory does not know it. */
 export const mayStartAgain = (run: { runId: string; state: string }): boolean => !run.runId || run.state === 'failed' || run.state === 'lost';
 

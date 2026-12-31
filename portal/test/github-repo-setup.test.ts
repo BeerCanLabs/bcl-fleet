@@ -47,6 +47,8 @@ interface Opts {
   /** The factory shows this person neither its agents nor their GitHub Apps, as a plain member of a product's team. */
   plain?: string;
   knownFleet?: KnownFleetStore;
+  /** The portal is an add-on of the factory, which has a team for each product. */
+  addon?: true;
   /** How often a finish is answered busy first. */
   busy?: number;
 }
@@ -115,7 +117,7 @@ async function world(o: Opts = {}) {
     factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts: draftsWithOwnMaps('widget-shop'),
     // The repo check looks at GitHub's public page of the repo. Here GitHub shows none.
     fetch: (async (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith('https://api.github.com/') ? new Response('{}', { status: 404 }) : fetch(input, init))) as typeof fetch,
-    busyPauseMs: 1, ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
+    busyPauseMs: 1, ...(o.addon ? { addonName: 'fleet' } : {}), ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -234,6 +236,17 @@ withWorld('two existing repos: one sign-in connects both, and each is shown with
   assert.deepEqual([after.result.finish.repos.map((r: any) => r.repo), after.floWorking], [TWO.repos, true]);
   const { text } = await w.page();
   assert.match(text, /acme\/club-web<\/strong> \(main repo\): All six agents are on it\.<.*acme\/club-api<\/strong>: All six agents are on it\.</s);
+});
+
+withWorld('a repo that is connected goes to the product\'s team at once, before the next repo and before Flo starts', { offers: true, addon: true }, async (w) => {
+  await w.save(TWO);
+  withFlo(w);
+  const teams = () => w.calls.filter((c) => c.method === 'PUT' && c.path === '/api/v1/addons/fleet/teams/fleet-widget-shop').map((c) => c.body.repositories);
+  const state = await w.go();
+  const before = teams().length;
+  assert.equal((await w.callback(state)).status, 303);
+  assert.deepEqual(teams().slice(before), [['acme/club-web']]);
+  assert.equal(w.wakes.length, 0);
 });
 
 withWorld('an admin of only one of two repos: the other is named and left out, and the product goes on with the first', { offers: true, notAdminOf: ['acme/club-api'] }, async (w) => {
@@ -432,6 +445,40 @@ withWorld('people on the team add and remove others on the product page; nobody 
   assert.equal((await api('pat', { remove: 'user:lee' })).status, 200);
   assert.equal((await api('pat', { remove: owner })).status, 409);
   assert.deepEqual(await ids(), [owner]);
+});
+
+test('who may take whom off a product\'s team: the page shows Remove only where the page and the API do it', async () => {
+  const w = await world();
+  try {
+    await w.save();
+    const set = async (team: Array<[string, string]>) => { await w.registry.setTeam('widget-shop', team.map(([id, role]) => ({ id: `user:${id}`, role }))); };
+    const form = async (as: 'pat' | 'lee' | 'outsider', remove: string) => (await w.send(as, 'POST', '/ui/products/widget-shop/team', new URLSearchParams({ remove: `user:${remove}` }).toString(), 'application/x-www-form-urlencoded')).status;
+    const api = async (as: 'pat' | 'lee' | 'outsider', remove: string) => (await w.send(as, 'POST', '/api/products/widget-shop/team', JSON.stringify({ remove: `user:${remove}` }), 'application/json')).status;
+    for (const [team, as, can, not] of [
+      [[['pat', 'product_owner'], ['lee', 'member'], ['kim', 'tech_lead'], ['ann', 'member']], 'lee', ['lee', 'ann'], ['pat', 'kim']],
+      [[['pat', 'product_owner'], ['lee', 'designer'], ['kim', 'product_owner'], ['ann', 'member']], 'pat', ['pat', 'lee', 'kim', 'ann'], []],
+      [[['pat', 'product_owner'], ['lee', 'tech_lead']], 'pat', ['lee'], ['pat']],
+      // While nobody is the product owner, pat, who registered the product, stands in for one, on the team or not.
+      [[['lee', 'tech_lead'], ['ann', 'designer']], 'pat', ['lee', 'ann'], []],
+      [[['lee', 'member']], 'lee', [], ['lee']],
+    ] as Array<[Array<[string, string]>, 'pat' | 'lee', string[], string[]]>) {
+      await set(team);
+      const shown = [...(await w.send(as, 'GET', '/ui/products/widget-shop')).text.matchAll(/aria-label="Remove user:(\w+)"/g)].map((m) => m[1]!);
+      assert.deepEqual(shown.sort(), [...can].sort(), JSON.stringify(team));
+      for (const id of not) for (const ask of [form, api]) assert.ok([403, 409].includes(await ask(as, id)), `${as} takes off ${id}`);
+      for (const id of can) for (const ask of [form, api]) {
+        await set(team);
+        assert.ok([200, 303].includes(await ask(as, id)), `${as} takes off ${id}`);
+        assert.ok(!(await w.registry.get('widget-shop'))!.team.some((m) => m.id === `user:${id}`));
+      }
+    }
+    // The whole team at once keeps to it too.
+    await set([['pat', 'product_owner'], ['lee', 'tech_lead']]);
+    const put = (team: unknown) => w.send('pat', 'PUT', '/api/products/widget-shop/team', JSON.stringify({ team }), 'application/json');
+    assert.ok((await put([])).status >= 400);
+    assert.equal((await put([{ id: 'user:pat', role: 'tech_lead' }])).status, 409);
+    assert.equal((await w.registry.get('widget-shop'))!.team.length, 2);
+  } finally { w.close(); }
 });
 
 const breaks: Opts = { offers: true };

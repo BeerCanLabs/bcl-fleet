@@ -28,6 +28,23 @@ export function wakeInput(input: Record<string, unknown>): Record<string, unknow
   };
 }
 
+/** This much data is near what an agent can be given at once. Counted as it is sent, where a quote or a line break takes more room. */
+export const isLong = (data: unknown): boolean => Buffer.byteLength(JSON.stringify(JSON.stringify(data)), 'utf8') > 150_000;
+
+/** A `chat` that is too long to send goes without its oldest messages, except the first `keep`. `leftOut` says how many are missing. */
+export function fitChat(input: Record<string, unknown> & { chat: unknown[] }, keep: number): Record<string, unknown> {
+  const { chat } = input;
+  const without = (n: number) => ({ ...input, chat: [...chat.slice(0, keep), ...chat.slice(keep + n)], ...(n ? { leftOut: n } : {}) });
+  // Some room is kept for what is added later, such as a skill's version.
+  const fits = (n: number) => wakeFits({ ...without(n), room: 'x'.repeat(500) });
+  let from = 0, to = Math.max(0, chat.length - keep - 1);
+  while (from < to) {
+    const n = Math.floor((from + to) / 2);
+    if (fits(n)) to = n; else from = n + 1;
+  }
+  return without(from);
+}
+
 /** Whether the factory and its runtime take this input. */
 export function wakeFits(input: Record<string, unknown>): boolean {
   const sent = wakeInput({ ...input, startKey: input.startKey ?? 'x'.repeat(64) });

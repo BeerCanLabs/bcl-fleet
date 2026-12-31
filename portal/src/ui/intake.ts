@@ -3,6 +3,7 @@
 import { intentMapLine } from '../intake/archie-runs.ts';
 import { escapeHtml, wordmarkHtml } from './html.ts';
 import { mainRepoWaited, repoProtected, type Product } from '../registry/product.ts';
+import { isProductMember, whyNotRemoved } from '../intake/access.ts';
 import { toOnboard } from '../setup/flow-run.ts';
 import { isUnfinished } from '../fleet/run-watch.ts';
 import type { ArchieSession } from '../intake/store.ts';
@@ -274,9 +275,10 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
 }
 
 /** Who may open the product, and where one more person is added. */
-function teamCard(p: Product, mayChange: boolean): string {
+function teamCard(p: Product, principal: string): string {
   const action = `/ui/products/${escapeHtml(p.productId)}/team`;
-  const remove = (m: Product['team'][number]) => (mayChange && m.role !== 'product_owner' && p.team.length > 1
+  const mayChange = isProductMember(p, principal);
+  const remove = (m: Product['team'][number]) => (mayChange && !whyNotRemoved(p, principal, m.id)
     ? ` <form method="post" action="${action}" style="display:inline"><input type="hidden" name="remove" value="${escapeHtml(m.id)}"><button type="submit" class="secondary" aria-label="Remove ${escapeHtml(m.id)}">Remove</button></form>` : '');
   const add = `<form method="post" action="${action}"><label for="member">Add a person<input id="member" name="member" required placeholder="user:pat" autocomplete="off"></label><button type="submit" class="secondary">Add to the team</button></form><p class="sub">The person signs in to this portal once before you add them. They can then open the product.</p>`;
   return `<div class="card" id="team"><h2>Team</h2><ul>${p.team.map((m) => `<li>${escapeHtml(m.id)}: ${escapeHtml(m.role.replaceAll('_', ' '))}${remove(m)}</li>`).join('')}</ul>${mayChange ? add : '<p class="sub">People on the team add and remove others.</p>'}</div>`;
@@ -298,8 +300,6 @@ export function productPage(opts: {
   ideaChat?: boolean;
   /** Where one GitHub sign-in connects the repos that the product still waits for. */
   connectUrl?: string;
-  /** This person may add people to the product's team and take them off. */
-  mayChangeTeam?: boolean;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -337,7 +337,7 @@ export function productPage(opts: {
           <button type="submit">Submit PRD to Archie</button>
         </form>
       </div>
-      ${teamCard(opts.product, opts.mayChangeTeam === true)}`,
+      ${teamCard(opts.product, opts.principal)}`,
   });
 }
 

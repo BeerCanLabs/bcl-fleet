@@ -1,12 +1,13 @@
 // The talk with Archie on a draft map's page (docs/archie-intent-map.md, section 12). A turn is kept as a revision request
 // (archie-revisions.ts), so it can not run beside comments that were sent, and its run is watched the same way.
 
-import { isUnfinished } from '../fleet/run-watch.ts';
+import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import { findSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
-import { revisionPending, type ArchieRevisionRecord } from './archie-revisions.ts';
+import { isLong } from '../setup/wake-message.ts';
+import type { ArchieRevisionRecord } from './archie-revisions.ts';
 import { jsonBlocks, resultTexts } from './archie-result.ts';
-import { whyEnded } from './idea-chat.ts';
+import { plainAnswer, whyEnded } from './idea-chat.ts';
 
 export const TALK_MESSAGE_LIMIT = 2000;
 /** What Archie is given of a long talk: its end. */
@@ -14,11 +15,18 @@ export const TALK_TURNS = 30;
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
-/** Archie's words, and whether a map comes with them. Null when his answer has none that can be read. */
-export function talkAnswer(result: unknown): { answer: string; withMap: boolean } | null {
-  const block = resultTexts(result).flatMap(jsonBlocks).filter(isObj).findLast((b) => typeof b.answer === 'string' && b.answer.trim());
-  if (!block || findSecrets(block.answer).length) return null;
-  return { answer: keptText((block.answer as string).trim(), 4000, 'What Archie answered'), withMap: isObj(block.intentMap) };
+/**
+ * Archie's words, and the block with a map when there is one: that of his words, else the last. Plain words are an answer
+ * without a map. Null when his answer has neither.
+ */
+export function talkAnswer(result: unknown): { answer: string; map?: Record<string, unknown> } | null {
+  const blocks = resultTexts(result).flatMap(jsonBlocks).filter(isObj);
+  const said = blocks.findLast((b) => typeof b.answer === 'string' && b.answer.trim());
+  const withMap = (b: Record<string, unknown> | undefined) => (b && (isObj(b.intentMap) || b.kind === 'epic-map') ? b : undefined);
+  const map = withMap(said) ?? blocks.findLast(withMap);
+  const text = said ? (said.answer as string).trim() : map ? 'Here is the changed map.' : plainAnswer(result);
+  if (!text || findSecrets(text).length) return null;
+  return { answer: keptText(text, 4000, 'What Archie answered'), ...(map ? { map } : {}) };
 }
 
 /** The talk so far as Archie is given it. */
@@ -26,7 +34,7 @@ export function talkFor(turns: ArchieRevisionRecord[]): Array<{ from: 'person' |
   return turns.slice(-TALK_TURNS).flatMap((t) => [{ from: 'person' as const, text: t.said! }, ...(t.answer ? [{ from: 'archie' as const, text: t.answer }] : [])]);
 }
 
-export interface TalkMessage { from: 'person' | 'archie'; who?: string; text: string; at: string; revision?: number; href?: string }
+export interface TalkMessage { from: 'person' | 'archie'; who?: string; text: string; at: string; revision?: number; href?: string; /** The portal's own word on what came of it. */ outcome?: string }
 export type TalkAction = 'say' | 'retry';
 
 export interface TalkView {
@@ -43,18 +51,20 @@ export interface TalkView {
   teamId?: string;
 }
 
-export function talkView(o: { productId: string; mapId: string; revision: number; locked: boolean; turns: ArchieRevisionRecord[]; latest: ArchieRevisionRecord | null; teamId?: string }): TalkView {
+export function talkView(o: { productId: string; mapId: string; revision: number; locked: boolean; turns: ArchieRevisionRecord[]; busy: ArchieRevisionRecord | null; heldUp?: ArchieRevisionRecord; map?: unknown; teamId?: string }): TalkView {
   const last = o.turns.at(-1);
-  const step = o.locked ? 'closed' : revisionPending(o.latest) ? 'archie' : last && last.state !== 'succeeded' ? 'failed' : 'ready';
+  const step = o.locked ? 'closed' : o.busy ? 'archie' : last && last.state !== 'succeeded' ? 'failed' : 'ready';
   const note = step === 'closed' ? 'This map is approved, so it does not change any more.'
-    : step === 'archie' ? (o.latest!.said === undefined ? 'Archie is revising this map from the comments that were sent. Write to him when that is done.' : 'Archie is reading your message. His answer comes here by itself.')
-      : step === 'failed' ? talkProblem(last!) : undefined;
+    : step === 'archie' ? (o.busy!.said === undefined ? 'Archie is revising this map from the comments that were sent. Write to him when that is done.' : 'Archie is reading your message. His answer comes here by itself.')
+      : step === 'failed' ? talkProblem(last!)
+        : o.heldUp ? `${heldUpText(o.heldUp, 'Archie')} You can send the comments again, or write to him here.`
+          : o.turns.length > TALK_TURNS || (o.turns.length && isLong([o.map, talkFor(o.turns)])) ? 'This talk is long. Archie goes on from the map as it is now and the latest messages, and no longer reads all of it.' : undefined;
   return {
     productId: o.productId, mapId: o.mapId, revision: o.revision, step, ...(note ? { note } : {}),
     messages: o.turns.flatMap((t) => [
       { from: 'person' as const, who: t.sentBy, text: t.said!, at: t.sentAt },
       ...(t.answer ? [{ from: 'archie' as const, text: t.answer, at: t.updatedAt, ...(t.publishedRevision
-        ? { revision: t.publishedRevision, href: `/ui/products/${o.productId}/maps/${o.mapId}${t.publishedRevision === o.revision ? '' : `/revisions/${t.publishedRevision}`}` } : {}) }] : []),
+        ? { revision: t.publishedRevision, href: `/ui/products/${o.productId}/maps/${o.mapId}${t.publishedRevision === o.revision ? '' : `/revisions/${t.publishedRevision}`}` } : { outcome: 'The map did not change.' }) }] : []),
     ]),
     actions: step === 'ready' ? ['say'] : step === 'failed' ? ['say', 'retry'] : [],
     ...(o.teamId ? { teamId: o.teamId } : {}),
@@ -64,8 +74,9 @@ export function talkView(o: { productId: string; mapId: string; revision: number
 function talkProblem(turn: ArchieRevisionRecord): string {
   if (turn.state === 'lost') return 'Archie\'s answer got lost: the factory no longer knows his run. The map is unchanged. Press "Try again".';
   if (turn.state === 'unknown') return turn.progress;
+  if (isHeldUp(turn)) return `${heldUpText(turn, 'Archie')} The map is unchanged. Press "Try again".`;
   if (!turn.runId) return turn.failure ?? turn.progress;
   return `${whyEnded(turn)} Press "Try again".`;
 }
 
-export const mayRetry = (turn: ArchieRevisionRecord | undefined): boolean => Boolean(turn && turn.state !== 'succeeded' && !isUnfinished(turn.state));
+export const mayRetry = (turn: ArchieRevisionRecord | undefined): boolean => Boolean(turn && turn.state !== 'succeeded' && (!isUnfinished(turn.state) || isHeldUp(turn)));

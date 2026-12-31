@@ -16,18 +16,21 @@ PM (`product_owner`) and the tech lead (`tech_lead`) unless a team is given.
 
 ## Who may change the team or the approval rule
 
-Only a signed-in person may change a product's team (`PUT /api/products/:id/team`) or its product config,
-including `approval_rule` (`PUT /api/products/:id/config`).
+Only a signed-in person may change a product's team or its product config, including `approval_rule`
+(`PUT /api/products/:id/config`).
 
-- The **product owner on that product's team** (a team member whose role is `product_owner`) may change the team and the
-  approval rule.
-- The **recorded owner**, the signed-in person who registered the product, may change them only while **no
-  product owner is on the team**, so they can set the team up at the start.
-- Once a product owner is on the team, only a product owner may change the team or the approval rule. A recorded
-  owner who is not a product owner may not, including after a product owner removes them from the team.
+- **Anyone on the team** may add a person, who gets the role `member`, and take off themselves and anyone with that role
+  (the product's page, or `POST /api/products/:id/team`).
+- The **product owner on that product's team** (a team member whose role is `product_owner`) may also take off anyone else,
+  give people their roles (`PUT /api/products/:id/team`) and change the approval rule.
+- The **recorded owner**, the signed-in person who registered the product, may do what the product owner may only while **no
+  product owner is on the team**, so they can set the team up at the start. Once there is one, a recorded owner who is
+  not a product owner may not, including after a product owner removes them from the team.
+- The last product owner stays, and nobody leaves the team empty.
 
-Other team members, such as the tech lead or a designer, may not change the team or the approval rule. Anyone not
-signed in gets 401. A signed-in person who may not make the change gets 403.
+`member` is no role that approves, unless the product's approval rule names it. Anyone not signed in gets 401. A signed-in
+person who may not make the change gets 403 or 404, and a change that would leave the team without its last person or product owner is
+refused with 409.
 
 Registration may set the team only for a signed-in person, and only for their own team: the signed-in person
 must be on the team they give. A signed-in `POST /api/products` records the caller as the product's owner, and so does

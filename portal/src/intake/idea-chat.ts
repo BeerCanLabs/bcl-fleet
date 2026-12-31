@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeDataFileSync } from '../data-folder-write.ts';
-import { isUnfinished, sameRun } from '../fleet/run-watch.ts';
+import { heldUpText, isHeldUp, isUnfinished, sameRun } from '../fleet/run-watch.ts';
 import { parseDataFile } from '../kept-file.ts';
 import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { assertNoSecrets, findSecrets } from '../secrets/detect.ts';
@@ -134,8 +134,16 @@ const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const lines = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map((x) => line(x, 300)).filter(Boolean).slice(0, 12);
 
-/** What Flo answered: a question or a summary. Null when her answer holds neither. */
+/** An answer in plain words, without the JSON that was asked for. Undefined when there is some, also when it is damaged. */
+export function plainAnswer(result: unknown): string | undefined {
+  const text = resultTexts(result).map((t) => t.trim()).find(Boolean);
+  return text && !jsonBlocks(text).some(isObj) && !/```json|^\s*\{|"(chat|answer|intentMap)"\s*:/i.test(text) ? text : undefined;
+}
+
+/** What Flo answered: a question or a summary. Plain words are a question, never a summary. Null when her answer holds neither. */
 export function floAnswer(result: unknown): { question: string } | { summary: IdeaSummary } | null {
+  const plain = plainAnswer(result);
+  if (plain) return findSecrets(plain).length ? null : { question: keptText(plain, 2000, 'What Flo wrote') };
   const said = resultTexts(result).flatMap(jsonBlocks).filter(isObj).findLast((b) => isObj(b.chat))?.chat;
   if (!isObj(said) || findSecrets(said).length) return null;
   if (isObj(said.summary)) {
@@ -168,7 +176,7 @@ export function stepOf(chat: IdeaChat | null): ChatStep {
   if (confirmedSummary(chat)) return 'archie';
   if (chat.messages.at(-1)!.from === 'person') {
     // Without a run for the last message the portal stopped before it could ask her.
-    return chat.run && chat.asked === chat.messages.length && isUnfinished(chat.run.state) ? 'flo' : 'failed';
+    return chat.run && chat.asked === chat.messages.length && isUnfinished(chat.run.state) && !isHeldUp(chat.run) ? 'flo' : 'failed';
   }
   return shownSummary(chat) ? 'summary' : 'person';
 }
@@ -178,13 +186,14 @@ export interface IdeaChatDeps {
   flow: Pick<FactoryFlowRunner, 'answerIdea' | 'watchAnswer'>;
   /** The product as it is stored now. */
   product: (id: string) => Promise<Product | null>;
-  /** Hands the confirmed words to Archie, as a submitted PRD is. */
-  toArchie: (product: Product, words: string, auth: FlowRunAuthorization) => Promise<{ session: { id: string } }>;
+  /** Hands the confirmed words to Archie, as a submitted PRD is. `before`: the session of an earlier try. */
+  toArchie: (product: Product, words: string, auth: FlowRunAuthorization, before?: string) => Promise<{ session: { id: string } }>;
   archieRun: (session: string) => ArchieRunRecord | null;
   now?: () => number;
 }
 
 const RETRY = ' Press "Try again".';
+const NO_SUMMARY = 'There is no summary to answer now.';
 
 /** One step of the chat at a time for each product. */
 export class IdeaChats {
@@ -214,21 +223,33 @@ export class IdeaChats {
       if (text.length > MESSAGE_LIMIT) throw new ChatError(400, 'message_too_long', `A message has at most ${MESSAGE_LIMIT} characters. A longer text can be uploaded as a PRD.`);
       if (findSecrets(text).length) throw new ChatError(400, 'secret_rejected', 'That looks like it holds a password or key, so it was not kept. Write it without.');
       const now = this.at();
-      let chat = fresh ? null : this.d.store.current(product.productId);
+      let chat = this.d.store.current(product.productId);
       const step = stepOf(chat);
       if (step === 'flo') throw new ChatError(409, 'flo_is_answering', 'Flo is still answering the last message. Wait for her.');
-      if (step === 'archie') throw new ChatError(409, 'already_confirmed', 'This summary is confirmed and Archie has it. Start a new idea to go on.');
+      // The same new idea sent twice, while it is not known whether Flo got it, is one chat.
+      if (fresh && chat && step === 'failed' && chat.messages.length === 1 && chat.messages[0]!.text === text) return this.ask(product, auth, chat);
+      if (fresh) chat = null;
+      else if (step === 'archie') throw new ChatError(409, 'already_confirmed', 'This summary is confirmed and Archie has it. Start a new idea to go on.');
       chat ??= { id: randomUUID(), productId: product.productId, startedBy: auth.principal, startedAt: now, updatedAt: now, messages: [], summaries: [] };
       chat.messages.push({ from: 'person', who: auth.principal, text, at: now });
       return this.ask(product, auth, this.d.store.put(chat));
     });
   }
 
+  /** The summary that waits for an answer, when it is the one the person read. */
+  private summaryOf(chat: IdeaChat, version: unknown): KeptSummary {
+    const summary = stepOf(chat) === 'summary' ? shownSummary(chat) : undefined;
+    if (!summary) throw new ChatError(409, 'no_summary', NO_SUMMARY);
+    if (version !== summary.version) throw new ChatError(409, 'other_summary', `The summary is version ${summary.version} now. Read it, and answer that one.`);
+    return summary;
+  }
+
   /** "Change it": Flo asks what to change. Nothing goes to Archie. */
-  change(product: Product, auth: FlowRunAuthorization): Promise<IdeaChat> {
+  change(product: Product, auth: FlowRunAuthorization, version: unknown): Promise<IdeaChat> {
     return this.turn.run(product.productId, async () => {
       const chat = this.d.store.current(product.productId);
-      if (!chat || stepOf(chat) !== 'summary') throw new ChatError(409, 'no_summary', 'There is no summary to change now.');
+      if (!chat) throw new ChatError(409, 'no_summary', NO_SUMMARY);
+      this.summaryOf(chat, version);
       const now = this.at();
       chat.messages.push({ from: 'person', who: auth.principal, text: 'Change it', at: now }, { from: 'flo', text: ASK_WHAT_TO_CHANGE, at: now });
       return this.d.store.put(chat);
@@ -239,9 +260,8 @@ export class IdeaChats {
   confirm(product: Product, auth: FlowRunAuthorization, version: unknown): Promise<IdeaChat> {
     return this.turn.run(product.productId, async () => {
       const chat = this.d.store.current(product.productId);
-      const summary = chat && stepOf(chat) === 'summary' ? shownSummary(chat) : undefined;
-      if (!chat || !summary) throw new ChatError(409, 'no_summary', 'There is no summary to confirm now.');
-      if (version !== summary.version) throw new ChatError(409, 'other_summary', `The summary is version ${summary.version} now. Read it, and confirm that one.`);
+      if (!chat) throw new ChatError(409, 'no_summary', NO_SUMMARY);
+      const summary = this.summaryOf(chat, version);
       const now = this.at();
       Object.assign(summary, { confirmedBy: auth.principal, confirmedAt: now, givenToArchie: summaryText(summary.summary) });
       chat.messages.push({ from: 'person', who: auth.principal, text: 'That\'s right', at: now });
@@ -262,12 +282,12 @@ export class IdeaChats {
   archieFailed(chat: IdeaChat): boolean {
     const session = confirmedSummary(chat)?.archieSession;
     const run = session ? this.d.archieRun(session) : null;
-    return !run || !(isUnfinished(run.state) || run.state === 'succeeded');
+    return !run || isHeldUp(run) || !(isUnfinished(run.state) || run.state === 'succeeded');
   }
 
   private async start(product: Product, auth: FlowRunAuthorization, chat: IdeaChat): Promise<IdeaChat> {
     const summary = confirmedSummary(chat)!;
-    const { session } = await this.whileStarting(product.productId, () => this.d.toArchie(product, summary.givenToArchie!, auth));
+    const { session } = await this.whileStarting(product.productId, () => this.d.toArchie(product, summary.givenToArchie!, auth, summary.archieSession));
     summary.archieSession = session.id;
     return this.d.store.put(chat);
   }
@@ -320,6 +340,7 @@ export function chatProblem(chat: IdeaChat): string {
   if (!run) return `Flo has not got your last message yet.${RETRY}`;
   if (run.state === 'lost') return `Flo's answer got lost: the factory no longer knows her run.${RETRY}`;
   if (run.state === 'unknown') return run.progress;
+  if (isHeldUp(run)) return `${heldUpText(run, 'Flo')}${RETRY}`;
   if (!run.runId) return run.failure ?? run.progress;
   return `Flo could not answer this time. ${whyEnded(run)}${RETRY}`;
 }

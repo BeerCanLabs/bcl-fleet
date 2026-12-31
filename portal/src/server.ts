@@ -33,7 +33,7 @@ import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { actorOnTeam, epicItemId, mapItemId } from './grooming/gate.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
-import { isProductMember } from './intake/access.ts';
+import { isProductMember, managesTeam, whyNotRemoved, whyNotTeam } from './intake/access.ts';
 import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
 import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
@@ -42,7 +42,7 @@ import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
-import { endedWithoutWork, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { endedWithoutWork, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient, rec as recordOf } from './setup/factory-client.ts';
 import { ProductTeams } from './setup/product-teams.ts';
 import { FlowTurns } from './stories/flow-turns.ts';
@@ -919,9 +919,10 @@ async function refreshArchieRevisionOnce(opts: {
   const again = talk ? ' The map is unchanged.' : ' The comments are not marked sent; send them again when the map is ready.';
   // Someone who may not see the run ends nobody's talk: the page asks again and again, for everyone who has it open.
   if (talk && !read.ok && read.status === 403) return record;
-  if (!read.ok && (read.status === 404 || read.status === 403)) {
+  // For the same reason one "no such run" does not end it either: `watchRun` says when the run is lost.
+  if (!talk && !read.ok && (read.status === 404 || read.status === 403)) {
     const why = read.status === 404
-      ? `The factory does not know Archie's run ${id}, so ${talk ? 'his answer' : 'the revision'} could not be read.`
+      ? `The factory does not know Archie's run ${id}, so the revision could not be read.`
       : `The factory refused to show Archie's run ${id}, so the revision could not be read.`;
     return opts.store.put({
       ...record,
@@ -947,8 +948,8 @@ async function refreshArchieRevisionOnce(opts: {
       const said = talk ? talkAnswer(read.result) : null;
       if (talk && !said) throw new IntentMapResultError('it holds no answer the portal can read');
       // A question is answered in words; only a changed map is a new revision.
-      if (said && !said.withMap) return opts.store.put({ ...record, state: 'succeeded', answer: said.answer, progress: `Archie answered (run ${id}).` });
-      const map = intentMapFromResult(read.result);
+      if (said && !said.map) return opts.store.put({ ...record, state: 'succeeded', answer: said.answer, progress: `Archie answered (run ${id}).` });
+      const map = intentMapFromResult(said ? said.map : read.result);
       const revised = revisedEpicFor(map, record.mapId, stored.find((r) => r.revision === record.fromRevision)?.data ?? stored.at(-1)?.data);
       const currentRevision = stored.at(-1)?.revision ?? record.fromRevision;
       if (!revised) {
@@ -972,8 +973,8 @@ async function refreshArchieRevisionOnce(opts: {
           summary: [said ? `${said.answer} (${record.sentBy} asked Archie on this page, run ${id}.)` : `Archie revised this epic map from the team's comments in the factory (run ${id}).`],
           publishedBy: 'archie',
         });
-        if (said) opts.comments.carryUnsent(record.productId, record.mapId, record.fromRevision, published.revision);
-        else opts.comments.markSentIds(record.productId, record.commentIds);
+        if (!said) opts.comments.markSentIds(record.productId, record.commentIds);
+        opts.comments.carryUnsent(record.productId, record.mapId, record.fromRevision, published.revision);
         next = {
           ...record,
           ...(said ? { answer: said.answer } : {}),
@@ -1012,8 +1013,15 @@ async function submitPrdToFactoryArchie(opts: {
   actor: string;
   sessionId: string;
   prd: string;
+  /** From the chat about an idea: the session of an earlier try, when there was one. */
+  chat?: { before?: string };
 }): Promise<{ session: ArchieSession; run: ArchieRunRecord }> {
-  const opened = opts.intake.open({
+  const before = opts.chat?.before ? opts.runs.get(opts.chat.before) : null;
+  // The team goes on without a run that is held up.
+  if (before && isHeldUp(before)) opts.runs.put({ ...before, state: 'failed', progress: `Archie's run ${before.runId} was held up, and he was asked again.` });
+  // While it is not known whether he started, trying again is the same start, so it keeps its session and its record.
+  const same = before?.state === 'unknown' ? opts.intake.get(before.sessionId) : null;
+  const opened = same ?? opts.intake.open({
     productId: opts.product.productId,
     productName: opts.product.name,
     actor: opts.actor,
@@ -1025,6 +1033,7 @@ async function submitPrdToFactoryArchie(opts: {
     product: opts.product,
     prd: opened.prd,
     authorization: { principal: opts.actor, sessionId: opts.sessionId },
+    ...(opts.chat ? { again: 'press "Try again"' } : {}),
   });
   const now = new Date().toISOString();
   const run = opts.runs.put({
@@ -1040,7 +1049,7 @@ async function submitPrdToFactoryArchie(opts: {
     ...(started.intentMap ? { intentMap: started.intentMap } : {}),
     ...(started.watch ? { watch: started.watch } : {}),
     ...(started.skillsUnread ? { skillsUnread: true as const } : {}),
-    submittedAt: now,
+    submittedAt: same ? before!.submittedAt : now,
     updatedAt: now,
   });
   const session = opts.intake.setArchieReply(opened.id, archieReplyText(run, opts.product.productId)) ?? opened;
@@ -1148,13 +1157,6 @@ function chatPlan(settings: FleetAdminSettings, input: { name: string; scope_id:
     ...plan,
     boardDescription: plan.boardDescription,
   };
-}
-
-/** The product owner on the product's team. The recorded owner only while no product owner is on it. */
-function managesTeam(product: Product, who: string): boolean {
-  const members = product.team ?? [];
-  if (members.some((m) => m.role === 'product_owner')) return members.some((m) => m.id === who && m.role === 'product_owner');
-  return Boolean(product.owner) && product.owner === who;
 }
 
 export function createPortal(deps: PortalDeps) {
@@ -1269,7 +1271,7 @@ export function createPortal(deps: PortalDeps) {
     const unknown = unknownTeamIds({ team }, knownFactoryIdentities(await knownPeople.list(), principal), false);
     return unknown.length ? unknownTeamIdsMessage(unknown) : '';
   };
-  /** Anyone on a product's team adds or takes off one person. Product owners and other roles are changed by the product owner (PUT /api/products/:id/team). */
+  /** Anyone on a product's team adds one person, and takes off whom `whyNotRemoved` lets them. Roles are given by the product owner (PUT /api/products/:id/team). */
   const changeMember = async (by: PortalSession, product: Product, ask: { add?: unknown; remove?: unknown }): Promise<{ status: number; message: string } | null> => {
     const [add, remove] = [ask.add, ask.remove].map((v) => (typeof v === 'string' ? v.trim() : ''));
     if (Boolean(add) === Boolean(remove)) return { status: 400, message: 'Write how the person signs in, like user:pat.' };
@@ -1280,16 +1282,14 @@ export function createPortal(deps: PortalDeps) {
     const wrong = await productLock.run(product.productId, async () => {
       // Read again inside the lock: the person may have been taken off a moment ago.
       const now = await deps.registry.get(product.productId) ?? product;
-      if (!actorOnTeam(by.principal, now.team) && !managesTeam(now, by.principal)) return { status: 403, message: 'Only people on the team change it.' };
-      const had = now.team.find((m) => m.id === (add || remove));
+      if (!isProductMember(now, by.principal)) return { status: 403, message: 'Only people on the team change it.' };
       if (add) {
-        if (!had) await deps.registry.setTeam(product.productId, [...now.team, { id: add, role: 'member' }]);
+        if (!now.team.some((m) => m.id === add)) await deps.registry.setTeam(product.productId, [...now.team, { id: add, role: 'member' }]);
         return null;
       }
-      if (!had) return null;
-      if (had.role === 'product_owner') return { status: 409, message: 'The product owner stays on the team. The product owner can name another one first.' };
-      if (now.team.length === 1) return { status: 409, message: 'Nobody would be left on the team. Add somebody else first.' };
-      await deps.registry.setTeam(product.productId, now.team.filter((m) => m.id !== remove));
+      const no = whyNotRemoved(now, by.principal, remove!);
+      if (no) return no;
+      if (now.team.some((m) => m.id === remove)) await deps.registry.setTeam(product.productId, now.team.filter((m) => m.id !== remove));
       return null;
     });
     if (!wrong) await productTeams?.sync({ sessionId: by.id }, product.productId);
@@ -1537,12 +1537,19 @@ export function createPortal(deps: PortalDeps) {
   /** The talk with Archie on an epic map, as it is stored now. */
   const talkNow = (product: Product, mapId: string) => talkView({
     productId: product.productId, mapId, revision: revisions.stored(product.productId, mapId).at(-1)?.revision ?? 1, locked: locks.isLocked(product.productId, mapId),
-    turns: archieRevisions.talk(product.productId, mapId), latest: archieRevisions.latestForMap(product.productId, mapId), teamId: product.factoryTeam?.id,
+    turns: archieRevisions.talk(product.productId, mapId), busy: archieRevisions.busy(product.productId, mapId), map: revisions.stored(product.productId, mapId).at(-1)?.data,
+    heldUp: archieRevisions.listForMap(product.productId, mapId).findLast((r) => r.said === undefined && isHeldUp(r)), teamId: product.factoryTeam?.id,
   });
+  /** What the person confirmed in the chat with Flo, when the map was drawn from that. */
+  const confirmedFor = (productId: string, mapId: string): string | undefined => {
+    const drawn = drafts.history(productId).filter((d) => d.maps.some((m) => !m.kept && draftMapId(m.epicNumber) === mapId)).sort((a, b) => a.revision - b.revision).at(-1);
+    const run = drawn && archieRuns.listForProduct(productId).findLast((r) => r.draftRevision === drawn.revision);
+    return run && ideaChats.list(productId).flatMap((c) => c.summaries).find((s) => s.archieSession === run.sessionId)?.givenToArchie;
+  };
   /** The chats with Flo about an idea. Only with a factory: without one there is no Flo to ask. */
   const ideas = isFactoryFlowRunner(flowRunner) && archieRunner ? new IdeaChats({
     store: ideaChats, flow: flowRunner, product: (id) => deps.registry.get(id),
-    toArchie: (product, prd, auth) => submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: auth.principal, sessionId: auth.sessionId, prd }),
+    toArchie: (product, prd, auth, before) => submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: auth.principal, sessionId: auth.sessionId, prd, chat: { before } }),
     archieRun: (sessionId) => archieRuns.get(sessionId),
     now: clockNow,
   }) : null;
@@ -2963,7 +2970,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             }
             // A repo that was there before is registered now: GitHub said that this person is an admin of it.
             if (!taken.create && result?.admin && (await deps.registry.get(productId))?.reposToProve?.some((r) => sameRepo(r, repo))) {
-              try { await deps.registry.claimAdminRepo(productId, repo); } catch (err) {
+              try {
+                await deps.registry.claimAdminRepo(productId, repo);
+                await productTeams?.sync({ sessionId: session.id }, productId);
+              } catch (err) {
                 if (!(err instanceof RegistrationError)) logError(req, err);
                 result.problem = err instanceof RegistrationError ? repoClaimedText(repo) : `What was done on GitHub for ${repo} is done, but the portal could not register the repo. Do this step again.`;
               }
@@ -3110,7 +3120,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           ideaChat: Boolean(ideas),
           repoSetup: Boolean(appSetupFactory),
           connectUrl: await onPage(connectUrl(session, product), ''),
-          mayChangeTeam: actorOnTeam(session.principal, product.team) || managesTeam(product, session.principal),
           ...(error ? { error } : {}),
         });
         // One person more or one less, by anyone on the team.
@@ -3569,9 +3578,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (archieRunner && catalog.map.kind === 'epic-map') assertCanComment(team, actor);
           if (archieRunner && catalog.map.kind === 'epic-map') {
             await refreshMapArchieRevisions(id, mapId, session);
-            const latestRequest = archieRevisions.latestForMap(id, mapId);
-            if (revisionPending(latestRequest))
-              return send(res, 409, { error: 'revision_in_progress', errors: [latestRequest!.said !== undefined ? 'Archie is answering a message on this map. Comment again when he has answered.' : `Archie is revising this map from earlier comments (run ${latestRequest!.runId}). Comment again when that revision is done.`] });
+            const latestRequest = archieRevisions.busy(id, mapId);
+            if (latestRequest)
+              return send(res, 409, { error: 'revision_in_progress', errors: [latestRequest.said !== undefined ? 'Archie is answering a message on this map. Comment again when he has answered.' : `Archie is revising this map from earlier comments (run ${latestRequest.runId}). Comment again when that revision is done.`] });
           }
           if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId, catalog.data).revision)
             return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
@@ -3838,13 +3847,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const current = revisions.current(id, mapId, catalog.data);
           revisions.keep(id);
           const now = new Date(clockNow()).toISOString();
+          archieRevisions.leaveHeldUp(id, mapId);
           const { failure: _f, watch: _w, skillsUnread: _s, ...before } = input.action === 'retry' ? again! : {
             id: archieRevisions.newId(), productId: id, mapId, sentBy: actor, said, commentIds: [], archieAgentId: archieRunner.archieAgentId, sentAt: now,
           } as unknown as ArchieRevisionRecord;
           // Kept before Archie is asked, so that no message is lost when the portal stops now.
           const asked = archieRevisions.put({ ...before, fromRevision: current.revision, runId: '', state: 'failed', progress: 'Archie has not got this message yet. Press "Try again".', updatedAt: now });
           const started = await archieRunner.startTalk({
-            product, id: asked.id, mapId, revision: current.revision, map: current.data, chat: talkFor(archieRevisions.talk(id, mapId)), authorization: { principal: actor, sessionId: session.id },
+            product, id: asked.id, mapId, revision: current.revision, map: current.data, summary: confirmedFor(id, mapId), chat: talkFor(archieRevisions.talk(id, mapId)), authorization: { principal: actor, sessionId: session.id },
           });
           const { agentId, ...run } = started;
           const teamId = (await deps.registry.get(id))?.factoryTeam?.id;
@@ -3865,15 +3875,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (locks.isLocked(id, mapId))
           return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
-        const current = revisions.current(id, mapId, catalog.data);
-        const pending = comments.unsent(id, mapId, team, actor, current.revision);
+        const open = () => {
+          const current = revisions.current(id, mapId, catalog.data);
+          return { current, pending: comments.unsent(id, mapId, team, actor, current.revision) };
+        };
         const href = `/ui/products/${id}/maps/${mapId}`;
 
         // With a factory configured, the comments go to Archie in the factory, who revises the map with the
         // intent map skill (docs/archie-intent-map.md, section 6). The portal does not revise the map here.
         if (archieRunner) {
-          if (!pending.length)
-            return send(res, 400, { error: 'revision_invalid', errors: ['send at least one comment to Archie'] });
+          const none = () => send(res, 400, { error: 'revision_invalid', errors: ['send at least one comment to Archie'] });
+          if (!open().pending.length) return none();
           // Two sends that arrive together start Archie once.
           const sendKey = `${id}::${mapId}`;
           const earlierSend = archieSendInFlight.get(sendKey);
@@ -3882,13 +3894,18 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           archieSendInFlight.set(sendKey, new Promise<void>((resolve) => { releaseSend = resolve; }));
           try {
             await refreshMapArchieRevisions(id, mapId, session);
-            const latest = archieRevisions.latestForMap(id, mapId);
-            if (revisionPending(latest))
+            const latest = archieRevisions.busy(id, mapId);
+            if (latest)
               return send(res, 409, {
                 error: 'revision_in_progress',
-                errors: [latest!.said !== undefined ? 'Archie is answering a message on this map. Send the comments when he has answered.' : `Archie is already revising this map from earlier comments (run ${latest!.runId}). Wait for that revision before you send more comments.`],
-                archieRevision: publicArchieRevision(latest!),
+                errors: [latest.said !== undefined ? 'Archie is answering a message on this map. Send the comments when he has answered.' : `Archie is already revising this map from earlier comments (run ${latest.runId}). Wait for that revision before you send more comments.`],
+                archieRevision: publicArchieRevision(latest),
               });
+            // Read now: what was just read from the factory may have made a new revision, and the open comments are on that one.
+            if (locks.isLocked(id, mapId)) return send(res, 409, { error: 'map_locked', errors: ['this epic map is locked'] });
+            const { current, pending } = open();
+            if (!pending.length) return none();
+            archieRevisions.leaveHeldUp(id, mapId);
             revisions.keep(id);
             const started = await archieRunner.startRevision({
               product,
@@ -3933,6 +3950,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
 
         // No factory configured: the local stand-in revises the map itself, for development and tests.
+        const { current, pending } = open();
         const revised = reviseEpicMapFromComments(current.data, pending);
         const published = revisions.publish({
           productId: id,
@@ -3970,7 +3988,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const bodyTeam = (await body(req)) as { team?: TeamMember[] };
         const unknown = await unknownMembers(bodyTeam.team, session.principal);
         if (unknown) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknown] });
-        const updated = await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        const by = session.principal;
+        const updated = await productLock.run(id, async () => {
+          // Read again inside the lock: who may change the team may have changed a moment ago.
+          const now = await deps.registry.get(id) ?? product;
+          if (!managesTeam(now, by)) return { status: 403, message: 'only the product owner or the recorded owner of this product may change the team' };
+          return (validateTeam(bodyTeam.team).length ? null : whyNotTeam(now, bodyTeam.team ?? [])) ?? await deps.registry.setTeam(id, bodyTeam.team ?? []);
+        });
+        if ('status' in updated) return send(res, updated.status, { error: updated.status === 403 ? 'forbidden' : 'team_not_changed', errors: [updated.message] });
         await productTeams?.sync({ sessionId: session.id }, id);
         return send(res, 200, { productId: id, team: updated.team });
       }
