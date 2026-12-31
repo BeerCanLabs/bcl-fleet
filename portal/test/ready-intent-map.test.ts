@@ -9,6 +9,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashTicketText } from '../../skills/review/src/ticket.ts';
+import { checkMap } from '../../packages/map-design-system/src/validate.ts';
+import { checkIntentMap } from '../src/dor/intent-map.ts';
 import { hashContent } from '../src/approval/content.ts';
 import { AgentCredentials } from '../src/agent-credential.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
@@ -98,6 +100,15 @@ test('a story of an intent map is not Ready before the map is approved on its pa
     const after = await p.ready(onMap);
     assert.deepEqual([after.errors, after.unverified, after.ready], [[], [], true]);
   } finally { p.close(); }
+});
+
+test('a rule the skill got after a map was approved does not take Ready from its stories', async () => {
+  const map = v3() as unknown as { demos: Array<{ actions: Array<Record<string, unknown>> }> };
+  // An action as maps had it before each one said whether a user sees it.
+  const { id } = map.demos[0]!.actions[0]!;
+  map.demos[0]!.actions[0] = { id, summary: 'Review the import log through the admin API and check the row count', driver: 'harness-driven', execution: 'DETERMINISTIC', surfaces: ['api'], intervention: 'none' };
+  assert.equal(checkMap(map).ok, false, 'a map drawn today has to say it is user-facing');
+  assert.deepEqual(checkIntentMap(map as never, {}, null), []);
 });
 
 test('the map can be left out: the portal reads the approved revision the story names', async () => {
