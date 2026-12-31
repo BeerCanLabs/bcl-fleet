@@ -612,6 +612,8 @@ def review_prompt(juror: str, given: dict) -> str:
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
         if files_gone := [f for f in given.get("gone", []) if f != NO_FILE]:
             later += ["The pull request no longer changes these files of previous findings. Do not repeat a finding on them.", fence("NO LONGER CHANGED", "\n".join(files_gone))]
+        if given.get("renamed"):
+            later += ["The pull request renamed these files. Name the new file in a finding.", fence("RENAMED", "\n".join(f"{old} is now {new}" for old, new in given["renamed"].items()))]
         if NO_FILE in given.get("gone", []):
             later += [f"The previous finding on {NO_FILE}, that it changed nothing, is fixed: it has changes now. Do not repeat it."]
     return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, *_part_note(given, fence), *later,
@@ -726,7 +728,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         changed = _since(pull, last["head_sha"], files) if last else {}
         given.update(look_again=look_again, round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
         # What an earlier round found late is shown to the jurors with the kept findings, so it can be repeated in the same way.
-        given["gone"] = reverted([*given["previous_kept"], *(look_again or [])], list(files)) if last else []
+        # A renamed file is still changed: what was found in it can still be there, so a finding under the old name is asked again, never left out.
+        given["renamed"] = {old: f["filename"] for f in listed if (old := text(f.get("previous_filename"))) and f.get("status") == "renamed" and old not in files} if last else {}
+        given["gone"] = reverted([*given["previous_kept"], *(look_again or [])], [*files, *given["renamed"]]) if last else []
         about.update(round=round_no, changed_files=list(files))
         if last:
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})

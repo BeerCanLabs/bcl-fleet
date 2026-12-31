@@ -119,6 +119,19 @@ class RoundTest(unittest.TestCase):
         self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
         self.assertIn("left out 1 on app.js, which the pull request no longer changes", live.writes[-1][2]["body"])
 
+    def test_a_finding_under_the_old_name_of_a_renamed_file_is_never_left_out(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        listing = f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
+        was = live.answers[listing][0]
+        self.commit(live, sha(98))
+        live.answers[listing] = [{**was, "filename": "src/b.py", "previous_filename": was["filename"], "status": "renamed"}]
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual(got["outcome"], "review_error", got)
+        asked = factory.started[0]["prompt"]
+        self.assertIn("src/a.py is now src/b.py", asked)
+        self.assertNotIn("NO LONGER CHANGED", asked)
+
     def test_an_empty_round_keeps_what_was_kept_and_a_juror_may_repeat_it_afterwards(self):
         live = Live(repo())
         run(live, juror([BUG]))
