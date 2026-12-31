@@ -6,6 +6,7 @@ section, so that round knows what changed since.
 from __future__ import annotations
 
 import hashlib
+import json
 import time
 
 import epic_jurors
@@ -13,12 +14,14 @@ import portal_record
 import tally
 from fleet_epic import _bodies, sections
 from fleet_github import REPO, GateReadError, read, read_all, read_file, read_settings, rec, reviewer_login, same_login, segment, text
-from fleet_markers import is_int, parse_epic_verdict
+from fleet_markers import is_int, parse_epic_verdict, read_marker
 from fleet_write import comment
 from review_round import with_carry
 from round_tally import late_hints
 
 VERDICTS = ("pass_to_approval", "send_back", "needs_human")
+#: What nobody can change by writing: the map the team approved, and the sections plan_ops_save_epic writes by itself.
+LOCKED = ("Epic map", "Status", "Signatures")
 
 
 def _hashes(said: str) -> dict:
@@ -32,6 +35,33 @@ def _map(repo: str, epic: int, default: str) -> str:
         if said is not None:
             return said
     return ""
+
+
+def _approved(repo: str, epic: int, map_text: str) -> bool:
+    """Whether the map on the default branch is the one the team approved in the Product Portal. Flo's tool asks the portal and then says so on
+    the epic, with the hash of the file; the last map shown there decides. She also wrote down which map of the portal it is."""
+    marks = [(rec(c.get("user")), text(c.get("body"))) for c in map(rec, read_all(f"/repos/{repo}/issues/{epic}/comments")) if rec(c.get("user")).get("type") == "Bot"]
+    shown = [(user, said, mark) for user, said in marks if (mark := read_marker(said, "fleet-epic-map-shown")) and mark.get("epic") == epic]
+    if not map_text or not shown or shown[-1][2].get("sha256") != hashlib.sha256(map_text.encode("utf-8")).hexdigest():
+        return False
+    flo, said, _ = shown[-1]
+    named = [text(rec(mark.get("portal")).get("map")) for user, body in marks if same_login(text(user.get("login")), text(flo.get("login"))) and (mark := read_marker(body, "fleet-epic-map")) and mark.get("epic") == epic]
+    return any(name and f"The team approved it in the Product Portal as `{name}`" in said for name in named)
+
+
+def _as_approved(map_text: str) -> str:
+    """The map as the jurors read it. The file keeps the approval field it was drawn with, and the approval itself is in the portal."""
+    try:
+        data = json.loads(map_text)
+    except (ValueError, RecursionError):
+        return map_text
+    return json.dumps({**data, "approval": {**rec(data.get("approval")), "state": "approved"}}, ensure_ascii=False, indent=2) if isinstance(data, dict) else map_text
+
+
+def _as_notes(reviews: list[dict]) -> list[dict]:
+    """On an approved map, what is less than a blocker in a locked section is written down and sends nothing back (process/review-loop.md)."""
+    note = lambda f: f if f.get("severity") == "blocker" or f.get("section") not in LOCKED else {**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"}  # noqa: E731
+    return [{**r, "findings": [note(f) for f in r.get("findings") or []]} for r in reviews]
 
 
 def _changed(before: dict, sha: str, now: dict, same_map: bool, names: list[str]) -> list[str]:
@@ -87,12 +117,18 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     last = portal_record.the_verdict(held)
     before = rec(last.get("carry"))
     same_map = before.get("map_sha256") == map_sha
-    if last.get("text_sha256") == sha and last["outcome"] in ("pass_to_approval", "send_back") and (same_map or not before):
+    approved = _approved(repo, epic, map_text)
+    # A round that did not know of the approval sent back what is a note now, so it is held again.
+    knew = last.get("outcome") == "pass_to_approval" or not approved or before.get("map_approved") is True
+    if last.get("text_sha256") == sha and last["outcome"] in ("pass_to_approval", "send_back") and (same_map or not before) and knew:
         return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), **_record(product_id, repo, epic, last["outcome"], sha)}
 
     # A report from before this tool has the places only; the jurors read what was wrong there in the report.
     kept = before.get("kept") if before else [{**k, "finding": "Kept in the last round; its report says what is wrong here."} for k in map(rec, last.get("kept") or [])]
     kept = [rec(k) for k in kept] if isinstance(kept, list) else []
+    if approved:
+        kept = [k for k in kept if k.get("severity") == "blocker" or (k.get("section") or k.get("file")) not in LOCKED]
+        map_text = _as_approved(map_text)
     now = _hashes(said)
     changed = _changed(before, sha, now, same_map, sections(said))
     # A question about a section whose own text changed since may be answered there. A new map alone answers none.
@@ -100,11 +136,13 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     # A failed round found a blocker in a section that did not change, and no juror would look there again.
     everything = before.get("everything") is True
     hints = [f for f in map(rec, before.get("late_seen") or []) if text(f.get("finding")).strip()] if isinstance(before.get("late_seen"), list) else []
-    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None)
+    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None, map_approved=approved)
     if everything and hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[])
+        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[], map_approved=approved)
     if "reviews" not in first:
         return {**first, "posted": False}
+    if approved:
+        first["reviews"] = _as_notes(first["reviews"])
     counted = {"epic": epic, "text_sha256": sha, "sections": first["sections"], "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"],
                "reviews": first["reviews"], "prior_open_questions": questions, "config": {k: v for k in ("juror_count", "max_retry_loops", "keep_threshold") if (v := rec(config).get(k)) is not None}}
     started = first["started"]
@@ -113,7 +151,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=voters, text_sha256=sha, config=config)
+                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=voters, text_sha256=sha, config=config, map_approved=approved)
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "text_changed":
@@ -130,7 +168,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     named = [f for r in first["reviews"] for f in r["late_blockers"]]
     late = late_hints([*(first.get("late_seen") or []), *named]) or hints
     carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if named or "late_seen" in first or everything else {})} if result["outcome"] == "review_error" else {
-        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha}
+        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha, "map_approved": approved}
     void = _still(repo, epic, sha)
     if void:
         return {**none, "outcome": void, "started": started, "reason": "The epic changed while the jurors ran, so their verdict is void."}

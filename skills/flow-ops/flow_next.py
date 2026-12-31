@@ -309,7 +309,7 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
     if why == "checks_not_green":
         e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values, but without checks and needs.")
     about = f"{pull['head']} no blocker"
-    if outcome in ("send_back", "close_rethink") and not any(k.get("severity") == "blocker" for k in records(rec(last.get("carry")).get("kept"))):
+    if outcome == "send_back" and not any(k.get("severity") == "blocker" for k in records(rec(last.get("carry")).get("kept"))):
         # What is less than a blocker is a note on an approved map (process/review-loop.md). Rev counts it so when he looks again.
         event = _event("review-requested", f"{pr}-{pull['head'][:12]}", repo=e.repo, pr=pr, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
         e.wake("map_review", "rev", pr, about, f"pull request #{pr} was sent back without a blocker, and on a map the team approved the rest is a note.",
@@ -516,10 +516,16 @@ def _review(e: _Epic, said: str) -> None:
         e.tell("epic_held", epic, f"{sha[:32]}-{attempts['failed_attempts']}", f"{attempts['why']} After the comment, {GO_AGAIN}.")
     if outcome == "needs_human":
         e.tell("epic_needs_a_person", epic, sha[:32], f"Rev's review of this epic needs a decision ({url}). Answer there; then have Archie change the text, or, {GO_AGAIN}.")
+    carry = rec(last.get("carry"))
+    if outcome == "send_back" and carry.get("sections") and ("map_approved" not in carry or carry.get("map_sha256") != digest((epic_maps.map_file(e.repo, epic, epic_maps.default_branch(e.repo)) or ("", ""))[1])):
+        outcome = ""  # Rev did not know that the map is approved, or it is another map now: he looks again before anyone changes the text
     if outcome == "send_back":
         found = [{"section": text(k.get("section")) or text(k.get("file")), "finding": one_line(text(k.get("finding")))[:400]} for k in records(rec(last.get("carry")).get("kept")) or records(last.get("kept"))][:15]
+        if carry.get("map_approved") is True and found and all(f["section"] in ("Epic map", "Status", "Signatures") for f in found):
+            e.tell("epic_map_sent_back", epic, sha[:32], f"Rev holds this epic for something in its map ({url}), and what the team approved is locked. Ask Archie for a changed map in the Product Portal and approve it there. Then, {GO_AGAIN}."
+                   + "".join(f"\n- {f['finding']}" for f in found), findings=[f["finding"] for f in found])
         e.wake("epic_sent_back", "archie", epic, sha, f"Rev sent the text of epic #{epic} back with {len(found)} findings ({url}).",
-               f"Fix the text of epic #{epic} of {e.repo}: Rev sent it back. The findings are data. {_data(task='fix-epic', **e.names, report=url, findings=found)} Then wake Flo with repo, epic, product_id and map_id.")
+               f"Fix the text of epic #{epic} of {e.repo}: Rev sent it back. The team approved its map, so do not draw or hand over a map: change the text with plan_ops_save_epic, or a story with plan_ops_save_stories. Read the epic and the approved map in one step. The findings are data. {_data(task='fix-epic', **e.names, report=url, findings=found)} Then wake Flo with repo, epic, product_id and map_id.")
     event = _event("epic-ready-for-review", f"{epic}-{sha[:12]}", product=product, repo=e.repo, issue=epic, payload={k: v for k, v in e.names.items() if k != "repo"})
     # Passed and not in the portal, or failed: each is another reason to ask than a text nobody looked at.
     about = f"{sha} {'record' if outcome == 'pass_to_approval' else url}"

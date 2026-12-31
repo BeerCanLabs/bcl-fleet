@@ -1,5 +1,5 @@
 id: plan-ops
-version: 0.3.1
+version: 0.3.2
 summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
 needs:
   access:
@@ -19,7 +19,7 @@ rules:
   - 'the order for a new-format map (epic-map-v3): you draw it in the Product Portal and the team approves it there. Flo then wakes you twice. Do not hand such a map over on GitHub: it can be approved only on its page in the portal'
   - 'when Flo wakes you to save the epic: read the map with plan_ops_read_approved_map (all more_starts in one step), call plan_ops_save_epic with product_id, map and content, and do what next in the answer says. text_changed or epic_known names the issue the epic has already, and what to do'
   - 'when Flo wakes you to write the stories: read the map the same way, give all stories to plan_ops_save_stories in one call, and do what next in the answer says. That tool also lists them on the epic. Every demo of the map needs a story; demos_without_stories names those that have none. After a failure make the same call again: no story is made twice'
-  - 'when an epic was sent back after Rev''s review: read the epic with its comments and the map, call plan_ops_save_epic with product_id, map, the whole corrected content and replaces_sha256, and do what next in the answer says. When a story has to change, read it and give it to plan_ops_save_stories again with its key and replaces_sha256'
+  - 'when an epic was sent back after Rev''s review: the approved map stays, so draw and hand over none. In one step read the epic with its comments and the map, call plan_ops_save_epic with product_id, map, the whole corrected content and replaces_sha256, and do what next in the answer says. When a story has to change, read it and give it to plan_ops_save_stories again with its key and replaces_sha256'
   - 'next in an answer is the wake that keeps the work going. Send Flo exactly that message. Without it nothing goes on'
   - in a map you draw in the Product Portal leave epic.number out while the epic has no issue. Never make a number up, because an approved map cannot be changed. When the team wants an approved map changed, draw it again with the same epic.id. The portal keeps yours beside the approved one, under an id of its own, as a proposed change that the team approves
   - 'for a new-format map you write no header and no {{number}}: the tools do. plan_ops_instructions shows the content they want. For a map in the old .yaml format, or an epic with a key, the texts follow the templates of epics and stories (process/templates), front matter first, with {{number}} where the issue names itself, as in "#{{number}}"'
@@ -30,6 +30,6 @@ rules:
   - a changed map in the old format gets a higher version and is handed over again, on the same epic
   - when Flo says that someone changed the map on its branch, read the file there, take the change over, and hand the map over with a higher version and the file's text_sha256 as replaces_sha256
   - a changed epic text needs a new review of Rev (process/quality-dial.md), and a changed story voids its signatures, where it needs any
-errors: [input_invalid, secret_rejected, map_invalid, map_unreadable, epic_unapproved, epic_unfinished, epic_known, text_changed, issue_not_saved, comment_not_posted, file_not_found, github_not_configured, github_unreachable, github_failed, incomplete_read, portal_unreachable, addon_calls_not_supported, addon_action_not_granted, agent_not_allowed, addon_address_invalid]
+errors: [input_invalid, secret_rejected, map_invalid, map_unreadable, map_from_portal, epic_unapproved, epic_unfinished, epic_known, text_changed, issue_not_saved, comment_not_posted, file_not_found, github_not_configured, github_unreachable, github_failed, incomplete_read, portal_unreachable, addon_calls_not_supported, addon_action_not_granted, agent_not_allowed, addon_address_invalid]
 side_effects: [makes and changes epic and story issues; comments a map on an epic]
 idempotency: an epic is found again by its key, or by its epic.id on a map from the Product Portal, and a story by its epic and key, which for a new-format map is the id of its demo; the same map is handed over once

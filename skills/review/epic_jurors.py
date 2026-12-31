@@ -28,6 +28,9 @@ Severity rubric:
 - nit: style or suggestion; never blocks
 - owner-decision: only the product owner can settle it and a safe placeholder can stand; never sends back, never blocks
 Each finding names one severity and one section from SECTION NAMES."""
+#: The product team decides what is in the map, and nobody who works on the epic can change it (process/review-loop.md).
+APPROVED_MAP = ("The product team approved this map in the Product Portal, so it is locked, its stories may start, and nobody has to approve or sign anything more. Judge whether the epic's text and its stories fit the map, "
+                "and not what the team put into the map. In the map itself only a blocker counts. A tool writes the sections Epic map, Status and Signatures.")
 #: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
 MAX_VOTE_PARTS = 2 * MAX_PARTS
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
@@ -108,14 +111,14 @@ def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
              LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
-    return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *later, *_body(fence, given),
+    return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *([APPROVED_MAP] if given.get("map_approved") else []), *later, *_body(fence, given),
                       'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
     part = ["The other parts vote on every finding too, and one keep counts. Vote drop when the passage a finding is about is in another part. Vote keep on a finding about something missing, or about more than one part, unless this part shows that it is wrong."] if given["part"][1] > 1 else []
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *part, *_body(fence, given),
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *([APPROVED_MAP] if given.get("map_approved") else []), *part, *_body(fence, given),
                       fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
 
 
@@ -130,7 +133,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -154,7 +157,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     if attempts["stopped"]:
         return {**none, "outcome": "epic_held", "why": attempts["why"]}
 
-    given: dict = {"voter_list": ballot, "sections": names_of}
+    given: dict = {"voter_list": ballot, "sections": names_of, "map_approved": map_approved}
     about: dict = {"text_sha256": sha, "sections": names_of, "prior_send_backs": attempts["failed_attempts"]}
     if not voting:
         round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
