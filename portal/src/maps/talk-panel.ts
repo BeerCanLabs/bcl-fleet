@@ -13,6 +13,7 @@ const CSS = `
 #talk-log .talk-msg { max-width: min(640px, 88%); padding: 8px 12px; border: 1px solid var(--border, #d6d3d1); border-radius: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
 #talk-log .talk-person { align-self: flex-end; background: var(--surface-subtle, #f5f5f4); }
 #talk-log .talk-who { display: block; font-size: 12px; font-weight: 700; color: var(--text-muted, #57534e); }
+#talk-log .talk-came { display: block; margin-top: 4px; color: var(--text-muted, #57534e); }
 #talk-note { margin: 8px 0 0; }
 #archie-talk[data-step="failed"] #talk-note { color: #b91c1c; }
 #talk-form { display: flex; gap: 8px; align-items: flex-end; margin: 10px 0 0; }
@@ -30,8 +31,11 @@ export const TALK_SCRIPT = `
   var url = box.getAttribute('data-talk-url');
   var mine = Number(box.getAttribute('data-revision'));
   var log = document.getElementById('talk-log'), note = document.getElementById('talk-note'), form = document.getElementById('talk-form');
-  var text = document.getElementById('talk-text'), retry = document.getElementById('talk-retry'), busy = false, tries = 0, timer = 0, shown = '';
+  var text = document.getElementById('talk-text'), retry = document.getElementById('talk-retry'), busy = false, tries = 0, timer = 0, shown = '', last = '';
+  // Somebody else on the team may write here too, so the page looks now and then. What is on it stays while nothing changed.
+  function later() { clearTimeout(timer); timer = setTimeout(read, 30000); }
   function show(view) {
+    last = JSON.stringify(view);
     box.setAttribute('data-step', view.step);
     var now = JSON.stringify(view.messages);
     if (now !== shown) {
@@ -52,6 +56,12 @@ export const TALK_SCRIPT = `
           link.textContent = m.revision > mine ? 'Open the new map, revision ' + m.revision : 'Revision ' + m.revision;
           line.appendChild(link);
         }
+        if (m.outcome) {
+          var came = document.createElement('small');
+          came.className = 'talk-came';
+          came.textContent = m.outcome;
+          line.appendChild(came);
+        }
         log.appendChild(line);
       });
       log.scrollTop = log.scrollHeight;
@@ -61,7 +71,7 @@ export const TALK_SCRIPT = `
     form.hidden = view.actions.indexOf('say') < 0;
     retry.hidden = view.actions.indexOf('retry') < 0;
     clearTimeout(timer);
-    if (view.step !== 'archie') { tries = 0; return; }
+    if (view.step !== 'archie') { tries = 0; if (view.step !== 'closed') later(); return; }
     tries += 1;
     timer = setTimeout(read, tries < 60 ? 3000 : 15000);
   }
@@ -69,7 +79,7 @@ export const TALK_SCRIPT = `
   function read() {
     fetch(url, { credentials: 'same-origin' }).then(function (res) {
       if (res.status === 401) { problem({ errors: ['Your sign-in has expired. Reload this page and sign in again. Your messages are kept.'] }); return; }
-      return res.json().then(function (out) { if (res.ok) show(out); else problem(out); });
+      return res.json().then(function (out) { if (!res.ok) problem(out); else if (JSON.stringify(out) === last && out.step !== 'archie') later(); else show(out); });
     }).catch(function () { timer = setTimeout(read, 15000); });
   }
   function post(body, done) {

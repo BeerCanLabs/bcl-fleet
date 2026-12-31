@@ -82,7 +82,13 @@
     scroll();
     return b;
   }
-  function me(text) { clearAsk(); log.appendChild(el('div', 'msg me', text)); scroll(); }
+  function me(text, who) {
+    clearAsk();
+    var b = el('div', 'msg me', who ? '' : text);
+    if (who) { b.appendChild(el('small', 'by', who)); b.appendChild(el('span', '', text)); }
+    log.appendChild(b);
+    scroll();
+  }
 
   // Structured answers. chips(list) shows buttons; nameField adds a labelled field for one name.
   // Leaving a step stops following Flo's run on it.
@@ -885,6 +891,7 @@
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
   function hasSignInAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'github-sign-in' && r.canAllow; }); }
+  var SIGN_IN_LABEL = 'Set up the GitHub sign-in for product teams';
   var ALLOW_SIGN_IN = 'Allow the GitHub sign-in in the factory';
   function allowSignIn() { return allowOnce('/portal-api/github-sign-in', 'github-sign-in'); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
@@ -908,6 +915,7 @@
       var id = ctx.readiness[i].id;
       if (id === 'agent-jobs' && hasAgentJobsAction()) return { label: 'Let Tessa and Thanos start their CI jobs', cls: 'primary', go: function () { return allowOnce('/portal-api/agent-jobs'); } };
       if (id === 'flow-hook' && hasFlowHookAction()) return { label: FLOW_HOOK_LABEL, cls: 'primary', go: function () { return allowOnce('/portal-api/flow-hook'); } };
+      if (id === 'github-sign-in' && !isDone(ctx.readiness[i])) return { label: SIGN_IN_LABEL, cls: 'primary', go: function () { return openStep('github-sign-in'); } };
       if (id === 'setup-approval' && teamsMissing()) return { label: TEAMS_LABEL, cls: 'primary', go: showSetupApproval };
       if (id === 'cody-workspace' && hasCodyAction()) return { label: "Let Cody work in the products' repos", cls: 'primary', go: letCodyWork };
     }
@@ -926,7 +934,7 @@
     if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
     if (hasTeamsAction()) list.push({ label: teamsMissing() ? TEAMS_LABEL : 'See how products get their team', go: showSetupApproval });
     var signIn = readinessItem('github-sign-in');
-    if (signIn && !isDone(signIn)) list.push({ label: 'Set up the GitHub sign-in for product teams', go: function () { return openStep('github-sign-in'); } });
+    if (signIn && !isDone(signIn)) list.push({ label: SIGN_IN_LABEL, go: function () { return openStep('github-sign-in'); } });
     if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -2460,11 +2468,15 @@
   // shows it and says what the person chose.
   var idea = { url: '', shown: 0, wait: null, tries: 0 };
   function ideaForm(label, button, action) {
+    var typed = action === 'say' ? idea.typed : '';
+    idea.typed = '';
     var form = el('form', 'nameform');
     var field = el('label', '', label);
     var text = el('textarea');
     text.id = field.htmlFor = 'idea-text';
     text.maxLength = 4000;
+    text.value = typed || '';
+    if (action === 'say') idea.text = text;
     text.setAttribute('rows', '2');
     var btn = el('button', '', button);
     btn.type = 'submit';
@@ -2497,13 +2509,14 @@
   }
   function showIdea(v) {
     if (idea.wait) idea.wait.remove();
-    idea.wait = null;
+    idea.wait = idea.text = null;
+    idea.last = JSON.stringify(v);
     // Another chat was started, or a summary shown before is confirmed now: show the conversation again.
     var key = v.messages.length ? v.messages[0].at : '';
     if (idea.key !== key || idea.step !== v.step || v.messages.length < idea.shown) { log.textContent = ''; idea.shown = 0; }
     if (!idea.shown) say('Hi, I\'m Flo. What do you need for ' + v.productName + '? Tell me in your own words.');
     v.messages.slice(idea.shown).forEach(function (m) {
-      if (m.from === 'person') me(m.text); else say(m.text);
+      if (m.from === 'person') me(m.text, m.who); else say(m.text);
       if (m.summary) summaryBox(m.summary);
     });
     idea.shown = v.messages.length;
@@ -2519,35 +2532,48 @@
     clearAnswers();
     if (v.step === 'flo') return ideaWait(say('Flo is thinking. Her answer comes here by itself.'));
     if (v.step === 'failed') say(v.problem, { cls: 'warn' });
+    if (v.note) say(v.note);
     if (v.step === 'archie') {
       var a = v.archie, bad = may('retry');
       var line = say(a.text, { cls: bad ? 'warn' : '', links: a.maps.map(function (m) { return { label: 'Draft intent map "' + m.title + '"', url: m.href }; }) });
       chips(bad ? [again, fresh] : a.maps.length ? [fresh] : []);
-      if (!bad && !a.maps.length && a.state !== 'succeeded') ideaWait(line);
-      return;
+      if (!bad && !a.maps.length && a.state !== 'succeeded') return ideaWait(line);
+      return ideaWatch();
     }
     if (v.step === 'summary') {
       var version = v.messages[v.messages.length - 1].summary.version;
-      return chips([
+      chips([
         { label: 'That\'s right', cls: 'primary', silent: true, go: function () { return ideaPost({ action: 'confirm', version: version }); } },
-        { label: 'Change it', silent: true, go: function () { return ideaPost({ action: 'change' }); } },
+        { label: 'Change it', silent: true, go: function () { return ideaPost({ action: 'change', version: version }); } },
       ]);
+      return ideaWatch();
     }
     if (may('retry')) chips([again, fresh]);
     ideaForm(v.step === 'start' ? 'Your idea' : 'Your answer', 'Send', 'say');
+    ideaWatch();
   }
-  function ideaWait(line) {
-    idea.wait = line;
+  // Somebody else on the team may be writing here too. What is typed stays when the chat goes on.
+  function ideaWatch() {
+    ideaLater(30000, function (v) {
+      if (!v || JSON.stringify(v) === idea.last) return ideaWatch();
+      idea.typed = (idea.text && idea.text.value) || idea.typed;
+      showIdea(v);
+    });
+  }
+  function ideaLater(ms, then) {
     var mine = ++following;
-    idea.tries += 1;
     if (typeof window === 'undefined' || !window.setTimeout) return;
     window.setTimeout(async function () {
       if (mine !== following) return;
       var r;
       try { r = await api('GET', idea.url); } catch (e) { r = { status: 0 }; }
-      if (mine !== following || r.status === 401) return;
-      if (r.status === 200) showIdea(r.body); else ideaWait(line);
-    }, idea.tries < 60 ? 3000 : 15000);
+      if (mine === following && r.status !== 401) then(r.status === 200 ? r.body : null);
+    }, ms);
+  }
+  function ideaWait(line) {
+    idea.wait = line;
+    idea.tries += 1;
+    ideaLater(idea.tries < 60 ? 3000 : 15000, function (v) { if (v) showIdea(v); else ideaWait(line); });
   }
   async function ideaPost(body) {
     if (busy) return;
