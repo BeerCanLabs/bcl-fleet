@@ -305,8 +305,8 @@ _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_ba
 def _left_out(left: list[str]) -> str:
     """What the report says of the findings of one juror that were not counted."""
     files = [f for f in left if f != NO_FILE]
-    said = f"; left out {len(files)} on {one_line(', '.join(dict.fromkeys(files)))}, which the pull request no longer changes" if files else ""
-    return said + ("; left out the earlier finding that it changed nothing" if NO_FILE in left else "")
+    said = f"; left out {len(files)} nit(s) on {one_line(', '.join(dict.fromkeys(files)))}, which the pull request no longer changes" if files else ""
+    return said + (f"; left out {len(left) - len(files)} nit(s) on the pull request as a whole" if len(left) > len(files) else "")
 
 
 def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dict], reason: str | None, scope: str, late_all=None, carried=(), stops=None) -> str:

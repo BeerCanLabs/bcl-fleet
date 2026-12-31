@@ -24,7 +24,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
-from fleet_findings import NO_FILE, FindingError, parse_ballot, parse_findings, reverted, scope_later_round
+from fleet_findings import NO_FILE, NOTHING_ID, FindingError, parse_ballot, parse_findings, reverted, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_verdict
 from fleet_retry import read_again
@@ -611,11 +611,12 @@ def review_prompt(juror: str, given: dict) -> str:
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
         if files_gone := [f for f in given.get("gone", []) if f != NO_FILE]:
-            later += ["The pull request no longer changes these files of previous findings. Do not repeat a finding on them.", fence("NO LONGER CHANGED", "\n".join(files_gone))]
+            later += ["The pull request no longer changes these files of previous findings. If the problem is still there, or the story now misses what that file did, report it on a changed file; "
+                      "otherwise do not repeat it.", fence("NO LONGER CHANGED", "\n".join(files_gone))]
         if given.get("renamed"):
             later += ["The pull request renamed these files. Name the new file in a finding.", fence("RENAMED", "\n".join(f"{old} is now {new}" for old, new in given["renamed"].items()))]
-        if NO_FILE in given.get("gone", []):
-            later += [f"The previous finding on {NO_FILE}, that it changed nothing, is fixed: it has changes now. Do not repeat it."]
+        if any(k.get("id") == NOTHING_ID for k in given["previous_kept"]):
+            later += ["The previous finding that the pull request changes nothing is fixed: it has changes now. Do not repeat it."]
     return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
@@ -623,7 +624,12 @@ def review_prompt(juror: str, given: dict) -> str:
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, *_part_note(given, fence),
+    whole = []
+    if any(m.get("file") == NO_FILE for m in given["voter_list"]):
+        whole = [f"A finding on {NO_FILE} is about the change as a whole, such as a problem found in a file it no longer changes. Vote keep when the problem is still there or the story now misses what that file did."]
+        if given.get("part", (1, 1))[1] > 1:
+            whole += ["Every part votes on it, and one keep counts. Vote drop when this part does not show it."]
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, *whole, *_part_note(given, fence),
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
@@ -760,7 +766,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         except _TooBig:
             parts = split(pieces, fits)
         if voting:
-            asked = [(parts[n], [m for m in ballot if part_of(m, parts) == n]) for n in range(len(parts))]
+            asked = [(parts[n], [m for m in ballot if m.get("file") == NO_FILE or part_of(m, parts) == n]) for n in range(len(parts))]
             pairs = [(part, some) for part, share in asked if share for some in split(share, lambda some, part=part: fits(part, some))]
             parts, shares = [part for part, _ in pairs], [some for _, some in pairs]
     except _TooBig as err:
@@ -790,7 +796,10 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     def join(answers: list):
         if voting:
-            return [vote for votes in answers for vote in votes]
+            # A finding on the change as a whole was voted on with every part, and one keep counts.
+            votes = [vote for part in answers for vote in part]
+            keep = {v["finding_id"] for v in votes if v["vote"] == "keep"}
+            return [{"finding_id": i, "vote": "keep" if i in keep else "drop"} for i in dict.fromkeys(v["finding_id"] for v in votes)]
         return [f for found, _ in answers for f in found], [f for _, late in answers for f in late]
 
     started = []
