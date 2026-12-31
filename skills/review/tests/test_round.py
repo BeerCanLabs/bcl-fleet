@@ -146,6 +146,11 @@ class RoundTest(unittest.TestCase):
             self.assertEqual(got["outcome"], "send_back", (first, got))
             self.assertIn("app.js", [k["file"] for k in got["kept"]])
 
+    def test_the_opposite_finding_on_a_reverted_file_stays_kept(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "finding": "the sign-in can be passed by", "rule": "auth", "change": "remove"}
+        got, _, _ = self.reverted_app([old], [{**old, "finding": "the sign-in the story asks for is gone", "change": "add"}])
+        self.assertEqual((got["outcome"], got["approved"], [k["file"] for k in got["kept"]]), ("send_back", False, ["app.js"]), got)
+
     def test_a_long_change_has_every_part_vote_on_a_file_that_is_not_shown(self):
         answers = repo(patch="\n".join(f"@@ -{n * 500 + 1},0 +{n * 500 + 1},200 @@\n" + "\n".join(f"+{n} {k} " + "x" * 40 for k in range(200)) for n in range(4)))
         for file in ("app.js", "(pull request)"):

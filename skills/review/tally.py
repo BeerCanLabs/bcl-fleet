@@ -260,12 +260,12 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
             return answer("approve", "no_findings", prior)
         if not late_needs_vote(config, prior):
             # Nothing to vote on, but a late blocker still sends the pull request back.
-            result = tally(sent_back, [], config, prior, *earlier)
+            result = tally(sent_back, [], config, prior, *earlier, arguments.get("changed_files"))
             return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
     ballot = [*merged, *(sent_back if late_needs_vote(config, prior) else [])]
     if not needs_vote(ballot):
-        result = tally([*merged, *sent_back], [], config, prior, *earlier)
+        result = tally([*merged, *sent_back], [], config, prior, *earlier, arguments.get("changed_files"))
         return answer(result["outcome"], "tally", result["send_backs"], [*merged, *sent_back], (), result["kept"], result["open_questions"])
     ids = [m["id"] for m in ballot]
     ballots = []
@@ -275,7 +275,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
         return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots{_silent(ballots, 'voter')}")
     merged = [*merged, *sent_back]
-    result = tally(merged, ballots, config, prior, *earlier)
+    result = tally(merged, ballots, config, prior, *earlier, arguments.get("changed_files"))
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
 
 

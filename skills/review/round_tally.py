@@ -199,11 +199,13 @@ def late_needs_vote(config: dict, prior_send_backs: int) -> bool:
     return last_attempt(config, prior_send_backs)
 
 
-def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=()) -> dict:
+def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=(), changed_files=None) -> dict:
     """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
 
     Every ballot given counts; the caller has checked that the panel is full. A blocker found late sends
     the pull request back without a vote, but closes it only when the jury keeps it (process/severity-rubric.md).
+    What is kept on a file the pull request no longer changes is never a question about an earlier finding: Cody took
+    the file back, so the opposite of what was asked there can be right.
     """
     kept = []
 
@@ -214,8 +216,9 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
     for m in merged:
         m["kept_by"] = [b["voter"] for b in ballots if any(v["finding_id"] == m["id"] and v["vote"] == "keep" for v in b["votes"])]
         if m["severity"] in ("blocker", "bug") and ((m.get("late") and not late_needs_vote(config, prior_send_backs)) or len(m["kept_by"]) >= max(1, min(config["keep_threshold"][m["severity"]], len(ballots)))):
-            prior = next((p for p in previous_kept if _contradicts(p, m)), None)
-            if any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
+            here = changed_files is None or m["file"] in changed_files
+            prior = next((p for p in previous_kept if _contradicts(p, m)), None) if here else None
+            if here and any(q.get("rule") and q["file"] == m["file"] and q["rule"] == m.get("rule") for q in prior_open_questions):
                 ask(m, "already-open")
             elif prior:
                 ask(m, "contradiction", prior)
