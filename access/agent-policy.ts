@@ -37,9 +37,9 @@ export async function changePolicy(request: PolicyRequest, agentId: string, chan
   return { status: 'failed', reason: `the policy of ${agentId} kept changing; try again` };
 }
 
-/** A CI job an agent may start: exact values, at most 50 for one agent. */
+/** A CI job an agent may start: exact values, at most as many for one agent as the factory takes. */
 export interface CiJob { repository: string; workflow: string; ref: string }
-export const MAX_CI_JOBS = 50;
+export const MAX_CI_JOBS = 1000;
 
 /** The change that lets an agent start `job`. An older entry for the same workflow file, on another branch, is replaced. */
 export function allowCiJob(job: CiJob): (now: Readonly<Policy>) => Policy | undefined {

@@ -340,6 +340,9 @@ The portal wakes her when nothing has happened for an hour. On the factory it ca
 
 ### Setup shows whether Tessa and Thanos may start their CI jobs
 
+The readiness list has "Product teams set up repos with one GitHub sign-in" on a factory that offers it ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)): what is missing, each exact value, and
+the button that allows it on the factory as the signed-in admin (`POST /portal-api/github-sign-in`).
+
 The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
 both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
 
@@ -349,7 +352,8 @@ both agents' policies on the factory list the job of every product, and Flo last
   their CI jobs** writes all of it at once, as the signed-in admin (`POST /portal-api/agent-jobs`). The rest of each policy is kept.
 - Until Flo has named a repo's default branch, the base branch of the fleet configuration stands for it, or `main`. When she names
   another one, the entry is replaced.
-- The factory lets one agent have 50 such entries, so one of each for 50 products. The item says when there is no room.
+- The factory lets one agent have 1,000 such entries. The item says when there is no room.
+- Once each product has its own team ([factory-teams.md](factory-teams.md)), the factory writes these entries together with the team, and no admin is needed for a new product.
 
 Code: `portal/src/setup/agent-jobs.ts` and `access/agent-policy.ts`. Tests: `portal/test/agent-jobs.test.ts`.
 
@@ -359,6 +363,7 @@ The readiness list has "Cody can work in the products' repos" as soon as a produ
 in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
 values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
 (`POST /portal-api/cody-repos`). Adding a product, and telling Flo to go, do the same for that product's repos when the person may; when not, Flo starts all the same.
+Once each product has its own team ([factory-teams.md](factory-teams.md)), Cody may work in its repos without this, and the item counts them as ready.
 
 ### Setup shows whether stories run at the same time
 
@@ -367,6 +372,13 @@ a team ([it/install-path.md](it/install-path.md), "Stories at the same time"). W
 admin runs `factory fleet upgrade`. When the factory has chat channels that belong to a team, it says that instead, because an upgrade
 would not change it. On a factory without teams, or while one of the three is
 missing there, the item is not shown.
+
+### Setup gives each product its own team
+
+The readiness list has "Each product has its own team" on a portal that the factory installed. A fleet admin approves it once and says how many new products in 24 hours
+are normal; when more are added, the item says that new ones are paused, with the button that switches them on again (`/portal-api/setup-approval`). While they are paused, fleet admins see a notice on every page of the portal
+that leads there (`/ui/setup?teams=1`).
+What it approves and what follows is in [factory-teams.md](factory-teams.md).
 
 ### Setup shows each juror's model and price
 
@@ -542,6 +554,9 @@ it, and the fleet recommends no answer and marks none.
   it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved whatever the answer.
 
 ### A repo is registered only by someone who can write to it (December 28, 2026)
+
+When the factory offers the GitHub sign-in, an admin of the repo shows it there instead, and nobody posts a code
+([github-repo-setup.md](github-repo-setup.md)). What follows is for a factory that does not.
 
 Naming a repo is not enough to have it. On a portal pointed at a factory, an existing product is saved without its repo, and
 the repo is registered once it is shown to be the team's. Until then the product asks for it (`reposToProve`), agents are

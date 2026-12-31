@@ -81,6 +81,8 @@ export interface FlowRunRecord {
   again?: true;
   /** When a person's go started it, where the portal looks for lost work. */
   goAt?: string;
+  /** The product's team on the factory that the run belongs to. Without one, the agents it wakes have none either. */
+  teamId?: string;
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
   /** The factory did not say which skill versions Flo has (setup/skill-versions.ts). Gone once her answer could be read. */
@@ -158,6 +160,9 @@ export interface FlowOnboardingRecord {
   permission?: PermissionHelp;
 }
 
+/** `repos` are those looked at. `open` are those of them that are not protected, `unknown` those GitHub said nothing about. An older look has neither. */
+export interface BranchLook { protected: boolean | null; repos: string[]; at: string; open?: string[]; unknown?: string[] }
+
 export interface Product extends RegistrationInput {
   productId: string;
   createdAt: string;
@@ -175,7 +180,11 @@ export interface Product extends RegistrationInput {
    * What Flo saw when she last looked at the repos: whether an agent could merge its own work, null when that is not
    * known. Kept apart from branchProtected, which settles a person's yes to protecting the repo; a look does not.
    */
-  branchLook?: { protected: boolean | null; repos: string[]; at: string };
+  branchLook?: BranchLook;
+  /** The repo the team asked for first, while it is not connected and another one is. Once connected it comes first in `repos`. */
+  mainRepo?: string;
+  /** Repos connected with a GitHub sign-in that Flo has not looked at yet. */
+  floToTell?: string[];
   /** What Flo last said about the workflow files of Tessa and Thanos in the product's first repo. */
   agentJobs?: AgentJobsReport;
   /** The repo name the product team chose instead of the fleet's naming rule. The product's name and id do not follow it. */
@@ -188,7 +197,24 @@ export interface Product extends RegistrationInput {
   appVisibility?: AppVisibilityRecord;
   /** Flo run started when the product was saved. */
   flowRun?: FlowRunRecord;
+  /** The product's own team on the factory (setup/product-teams.ts). */
+  factoryTeam?: FactoryTeamRecord;
   team: TeamMember[];
+}
+
+export interface FactoryTeamRecord {
+  /** Left out while the factory has none for this product. */
+  id?: string;
+  /** What the factory was last told: its members and repos. When the product has others, it is told again. */
+  told?: string;
+  /** What the factory last took, so that somebody who left can be taken off while nothing new may be added. */
+  has?: { members: string[]; repositories: string[] };
+  /** The repos Cody may work in because they are this team's, as the factory said. Nobody has to allow those. */
+  workspaces?: string[];
+  /** It had a team, and that one is gone. Its jobs wait for the next one. */
+  lost?: true;
+  /** What keeps the team from being as it should be, for the people of the product. */
+  problem?: string;
 }
 
 export interface RepoChange {
@@ -196,8 +222,51 @@ export interface RepoChange {
   repoOwnership?: RepoOwnershipRecord;
   branchProtectionYes?: Product['branchProtectionYes'] | null;
   reposToProve?: string[];
+  mainRepo?: string;
+  /** Flo has looked at these. */
+  floTold?: string[];
   /** Added to the ones before it. */
   repoSetup?: RepoSetupRecord;
+}
+
+const isRepo = (repo: string) => (r: string): boolean => r.toLowerCase() === repo.toLowerCase();
+
+/** The repo that is to be the product's main repo and is not connected yet. Flo waits for it, because the board, sdlc.yaml and the stories are there. */
+export function mainRepoWaited(p: Product): string | undefined {
+  return p.mainRepo ?? (p.repos.length ? undefined : p.reposToProve?.[0]);
+}
+
+/** Whether the default branch of one of the product's repos is protected, as last reported. Null: nobody has said so. */
+export function repoProtected(p: Product, repo: string): boolean | null {
+  const look = p.branchLook;
+  const same = isRepo(repo);
+  if (look?.repos.some(same)) {
+    if (look.open?.some(same)) return false;
+    if (look.unknown?.some(same)) return null;
+    if (look.open) return true;
+    // An older look at several repos did not say which one is not protected.
+    return look.protected === false && look.repos.length > 1 ? null : look.protected;
+  }
+  return p.repos[0] && same(p.repos[0]) ? p.branchProtected ?? null : null;
+}
+
+/** The product with this repo connected: first when it is the main one, else after the others. */
+function withRepo(p: Product, repo: string): Product {
+  const same = isRepo(repo);
+  const waited = mainRepoWaited(p);
+  const rest = p.repos.filter((r) => !same(r));
+  const isMain = waited !== undefined && same(waited);
+  const { mainRepo: _, reposToProve: asked, ...kept } = p;
+  const left = (asked ?? []).filter((r) => !same(r));
+  return { ...kept, repos: isMain ? [repo, ...rest] : [...rest, repo], ...(left.length ? { reposToProve: left } : {}), ...(waited && !isMain ? { mainRepo: waited } : {}) };
+}
+
+/** A look without the main repo: what the setup said about that one is newer. */
+function lookAtOthers(p: Product): BranchLook | undefined {
+  const others = p.branchLook?.repos.filter((r) => !isRepo(p.repos[0] ?? '')(r)) ?? [];
+  if (!others.length) return undefined;
+  const of = (state: boolean | null) => others.filter((r) => repoProtected(p, r) === state);
+  return { ...p.branchLook!, repos: others, open: of(false), unknown: of(null), protected: of(false).length ? false : of(null).length ? null : true };
 }
 
 export interface NewProductSetupRecord {
@@ -378,7 +447,9 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
-    delete next.branchLook;
+    const look = lookAtOthers(current);
+    if (look) next.branchLook = look;
+    else delete next.branchLook;
     this.products.set(productId, next);
     return next;
   }
@@ -388,7 +459,9 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, branchProtected };
-    delete next.branchLook;
+    const look = lookAtOthers(current);
+    if (look) next.branchLook = look;
+    else delete next.branchLook;
     this.products.set(productId, next);
     return next;
   }
@@ -420,6 +493,14 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (change.repoName !== undefined) next.repoName = change.repoName;
     if (change.reposToProve?.length) next.reposToProve = [...change.reposToProve];
     else if (change.reposToProve) delete next.reposToProve;
+    // A main repo that is not asked for any more is not waited for.
+    if (change.mainRepo && next.repos.length) next.mainRepo = change.mainRepo;
+    else if (next.mainRepo && !next.reposToProve?.some(isRepo(next.mainRepo))) delete next.mainRepo;
+    if (change.floTold) {
+      const left = (current.floToTell ?? []).filter((r) => !change.floTold!.some(isRepo(r)));
+      if (left.length) next.floToTell = left;
+      else delete next.floToTell;
+    }
     if (change.repoOwnership) next.repoOwnership = { ...change.repoOwnership };
     if (change.repoSetup) next.repoSetups = [...(current.repoSetups ?? []), structuredClone(change.repoSetup)].slice(-50);
     if (change.branchProtectionYes === null) delete next.branchProtectionYes;
@@ -433,16 +514,27 @@ export class InMemoryProductRegistry implements ProductRegistry {
     assertNoSecrets({ repo, proof });
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
-    const same = (r: string) => r.toLowerCase() === repo.toLowerCase();
+    const same = isRepo(repo);
     // Two people who read the same result at once both get here.
     if (current.repos.some(same) && current.repoOwnership?.codeSha256 === proof.codeSha256) return structuredClone(current);
     if (!current.reposToProve?.some(same)) throw new RegistrationError([`product ${productId} did not ask for the repo ${repo}`]);
     const owner = await this.productForRepo(repo);
     if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by another product`]);
-    const left = current.reposToProve.filter((r) => !same(r));
-    const next: Product = { ...current, repos: [...current.repos.filter((r) => !same(r)), repo], repoOwnership: { ...proof } };
-    if (left.length) next.reposToProve = left;
-    else delete next.reposToProve;
+    const next: Product = { ...withRepo(current, repo), repoOwnership: { ...proof } };
+    this.products.set(productId, next);
+    this.byRepo.set(repo.toLowerCase(), productId);
+    return structuredClone(next);
+  }
+
+  /** Registers a repo the team asked for, because GitHub said that the person who signed in is an admin of it (docs/github-repo-setup.md). */
+  async claimAdminRepo(productId: string, repo: string): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const same = isRepo(repo);
+    if (!current.reposToProve?.some(same)) throw new RegistrationError([`product ${productId} did not ask for the repo ${repo}`]);
+    const owner = await this.productForRepo(repo);
+    if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by another product`]);
+    const next: Product = { ...withRepo(current, repo), floToTell: [...(current.floToTell ?? []).filter((r) => !same(r)), repo] };
     this.products.set(productId, next);
     this.byRepo.set(repo.toLowerCase(), productId);
     return structuredClone(next);
@@ -456,10 +548,20 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (!REPO_RE.test(repo)) throw new RegistrationError([`repo "${repo}" must be owner/name`]);
     const owner = await this.productForRepo(repo);
     if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by ${owner.productId}`]);
-    const next: Product = { ...current, repos: [repo] };
+    // The repos the product has stay, whatever is reported.
+    if (current.repos.some(isRepo(repo))) return structuredClone(current);
+    const next: Product = { ...current, repos: [...current.repos, repo] };
     this.products.set(productId, next);
-    for (const r of current.repos) if (this.byRepo.get(r.toLowerCase()) === productId) this.byRepo.delete(r.toLowerCase());
     this.byRepo.set(repo.toLowerCase(), productId);
+    return next;
+  }
+
+  async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    assertNoSecrets(factoryTeam);
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const next: Product = { ...current, factoryTeam: structuredClone(factoryTeam) };
+    this.products.set(productId, next);
     return next;
   }
 
@@ -642,8 +744,16 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.claimProvenRepo(productId, repo, proof));
   }
 
+  override async claimAdminRepo(productId: string, repo: string): Promise<Product> {
+    return this.change(() => super.claimAdminRepo(productId, repo));
+  }
+
   override async claimRepo(productId: string, repo: string): Promise<Product> {
     return this.change(() => super.claimRepo(productId, repo));
+  }
+
+  override async recordFactoryTeam(productId: string, factoryTeam: FactoryTeamRecord): Promise<Product> {
+    return this.change(() => super.recordFactoryTeam(productId, factoryTeam));
   }
 
   override async recordFlowRun(productId: string, flowRun: FlowRunRecord): Promise<Product> {

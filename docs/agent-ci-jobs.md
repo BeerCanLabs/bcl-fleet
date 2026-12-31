@@ -98,6 +98,8 @@ fleet adds no step of its own (decided by the owner, December 28, 2026): when th
 fleet writes the entries as part of adding it. Otherwise setup shows an admin the exact values, and one button writes them for every product
 ([guided-setup.md](guided-setup.md#setup-shows-whether-tessa-and-thanos-may-start-their-ci-jobs)). No deploy asks for approval.
 
+Once each product has its own team ([factory-teams.md](factory-teams.md)), the factory adds the entries with the team, and no admin is needed for a new product.
+
 ## The agents' tools
 
 `thanos_start`, `thanos_result`, `thanos_fix_checks` (the repair of a build job in one call) and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).

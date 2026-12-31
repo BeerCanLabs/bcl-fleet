@@ -58,7 +58,7 @@ export function openedJsonBlocks(text: string): string[] {
   });
 }
 
-function jsonBlocks(text: string): unknown[] {
+export function jsonBlocks(text: string): unknown[] {
   const blocks: unknown[] = [];
   const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
   let m: RegExpExecArray | null;

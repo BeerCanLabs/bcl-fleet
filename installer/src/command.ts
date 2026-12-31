@@ -16,7 +16,7 @@ import { agentTriggers, renderAgentTriggers } from './agent-triggers.ts';
 import { renderSideBySide, sideBySide } from './side-by-side.ts';
 import { companyOf } from '../../fleet/company.ts';
 import { factoryCliKeychainKey, factoryCliSavedKey, savedSessionStored, savedSignInCandidates } from '../../fleet/auth.ts';
-import { agentId, newerThan, planFleet, renderPlan, selectedRoles } from './plan.ts';
+import { agentId, jurorId, newerThan, planFleet, renderPlan, selectedRoles } from './plan.ts';
 import { collectAnswers, parseAnswers, type PromptIo } from './prompts.ts';
 import { renderReviewerLogin, REVIEWER_LOGIN_ENV, REVIEWER_LOGIN_ROLES, reviewerLoginIssue } from './reviewer-login.ts';
 import { redact } from './secrets.ts';
@@ -293,6 +293,7 @@ function refusedSkillLines(steps: Array<{ kind: string; id: string; result: stri
     return `Open step: the factory refused the ${st.skill} skill adoption on ${st.id} (${why}). ${after}`;
   });
   for (const st of steps) {
+    if (st.kind === 'helper-update' && st.result.startsWith('refused')) lines.push(`Open step: the factory did not take the text of the juror helper ${st.id} ${st.result.slice('refused '.length)}. A factory admin updates it, or Rev's jurors keep the old text.`);
     if (st.kind === 'soul' && st.result.startsWith('refused')) lines.push(`Open step: the factory did not take the soul text of ${st.id} ${st.result.slice('refused '.length)}. A factory admin updates it.`);
   }
   return lines.length ? `${lines.join('\n')}\n` : '';
@@ -366,7 +367,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   const reviewerLogin = explicitLogin ?? answersRaw.reviewerLogin ?? record?.answers.reviewerLogin;
   const answers: Answers = { ...answersRaw, agents: definition.roles.map((r) => r.role), ...(reviewerLogin ? { reviewerLogin } : {}) };
   const ids = selectedRoles(definition, answers).map((r) => agentId(answers.company, r.role));
-  const { live, catalog } = await readLive(transport, ids);
+  const { live, catalog } = await readLive(transport, ids, [jurorId(answers.company)]);
   if (definition.roles.some((r) => r.addons)) live.addonCalls = await addonCallSupport(transport);
   // The intent map skill's package is built from the copy in use (installer/src/intent-map.ts); the others are the
   // fleet's skills/<id> folders (installer/src/skill-package.ts).

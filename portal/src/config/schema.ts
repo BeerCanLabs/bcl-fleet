@@ -103,7 +103,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
   },
   approval_rule: { roles: ['product_owner'] },
   deploy: { enabled: true, environment: 'devspace' },
-  repos: { max_per_product: 1 },
+  repos: { max_per_product: 10 },
   agents: { optional: [] },
   fleet: { uxDesigner: null },
   qa: {

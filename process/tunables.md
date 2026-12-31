@@ -148,7 +148,7 @@ DRAFT is fleet-level, not per-product, and required: setup always turns it on. S
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `repos.max_per_product` | int | `1` | v1 limit; raise when multi-repo is supported. |
+| `repos.max_per_product` | int 1-50 | `10` | How many repos a product may have. The first is its main repo. |
 | `agents.optional` | list | `[]` | Kept for older product configs. It no longer turns agents on or off: Archie and Tessa are fleet agents and are always included. |
 | `fleet.uxDesigner` | object \| unset | unset | Optional UX Designer role. Unset or `null` means the role is off. An object turns it on. |
 | `fleet.uxDesigner.name` | string | `UX Designer` | Display name when the role is on. |

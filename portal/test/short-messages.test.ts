@@ -10,7 +10,7 @@ import { InMemoryProductRegistry, type Product } from '../src/registry/product.t
 import { MemorySessionStore } from '../src/session.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { RepoOwnership } from '../src/setup/repo-ownership.ts';
-import { NEEDED_SKILLS, olderVersion, skillsUnread } from '../src/setup/skill-versions.ts';
+import { CHAT_SKILLS, NEEDED_SKILLS, olderVersion, skillsUnread } from '../src/setup/skill-versions.ts';
 import { wakeCommand, wakeThanos } from '../../thanos/src/wake.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
@@ -137,7 +137,7 @@ test('a go also looks at Archie, whom Flo wakes first', async () => {
 });
 
 test('the versions the portal asks for are ones this fleet ships', () => {
-  for (const needed of Object.values(NEEDED_SKILLS)) for (const [id, v] of Object.entries(needed)) {
+  for (const needed of [...Object.values(NEEDED_SKILLS), ...Object.values(CHAT_SKILLS)]) for (const [id, v] of Object.entries(needed)) {
     const shipped = /^version: (\S+)/m.exec(read(`skills/${id}/skill.yaml`))![1]!;
     assert.equal(olderVersion(shipped, v), false, `${id} ${shipped} is older than ${v}: raise its version`);
   }

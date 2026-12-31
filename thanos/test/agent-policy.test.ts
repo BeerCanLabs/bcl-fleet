@@ -46,8 +46,8 @@ test('another branch replaces the entry of the same workflow; other products sta
   const typed = { ...JOB, repository: JOB.repository.toUpperCase() };
   assert.equal(allowCiJob(JOB)({ ciJobs: [typed] }), undefined);
   assert.deepEqual(allowCiJob(JOB)({ ciJobs: [{ ...typed, ref: 'old' }] }), { ciJobs: [JOB] });
-  const full = Array.from({ length: 50 }, (_, i) => ({ ...JOB, repository: `example-org/p${i}` }));
-  assert.throws(() => allowCiJob(JOB)({ ciJobs: full }), /50 CI jobs/);
+  const full = Array.from({ length: 1000 }, (_, i) => ({ ...JOB, repository: `example-org/p${i}` }));
+  assert.throws(() => allowCiJob(JOB)({ ciJobs: full }), /1000 CI jobs/);
 });
 
 test('a person who may not is told apart from a factory that fails, and without a revision nothing is written', async () => {

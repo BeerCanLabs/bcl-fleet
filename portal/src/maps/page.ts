@@ -118,6 +118,8 @@ export async function renderPortalMap(opts: {
   locks?: MapLockStore;
   team?: TeamMember[];
   authorityRoles?: string[];
+  /** While Archie's start is not confirmed: the button that sends the comments is "Try again", or there is none. */
+  send?: 'retry' | 'none';
 }): Promise<string | null> {
   const found = resolveProductMap({ productId: opts.productId, mapId: opts.mapId, drafts: opts.drafts });
   if (!found) return null;
@@ -164,6 +166,7 @@ export async function renderPortalMap(opts: {
       Boolean(lock),
       found.map.kind === 'initiative-map',
     );
+    if (opts.send === 'none') links.revision!.canSend = false;
   }
   if (found.map.kind === 'epic-map' && revision) {
     const of = changesMap(opts.mapId, listProductMaps(opts.productId, opts.drafts), opts.locks?.list(opts.productId) ?? []);
@@ -217,7 +220,8 @@ export async function renderPortalMap(opts: {
       links.initiativeTitle = parent.map.title;
     }
   }
-  return mapPage(data, links);
+  const page = await mapPage(data, links);
+  return opts.send === 'retry' ? page.replace('id="send-archie">Send comments to Archie<', 'id="send-archie">Try again<') : page;
 }
 
 export function catalogMapOrNull(mapId: string): CatalogMap | null {

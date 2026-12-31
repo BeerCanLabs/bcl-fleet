@@ -1,11 +1,9 @@
 // The way from a person's go to the first story, with everything real but GitHub, the factory and the models: the portal's
 // server, the skills' tools, and agents that do only what a tool's answer or a message says. A wake is a message in a queue.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { InMemoryConfigStore } from '../../src/config/store.ts';
 import { FactorySignIn } from '../../src/factory-signin.ts';
 import { DraftStore } from '../../src/intake/drafts.ts';
@@ -17,7 +15,9 @@ import { factoryGateway } from '../factory-gateway.ts';
 import { factorySignIn, fakeFactory } from './fake-factory.ts';
 import { FakeGitHub } from './fake-github.ts';
 import { freePort } from './free-port.ts';
+import type { TeamsFactory } from './teams-factory.ts';
 import { saveWithProvenRepo } from './proven-repo.ts';
+import { skillTool } from './skill-tool.ts';
 import { wokenWith } from './woken-with.ts';
 
 type Json = Record<string, any>;
@@ -61,6 +61,8 @@ export class ChainWorld {
   epicFindings: ((prompt: string) => Json[]) | null = null;
   /** Ask flow_ops_next_step a second time in every run of Flo's, and keep that answer beside the first. */
   twice = false;
+  /** Two runs of Flo's are woken at the same moment, each time. `again` is the answer of the other one. */
+  atOnce = false;
   /** What Thanos and Cody do about checks that do not pass, and what they tell Flo. */
   solve: (agent: string, data: Json) => Json = () => ({ checks: 'fixed' });
   /** Cody builds the stories he is woken for, and Thanos and Tessa do their part. */
@@ -86,10 +88,10 @@ export class ChainWorld {
   private check?: () => void;
 
   /** `watch`: the portal checks runs, and wakes Flo when work stands still. `hook`: it can wake her. `token`: it can read runs. */
-  static async start({ watch = false, hook = watch, token = true, deploys = true }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean } = {}): Promise<ChainWorld> {
+  static async start({ watch = false, hook = watch, token = true, deploys = true, teams, admin = false }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; teams?: TeamsFactory; admin?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
-    w.factory = await fakeFactory({ flowHook: hook });
+    w.factory = await fakeFactory({ flowHook: hook, ...(teams ? { teams } : {}) });
     w.factory.tokens.add('service');
     w.gateway = await factoryGateway();
     w.close.push(() => w.github.stop(), () => { w.factory.server.closeAllConnections(); w.factory.server.close(); }, w.gateway.close);
@@ -105,8 +107,9 @@ export class ChainWorld {
     const configs = new InMemoryConfigStore();
     if (!deploys) await configs.put(PRODUCT, { deploy: { enabled: false } } as never, 'user:pat.po');
     const app = createPortal({
-      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => false,
+      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
+      ...(teams ? { addonName: 'fleet' } : {}),
       ...(watch ? { runChecks: {
         intervalMs: 90_000, limits: runLimits(undefined), serviceToken: () => token ? 'service' : undefined,
         clock: { now: () => Date.now() + w.github.ahead * 1000, after: (_ms: number, job: () => void) => { w.check = job; return () => {}; } },
@@ -164,6 +167,9 @@ export class ChainWorld {
     for (const { message } of calls) this.queue.push({ agent: 'flow', message, runId: [...this.hook.runs.values()].at(-1) });
     return calls.length > 0;
   }
+
+  /** What the portal started on the factory as a person, as it was sent. */
+  get started(): Json[] { return this.factory.calls.filter((c) => c.method === 'POST').map((c) => c.body as Json); }
 
   /** Flo's webhook on the factory. */
   get hook() { return this.factory.hook; }
@@ -231,7 +237,11 @@ export class ChainWorld {
     const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr', 'checks', 'needs', 'story', 'agent', 'outcome', 'sha', 'run', 'go_at'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
     // The portal's clock does not know of the time that passes here.
     if (ask.go_at) ask.go_at = new Date(Date.parse(ask.go_at) + this.github.ahead * 1000).toISOString();
-    [run.answer] = await round(['flow-ops', 'flow_ops_next_step', ask]) as [Json];
+    if (this.atOnce) {
+      const both = await Promise.all(['a', 'b'].map((n) => this.tool('flow', 'flow-ops', 'flow_ops_next_step', ask, `run-${this.runs.length}-${n}`)));
+      if (both[1]!.do === 'wake') both.reverse();
+      [run.answer, run.again] = both as [Json, Json];
+    } else [run.answer] = await round(['flow-ops', 'flow_ops_next_step', ask]) as [Json];
     while (run.answer.do === 'again' || run.answer.do === 'call') {
       if (run.answer.do === 'call') {
         const [said] = await round(['onboard-product', run.answer.call.tool, run.answer.call.arguments]);
@@ -326,15 +336,7 @@ export class ChainWorld {
   private async call(agent: string, skill: string, name: string, args: Json, runId: string): Promise<Json> {
     const env = this.gateway.run(`acme-${agent}`, runId);
     this.github.tokens.set(env.FACTORY_RUN_TOKEN, { login: `acme-${agent}[bot]`, type: 'Bot' });
-    // Everything here is plain http, and Python would read all of the computer's certificates for each request: half the time of a call.
-    const child = spawn('python3', [fileURLToPath(new URL('run-skill-tool.py', import.meta.url)), skill, ENTRY[skill]!, name], {
-      env: { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
-    });
-    let out = '', err = '';
-    child.stdout.on('data', (c) => { out += c; });
-    child.stderr.on('data', (c) => { err += c; });
-    child.stdin.end(JSON.stringify(args));
-    const code = await new Promise((r) => child.on('close', r));
+    const { code, out, err } = await skillTool([skill, ENTRY[skill]!, name], { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) }, JSON.stringify(args));
     assert.equal(code, 0, `${name}: ${err}`);
     assert.ok(out.length < 20_000 || says(name), `the factory cuts an answer of ${out.length} characters (${name})`);
     try { return JSON.parse(out) as Json; } catch { return { text: out }; }

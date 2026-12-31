@@ -11,6 +11,7 @@ import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { deployHookItem } from './deploy-hook-item.ts';
 import type { FactoryRead } from './factory-prices.ts';
+import type { KnownFleetStore } from './known-fleet.ts';
 import { agentJobsItem, writeJobEntries } from './agent-jobs.ts';
 import type { Product } from '../registry/product.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
@@ -58,6 +59,8 @@ export interface FactoryReadinessOptions {
   reads?: SharedReads;
   /** How long this request waits for its reads together. Writes are never cut short. */
   deadline?: Deadline;
+  /** Keeps the names of the fleet's agents for people who may not read them. */
+  known?: KnownFleetStore;
 }
 
 const notChecked = (id: 'agents' | 'finley' | 'github-apps', label: string, why: string, gap: string): ReadinessItem =>
@@ -171,6 +174,7 @@ export class FactoryReadiness {
   private readonly hostCompany: string;
   private readonly reads?: SharedReads;
   private readonly deadline?: Deadline;
+  private readonly known?: KnownFleetStore;
   private readonly orgCache = new Map<string, { at: number; item: ReadinessItem }>();
 
   constructor(opts: FactoryReadinessOptions) {
@@ -183,10 +187,11 @@ export class FactoryReadiness {
     this.hostCompany = companyFromHost(new URL(opts.factoryUrl).host);
     this.reads = opts.reads;
     this.deadline = opts.deadline;
+    this.known = opts.known;
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string }, flowHookItem?: (flow: string, read: FactoryRead) => Promise<ReadinessItem>): Promise<{ agents: ReadinessItem; flowHook?: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string; codyRepos?: readonly string[] }, flowHookItem?: (flow: string, read: FactoryRead) => Promise<ReadinessItem>): Promise<{ agents: ReadinessItem; flowHook?: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
     const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: agentWorkDetail('unknown') };
     const grant = session?.factoryGrant;
@@ -230,7 +235,7 @@ export class FactoryReadiness {
       flowHookItem && !flow.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === flow.id) ? flowHookItem(flow.id!, call) : undefined,
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
       this.sideBySide(rows, call),
-      this.workspace(rows, call, repos),
+      this.workspace(rows, call, repos, jobs?.codyRepos),
       jobs && tessa.id && thanos.id ? agentJobsItem(call, { tessa: tessa.id, thanos: thanos.id }, jobs.products, jobs.branch) : undefined,
       hasWorkspaces(call),
     ]);
@@ -248,10 +253,10 @@ export class FactoryReadiness {
   }
 
   /** Whether Cody may work in the repos of the products. Left out while there is none, or no Cody. */
-  private async workspace(rows: Array<Record<string, unknown>>, call: (path: string) => Promise<Answer | null>, repos: readonly string[]): Promise<ReadinessItem | undefined> {
+  private async workspace(rows: Array<Record<string, unknown>>, call: (path: string) => Promise<Answer | null>, repos: readonly string[], byTeam?: readonly string[]): Promise<ReadinessItem | undefined> {
     const cody = this.pick('cody', rows);
     if (!repos.length || cody.ambiguous || !rows.some((x) => String(x.id ?? x.agentId ?? '') === cody.id)) return undefined;
-    const got = await readWorkspace(call, cody.id!, repos);
+    const got = await readWorkspace(call, cody.id!, repos, byTeam);
     const [state, word] = got.state === 'ready' ? ['ready', 'Ready'] as const : got.state === 'unknown' ? ['not-checked', 'Not checked'] as const : ['not-ready', 'Not ready'] as const;
     return { id: 'cody-workspace', label: "Cody can work in the products' repos", state, detail: `${word}: ${got.detail}.`, ...(got.state === 'missing' ? { needs: ['repos'] } : {}) };
   }
@@ -329,12 +334,12 @@ export class FactoryReadiness {
   }
 
   /** The six fleet agents as the factory lists them (id, name, state), found the way readiness finds them. */
-  async fleetAgents(session: PortalSession): Promise<{ problem: string } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
+  async fleetAgents(session: PortalSession): Promise<{ problem: string; refused?: true } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
     const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
     const list = await this.call(session, grant, '/api/v1/registry/agents');
     if (!list) return { problem: 'The factory did not answer, so I could not read the fleet agents. Try again in a moment.' };
-    if (list.status === 401 || list.status === 403) return { problem: 'The factory did not let you read the fleet agents. Sign in again as a fleet admin, then try again.' };
+    if (list.status === 401 || list.status === 403) return { problem: 'The factory did not let you read the fleet agents. Sign in again as a fleet admin, then try again.', ...(list.status === 403 ? { refused: true as const } : {}) };
     if (list.status !== 200 || !agentListOf(list.body)) return { problem: 'The factory could not list the fleet agents just now. Try again in a moment.' };
     const rows = (agentListOf(list.body) ?? []).map(rec);
     const agents: Array<{ role: string; name: string; id: string; state: string }> = [];
@@ -345,7 +350,22 @@ export class FactoryReadiness {
       if (!row) return { problem: `${name} (${p.id}) is not installed on the factory yet. Install the fleet first.` };
       agents.push({ role, name, id: p.id!, state: typeof row.state === 'string' ? row.state : '' });
     }
+    await this.known?.note({ agents: Object.fromEntries(agents.map((a) => [a.role, a.id])) });
     return { agents };
+  }
+
+  /**
+   * The six agents' ids, also for someone the factory does not show its agent list to, as a product's team: by the company
+   * the portal is told, else the list, else the names kept from someone who may read it, else the usual names. The factory
+   * itself checks each id again.
+   */
+  async fleetIds(session: PortalSession): Promise<{ problem: string } | { agents: Array<{ role: string; name: string; id: string }> }> {
+    const named = (id: (role: string) => string) => ({ agents: ROLES.map(([role, name]) => ({ role, name, id: id(role) })) });
+    if (COMPANY_SLUG.test(this.env.PORTAL_FLEET_COMPANY?.trim() ?? '')) return named((role) => this.pick(role, []).id);
+    const read = await this.fleetAgents(session);
+    if (!('refused' in read)) return read;
+    const kept = (await this.known?.get().catch(() => null))?.agents ?? {};
+    return named((role) => kept[role] || `${this.hostCompany}-${role}`);
   }
 
   /**
@@ -383,13 +403,22 @@ export class FactoryReadiness {
   /** One installations read per fleet agent, shared by the GitHub Apps item and the organization access item. */
   private async appReads(rows: Array<Record<string, unknown>>, call: (p: string) => Promise<Answer | null>): Promise<AppRead[]> {
     const idOf = (x: Row) => String(x.id ?? x.agentId ?? '');
-    return Promise.all(ROLES.map(async ([role, name]): Promise<AppRead> => {
+    const reads = await Promise.all(ROLES.map(async ([role, name]): Promise<AppRead> => {
       const p = this.pick(role, rows);
       if (p.ambiguous) return { role, name, id: '', ambiguous: p.ambiguous, listed: false, answer: null };
       const id = p.id!;
       const listed = rows.some((x) => idOf(x) === id);
       return { role, name, id, listed, answer: await call(`/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/installations`) };
     }));
+    const links: Record<string, Record<string, string>> = {};
+    for (const r of reads) {
+      const owners = r.answer?.status === 200 ? rec(r.answer.body).owners : [];
+      for (const o of (Array.isArray(owners) ? owners : []).map(rec)) {
+        if (typeof o.org === 'string' && typeof o.installUrl === 'string') (links[o.org.toLowerCase()] ??= {})[r.role] = o.installUrl;
+      }
+    }
+    await this.known?.note({ links, agents: Object.fromEntries(reads.filter((r) => r.listed).map((r) => [r.role, r.id])) });
+    return reads;
   }
 
   /**

@@ -4,6 +4,8 @@ import { createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import type { TeamsFactory } from './teams-factory.ts';
+
 export type Call = { method: string; path: string; auth: string; body: unknown };
 
 export interface FactoryOpts {
@@ -14,7 +16,11 @@ export interface FactoryOpts {
   runState?: string;
   expireFirstToken?: boolean;
   /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
-  cody?: { policy: Record<string, unknown>; put?: number };
+  cody?: { policy: Record<string, unknown>; put?: number; puts?: number };
+  /** The factory makes a team for each product, once an admin approved it. */
+  teams?: TeamsFactory;
+  /** Who signs in. */
+  who?: string;
   /** The fleet's agents are listed, and Flo has the webhook the installer gives her. */
   flowHook?: boolean;
 }
@@ -29,11 +35,11 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const refresh = new Map<string, string>();
   const calls: Call[] = [];
   const runs = new Map<string, Record<string, unknown>>();
-  /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
-  const agents = { down: false };
+  /** While `down`, a start is accepted by the network but gets no answer; the rest of the factory works. `key`: the key that start had. `list`: what the list of runs then holds. */
+  const agents: { down: boolean; key?: string; list?: unknown[] } = { down: false };
   /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
    * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
-  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>() };
+  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>(), teams: [] as Array<string | undefined>, projects: [] as Array<string | undefined> };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -82,12 +88,13 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
     if (url.pathname === '/api/v1/whoami') {
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
-      return json(200, { actor: 'user:pat.po', roles: [] });
+      return json(200, { actor: opts.who ?? 'user:pat.po', roles: [] });
     }
     if (opts.cody && tokens.has(bearer)) {
       if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
       if (url.pathname === '/api/v1/agents/acme-cody/policy') {
         if (req.method === 'GET') return json(200, { ...opts.cody.policy, revision: 'p1:1' });
+        opts.cody.puts = (opts.cody.puts ?? 0) + 1;
         if (opts.cody.put) return json(opts.cody.put, { error: 'forbidden' });
         opts.cody.policy = JSON.parse(raw) as Record<string, unknown>;
         return json(200, opts.cody.policy);
@@ -105,7 +112,15 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       }
       const before = hook.runs.get(id) ?? (hook.claimed.has(id) ? '' : undefined);
       hook.calls.push({ status: !signed ? 401 : before !== undefined ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
+      const said = JSON.parse(raw) as { teamId?: string; project_id?: string };
+      hook.teams.push(said.teamId);
+      hook.projects.push(said.project_id);
       if (!signed) return json(401, { error: 'bad_signature' });
+      const unaccepted = opts.teams?.hookRefusal(said.teamId);
+      if (unaccepted) {
+        hook.calls.at(-1)!.status = 403;
+        return json(403, { error: unaccepted });
+      }
       if (before !== undefined) return json(200, { ok: true, duplicate: true, ...(before ? { runId: before } : {}) });
       hook.claimed.add(id);
       if (hook.starting) return void req.socket.destroy();
@@ -117,18 +132,26 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     }
     if (opts.flowHook && tokens.has(bearer)) {
       if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
-      if (url.pathname === '/api/v1/agents/acme-flow/settings') return json(200, { agentId: 'acme-flow', settings: { triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }] } });
+      if (url.pathname === '/api/v1/agents/acme-flow/settings' && req.method === 'GET') return json(200, { agentId: 'acme-flow', settings: { ...opts.teams?.settings.get('acme-flow'), triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }] } });
       if (url.pathname === '/api/v1/keymaster/agents/acme-flow/credentials') return json(200, { agentId: 'acme-flow', credentials: [{ name: FLOW_HOOK_CREDENTIAL, status: hook.secret ? 'present' : 'missing' }] });
       if (url.pathname === `/api/v1/keymaster/agents/acme-flow/credentials/${FLOW_HOOK_CREDENTIAL}` && req.method === 'POST') {
         if (hook.store === 201) hook.secret = (JSON.parse(raw) as { value: string }).value;
         return json(hook.store, {});
       }
     }
+    if (opts.teams && tokens.has(bearer)) {
+      if (opts.teams.slowMs) await new Promise((r) => setTimeout(r, opts.teams!.slowMs));
+      const said = opts.teams.handle(req.method ?? '', url.pathname, raw ? JSON.parse(raw) : {}, opts.who ?? 'user:pat.po');
+      if (said) return json(...said);
+    }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
-    if (wake && agents.down) return void req.socket.destroy();
+    if (wake && agents.down) { agents.key = String(req.headers['idempotency-key']); return void req.socket.destroy(); }
+    if (agents.list && url.pathname === '/api/v1/runs') return json(200, { runs: agents.list });
     if (wake && req.method === 'POST') {
       calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const refused = opts.teams?.refusal(wake[1]!, (JSON.parse(raw) as { teamId?: string }).teamId, opts.who ?? 'user:pat.po');
+      if (refused) return json(403, { error: refused });
       if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
       const runId = `run-${calls.length}`;
       const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };

@@ -51,7 +51,12 @@ export async function applyTessaInstall(t: FactoryTransport): Promise<InstallRes
     skills: TESSA_DEFINITION.skills,
   });
   if (skills.status !== 200) throw new Error(`could not adopt Tessa skills (HTTP ${skills.status})`);
-  const policy = await t.request('PUT', `/api/v1/agents/${TESSA_DEFINITION.identity}/policy`, {
+  // The factory takes the whole policy, so what others added to it (a product's repositories, CI jobs) goes back as read.
+  const policyPath = `/api/v1/agents/${TESSA_DEFINITION.identity}/policy`;
+  const now = await t.request('GET', `${policyPath}?include=revision`);
+  if (now.status !== 200) throw new Error(`could not read Tessa's policy (HTTP ${now.status})`);
+  const policy = await t.request('PUT', policyPath, {
+    ...rec(now.body),
     routes: TESSA_DEFINITION.routes,
     github: TESSA_DEFINITION.github.required,
     modelTier: null,

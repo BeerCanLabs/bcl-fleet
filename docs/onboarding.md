@@ -21,8 +21,8 @@ Docs are split by audience. **Product teams never see the IT docs.**
    governance, not a fleet agent the fleet installs.
 2. **PM registers the product** in the portal's product onboarding (`/ui/setup/product`, "Enable your product
    for the fleet") and names the **tech lead**. The PM does not need to know the repos.
-3. **Tech lead signs in**, sees the products they lead, and records the repo. **v1: one repo per product.**
-   Multiple repos per product are deferred.
+3. **Tech lead signs in**, sees the products they lead, and records the repos. A product can have
+   several; the first is its main repo ([github-repo-setup.md](github-repo-setup.md)).
 4. **Portal generates an install link** that opens GitHub's install flow for the fleet's agent apps on that repo.
    An organization owner installs each app once. After that an admin of a repo adds it to the apps, unless the
    organization turned that off; see "A new repo does not need an organization owner" in [it/README.md](it/README.md). The portal

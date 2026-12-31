@@ -13,9 +13,9 @@ import re
 from pathlib import Path
 
 from fleet_epic import hash_epic_text, sections
-from fleet_findings import FindingError, parse_ballot, parse_findings
+from fleet_findings import FindingError, parse_ballot, parse_findings, reverted
 from fleet_markers import is_int, is_sha
-from round_tally import EPIC_OUTCOMES, SHORTENED, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
+from round_tally import EPIC_OUTCOMES, SHORTENED, WHY, MergeInvalid, carried_questions, epic_report, late_as_kept, late_list, late_needs_vote, merge, needs_vote, report, tally, voter_list, with_unique_ids
 
 HERE = Path(__file__).resolve().parent
 SKILL_ID = "tally"
@@ -80,18 +80,32 @@ def _panel(raw, key: str, pattern: re.Pattern, head_sha: str | None) -> list[dic
     return raw
 
 
+def _why(entry: dict, status: str) -> dict:
+    """The reason a juror gave no usable answer. Only the fleet's own sentences are taken, so a caller cannot write into the report."""
+    return {"why": entry["why"]} if status not in ("ok", "replaced") and entry.get("why") in WHY.values() else {}
+
+
+def _silent(panel: list[dict], key: str) -> str:
+    said = "; ".join(f"{p[key]}: {p['why']}" for p in panel if p.get("why"))
+    return f" ({said})" if said else ""
+
+
 def _reviews(arguments: dict, head_sha: str | None = None, names: list[str] | None = None, either: bool = False) -> list[dict]:
     files = arguments.get("changed_files")
     if files is not None and not (isinstance(files, list) and all(isinstance(f, str) for f in files)):
         raise InputError("changed_files must be a list of paths")
+    # Every list of earlier findings the jurors were shown.
+    shown = [f for key in ("previous_kept", "prior_late_blockers", "prior_late_seen") if isinstance(arguments.get(key), list) for f in arguments[key]]
+    round_no = arguments.get("round")
+    gone = reverted(shown, files) if is_int(round_no) and round_no > 1 else []
     out = []
     for r in _panel(arguments.get("reviews"), "juror", JUROR, head_sha):
         status = r.get("status", "ok")
         usable = status in ("ok", "replaced")
-        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either)
+        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either, gone)
         if any(f["severity"] != "blocker" for f in late):
             raise InputError(f"{r['juror']} lists a late blocker that is not a blocker")
-        out.append({"juror": r["juror"], "status": status, "findings": parse_findings(r, r["juror"], files, names, either) if usable else [], "late_blockers": late})
+        out.append({"juror": r["juror"], "status": status, "findings": parse_findings(r, r["juror"], files, names, either, gone) if usable else [], "late_blockers": late, **_why(r, status)})
     return with_unique_ids(out)
 
 
@@ -239,29 +253,29 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
 
     count = config["juror_count"]
     if sum(r["status"] in ("ok", "replaced") for r in reviews) != count or len(reviews) != count:
-        return answer("review_error", "error", prior + (1 if reviews else 0), reason=f"the round needs {count} usable juror reviews")
+        return answer("review_error", "error", prior + (1 if reviews else 0), reason=f"the round needs {count} usable juror reviews{_silent(reviews, 'juror')}")
     sent_back = late_as_kept(every_late)
     if not any(r["findings"] for r in reviews):
         if not sent_back:
             return answer("approve", "no_findings", prior)
         if not late_needs_vote(config, prior):
             # Nothing to vote on, but a late blocker still sends the pull request back.
-            result = tally(sent_back, [], config, prior, *earlier)
+            result = tally(sent_back, [], config, prior, *earlier, arguments.get("changed_files"))
             return answer(result["outcome"], "tally", result["send_backs"], sent_back, (), result["kept"], result["open_questions"])
     merged = merge(reviews, arguments.get("groups"))
     ballot = [*merged, *(sent_back if late_needs_vote(config, prior) else [])]
     if not needs_vote(ballot):
-        result = tally([*merged, *sent_back], [], config, prior, *earlier)
+        result = tally([*merged, *sent_back], [], config, prior, *earlier, arguments.get("changed_files"))
         return answer(result["outcome"], "tally", result["send_backs"], [*merged, *sent_back], (), result["kept"], result["open_questions"])
     ids = [m["id"] for m in ballot]
     ballots = []
     for b in ballots_in:
         status = b.get("status", "ok")
-        ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else []})
+        ballots.append({"voter": b["voter"], "status": status, "votes": parse_ballot(b, ids) if status in ("ok", "replaced") else [], **_why(b, status)})
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
-        return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots")
+        return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots{_silent(ballots, 'voter')}")
     merged = [*merged, *sent_back]
-    result = tally(merged, ballots, config, prior, *earlier)
+    result = tally(merged, ballots, config, prior, *earlier, arguments.get("changed_files"))
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
 
 
@@ -291,6 +305,7 @@ REVIEWS = {
             "status": {"type": "string", "enum": list(STATUSES)},
             "head_sha": {"type": "string"},
             "findings": {"type": "array", "items": FINDING},
+            "why": {"type": "string", "description": "From review_run_jurors, unchanged: why a juror gave no usable answer."},
             "late_blockers": {"type": "array", "items": FINDING},
         },
         "required": ["juror", "findings"],
@@ -307,6 +322,7 @@ BALLOTS = {
             "voter": {"type": "string", "description": "voter-1 to voter-5"},
             "status": {"type": "string", "enum": list(STATUSES)},
             "head_sha": {"type": "string"},
+            "why": {"type": "string", "description": "From review_run_jurors, unchanged: why a voter gave no usable ballot."},
             "votes": {"type": "array", "items": {"type": "object", "properties": {"finding_id": {"type": "string"}, "vote": {"type": "string", "enum": ["keep", "drop"]}}, "required": ["finding_id", "vote"]}},
         },
         "required": ["voter", "votes"],

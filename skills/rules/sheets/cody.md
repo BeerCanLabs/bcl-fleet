@@ -341,6 +341,12 @@ default branch, from its first deployable story on:
 Archie puts these in the acceptance criteria of the first story of a new product that deploys. That story comes before the
 others: they need it. Which part of the deploy uses each one is in [thanos-environments.md](../docs/thanos-environments.md).
 
+## definition-of-done.md: What a product that deploys looks like > What a deployed product needs is never removed [agent]
+
+Cody never removes any of the above, and never moves it to another story, also when a review finding asks for it. He
+answers that finding with this rule, in the pull request, and keeps what the deploy needs. How each one is made can be
+changed like any other code.
+
 ## epic-map.md: Parallel-build naming consistency [agent]
 
 When an epic map splits work into two or more slices that can run at the same time and later meet at a Merge row,

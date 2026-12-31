@@ -12,6 +12,11 @@ export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = 
   archie: { rules: '0.4.7', 'plan-ops': '0.3.0' },
 };
 
+/** The rules with how to answer in the portal's chats (process/portal-wakes.md, "idea-chat" and "map-chat"). Only a chat asks for them. */
+export const CHAT_SKILLS: Record<'flow' | 'archie', Record<string, string>> = { flow: { rules: '0.4.13' }, archie: { rules: '0.4.13' } };
+
+const neededFor = (role: 'flow' | 'archie', chat: boolean): Record<string, string> => ({ ...NEEDED_SKILLS[role], ...(chat ? CHAT_SKILLS[role] : {}) });
+
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /** Whether a is an older version than b; false when either is not a version. */
@@ -39,14 +44,14 @@ export function skillsUnread(role: 'flow' | 'archie', adopted: Array<Record<stri
 }
 
 /** For an answer the portal cannot read, from an agent whose versions it could not read either. */
-export function maybeOldSkills(role: 'flow' | 'archie', name: string): string {
-  const needed = Object.entries(NEEDED_SKILLS[role]).map(([id, v]) => `${id} ${v}`).join(' and ');
+export function maybeOldSkills(role: 'flow' | 'archie', name: string, chat = false): string {
+  const needed = Object.entries(neededFor(role, chat)).map(([id, v]) => `${id} ${v}`).join(' and ');
   return ` A possible cause: the factory did not say which skill versions ${name} has, and with skills older than ${needed} ${name} does not know how to answer. A factory admin can check this and run factory fleet upgrade.`;
 }
 
 /** Why the agent cannot be started yet, or undefined. A factory that does not say which versions it has stops nobody. */
-export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string): string | undefined {
-  const old = Object.entries(NEEDED_SKILLS[role]).flatMap(([id, needed]) => {
+export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string, chat = false): string | undefined {
+  const old = Object.entries(neededFor(role, chat)).flatMap(([id, needed]) => {
     const versions = (adopted ?? []).filter((r) => (r.id ?? r.skillId) === id && typeof r.version === 'string').map((r) => String(r.version));
     return versions.length && versions.every((v) => olderVersion(v, needed)) ? [`${id} ${versions[0]} (needs ${needed})`] : [];
   });

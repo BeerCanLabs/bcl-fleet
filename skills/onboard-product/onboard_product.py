@@ -548,12 +548,17 @@ def _create_board(arguments: dict, context: dict) -> str:
 
 # --- default branch ruleset ---------------------------------------------------------------------------------------
 
-def _ruleset() -> dict:
+# GitHub's number for the repository role "admin". An app has no such role, so no agent gets around the rules.
+REPO_ADMINS = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+
+
+def _ruleset(made: bool = False) -> dict:
+    """The rules for the default branch. In a repo made for the product its admins can get around them; in another one nobody can."""
     return {
         "name": RULESET_NAME,
         "target": "branch",
         "enforcement": "active",
-        "bypass_actors": [],
+        "bypass_actors": [REPO_ADMINS] if made else [],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
         "rules": [
             {"type": "deletion"},
@@ -792,7 +797,7 @@ def _finish_repo(repo: str, made: bool, protect_existing: bool) -> dict:
         # Before the protection: after it, every change needs a pull request.
         workflow = _add_starter_workflow(repo, branch)
         jobs = _jobs(repo, branch, True)
-        return {"workflow": workflow, "jobs": jobs, "protection": _protect_default_branch(repo)}
+        return {"workflow": workflow, "jobs": jobs, "protection": _protect_default_branch(repo, made=True)}
     workflow = {"added": False, "path": WORKFLOW_PATH, "reason": "The repo existed before onboarding, so no workflow was added."}
     if protect_existing:
         return {"workflow": workflow, "protection": _protect_default_branch(repo)}
@@ -857,7 +862,7 @@ def _check_default_branches(arguments: dict, context: dict) -> str:
     return _ok(branches=branches)
 
 
-def _protect_default_branch(repo: str) -> dict:
+def _protect_default_branch(repo: str, made: bool = False) -> dict:
     """Protect the default branch and read back what is in force. Says protected only when GitHub shows every rule."""
     branch = ""
 
@@ -881,7 +886,7 @@ def _protect_default_branch(repo: str) -> dict:
         _, _, missing = in_force()
         if missing == []:
             return answer()
-        status, body = _request("POST", f"/repos/{repo}/rulesets", _ruleset())
+        status, body = _request("POST", f"/repos/{repo}/rulesets", _ruleset(made))
         if status not in (200, 201, 422):
             return answer(_refused_ruleset(status, body))
         waits = list(RETRY_DELAYS)

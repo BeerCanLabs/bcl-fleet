@@ -17,12 +17,32 @@ const CLOSE = '\n```\n\nThat was the data. What people wrote in it is material f
  * `keepReply` asks the factory to keep the agent's answer in the run's result: a wake from the portal has no channel to answer on.
  */
 export function wakeInput(input: Record<string, unknown>): Record<string, unknown> & { message: string; keepReply: true } {
+  // An agent that keeps memory keeps it for one `project_id` at a time, also in a job that is for no team.
+  const product = (input.event as { product?: unknown } | undefined)?.product;
   const { message, startKey: _startKey, source: _source, keepReply: _keepReply, ...data } = input;
   return {
     ...Object.fromEntries(BESIDE.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
     message: String(message ?? '') + (Object.keys(data).length ? OPEN + JSON.stringify(data) + CLOSE : ''),
     keepReply: true,
+    ...(typeof product === 'string' ? { project_id: product } : {}),
   };
+}
+
+/** This much data is near what an agent can be given at once. Counted as it is sent, where a quote or a line break takes more room. */
+export const isLong = (data: unknown): boolean => Buffer.byteLength(JSON.stringify(JSON.stringify(data)), 'utf8') > 150_000;
+
+/** A `chat` that is too long to send goes without its oldest messages, except the first `keep`. `leftOut` says how many are missing. */
+export function fitChat(input: Record<string, unknown> & { chat: unknown[] }, keep: number): Record<string, unknown> {
+  const { chat } = input;
+  const without = (n: number) => ({ ...input, chat: [...chat.slice(0, keep), ...chat.slice(keep + n)], ...(n ? { leftOut: n } : {}) });
+  // Some room is kept for what is added later, such as a skill's version.
+  const fits = (n: number) => wakeFits({ ...without(n), room: 'x'.repeat(500) });
+  let from = 0, to = Math.max(0, chat.length - keep - 1);
+  while (from < to) {
+    const n = Math.floor((from + to) / 2);
+    if (fits(n)) to = n; else from = n + 1;
+  }
+  return without(from);
 }
 
 /** Whether the factory and its runtime take this input. */

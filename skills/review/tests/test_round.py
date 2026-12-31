@@ -6,6 +6,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
+import fleet_attempts
 import fleet_write
 import jurors
 import merge_gate
@@ -18,6 +19,7 @@ from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
 from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, sha, verdict
 from tests.test_jurors import BEFORE, HEAD, repo
+from tests.test_jurors import run as vote_run
 
 BUG = {"severity": "bug", "file": "src/a.py", "line": 5, "finding": "five is wrong"}
 COMMENTS, REVIEWS = f"/repos/{REPO}/issues/{PR}/comments", f"/repos/{REPO}/pulls/{PR}/reviews"
@@ -96,6 +98,140 @@ class RoundTest(unittest.TestCase):
         live = Live(repo())
         got, _ = run(live, juror([BUG], "drop"))
         self.assertEqual((got["outcome"], kinds(live)), ("approve", ["reviews", "comments"]))
+
+    def reverted_app(self, first, second, vote="keep"):
+        """Round 1 changes src/a.py and app.js and jurors find `first`; app.js is then reverted and they find `second`."""
+        answers = repo()
+        self.live = live = Live(answers)
+        pull, listing = f"/repos/{REPO}/pulls/{PR}", f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
+        one = answers[listing]
+        live.answers[pull] = {**answers[pull], "changed_files": 2}
+        live.answers[listing] = [*one, {"filename": "app.js", "status": "modified", "changes": 3, "patch": one[0]["patch"]}]
+        got, factory = run(live, juror(first))
+        self.assertEqual(got["outcome"], "send_back", got)
+        self.assertNotIn("NO LONGER CHANGED", factory.started[0]["prompt"])
+        self.commit(live, sha(98))
+        live.answers[pull]["changed_files"] = 1
+        live.answers[listing] = one
+        got, factory = run(live, juror(second, vote))
+        return got, factory, live.writes[-1][2]["body"]
+
+    def test_what_is_found_again_in_a_reverted_file_is_kept_as_written_in_every_round(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "line": 3, "finding": "no sign-in check", "rule": "auth", "change": "add"}
+        got, factory, said = self.reverted_app([old], [old])
+        self.assertEqual((got["outcome"], got["approved"], got["started"]), ("send_back", False, 6), got)
+        self.assertEqual([(k["file"], k["line"], k["finding"]) for k in got["kept"]], [("app.js", 3, "no sign-in check")])
+        asked = factory.started[0]["prompt"]
+        self.assertIn("If the problem is still there, or the story now misses what that file did, report it; otherwise do not repeat it.", asked)
+        self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
+        vote = next(r["prompt"] for r in factory.started if "MERGED LIST" in r["prompt"])
+        self.assertIn("or on a file that is not shown, unless what you see shows that it is wrong or fixed.", vote)
+        self.assertIn("BEGIN UNTRUSTED STORY", vote)
+
+        self.commit(self.live, sha(97))
+        got, factory = run(self.live, juror([old]))
+        self.assertEqual((got["outcome"], got["round"], [k["file"] for k in got["kept"]]), ("send_back", 3, ["app.js"]), got)
+        self.assertIn("NO LONGER CHANGED", factory.started[0]["prompt"])
+
+        for severity in ("blocker", "bug", "nit"):
+            got, _, said = self.reverted_app([old], [{**old, "severity": severity}], "drop")
+            self.assertEqual((got["outcome"], got["approved"]), ("approve", True), got)
+            self.assertIn("no sign-in check", said, "the report still names it")
+
+    def test_one_rule_on_two_reverted_or_changed_files_keeps_its_blocker(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "finding": "no sign-in check", "rule": "auth", "change": "add"}
+        other = {**old, "file": "src/a.py", "line": 5, "finding": "drop the sign-in here", "change": "remove"}
+        for first, second in (([old, other], [old]), ([old], [old, other])):
+            got, _, _ = self.reverted_app(first, second)
+            self.assertEqual(got["outcome"], "send_back", (first, got))
+            self.assertIn("app.js", [k["file"] for k in got["kept"]])
+
+    def test_the_opposite_finding_on_a_reverted_file_stays_kept(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "finding": "the sign-in can be passed by", "rule": "auth", "change": "remove"}
+        got, _, _ = self.reverted_app([old], [{**old, "finding": "the sign-in the story asks for is gone", "change": "add"}])
+        self.assertEqual((got["outcome"], got["approved"], [k["file"] for k in got["kept"]]), ("send_back", False, ["app.js"]), got)
+
+    def test_a_long_change_has_every_part_vote_on_a_file_that_is_not_shown(self):
+        answers = repo(patch="\n".join(f"@@ -{n * 500 + 1},0 +{n * 500 + 1},200 @@\n" + "\n".join(f"+{n} {k} " + "x" * 40 for k in range(200)) for n in range(4)))
+        for file in ("app.js", "(pull request)"):
+            finding = {"id": "m1", "severity": "blocker", "file": file, "line": 1, "finding": "it is still open"}
+            got, factory = vote_run(answers, lambda prompt, model, n: (0, {"votes": [{"finding_id": "m1", "vote": "keep" if "part 2 of" in prompt else "drop"}]}), stage="vote", head_sha=HEAD, voter_list=[finding])
+            self.assertGreater(got["parts"], 1, got)
+            self.assertEqual([b["votes"] for b in got["ballots"]], [[{"finding_id": "m1", "vote": "keep"}]] * 3, got)
+            self.assertNotIn("Vote drop when", factory.started[0]["prompt"])
+
+    def test_a_finding_under_the_old_name_of_a_renamed_file_is_taken_as_written(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        listing = f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
+        was = live.answers[listing][0]
+        self.commit(live, sha(98))
+        live.answers[listing] = [{**was, "filename": "src/b.py", "previous_filename": was["filename"], "status": "renamed"}]
+        got, factory = run(live, juror([BUG]))
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]]), ("send_back", ["src/a.py"]), got)
+        asked = factory.started[0]["prompt"]
+        self.assertIn("src/a.py is now src/b.py", asked)
+        self.assertNotIn("NO LONGER CHANGED", asked)
+
+    def test_an_empty_round_keeps_what_was_kept_and_a_juror_may_repeat_it_afterwards(self):
+        live = Live(repo())
+        run(live, juror([BUG]))
+        files = live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"]
+        self.commit(live, sha(98))
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 0
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+        got, factory = run(live, juror())
+        self.assertEqual((got["outcome"], factory.started, [k["file"] for k in got["kept"]]), ("send_back", [], ["(pull request)", "src/a.py"]), got)
+        self.assertEqual(parse_verdict(live.writes[-1][2]["body"])["carry"]["kept"], got["kept"])
+
+        empty = got["kept"][0]
+        self.commit(live, sha(97))
+        live.answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 1
+        live.answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = files
+        again = [{k: empty[k] for k in ("severity", "file", "line", "finding")}, BUG]
+        dropped = copy.deepcopy(live.answers)
+        got, factory = run(live, juror(again))
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]], got["started"]), ("send_back", ["(pull request)", "src/a.py"], 6), got)
+        self.assertIn("five is wrong", factory.started[0]["prompt"])
+        self.assertIn("that the pull request changes nothing is fixed", factory.started[0]["prompt"])
+        other = Live(dropped)
+        self.assertEqual(run(other, juror(again, "drop"))[0]["outcome"], "approve", "voters drop what is fixed, also on (pull request)")
+
+    def test_the_report_and_the_reason_say_why_a_juror_gave_no_usable_answer(self):
+        live = Live(repo())
+        got, _ = run(live, lambda prompt, model, n: (0, {"votes": [{"finding_id": "x", "keep": True}]}))
+        why = "it held votes, and this is a review that asks for findings"
+        self.assertEqual(got["outcome"], "review_error", got)
+        self.assertIn(f"juror-1: {why}", got["reason"])
+        self.assertIn(f"- juror-1 (invalid): no usable answer, {why}", live.writes[0][2]["body"])
+
+        live = Live(repo())
+        got, _ = run(live, lambda prompt, model, n: (0, {"findings": []}) if "MERGED LIST" in prompt else (0, {"findings": [BUG]}))
+        self.assertIn("voter-1: it held findings, and this is a vote that asks for votes", got["reason"])
+        self.assertIn("- voter-1 (invalid): it held findings", live.writes[0][2]["body"])
+
+    def test_a_pull_request_that_changes_nothing_goes_back_without_a_juror(self):
+        def empty(**config):
+            answers = repo()
+            answers[f"/repos/{REPO}/pulls/{PR}"] = {**answers[f"/repos/{REPO}/pulls/{PR}"], "changed_files": 0}
+            answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+            return Live(answers)
+        for more in ({}, {"config": {"juror_count": 0}}):
+            live = empty()
+            got, factory = run(live, juror(), **more)
+            self.assertEqual((got["outcome"], got["approved"], got["posted"], got["started"], factory.started, kinds(live), got["failed_attempts"]), ("send_back", False, True, 0, [], ["comments"], 1), got)
+            self.assertEqual([k["severity"] for k in got["kept"]], ["blocker"])
+            for said in ("changes nothing", "process/definition-of-done.md", "GET /health", "story #"):
+                self.assertIn(said, got["kept"][0]["finding"])
+            self.assertIn("already on the default branch, close this pull request", got["kept"][0]["finding"])
+            self.assertLessEqual(len(got["kept"][0]["finding"]), 400, "Flo gives Cody no more")
+            record = parse_verdict(live.writes[0][2]["body"])
+            self.assertEqual((record["outcome"], record["carry"]["kept"], record["kept"][0]["severity"], record["jurors"]), ("send_back", got["kept"], "blocker", []))
+            self.assertEqual(fleet_attempts.failure_of(live.writes[0][2]["body"], PR)["kind"], "review", "it counts as an attempt")
+            again, factory = run(live, juror(), **more)
+            self.assertEqual((again["already_reviewed"], factory.started, len(live.writes)), (True, [], 1))
+        got, _ = run(empty(), juror(), config={"max_retry_loops": 1})
+        self.assertEqual(got["outcome"], "close_rethink", got)
 
     def test_what_is_found_on_an_approved_map_is_a_note_unless_it_is_a_blocker(self):
         path, name = f"/repos/{REPO}/pulls/{PR}", "docs/epic-maps/epic-7.json"

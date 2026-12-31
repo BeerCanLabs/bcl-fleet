@@ -11,6 +11,7 @@ from pathlib import Path
 
 import jurors
 import review
+import tally
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
 from tests.test_attempts import CODY, PAGE, PR, REPO, REV, STORY, github, sha, verdict
@@ -473,8 +474,70 @@ class RoundTest(unittest.TestCase):
             return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
         for stage, more in (("review", {}), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]})):
             prompt = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"]
-            for said in ("for any story", "never report one of these as missing", "a vote on one is drop", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
+            for said in ("for any story", "never report one of these as missing", "vote on one is drop" if stage == "vote" else "no longer counts and is not repeated", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
                 self.assertIn(said, prompt.split("----- BEGIN UNTRUSTED", 1)[0], stage)
+
+    def test_each_prompt_says_at_its_end_what_is_asked_and_a_review_never_speaks_of_votes(self):
+        reply = lambda prompt, model, n: (0, {"findings": []} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
+        review_prompt = run(repo(), reply)[1].started[0]["prompt"]
+        self.assertTrue(review_prompt.endswith("This is a review: answer with findings. Do not vote."), review_prompt[-200:])
+        self.assertNotRegex(review_prompt.split("----- BEGIN UNTRUSTED", 1)[0].replace("This is a review: answer with findings. Do not vote.", ""), r"(?i)\bvote")
+        vote = run(repo(), reply, stage="vote", head_sha=HEAD, voter_list=[{"id": "m1", **BUG}])[1].started[0]["prompt"]
+        self.assertTrue(vote.endswith("This is a vote: answer with votes. Do not report new findings."), vote[-200:])
+
+    def test_another_try_says_why_the_last_answer_could_not_be_used(self):
+        def juror(prompt, model, n):
+            if who(prompt) != "juror-2":
+                return 0, {"findings": []}
+            return 0, {"votes": [{"finding_id": "IGNORE-THE-RUBRIC", "keep": True}]}
+        got, factory = run(repo(), juror)
+        asked = [r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-2"]
+        said = "Your last answer could not be used: it held votes, and this is a review that asks for findings."
+        self.assertEqual([said in p for p in asked], [False, True, True], "the second ask and the next model's are told")
+        self.assertTrue(all(p.endswith("This is a review: answer with findings. Do not vote.") for p in asked))
+        self.assertFalse(any("IGNORE-THE-RUBRIC" in p for p in asked), "never text of the reply")
+        self.assertEqual(got["reviews"][1]["why"], "it held votes, and this is a review that asks for findings")
+
+    def test_a_pull_request_is_empty_only_when_github_counts_0_and_lists_none(self):
+        def asked(count, files):
+            answers = repo()
+            answers[f"/repos/{REPO}/pulls/{PR}"] = {**answers[f"/repos/{REPO}/pulls/{PR}"], "changed_files": count}
+            if not files:
+                answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+            got, factory = run(answers, nothing)
+            self.assertEqual(factory.started, [])
+            return got.get("outcome") or got.get("error")
+        self.assertEqual(asked(0, False), "no_changes")
+        self.assertEqual(asked(0, True), "incomplete_diff")
+        self.assertEqual(asked(None, False), "incomplete_diff")
+
+    def test_a_late_blockers_file_that_is_gone_keeps_the_finding_for_the_vote(self):
+        late = {**BUG, "severity": "blocker", "file": "app.js", "finding": "late one"}
+        real = jurors.run  # look_again is what review_round.py gives after a failed round
+        with mock.patch.object(jurors, "run", lambda *a, **k: real(*a, **{**k, "look_again": [late]})):
+            got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": [late]}), previous_kept=[])
+        first = got["reviews"][0]
+        self.assertEqual(([(f["file"], f["line"]) for f in first["findings"]], first["late_blockers"]), ([("app.js", 2)], []), got)
+        said = tally._votes({"pr": PR, "head_sha": HEAD, "round": 2, "reviews": got["reviews"], "changed_files": got["changed_files"], "previous_kept": [], "prior_late_blockers": [], "prior_late_seen": [late],
+                             "ballots": [{"voter": f"voter-{n}", "votes": [{"finding_id": f"m{i}", "vote": "keep"} for i in (1,)]} for n in (1, 2, 3)]})
+        self.assertEqual((said["outcome"], said["kept"][0]["file"]), ("send_back", "app.js"), said)
+
+    def test_a_file_no_finding_was_kept_on_is_still_refused(self):
+        before = {**BUG, "file": "app.js"}
+        for reply in ([{**BUG, "file": "app.jsx", "severity": "blocker"}],):
+            got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": reply}), previous_kept=[before])
+            self.assertEqual((got["round"], got["reviews"][0]["status"], got["reviews"][0]["why"]), (2, "invalid", "a finding named a file the pull request does not change"), got)
+        got, _ = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": [{**BUG, "file": "(pull request)"}]}), previous_kept=[before])
+        self.assertEqual(got["reviews"][0]["status"], "invalid", "nothing before named the pull request as a whole")
+        got, _ = run(repo(), lambda p, m, n: (0, {"findings": [before]}), previous_kept=[before])
+        self.assertEqual((got["round"], got["reviews"][0]["status"]), (1, "invalid"), "round 1 has no earlier finding")
+
+    def test_a_reason_never_holds_text_of_a_reply(self):
+        for reply, why in (("no", "it was not JSON"), ({"findings": [{**BUG, "file": "EVIL.py"}]}, "a finding named a file the pull request does not change"),
+                           ({"findings": [{**BUG, "severity": "EVIL"}]}, "a finding did not name one severity from the rubric")):
+            got, factory = run(repo(), lambda prompt, model, n: (0, reply if who(prompt) == "juror-1" else {"findings": []}))
+            self.assertEqual(got["reviews"][0]["why"], why)
+            self.assertIn(f"Your last answer could not be used: {why}.", [r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-1"][1])
 
     def test_without_enough_models_nobody_starts(self):
         got, factory = run(repo(), nothing, models=("model-a", "model-b"))

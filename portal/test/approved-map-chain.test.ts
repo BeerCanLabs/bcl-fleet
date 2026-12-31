@@ -45,8 +45,8 @@ test('from the go to Cody: slow checks, an epic sent back once, the go pressed a
   assert.equal(await w.go(), false, 'while she works a second press starts nobody');
   await w.settle(async (run) => {
     if (run.agent !== 'flow') return;
-    // Asked again at once, the tool wakes nobody. Before there is an epic it has nowhere to write that down.
-    if (run.answer.step !== 'epic_missing') assert.deepEqual([run.again!.wakes ?? [], run.again!.did], [[], []], `${run.answer.step} twice`);
+    // Asked again at once, the tool wakes nobody.
+    assert.deepEqual([run.again!.wakes ?? [], run.again!.did], [[], []], `${run.answer.step} twice`);
     if (run.answer.step !== 'epic_missing' && run.answer.step !== 'stories_start') await w.go();
   });
   arrived(w);
@@ -55,6 +55,17 @@ test('from the go to Cody: slow checks, an epic sent back once, the go pressed a
   const order = w.runs.filter((r) => r.answer.do === 'wake').map((r) => r.answer.step);
   assert.deepEqual(order, [...MAP_REVIEW, 'stories_missing', ...TO_CODY]);
   t.diagnostic(`rounds: ${w.runs.map((r) => `${r.agent} ${r.rounds}`).join(', ')}`);
+});
+
+test('two of Flo\'s runs at the same moment, each time: nobody is woken twice, no story starts twice and nothing is made twice', async (t) => {
+  const w = await world(t);
+  w.atOnce = true;
+  await w.go();
+  await w.settle((run) => {
+    if (run.agent === 'flow') assert.deepEqual([run.answer.do, run.again!.wakes ?? [], run.again!.did], ['wake', [], []], `${run.answer.step}: ${JSON.stringify(run.again)}`);
+  });
+  arrived(w);
+  assert.deepEqual([w.wakesOf('archie').length, w.wakesOf('rev').length], [3, 3]);
 });
 
 test('a second go before the epic is there makes no second epic', async (t) => {

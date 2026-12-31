@@ -23,8 +23,12 @@ test('installs Tessa on the factory double and leaves her model unset', async ()
     assert.deepEqual(installed.skills.map((s) => s.id), ['qa', 'qa-browser', 'qa-load']);
     assert.equal(installed.models.tier, null);
     assert.equal(installed.models.model, null);
+    // What a product added to her policy stays when she is installed again.
+    const jobs = [{ repository: 'acme/web', workflow: 'fleet-tessa.yml', ref: 'main' }];
+    factory.agents.get('tessa')!.policy = { ...factory.agents.get('tessa')!.policy, ciJobs: jobs };
     const again = await applyTessaInstall(t);
     assert.equal(again.plan.create, false);
+    assert.deepEqual(factory.agents.get('tessa')!.policy.ciJobs, jobs);
     const wake = await wakeTessa(t, { event: 'fleet-verify' }) as { state: string };
     assert.equal(wake.state, 'DONE');
     assert.equal(TESSA_DEFINITION.modelTier, null);

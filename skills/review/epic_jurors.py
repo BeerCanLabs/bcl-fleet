@@ -14,7 +14,7 @@ from fleet_epic import _HEADING, changed_sections, hash_epic_text, sections
 from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
-from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
+from jurors import (THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
 RUBRIC = """Epic review questions:
@@ -130,14 +130,14 @@ def review_prompt(juror: str, given: dict) -> str:
     later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
              LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
     return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *_about_map(given), *later, *_body(fence, given),
-                      'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
+                      'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
     part = ["The other parts vote on every finding too, and one keep counts. Vote drop when the passage a finding is about is in another part. Vote keep on a finding about something missing, or about more than one part, unless this part shows that it is wrong."] if given["part"][1] > 1 else []
     return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_about_map(given), *part, *_body(fence, given),
-                      fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
+                      fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
 
 def _sha_now(repo: str, epic: int) -> str | None:
@@ -201,7 +201,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
         return {**none, **failed, "outcome": "needs_split", "reason": f"{why} The factory gives a helper {MAX_PROMPT_CHARS} characters, and no juror reviews a cut epic."}
 
     def fits(some: list[dict], share=(), room: int = 0) -> bool:
-        return len(write(f"{prefix}-5", {**given, "pieces": some, "part": (99, 99), "voter_list": share})) + room <= MAX_PROMPT_CHARS
+        # One juror that reads all of it is told nothing about parts, so that sentence is not counted.
+        part = (99, 99) if voting or len(some) < len(pieces) else (1, 1)
+        return len(write(f"{prefix}-5", {**given, "pieces": some, "part": part, "voter_list": share})) + room <= MAX_PROMPT_CHARS
 
     # The tally gets the last round's kept list and the section names with the answers, so they share one call.
     most = min(MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS - ROOM_FOR_BALLOTS - len(json.dumps([given.get("previous_kept", []), names_of], ensure_ascii=False)))
@@ -252,7 +254,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     started: list[str] = []
     began = time.monotonic()
     panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts),
-                       lambda name, part, model: _ask(helper, model, prompts[name][part], config["juror_timeout_seconds"], lambda: started.append(name)), read_reply, join)
+                       lambda name, part, model, why: _ask(helper, model, again(prompts[name][part], why), config["juror_timeout_seconds"], lambda: started.append(name)), read_reply, join)
     about.update(seconds=round(time.monotonic() - began, 1), started=len(started), parts=len(parts))
     now = _sha_now(repo, epic)
     if now is not None and now != sha:
@@ -260,7 +262,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
 
     def entry(m: dict, usable: bool = True) -> dict:
         found, late = (m["value"] or ([], [])) if usable and not voting else ([], [])
-        said_by = {prefix: m["name"], "status": m["status"] if usable else "invalid", **({"reason": m["reason"]} if m.get("reason") and usable else {})}
+        said_by = {prefix: m["name"], "status": m["status"] if usable else "invalid", **({"reason": m["reason"], "why": m["why"]} if m.get("reason") and usable else {})}
         return {**said_by, "votes": (m["value"] or []) if usable else []} if voting else {**said_by, "findings": found, "late_blockers": late}
 
     key = "ballots" if voting else "reviews"

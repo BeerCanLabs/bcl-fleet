@@ -181,12 +181,12 @@ cases('an admin whose factory sign-in may not set policy is told so', async (w) 
 });
 
 test('more products than the factory lets one agent have, and a policy that cannot be read, are said', async () => {
-  const products = Array.from({ length: 51 }, (_, i) => ({ name: `P${i}`, repos: [`acme/p${i}`] }));
+  const products = Array.from({ length: 1001 }, (_, i) => ({ name: `P${i}`, repos: [`acme/p${i}`] }));
   const agents = { tessa: 'acme-tessa', thanos: 'acme-thanos' };
   let puts = 0;
   const problems = await writeJobEntries(async (method) => { if (method === 'PUT') puts++; return { status: 200, body: { revision: 'r1' } }; }, agents, products, 'main');
   assert.equal(puts, 0);
-  assert.match(problems[0]!, /^Tessa: the factory lets one agent have 50 CI jobs/);
+  assert.match(problems[0]!, /^Tessa: the factory lets one agent have 1000 CI jobs/);
   const item = await agentJobsItem(async () => ({ status: 403, body: {} }), agents, products, 'main');
   assert.deepEqual([item!.state, item!.detail], ['not-checked', 'Not checked: the policy of acme-tessa could not be read from the factory (HTTP 403).']);
 });

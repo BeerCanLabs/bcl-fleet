@@ -193,6 +193,8 @@ export class FakeFactory {
   private addonSettled = new Set<string>();
   /** The body of every PUT /api/v1/addons/:name, in order. */
   readonly addonPutBodies: Array<Record<string, unknown>> = [];
+  /** Every policy is refused for this reason. */
+  refusePolicy = '';
   /** Called before a policy write is judged, for a test to change the policy in between. */
   beforePolicyWrite?: (id: string) => void;
   /** Add-on calls each registered skill version declares: `METHOD path`, by add-on. */
@@ -511,8 +513,10 @@ export class FakeFactory {
         return this.json(res, 400, { error: 'invalid_subagent', errors: [...unknown.map((k) => ({ field: k, message: 'unknown field' })), ...(typeof body.prompt === 'string' && body.prompt.trim() ? [] : [{ field: 'prompt', message: 'a helper needs a prompt' }])] });
       }
       const id = String(body.id);
-      this.helpers.set(id, body);
-      return this.json(res, 201, body);
+      // Posted again, a helper is replaced; the models an admin approved for it stay.
+      const before = this.helpers.get(id);
+      this.helpers.set(id, { ...body, ...(before?.approvedModels ? { approvedModels: before.approvedModels } : {}) });
+      return this.json(res, before ? 200 : 201, this.helpers.get(id));
     }
 
     const addonPath = /^\/api\/v1\/addons\/([^/]+)$/.exec(path);
@@ -580,6 +584,7 @@ export class FakeFactory {
       if (method === 'GET') return this.json(res, 200, { ...a.policy, revision: `p1:${a.policyWrites ?? 0}` });
       this.beforePolicyWrite?.(a.id);
       const { revision, ...policy } = body;
+      if (this.refusePolicy) return this.json(res, 409, { error: this.refusePolicy });
       if (revision !== undefined && revision !== `p1:${a.policyWrites ?? 0}`) return this.json(res, 409, { error: 'policy_revision_conflict' });
       // As the factory does: one env name outside its prefix refuses the whole policy.
       const oddEnv = Object.keys((policy.env as object | undefined) ?? {}).find((name) => !name.startsWith('SDLC_'));
