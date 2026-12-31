@@ -156,7 +156,7 @@ While the map is not merged, nothing else of its epic can start: a story is Read
 takes in the default branch and leaves the map file as it is. It is never forced. Rev's approval is for one commit, so he looks at the new one, and the
 merge gate decides as always. This happens at most three times in a day for a pull request, and is written down before it is done.
 
-**A repair by Cody** has a pull request of its own. When `flow_ops_merge` merges it, its answer has `next`: Flo goes on with the epic that waited.
+**A repair by Cody** has a pull request of its own. He reports it like any story, and Flo's tool finds it by the issue it closes, also when he did not. When `flow_ops_merge` merges it, its answer has `next`: Flo goes on with the epic that waited.
 
 **Lost wakes.** A wake that was not answered counts as lost after 30 minutes (Cody: two hours, because his repair is reviewed and merged first). Any wake
 or go after that starts the checks again, or wakes that agent once more, with no decision by a person. What is missing is something that wakes Flo by itself when

@@ -100,9 +100,9 @@ class _Epic:
             self._write(on, step, key, f"**This waits for a person.** {why}")
         self.stop(step, "tell_team", why, said_on=on, posted=posted, **more)
 
-    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0) -> dict | None:
+    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0, first=lambda: None) -> dict | None:
         """None when the agent may be woken for this very text or commit, which is then written down; else what to do instead. A wake from before
-        `since` was answered, so it is no reason to wait. It counts all the same."""
+        `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken."""
         key, name = digest(about)[:32], agent.capitalize()
         asked = [at for at in self._said(on, step, key) if at > _now() - DAY]
         left = int(asked[-1] + LONGER.get(agent, AGAIN_SECONDS) - _now()) if asked and asked[-1] > since else 0
@@ -110,6 +110,7 @@ class _Epic:
             return {"do": "wait", "why": f"{name} was woken for this {int(_now() - asked[-1]) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
         if len(asked) >= MOST_WAKES:
             return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why} Look at {name}'s last runs in the factory, then, {GO_AGAIN}."}
+        first()
         self._write(on, step, key, f"Flo wakes {name}: {why}")
         return None
 
@@ -256,6 +257,10 @@ def _map(e: _Epic, data: dict, merge) -> None:
 
 def _map_pull(e: _Epic, pr: int, merge) -> None:
     e.at["pr"], began = pr, _now()
+    if e.checks == "fixed":
+        ran, woken = (max((at for s, _, at in e.marks(pr) if s == step), default=0.0) for step in ("checks_again", "map_checks"))
+        if ran > woken > 0:
+            e.checks = ""  # said again: the checks were started again for it already
     while True:
         pull = read_pull(e.repo, pr)
         e.at["head_sha"] = pull["head"]
@@ -295,7 +300,7 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
         e.wake("map_review", "rev", pr, about, f"the approved map waits for a review of pull request #{pr} at {pull['head'][:12]}; its checks are green.",
                f"Review pull request #{pr} of {e.repo} with review_run_round. {event} When you wake Flo, give her this payload back with the outcome.")
     if why == "checks_not_green":
-        e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values.")
+        e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values, but without checks and needs.")
     if outcome in ("send_back", "close_rethink", "needs_human", "needs_split"):
         kept = [one_line(text(k.get("finding")))[:300] for k in records(rec(last.get("carry")).get("kept")) if text(k.get("finding"))][:10]
         e.tell("map_sent_back", pr, pull["head"], f"Rev did not pass the approved map ({outcome}; {last.get('url') or 'see the report on this pull request'}). What the team approved is locked, so no agent may change this file. The product team decides: "
@@ -320,6 +325,11 @@ def _run_again(e: _Epic, pull: dict) -> None:
             raise
         e.tell("map_checks_failed", pr, digest(pull["head"] + err.reason)[:32], f"{err.reason} Then, {GO_AGAIN}.")
     e.did.append(f"started the checks of pull request #{pr} again at {sha[:12]}")
+    for _ in range(8):  # GitHub can show the commit before for a moment, and its checks say nothing about this one
+        if read_pull(e.repo, pr)["head"] == sha:
+            return
+        _sleep(LOOK_SECONDS)
+    e.stop("map_checks_slow", "again", "GitHub does not show the new commit on the pull request yet. Call this tool again now, in this run, with the same values, but without checks and needs.")
 
 
 def _slow(e: _Epic, pull: dict, waited: float) -> bool:
@@ -330,7 +340,7 @@ def _slow(e: _Epic, pull: dict, waited: float) -> bool:
     if first is None:
         e._write(pull["number"], "checks_run_long", pull["head"], f"The checks of this pull request still run after {WAIT_SECONDS / 60:g} minutes. Flo looks again.")
     if first is None or _now() - first < 1.5 * WAIT_SECONDS:
-        e.stop("map_checks_slow", "again", "The checks still run, and nothing wakes you when they end. Call this tool again now, in this run, with the same values; it waits for them.")
+        e.stop("map_checks_slow", "again", "The checks still run, and nothing wakes you when they end. Call this tool again now, in this run, with the same values, but without checks and needs; it waits for them.")
     return True
 
 
@@ -361,16 +371,34 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
         person(f"They were started again {len(runs)} times in a day, each time after an agent had looked at them. Someone who may write to the repo has to look at them.")
     agent = said or (last if open_ else flow_checks.owner(checks))
     other = asked["cody" if agent == "thanos" else "thanos"]
-    instead = e.ask("map_checks", agent, pr, f"{agent} {pr}", f"{listed}.", since=max([*runs, other, 0.0]))
+    issue: list[int] = []
+    make = lambda: issue.append(flow_checks.issue_for_cody(e.repo, e.number, pr, f"{listed}. {e.needs}".strip()))  # noqa: E731
+    instead = e.ask("map_checks", agent, pr, f"{agent} {pr}", f"{listed}.", since=max([*runs, other, 0.0]), **({"first": make} if agent == "cody" else {}))
+    if instead and agent == "cody":
+        _repair(e, pr)
     if instead and instead["do"] == "tell_team":
         e.tell("map_checks-stuck", pr, instead["key"], instead["why"], checks=checks)
     if instead:
         e.stop(step, "wait", instead["why"], checks=checks)
     data = {"type": "checks-failed", "task": "fix-checks", **e.names, "pr": pr, "head_sha": pull["head"], "checks": checks, **({"needs": e.needs} if e.needs else {})}
-    if agent == "cody":
-        data["issue"] = flow_checks.issue_for_cody(e.repo, e.number, pr, f"{listed}. {e.needs}".strip())
+    if issue:
+        data["issue"] = issue[0]
     e.stop(step, "wake", f"{listed}.", checks=checks, wakes=[{"agent": agent, "message":
            f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {_data(**data)} Then wake Flo with repo, epic, product_id, map_id, pr and checks."}])
+
+
+def _repair(e: _Epic, pr: int) -> None:
+    """Cody's repair of the checks may wait for its review, also when he did not say so."""
+    n = flow_checks.repair_pull(e.repo, e.number, pr)
+    pull = read_pull(e.repo, n) if n else {}
+    if not n or pull["draft"]:
+        return
+    settings = read_settings(e.repo, pull["default_branch"])
+    if _checks(pull, settings["required_checks"])[0] != "green" or _round(pull, reviewer_login(settings)):
+        return
+    event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"])
+    if e.ask("repair_review", "rev", n, pull["head"], f"pull request #{n} repairs the checks that the approved map waits for.") is None:
+        e.stop("repair_review", "wake", f"pull request #{n} repairs the checks that the approved map waits for.", wakes=[{"agent": "rev", "message": f"Review pull request #{n} of {e.repo} with review_run_round. {event}"}])
 
 
 def _test_workflow(e: _Epic, merge, waited: float) -> bool:

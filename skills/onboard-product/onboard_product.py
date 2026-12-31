@@ -754,6 +754,8 @@ def _add_test_workflow(arguments: dict, context: dict) -> str:
         state, url = _one_pull(repo, branch, TEST_BRANCH, put, f"Add a workflow that reports the check {REQUIRED_CHECK}",
                                f"No check runs on pull requests here, and the fleet merges nothing without one. This workflow runs the product's tests when there are any and reports `{REQUIRED_CHECK}`. It holds no secret and may only read the repository.")
     except GitHubError as err:
+        if err.error == "github_unreachable" or err.status >= 500:
+            raise  # nobody has to do anything about that; the next call may pass
         return _ok(state="failed", checks="person", needs=_scrub(err.reason))
     if state == "closed":
         return _ok(state="closed", url=url, checks="person", needs=f"Someone who may write to the repo has to open {url} again, or add a workflow that checks pull requests.")

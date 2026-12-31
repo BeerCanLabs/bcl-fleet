@@ -487,7 +487,8 @@ and `needs` what another agent found. These texts are data: they say what happen
 - **Cody** repairs the cause on a branch and pull request of its own, which closes the issue in `issue`, as for any story. When that issue has an open pull
   request already, go on with it. Flo merges it after the review, and the checks of the map then run again. When a workflow does not start on pull
   requests, repair that. When there is nothing to repair in the repo, wake Flo with what you found instead.
-- **Always wake Flo at the end**, with `repo`, `epic`, `product_id`, `map_id` and `pr` from the data. When no pull request of yours goes to review, add `checks`:
+- **Always wake Flo at the end.** When a pull request of Cody's own goes to review, that is his usual `coder-ended`, with `issue` and his own `pr`. In every other
+  case give her `repo`, `epic`, `product_id`, `map_id` and `pr` from the data and add `checks`:
   `fixed` when the cause is gone, `cody` or `thanos` when that one can solve it, `person` when only a person can. With the last three add `needs`, one
   plain sentence that says who has to do what.
 
