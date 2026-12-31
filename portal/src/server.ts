@@ -1295,7 +1295,7 @@ export function createPortal(deps: PortalDeps) {
   /** A POST that is making or restarting the fleet's test product, so concurrent POSTs get one answer. */
   let testProductInFlight: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
   /** Which of Flo's runs is looking at an approved map now. */
-  const flowTurns = new FlowTurns();
+  const flowTurns = new FlowTurns({ dataDir: deps.lostWorkDir });
   /** Sends to Archie in progress, per map, so concurrent sends start Archie once (section 6). */
   const archieSendInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
@@ -3813,15 +3813,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const lock = locks.get(id, mapId);
         if (!lock) return send(res, 404, { error: 'map_not_approved' });
         const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown } | null;
-        if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
-          return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
-        }
         const run = caller?.kind === 'agent' ? caller.run : undefined;
         const turn = `${id}::${mapId}`;
-        if (said.step === 'turn') {
-          if (said.do === 'start') return send(res, 200, flowTurns.take(turn, run, clockNow()));
-          flowTurns.end(turn, run);
+        // No step has a name like these, so a portal from before the turns refuses them, and Flo's tool then does without.
+        if (said?.step === 'turn:start') return send(res, 200, flowTurns.take(turn, run, clockNow()));
+        if (said?.step === 'turn:end') {
+          flowTurns.end(turn, run, clockNow());
           return send(res, 200, { turn: false });
+        }
+        if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
+          return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
         }
         flowTurns.found(turn, run, { step: said.step, do: said.do }, clockNow());
         lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said') });

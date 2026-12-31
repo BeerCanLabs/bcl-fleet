@@ -11,6 +11,7 @@ from __future__ import annotations
 import calendar
 import json
 import re
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -32,6 +33,8 @@ GONE_ON = "story_goes_on"
 WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
 #: One run of Flo's at a time looks at a map (portal/src/stories/flow-turns.ts). Another one waits a little longer than that run can take.
 TURN_SECONDS, TURN_LOOK_SECONDS = 16 * 60, 10
+#: A run that works says so this often, because the portal gives the turn away when it has heard nothing for 20 minutes.
+RENEW_SECONDS = 5 * 60
 #: A repo whose checks have not begun by then has none for this pull request.
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
@@ -81,6 +84,7 @@ class _Epic:
         self.failed = {"rev": review_failed} if review_failed else {}
         self.now = 0.0
         self.last: dict = {}  # the last wake for this map, as the portal knows it
+        self.turn: _Turn | None = None  # the turn this run has
         self.go = 0.0  # when a person last told Flo to go
         self._deploys: bool | None = None
         self.number, self.did = 0, []
@@ -705,8 +709,10 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
     # A late wake can name a map that a later one of the same epic has replaced.
     now = epic_maps.from_portal(e.repo, e.number)
     if now and now != e.ids and (later := epic_maps.approved_map(now, needed=False)) and later.get("version", 0) > data.get("version", 0) and rec(later.get("epic")).get("id") == rec(data.get("epic")).get("id"):
+        _end_turn(e)
         e.ids, data = now, later
         e.at.update(product_id=now["product"], map_id=now["map"])
+        _take_turn(e)
     shape = epic_maps.view({**data, "epic": {**rec(data.get("epic")), "number": e.number}}, e.number)
     product, heard = e.ids["product"], heard or {}
     board = _asked(lambda: fleet_portal.call("GET", f"/api/products/{product}/stories"))
@@ -737,31 +743,59 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
 
 def _tell_portal(e: _Epic, found: dict) -> None:
     """The portal wakes Flo again when nothing moves, and has to know when a person decides. A portal that cannot be told changes no step."""
-    if found["do"] == "again":
-        _say(e, "turn", "end")
-    else:
-        _say(e, found["step"], found["do"], found["why"][:600])
+    if found["do"] != "again":
+        if e.turn:
+            e.turn.rest()  # what is told now ends the turn, and nothing may take it again behind it
+        _say(e.ids, found["step"], found["do"], found["why"][:600])
+        e.turn = None
+    _end_turn(e)
 
 
-def _say(e: _Epic, step: str, do: str, why: str = "") -> dict:
+def _say(ids: dict, step: str, do: str, why: str = "") -> dict:
     try:
-        status, got = fleet_portal.call("POST", f"/api/products/{e.ids['product']}/map-steps/{e.ids['map']}", {"step": step, "do": do, "why": why})
+        status, got = fleet_portal.call("POST", f"/api/products/{ids['product']}/map-steps/{ids['map']}", {"step": step, "do": do, "why": why})
     except fleet_portal.PortalError:
         return {}
     return rec(got) if status == 200 else {}
+
+
+class _Turn:
+    """The turn at one map, taken again every few minutes for as long as this run works."""
+
+    def __init__(self, ids: dict):
+        self.ids, self._over = dict(ids), threading.Event()
+        self._thread = threading.Thread(target=self._renew, daemon=True)
+        self._thread.start()
+
+    def _renew(self) -> None:
+        while not self._over.wait(RENEW_SECONDS):
+            _say(self.ids, "turn:start", "turn")
+
+    def rest(self) -> None:
+        self._over.set()
+        self._thread.join()
 
 
 def _take_turn(e: _Epic) -> None:
     """Two runs that look at once would each wake the same agent. A portal that does not know of turns, or does not answer, holds up nobody."""
     until = _now() + TURN_SECONDS
     while True:
-        got = _say(e, "turn", "start")
+        got = _say(e.ids, "turn:start", "turn")
         if got.get("turn") is not False:
             e.last = rec(got.get("last"))
+            e.turn = _Turn(e.ids) if got.get("turn") is True else None
             return
         if _now() >= until:
-            raise _Stop({"step": "turn", "do": "again", "why": "Another run of yours is still looking at this map. Call this tool again with the same arguments.", **e.at, "did": []})
+            raise _Stop({"step": "turn", "do": "again", "why": "Another run of yours is still looking at this map. Call this tool again with the same arguments.", **e.at, "did": e.did})
         _sleep(TURN_LOOK_SECONDS)
+
+
+def _end_turn(e: _Epic) -> None:
+    """Gives back the turn this run has, at the map it was taken for."""
+    if e.turn:
+        e.turn.rest()
+        _say(e.turn.ids, "turn:end", "turn")
+        e.turn = None
 
 
 def _review_again(e: _Epic, pr: int) -> None:
@@ -803,18 +837,14 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
         ids = None
     e = _Epic(repo, ids or {"product": None, "map": None}, again is True, limit, checks or "", _needs(needs) if needs else "", failed)
     e.go = _time_of(go_at)
-    told = not ids
     try:
         if ids:
             _take_turn(e)
         _walk(e, epic, merge, sync, _heard(e, n, agent, outcome, sha, run)) if ids else _review_again(e, int(pr))
     except _Stop as found:
-        if ids:
-            told = True
-            if found.step["step"] != "turn":
-                _tell_portal(e, found.step.pop("portal", None) or found.step)
+        if ids and found.step["step"] != "turn":
+            _tell_portal(e, found.step.pop("portal", None) or found.step)
         return found.step
     finally:
-        if not told:  # it failed: the next one need not wait for this one
-            _say(e, "turn", "end")
+        _end_turn(e)  # it failed: the next one need not wait for this one
     raise GateReadError("no_step", "no step was found")
