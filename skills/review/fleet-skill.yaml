@@ -1,5 +1,5 @@
 id: review
-version: 0.9.10
+version: 0.9.11
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
