@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; self_check.py serves it to the agent.
 spec: 1
 id: self-check
-version: 0.3.8
+version: 0.3.9
 name: Self-check
 description: "Cody checks a story's tests and acceptance criteria before its pull request is marked ready for review."
 language: python
