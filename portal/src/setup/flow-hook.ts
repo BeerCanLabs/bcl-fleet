@@ -138,6 +138,8 @@ export class FlowHook {
       else if (refused && status < 500 && status !== 404) this.keep(rest); // it got past the signature
     }, undefined);
     const run = typeof said.runId === 'string' ? { runId: said.runId } : {};
+    // The factory answers when the run has started. Until then it says of the same call only that it has it.
+    if (status === 200 && said.duplicate === true && !run.runId) return { kind: 'unknown', taken: true };
     if (status === 202 || (status === 200 && said.duplicate === true)) return { kind: 'started', ...run, ...(typeof said.state === 'string' ? { state: said.state } : {}) };
     if (status === 412 && run.runId) return { kind: 'started', ...run, state: 'PRE_FLIGHT_MISSING_SECRET' };
     if (status >= 500 || status === 408 || status === 429) return { kind: 'unknown' };

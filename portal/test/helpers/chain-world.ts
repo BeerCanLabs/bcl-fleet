@@ -61,6 +61,8 @@ export class ChainWorld {
   /** How long flow_ops_next_step waits for checks. */
   waitSeconds = 60;
   cookie = '';
+  /** What the last go was answered. */
+  told: Json = {};
   base = '';
   private readonly close: Array<() => void> = [];
   private factory!: Awaited<ReturnType<typeof fakeFactory>>;
@@ -116,7 +118,8 @@ export class ChainWorld {
     await (await fetch(`${this.base}/ui/products/${PRODUCT}/maps/${MAP_ID}`, { headers: { cookie: this.cookie } })).text();
     const before = this.factory.calls.length;
     const res = await this.post(`/api/products/${PRODUCT}/maps/${MAP_ID}/go`);
-    assert.equal(res.status, 200, JSON.stringify(res.body));
+    this.told = res.body;
+    assert.ok(res.status === 200 || res.body.error === 'flow_starting', JSON.stringify(res.body));
     const call = this.factory.calls.slice(before).find((c) => c.method === 'POST' && c.path.endsWith('-flow/wake'));
     if (call) this.queue.push({ agent: 'flow', message: (call.body as Json).input.message, runId: [...this.factory.runs.keys()].at(-1) });
     return Boolean(call);
@@ -137,6 +140,12 @@ export class ChainWorld {
 
   /** Flo's webhook on the factory. */
   get hook() { return this.factory.hook; }
+
+  /** Flo's tool tells the portal this step. */
+  async step(found: Json): Promise<number> {
+    const env = this.gateway.run('acme-flow');
+    return (await fetch(`${env.FACTORY_ADDON_FLEET_URL}/api/products/${PRODUCT}/map-steps/${MAP_ID}`, { method: 'POST', headers: { authorization: `Bearer ${env.FACTORY_RUN_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(found) })).status;
+  }
 
   /** The map's page, as the person who is signed in sees it. */
   async page(): Promise<string> { return (await fetch(`${this.base}/ui/products/${PRODUCT}/maps/${MAP_ID}`, { headers: { cookie: this.cookie } })).text(); }

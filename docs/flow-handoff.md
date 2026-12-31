@@ -173,15 +173,20 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
 - **Not after a week.** When nothing has happened on a map for 7 days, also before an upgrade, the portal wakes nobody for it. Its page has the go button.
 - **How often.** Three times without progress, after one hour, then two, then four. Then it stops. The map's page says what stands still, since when and
   what the person can do, and has the go button. Progress, or a person's go, starts the count anew. Progress is what changed the work: a call by
-  an agent only shows that somebody is there. One map is woken for at each check. A map or a product that cannot be read is logged and left out, and the others have their turn.
+  an agent only shows that somebody is there. One map is woken for at each check, also when no answer comes. A map or a product that cannot be read is logged and left out, and the others have their turn.
 - **What Flo gets** is what a go sends, with `go.again: true`. `go.by` is who told her to go. She calls `flow_ops_next_step`, which finds the step. The tool also tells the portal
   the step it found (`POST /api/products/:id/map-steps/:map`), so that the portal knows when a person decides. With older flow-ops the portal knows only what the demos say.
 - **Restart and two portals.** Each wake is written to `lost-work.json` in the data folder, under a lock, before it is sent. When no answer comes, the same
   call with the same delivery id is sent again, and the factory starts one run for it. A refusal (paused, no budget) is no wake: it is shown on the map's page and tried again after an hour,
   and every six hours after three refusals. The factory answers 401 also in a short fault, so only refusals over an hour or more make fleet setup and the page say that it has to be
   set up again. The portal still goes on trying.
+- **A slow start.** The factory answers when the run has started, which can take longer than the portal waits. The same call then gets `duplicate: true`, without a run id until there is one.
+  That is no answer yet. A call the factory has, but whose run it does not name until the next wake is due, counts as a wake, and the next one is a new call.
+- **No answer for an hour** (`408`, `429`, `5xx` or none). The map's page says so and has the go button. The portal goes on with the same call.
+- **When Flo said `tell_team` while a story is being built**, the portal goes on waking her, and the map's page shows what she said and has the go button.
 - **When the portal cannot wake her**, or has no secret, the page of a map on which nothing has happened for an hour says so and has the go button, also when a story has begun.
 - **A person's go during a wake.** A wake without an answer is finished first, and its run is recorded as the map's run. The go then finds it and starts no second one.
+  When the factory still does not say whether she started, the go is answered `409 flow_starting`: look again in a moment. After an hour without an answer a go starts her.
 
 **Who may.** Nobody is signed in then, so the portal calls Flo's webhook on the factory (`POST /api/v1/hooks/<flo>`), signed with a secret of its own
 (`FLOW_HOOK_SECRET`). The authority for the work is the approval and the go that are recorded; the call carries no person's rights, and the portal checks

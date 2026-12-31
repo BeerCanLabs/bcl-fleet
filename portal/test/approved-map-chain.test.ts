@@ -145,6 +145,53 @@ test('a person says go while a wake has no answer yet: Flo is started once, and 
   arrived(w);
 });
 
+test('Flo starts slowly: a go meanwhile starts no second one and says so, and the run is found once the factory names it', async (t) => {
+  const w = await lostReview(t);
+  w.hook.starting = true;
+  assert.equal(await w.minutes(61), true);
+  assert.equal(await w.go(), false);
+  assert.deepEqual([w.told.error, w.told.errors], ['flow_starting', ['Flo is being started. Look again in a moment.']]);
+  assert.match(await w.page(), /the factory has not answered yet\. Flo is being started\. Look again in a moment/);
+  assert.equal(w.hook.calls.at(-1)!.status, 200, 'the same call, which the factory has already');
+  w.hook.starting = false;
+  assert.equal(await w.minutes(2), false);
+  assert.equal(w.hook.runs.size, 1);
+  assert.match(await w.page(), /Run id: <code>run-hook-1<\/code>/);
+  await w.settle();
+  arrived(w);
+});
+
+test('the factory gives no usable answer for over an hour: the page says so, and a go works', async (t) => {
+  const w = await lostReview(t);
+  w.hook.fails = 503;
+  assert.equal(await w.minutes(61), false);
+  assert.equal(await w.go(), false);
+  assert.equal(w.told.error, 'flow_starting', 'it may be a short fault');
+  assert.equal(await w.minutes(61), false);
+  const page = await w.page();
+  assert.match(page, /The factory has not said for over an hour whether it started Flo/);
+  assert.match(page, /id="flow-go"/);
+  assert.equal(await w.go(), true);
+  assert.doesNotMatch(await w.page(), /flow-asked/);
+  await w.settle();
+  arrived(w);
+});
+
+test('Flo said that a person decides while a story is being built: the page has her words and the button, and the go is accepted', async (t) => {
+  const w = await ChainWorld.start({ watch: true });
+  t.after(() => w.stop());
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(await w.go(), false, 'the work goes on');
+  const said = await w.step({ step: 'story_blocked', do: 'tell_team', why: 'The product owner has to choose.' });
+  assert.equal(said, 200);
+  const page = await w.page();
+  assert.match(page, /Flo said: The product owner has to choose\. Another story is being built meanwhile/);
+  assert.match(page, /<button type="submit" id="flow-go">/);
+  assert.equal(await w.go(), true);
+});
+
 test('the portal cannot wake Flo: once the work of a map that has begun stands still, its page has the button', async (t) => {
   const w = await ChainWorld.start({ watch: true, hook: false, token: false });
   t.after(() => w.stop());
@@ -157,7 +204,7 @@ test('the portal cannot wake Flo: once the work of a map that has begun stands s
   assert.equal(await w.go(), false);
   assert.equal(await w.minutes(180), false);
   const page = await w.page();
-  assert.match(page, /Nothing has happened on this map since .*This portal cannot wake Flo by itself/);
+  assert.match(page, /Nothing has moved on this map since .*This portal cannot wake Flo by itself/);
   assert.match(page, button);
   assert.equal(await w.go(), true);
 });

@@ -57,6 +57,8 @@ interface Wake {
   at: string;
   /** No answer yet: the same call is sent again. */
   open?: true;
+  /** The factory has this call, and has not said which run it started. */
+  taken?: true;
 }
 
 export interface MapWatch {
@@ -73,7 +75,7 @@ export interface MapWatch {
 export interface Standing {
   /** `old`: nothing has happened for so long that nobody is woken by the portal. `stopped`: it woke her as often as it may. */
   state: 'finished' | 'moving' | 'due' | 'person' | 'stopped' | 'old';
-  /** When something last happened. The portal's own wakes do not count. */
+  /** When the work last moved on. What Flo says again after a wake by the portal, or an agent's call, is no such time. */
   since: string;
   /** Nothing has happened since for longer than it may take. */
   still: boolean;
@@ -81,6 +83,8 @@ export interface Standing {
   /** What Flo's tool found last, when nothing has moved since. */
   said?: StepNote;
   refused?: MapWatch['refused'];
+  /** A wake without an answer: Flo may be starting. `long`: for so long that a person may start her all the same. */
+  asked?: { at: string; long: boolean };
 }
 
 const time = (at: string | undefined): number => Date.parse(at ?? '') || 0;
@@ -125,19 +129,21 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   const building = f.stories.some((s) => s.state === 'running');
   const quiet = building ? Math.max(QUIET_MS, f.checkAfterMinutes * 60_000) : QUIET_MS;
   const idle = now - Math.max(event, run, ...wakes.map((x) => time(x.at)));
-  const said = w.step && time(w.step.at) >= progressAt ? w.step : undefined;
+  const latest = wakes.at(-1);
+  const asked = latest?.open ? { at: latest.at, long: now - time(latest.at) >= QUIET_MS } : undefined;
+  let said: StepNote | undefined;
   const refused = w.refused && time(w.refused.at) > event ? w.refused : undefined;
   const as = (state: Standing['state'], still = idle >= quiet): Standing =>
-    ({ state, since: iso(event), still, wakes: wakes.length, ...(said ? { said } : {}), ...(refused ? { refused } : {}) });
+    ({ state, since: iso(progressAt || event), still, wakes: wakes.length, ...(said ? { said } : {}), ...(refused ? { refused } : {}), ...(asked ? { asked } : {}) });
 
   if (f.demos.length && f.demos.every((d) => d.state === 'done')) return as('finished', false);
   if (isLive(f.flow, now) || isLive(f.productRun, now)) return as('moving', false);
+  if (w.step && time(w.step.at) >= progressAt) said = w.step;
   // A story that is being built goes on without that person, and its run can be lost all the same.
   if (said?.do === 'tell_team' && !building) return as('person', true);
   if (f.demos.length && !canMove(f)) return as('person');
   if (now - event > OLD_MS) return as('old');
-  const latest = wakes.at(-1);
-  if (latest?.open) return as(now - time(latest.at) < SENDING_MS ? 'moving' : 'due');
+  if (asked) return as(now - time(asked.at) < SENDING_MS ? 'moving' : 'due');
   if (wakes.length >= MOST_WAKES) return as(idle >= quiet ? 'stopped' : 'moving');
   if (refused && now - time(refused.at) < (refused.times >= MANY_REFUSALS ? SLOW_MS : QUIET_MS)) return as('moving');
   return as(idle >= quiet * 2 ** wakes.length ? 'due' : 'moving');
@@ -146,8 +152,8 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
 export type WakeAnswer =
   | { kind: 'started'; runId?: string }
   | { kind: 'refused'; why: string }
-  /** No answer that says whether she was started. */
-  | { kind: 'unknown' }
+  /** No answer that says whether she was started. `taken`: the factory has the call. */
+  | { kind: 'unknown'; taken?: true }
   /** Something changed meanwhile, so nothing was sent. */
   | { kind: 'not-sent' };
 
@@ -216,7 +222,7 @@ export class LostWork {
     for (const { map } of due.sort((a, b) => a.at - b.at)) {
       let answer: WakeAnswer | null = null;
       try { answer = await this.wake(map); } catch (e) { this.failed(map, e); }
-      if (answer?.kind === 'started') return;
+      if (answer?.kind === 'started' || answer?.kind === 'unknown') return;
     }
   }
 
@@ -232,12 +238,12 @@ export class LostWork {
   /** A wake that has no answer yet is sent once more now, so that a person's go does not start Flo beside it. */
   async finishOpen(map: MapFacts, send: LostWorkOptions['wake']): Promise<void> {
     const at = this.watchOf(map).wakes.at(-1);
-    if (at?.open && time(at.at) > progressOf(map, this.watchOf(map))) await this.send(map, at.at, send);
+    if (at?.open && time(at.at) > progressOf(map, this.watchOf(map))) await this.send(map, at.at, send, true);
   }
 
   private async wake(map: MapFacts): Promise<WakeAnswer | null> {
     // Decided again and written down while no other portal can: whoever comes second finds the wake there.
-    const at = this.change(map, (w) => {
+    const call = this.change(map, (w) => {
       const found = standing(map, w, this.now());
       if (found.state !== 'due') return null; // another portal was first
       if (!found.refused) delete w.refused;
@@ -245,23 +251,32 @@ export class LostWork {
       w.wakes = w.wakes.filter((x) => time(x.at) > progressAt);
       if (progressAt) w.progressAt = iso(progressAt);
       const open = w.wakes.at(-1);
-      if (open?.open) return open.at;
+      if (open?.open) {
+        if (!open.taken || this.now() - time(open.at) < QUIET_MS * 2 ** w.wakes.length) return { at: open.at, again: true };
+        // The factory will not say any more which run that was. It counts as a wake, and the next one is due.
+        delete open.open;
+        if (w.wakes.length >= MOST_WAKES) return null;
+      }
       w.wakes.push({ at: iso(this.now()), open: true });
-      return w.wakes.at(-1)!.at;
+      return { at: w.wakes.at(-1)!.at, again: false };
     });
-    return at ? this.send(map, at, this.o.wake) : null;
+    return call ? this.send(map, call.at, this.o.wake, call.again) : null;
   }
 
-  private async send(map: MapFacts, at: string, send: LostWorkOptions['wake']): Promise<WakeAnswer> {
+  private async send(map: MapFacts, at: string, send: LostWorkOptions['wake'], again: boolean): Promise<WakeAnswer> {
     const answer = await send(map, at);
     const about = `${map.mapId} of ${map.productId}`;
     if (answer.kind === 'unknown') {
+      if (answer.taken) this.change(map, (w) => { const mine = w.wakes.find((x) => x.at === at && x.open); if (mine) mine.taken = true; });
       this.o.log?.(`Lost work: the factory did not say whether Flo was woken for ${about}; the same call is sent again`);
       return answer;
     }
+    // An earlier try may have started her, so its call stays until there is an answer.
+    if (answer.kind === 'not-sent' && again) return answer;
     this.change(map, (w) => {
-      const mine = w.wakes.find((x) => x.at === at);
-      if (answer.kind === 'started') { if (mine) delete mine.open; delete w.refused; return; }
+      const mine = w.wakes.find((x) => x.at === at && x.open);
+      if (!mine) return; // answered meanwhile
+      if (answer.kind === 'started') { delete mine.open; delete w.refused; return; }
       w.wakes = w.wakes.filter((x) => x !== mine);
       if (answer.kind === 'refused') w.refused = { at: iso(this.now()), why: answer.why, times: (w.refused?.times ?? 0) + 1 };
     });

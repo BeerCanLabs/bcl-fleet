@@ -20,7 +20,7 @@ function approvedLine(lock: MapLock): string {
 
 /** Nothing goes on by itself, or not surely: a person may tell Flo to go. */
 export const standsStill = ({ standing: s, wakes }: MapWatchView): boolean =>
-  s.state === 'stopped' || s.state === 'old' || (s.still && (s.state === 'person' || !wakes || Boolean(s.refused)));
+  s.state === 'stopped' || s.state === 'old' || s.said?.do === 'tell_team' || Boolean(s.asked?.long) || (s.still && (s.state === 'person' || !wakes || Boolean(s.refused)));
 
 const when = (at: string): string => `<time datetime="${escapeHtml(at)}">${escapeHtml(at.slice(0, 16).replace('T', ' '))} UTC</time>`;
 
@@ -37,19 +37,28 @@ export interface MapWatchView {
 
 const GO = 'Press Tell Flo to go: she looks at what is there and takes the next step from it.';
 
+/** What a go is told while the factory has not said whether it started her. */
+export const STARTING = 'Flo is being started. Look again in a moment.';
+
 function standingLines(view: MapWatchView): string[] {
-  const s = view.standing, { refused } = s;
+  const s = view.standing, { refused, asked } = s;
   if (s.state === 'finished') return [];
   const lines: string[] = [];
   const said = s.said ? ` Flo last said: ${escapeHtml(s.said.why)}` : '';
-  if (s.state === 'person' && s.said?.do === 'tell_team') lines.push(`<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.said.at)}. Flo said: ${escapeHtml(s.said.why)}</p>`);
-  else if (s.state === 'stopped') {
-    lines.push(`<p id="flow-stopped"><strong>The work on this map stands still.</strong> Nothing has happened since ${when(s.since)}. The portal woke Flo ${s.wakes} times and nothing moved, so it stopped.${said}</p>`
+  if (s.said?.do === 'tell_team' && s.state !== 'stopped' && s.state !== 'old') {
+    lines.push(`<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.since)}. Flo said: ${escapeHtml(s.said.why)}${s.state === 'person' ? '' : ' Another story is being built meanwhile.'} When it is done, press Tell Flo to go.</p>`);
+  } else if (s.state === 'stopped') {
+    lines.push(`<p id="flow-stopped"><strong>The work on this map stands still.</strong> Nothing has moved since ${when(s.since)}. The portal woke Flo ${s.wakes} times and nothing moved, so it stopped.${said}</p>`
       + '<p>What you can do: look at the last runs of Flo and the other agents in the factory, and put right what ended them. Then press Tell Flo to go: she takes the next step from what is there.</p>');
-  } else if (standsStill(view)) {
+  } else if (s.state === 'old' || (s.still && standsStill(view) && !asked)) {
     const why = s.state === 'person' ? 'What is left waits for a person; the demos above say for whom. When that is done and the work does not go on, press Tell Flo to go.'
       : `${s.state === 'old' ? 'After a week the portal does not wake Flo by itself. ' : view.wakes ? '' : 'This portal cannot wake Flo by itself. '}${GO}`;
-    lines.push(`<p id="flow-still"><strong>Nothing has happened on this map since ${when(s.since)}.</strong>${said} ${why}</p>`);
+    lines.push(`<p id="flow-still"><strong>Nothing has moved on this map since ${when(s.since)}.</strong>${said} ${why}</p>`);
+  }
+  if (asked) {
+    lines.push(asked.long
+      ? `<p id="flow-asked"><strong>The factory has not said for over an hour whether it started Flo.</strong> The portal has asked it since ${when(asked.at)} and goes on asking. ${GO}</p>`
+      : `<p id="flow-asked">The portal is waking Flo by itself since ${when(asked.at)}, and the factory has not answered yet. ${STARTING}</p>`);
   }
   if (refused) {
     lines.push(`<p id="flow-refused">The portal could not wake Flo by itself at ${when(refused.at)}: ${view.broken

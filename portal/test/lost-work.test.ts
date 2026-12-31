@@ -148,6 +148,59 @@ test('a map on which nothing has happened for a week wakes nobody, and its page 
   assert.equal((await run(60)).length, 1, 'an agent asked about it');
 });
 
+test('a story is being built and Flo said that a person decides: she is still woken, and the page shows what she said with the button', async () => {
+  const { w, lost, run } = world({ facts: facts({ stories: [story()] }) });
+  lost.note(w.facts, { step: 'story_blocked', do: 'tell_team', why: 'The <owner> has to choose a color.' });
+  const page = panel({ standing: lost.standing(w.facts), wakes: true, seesRuns: true });
+  assert.match(page, /This waits for a person.*Flo said: The &lt;owner&gt; has to choose a color\. Another story is being built meanwhile.*id="flow-go"/);
+  assert.deepEqual(await run(70), [60]);
+  w.facts = { ...w.facts, flow: { ...w.facts.flow, state: 'running', watch: { since: at(0), readAt: new Date(w.t).toISOString() } } };
+  assert.doesNotMatch(panel({ standing: lost.standing(w.facts), wakes: true, seesRuns: true }), /id="flow-go"/, 'not while she is at work');
+});
+
+test('the page shows when the work last moved, not when Flo found the same step again after a wake or an agent asked', async () => {
+  const { w, lost, run } = world();
+  lost.note(w.facts, { step: 'map_review', do: 'wake', why: 'Rev.' });
+  await run(60);
+  lost.note(w.facts, { step: 'map_review', do: 'wake', why: 'Rev again.' });
+  await run(10);
+  lost.hear(w.facts);
+  assert.equal(lost.standing(w.facts).since, at(0));
+});
+
+test('one check asks for one map when no answer comes', async () => {
+  const sent: string[] = [];
+  const lost = new LostWork({
+    now: () => START + 61 * MINUTE, ready: () => true, maps: async () => ['a', 'b'].map((mapId) => facts({ mapId })),
+    wake: async (m) => { sent.push(m.mapId); return { kind: 'unknown' }; },
+  });
+  await lost.check();
+  assert.deepEqual(sent, ['a']);
+});
+
+test('only a wake that is still open is changed by an answer, and one that was sent before is not forgotten', async () => {
+  const { w, lost, run } = world();
+  w.answer = { kind: 'unknown' };
+  await run(60);
+  // The answer to an earlier try comes while a later one is on its way.
+  await lost.finishOpen(w.facts, async () => { await lost.finishOpen(w.facts, async () => ({ kind: 'started' })); return { kind: 'refused', why: 'late' }; });
+  assert.deepEqual(lost.watchOf(w.facts), { wakes: [{ at: at(60) }], progressAt: at(0) });
+
+  const other = world();
+  other.w.answer = { kind: 'unknown' };
+  await other.run(60);
+  await other.lost.finishOpen(other.w.facts, async () => ({ kind: 'not-sent' }));
+  assert.deepEqual(other.lost.standing(other.w.facts).asked, { at: at(60), long: false });
+});
+
+test('a run the factory never names counts as a wake when the next one is due, and there are three at most', async () => {
+  const { w, lost, run } = world();
+  w.answer = { kind: 'unknown', taken: true };
+  await run(24 * 60);
+  assert.deepEqual([...new Set(w.sent)], [at(60), at(180), at(420)]);
+  assert.equal(lost.standing(w.facts).state, 'stopped');
+});
+
 test('a map that fails does not keep the next one from its turn, and is logged', async () => {
   const lines: string[] = [];
   const sent: string[] = [];
@@ -230,7 +283,7 @@ test('the page says what stands still and what the person can do, and gives the 
   const can = { wakes: true, seesRuns: true };
   const moving = { state: 'moving', since: at(0), still: false, wakes: 0 } as const;
   const stopped = panel({ ...can, standing: { state: 'stopped', since: at(0), still: true, wakes: 3, said: { step: 'x', do: 'wait', why: 'Rev was <woken>.', at: at(0) } } });
-  assert.match(stopped, /stands still\.<\/strong> Nothing has happened since <time[^>]*>2026-12-27 10:00 UTC<\/time>\. The portal woke Flo 3 times/);
+  assert.match(stopped, /stands still\.<\/strong> Nothing has moved since <time[^>]*>2026-12-27 10:00 UTC<\/time>\. The portal woke Flo 3 times/);
   assert.match(stopped, /Rev was &lt;woken&gt;/);
   assert.match(stopped, /What you can do:.*Then press Tell Flo to go/);
   assert.match(stopped, /id="flow-go"/);
@@ -243,7 +296,7 @@ test('the page says what stands still and what the person can do, and gives the 
   assert.match(panel({ ...can, wakes: false, broken: true, standing: { ...moving, still: true, refused } }), /A fleet admin sets it up again in fleet setup\. The portal goes on trying/);
   // It cannot wake her at all: the page says so and has the button, also when a story has begun.
   const none = panel({ wakes: false, seesRuns: false, standing: { ...moving, state: 'due', still: true } });
-  assert.match(none, /Nothing has happened on this map since .*This portal cannot wake Flo by itself\. Press Tell Flo to go.*cannot see whether a run of Flo's is still going.*id="flow-go"/);
+  assert.match(none, /Nothing has moved on this map since .*This portal cannot wake Flo by itself\. Press Tell Flo to go.*cannot see whether a run of Flo's is still going.*id="flow-go"/);
 });
 
 // --- the secret and the signed call -------------------------------------------------------------------------------------
@@ -345,7 +398,7 @@ test('what the factory answers to a wake', async () => {
   const { f, ask, fetchFake } = factory();
   const hook = new FlowHook({ factoryUrl: 'https://factory.example', fetch: fetchFake });
   await hook.setUp('acme-flow', ask);
-  for (const [status, body, kind] of [[200, { ok: true, duplicate: true, runId: 'run-7' }, 'started'], [200, { ok: true, ignored: true }, 'refused'], [402, {}, 'refused'], [409, {}, 'refused'], [412, { runId: 'run-8' }, 'started'], [412, {}, 'refused'], [503, {}, 'unknown'], [0, {}, 'unknown']] as const) {
+  for (const [status, body, kind] of [[200, { ok: true, duplicate: true, runId: 'run-7' }, 'started'], [200, { ok: true, duplicate: true }, 'unknown'], [200, { ok: true, ignored: true }, 'refused'], [408, {}, 'unknown'], [429, {}, 'unknown'], [402, {}, 'refused'], [409, {}, 'refused'], [412, { runId: 'run-8' }, 'started'], [412, {}, 'refused'], [503, {}, 'unknown'], [0, {}, 'unknown']] as const) {
     Object.assign(f, { status, body });
     assert.equal((await hook.wake(INPUT, 'k')).kind, kind, `HTTP ${status}`);
   }

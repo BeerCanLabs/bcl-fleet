@@ -167,7 +167,7 @@ import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEp
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
-import { goPanel, standsStill, withGoPanel, type MapWatchView } from './maps/go-panel.ts';
+import { goPanel, STARTING, standsStill, withGoPanel, type MapWatchView } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
@@ -1317,7 +1317,9 @@ export function createPortal(deps: PortalDeps) {
     const own = all.filter((s) => mine.has(s.story));
     const review = lock.epicIssue === undefined ? null : epicReviews.get(productId, lock.epicIssue);
     return {
-      productId, mapId, flow: lock.flow, ...(product.flowRun ? { productRun: product.flowRun } : {}),
+      productId, mapId, flow: lock.flow,
+      // The same run is newer on the map: a go or a page view stores there that it has ended.
+      ...(product.flowRun && product.flowRun.runId !== lock.flow.runId ? { productRun: product.flowRun } : {}),
       demos: [...planned.demos.values()], needs: planned.needs, stories: own,
       progress: [
         lock.lockedAt, ...own.flatMap((s) => [s.startedAt, s.updatedAt]), ...(review ? [review.recordedAt] : []),
@@ -1400,6 +1402,8 @@ export function createPortal(deps: PortalDeps) {
     const watch = await watchOf(productId, mapId);
     return Boolean(watch && standsStill(watch)) && !isLive(lock.flow, clockNow());
   };
+  /** The portal has woken Flo by itself a short while ago, and the factory has not said whether she started. */
+  const isStarting = async (productId: string, mapId: string): Promise<boolean> => (await watchOf(productId, mapId))?.standing.asked?.long === false;
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -3380,12 +3384,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flo to go'] });
         // Two goes that arrive together start Flo once: the second waits for the first and returns its record.
         const goKey = `${id}::${mapId}`;
+        // The map's page says it too.
+        const starting = () => wantsPage ? redirect(res, back) : send(res, 409, { error: 'flow_starting', errors: [STARTING] });
         const earlier = goInFlight.get(goKey);
         if (earlier) {
           await earlier;
           const lock = locks.get(id, mapId);
           if (!lock)
             return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
+          if (await isStarting(id, mapId)) return starting();
           if (wantsPage) return redirect(res, back);
           return send(res, lock.flow.state === 'failed' ? 502 : 200, {
             productId: id,
@@ -3416,6 +3423,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const run = await productLock.run(id, async () => {
             if (githubRepoSetup?.busy(id)) return null;
             // The portal may have woken her by itself meanwhile.
+            if (await isStarting(id, mapId)) return 'starting' as const;
             const now = locks.get(id, mapId);
             if (now && !(await mayGo(id, mapId, now))) { already = true; return now.flow; }
             const run = flowRunner.takeOverApprovedMap
@@ -3441,8 +3449,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return started;
           });
           if (!run) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
+          if (run === 'starting') return starting();
           flow = run;
           await Promise.all([allowJobsFor(session, await deps.registry.get(id)), setUpFlowHook(session)]);
+        } else if (await isStarting(id, mapId)) {
+          return starting();
         } else if (flowRunner.refreshRun) {
           flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
           locks.setFlow(id, mapId, flow);

@@ -31,8 +31,9 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const runs = new Map<string, Record<string, unknown>>();
   /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
   const agents = { down: false };
-  /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost. */
-  const hook = { secret: '', store: 201, down: false, mute: false, calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>() };
+  /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
+   * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
+  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>() };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -96,10 +97,18 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       if (hook.down) return void req.socket.destroy();
       const signed = Boolean(hook.secret) && req.headers['x-factory-signature'] === 'sha256=' + createHmac('sha256', hook.secret).update(raw).digest('hex');
       const id = String(req.headers['x-github-delivery']);
-      const before = hook.runs.get(id);
-      hook.calls.push({ status: !signed ? 401 : before ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
+      if (hook.fails) return json(hook.fails, { error: 'unavailable' });
+      if (hook.claimed.has(id) && !hook.starting && !hook.runs.has(id)) {
+        const runId = `run-hook-${hook.runs.size + 1}`;
+        hook.runs.set(id, runId);
+        runs.set(runId, { runId, agentId: 'acme-flow', state: 'WORKING' });
+      }
+      const before = hook.runs.get(id) ?? (hook.claimed.has(id) ? '' : undefined);
+      hook.calls.push({ status: !signed ? 401 : before !== undefined ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
       if (!signed) return json(401, { error: 'bad_signature' });
-      if (before) return json(200, { ok: true, duplicate: true, runId: before });
+      if (before !== undefined) return json(200, { ok: true, duplicate: true, ...(before ? { runId: before } : {}) });
+      hook.claimed.add(id);
+      if (hook.starting) return void req.socket.destroy();
       const runId = `run-hook-${hook.runs.size + 1}`;
       hook.runs.set(id, runId);
       if (hook.mute) return void req.socket.destroy();
