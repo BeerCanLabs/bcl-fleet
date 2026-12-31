@@ -28,6 +28,16 @@ export interface StartFlowRunInput {
   proveOwnership?: true;
 }
 
+/** A brand-new product is onboarded when its repo is claimed, its board recorded and sdlc.yaml committed. */
+export function isOnboarded(p: Product): boolean {
+  return Boolean(p.repos?.length && p.board && p.sdlcCommit);
+}
+
+/** Whether a start sets up a brand-new product. Once it is set up, or when it is about a repo that was added, it is started like an existing one. */
+export function toOnboard(p: Product, prove = false): boolean {
+  return p.kind === 'new' && !(p.repos.length && (isOnboarded(p) || (prove && p.reposToProve?.length)));
+}
+
 export interface MapHandoffInput {
   product: Product;
   mapId: string;
@@ -114,7 +124,7 @@ export class LocalFlowRunner implements FlowRunner {
     }
 
     // The stand-in cannot read GitHub, so nothing is proven and nothing is changed.
-    const plan = input.product.kind === 'new'
+    const plan = toOnboard(input.product, input.proveOwnership)
       ? planNewProduct(input.defaults, { name: input.product.name, scope_id: input.product.productId, repo_name: input.product.repoName }) : null;
     const planned = plan?.configured ? { planned: { org: plan.org!, repo: plan.repo!, boardTitle: plan.boardTitle! } } : {};
     const stop = async (stopped: string, failure: string): Promise<FlowRunRecord> => {
@@ -129,7 +139,7 @@ export class LocalFlowRunner implements FlowRunner {
     }
 
     try {
-      if (input.product.kind === 'new') {
+      if (toOnboard(input.product, input.proveOwnership)) {
         const out = await onboardSavedNewProduct({
           registry: this.registry,
           repoCreator: this.repoCreator,

@@ -81,6 +81,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET POST', path: '/ui/admin/settings', access: 'page' },
   { methods: 'GET', path: '/ui/products', access: 'page' },
   { methods: 'GET POST', path: '/ui/products/:id/github', access: 'page', confirm: true },
+  { methods: 'POST', path: '/ui/products/:id/team', access: 'page', confirm: true },
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
 
   // Fleet.
@@ -126,6 +127,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/api/products/:product/map-approvals/:map', access: 'product', agents: ['archie', 'flow'] },
   { methods: 'POST', path: '/api/products/:product/map-steps/:map', access: 'agent', agents: ['flow'] },
   { methods: 'GET', path: '/api/products/:product/team', access: 'product' },
+  { methods: 'POST', path: '/api/products/:product/team', access: 'team', confirm: true },
   { methods: 'PUT', path: '/api/products/:product/team', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
   { methods: 'GET', path: '/api/products/:product/config', access: 'product' },
   { methods: 'PUT', path: '/api/products/:product/config', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
@@ -181,6 +183,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: 'POST', path: '/portal-api/github-sign-in', access: 'admin', adminOnly: 'allow the GitHub sign-in of product teams', confirm: true },
   { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: 'GET', path: '/portal-api/setup-approval', access: 'admin', adminOnly: 'approve that each product gets its own team' },
   { methods: '*', path: '/portal-api/setup-approval', access: 'admin', adminOnly: 'approve that each product gets its own team', confirm: true },
@@ -195,6 +198,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/products', access: 'handler', handler: 'lists only products the person is a member of' },
   { methods: 'POST', path: '/portal-api/products', access: 'session' },
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
+  { methods: 'GET', path: '/portal-api/products/:product/github', access: 'member' },
   { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
   { methods: 'GET POST', path: '/portal-api/products/:product/chat', access: 'member' },

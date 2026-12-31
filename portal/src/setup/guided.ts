@@ -4,7 +4,7 @@
 // from the real checks in thanos-env.ts.
 
 import type { IdentityApp } from '../github/identities.ts';
-import type { PermissionHelp } from './app-permissions.ts';
+import type { PermissionHelp, PermissionLink } from './app-permissions.ts';
 import { DRAFT_SETTING_ANSWERS, type FleetAdminSettings, missingNewProductSettings } from '../admin/schema.ts';
 
 export interface KnownProduct {
@@ -66,10 +66,12 @@ export interface ReadinessItem {
   gap?: string;
   /** For the agents item: what the agents still wait for, in setup order (the readiness chips lead to it). */
   needs?: Array<'budget' | 'model' | 'repos'>;
-  /** The chat can set up what is missing: the CI jobs (POST /portal-api/agent-jobs), waking Flo (POST /portal-api/flow-hook), or the products' teams (/portal-api/setup-approval). */
+  /** The chat can set up what is missing: the CI jobs (POST /portal-api/agent-jobs), waking Flo (POST /portal-api/flow-hook), the products' teams (/portal-api/setup-approval), or the GitHub sign-in (POST /portal-api/github-sign-in). */
   canAllow?: true;
   /** For the GitHub Apps item: each app's missing permissions, with links to GitHub. */
   permissions?: PermissionHelp[];
+  /** What a person does for it, one after the other, with the exact values. */
+  steps?: Array<{ text: string; links?: PermissionLink[] }>;
 }
 
 /** The readiness label for the GitHub organization access check. */

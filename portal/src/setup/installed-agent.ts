@@ -34,10 +34,11 @@ export function agentIdIsExplicit(env: Record<string, string | undefined>, role:
  * - the guessed id is listed: use it;
  * - otherwise exactly one id ends in `-<role>`: use it;
  * - otherwise more than one: ambiguous;
- * - otherwise (unreadable, not a list, none): the guessed id.
+ * - otherwise (unreadable, not a list, none): the guessed id. When the person may not read the list, `kept` goes first: the id
+ *   from someone who could (known-fleet.ts).
  */
-export function pickInstalledAgent(role: FleetRoleSuffix, guessed: string, list: { status: number; body: unknown } | null): InstalledAgentPick {
-  if (!list || list.status !== 200) return { kind: 'id', id: guessed, how: 'fallback' };
+export function pickInstalledAgent(role: FleetRoleSuffix, guessed: string, list: { status: number; body: unknown } | null, kept?: string): InstalledAgentPick {
+  if (!list || list.status !== 200) return { kind: 'id', id: kept || guessed, how: 'fallback' };
   const rows = agentListOf(list.body);
   if (!rows) return { kind: 'id', id: guessed, how: 'fallback' };
   // A retired agent stays on the factory's list until it is purged; it cannot be the agent the fleet installed.

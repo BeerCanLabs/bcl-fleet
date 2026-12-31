@@ -21,7 +21,7 @@
   <form id="f">
     <label>Product name <input name="name" required minlength="2"></label>
 <!--COST_FIELDS-->
-    <label>Repo <small>(owner/name; v1: one repo per product)</small> <input name="repos" required pattern="[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+"></label>
+    <label>Repo <small>(owner/name; several with a comma between them, the main one first)</small> <input name="repos" required pattern="[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+(\s*,\s*[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)*"></label>
     <label>Tech lead <small><!--TL_HINT-->(GitHub login or directory id)</small> <input name="techLead" required></label>
     <label>Product manager <small><!--PM_HINT--></small><input name="pm" required></label>
     <button type="submit">Register</button>

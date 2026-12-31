@@ -603,6 +603,20 @@
       markAsk();
     },
   };
+  // GitHub copies a template only into a private or public repo.
+  FLEET.templateOrInternal = {
+    ask: function () {
+      var n = f.new_product;
+      say('GitHub cannot copy a template repo into an internal repo. Which one do you want?');
+      var pick = function (k, v) { return function () { n[k] = v; changing = false; fleetRecap(); }; };
+      chips([
+        { label: 'Internal repos that start empty', go: pick('repo_template', '') },
+        { label: 'Private copies of ' + n.repo_template, go: pick('repo_visibility', 'private') },
+        { label: 'Public copies of ' + n.repo_template, go: pick('repo_visibility', 'public') },
+      ]);
+      markAsk();
+    },
+  };
   FLEET.branch = pickQuestion('branch', 'new_product.base_branch', 'Which branch do changes merge into?', function () {
     return [{ label: 'main', value: 'main' }, { label: 'master', value: 'master' }];
   }, {
@@ -768,6 +782,7 @@
       say('The cloud in these answers is "' + f.cloud.target + '", which can no longer be saved. Pick AWS or Google Cloud (GCP).');
       return askFleet('cloud');
     }
+    if (f.new_product.repo_template && f.new_product.repo_visibility === 'internal') return askFleet('templateOrInternal');
     // DRAFT is required: a recap with no drafting table (such as a session kept from before) asks for it first.
     if (!f.draft.drafting_table) {
       changing = true;
@@ -869,6 +884,9 @@
     return '';
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
+  function hasSignInAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'github-sign-in' && r.canAllow; }); }
+  var ALLOW_SIGN_IN = 'Allow the GitHub sign-in in the factory';
+  function allowSignIn() { return allowOnce('/portal-api/github-sign-in', 'github-sign-in'); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
   function hasTeamsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'setup-approval' && r.canAllow; }); }
   function teamsMissing() { return hasTeamsAction() && (readinessItem('setup-approval') || {}).state !== 'ready'; }
@@ -907,6 +925,8 @@
     var jobs = hasAgentJobsAction();
     if (jobs) list.push({ label: 'Let Tessa and Thanos start their CI jobs', go: function () { return allowOnce('/portal-api/agent-jobs'); } });
     if (hasTeamsAction()) list.push({ label: teamsMissing() ? TEAMS_LABEL : 'See how products get their team', go: showSetupApproval });
+    var signIn = readinessItem('github-sign-in');
+    if (signIn && !isDone(signIn)) list.push({ label: 'Set up the GitHub sign-in for product teams', go: function () { return openStep('github-sign-in'); } });
     if (hasFlowHookAction()) list.push({ label: FLOW_HOOK_LABEL, go: function () { return allowOnce('/portal-api/flow-hook'); } });
     if (!ctx.fleetTestProduct && nextKey !== 'testproduct') list.push({ label: 'Create the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
     if (ctx.fleetTestProduct && nextKey !== 'finish-testproduct') list.push({ label: 'See the fleet\'s test product', go: function () { return showFleetTestProduct(); } });
@@ -937,12 +957,13 @@
 
   // What the readiness list shows as missing, set up with the admin's own rights: the CI jobs of every product
   // (docs/agent-ci-jobs.md), or the portal's own wake of Flo (docs/flow-handoff.md, "Lost wakes").
-  async function allowOnce(path) {
+  async function allowOnce(path, then) {
     if (busy) return;
     busy = true;
     var r = await api('POST', path, {});
     busy = false;
     say((r.body && r.body.message) || 'That didn\'t work. Try again in a moment.', r.status === 200 ? {} : { cls: 'warn' });
+    if (then) return openStep(then);
     await refreshContext();
     showReadiness();
     markAsk();
@@ -1420,6 +1441,7 @@
     agents: 'The fleet agents run on the factory. When no step here fixes it, a factory admin looks at the agents named above.',
     finley: 'Chuck Finley comes with the factory. There is nothing to set up for him here; a factory admin checks that he is available.',
     'github-apps': 'Create, install or fix each agent\'s GitHub App.',
+    'github-sign-in': 'A fleet admin does this once. Then a product\'s team creates or connects its repos itself.',
     'github-org': 'Each agent\'s GitHub App has to be installed on the fleet\'s GitHub organization.',
     thanos: 'Thanos is checked against the fleet\'s test product and its environment.',
     tessa: 'Tessa is checked against the fleet\'s test product, once Thanos has deployed its test environment.',
@@ -1433,6 +1455,9 @@
     if (!r) return showReadiness();
     var done = isDone(r);
     say(r.label + ': ' + (STATE_TEXT[r.state] || r.state) + '.\n' + (r.detail || ''), done ? {} : { cls: 'warn' });
+    (r.steps || []).forEach(function (s) {
+      say(s.text, { links: (s.links || []).filter(function (l) { return /^https?:\/\//.test(l.url); }).map(function (l) { return { label: l.label, url: l.url, away: true }; }) });
+    });
     (r.permissions || []).forEach(function (h) { sayPermission(h); });
     var list = [];
     var needs = r.needs || [];
@@ -1444,6 +1469,7 @@
     });
     if ((id === 'github-apps' || id === 'github-org') && ctx.settings && ctx.settings.new_product && !ctx.settings.new_product.github_org) own('Save the GitHub organization', function () { return startFleetConfig(); });
     else if (id === 'github-apps' || id === 'github-org') own(done ? 'See the GitHub Apps' : 'Open the GitHub Apps step', function () { return showGitHubApps(); });
+    if (id === 'github-sign-in' && hasSignInAction()) own(ALLOW_SIGN_IN, allowSignIn);
     if (id === 'agents') {
       if (needs.indexOf('budget') >= 0) own('Set the fleet budget', function () { return showFleetBudget(); });
       if (needs.indexOf('model') >= 0) own('About the agents\' models', function () { say(NEXT_STEPS.model.text); stepChips([backToReadiness()]); });
@@ -1646,8 +1672,9 @@
       say('Where does the code live? Pick the GitHub repo.');
       var repos = (ctx.choices && ctx.choices.repos) || [];
       chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
-      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name)', repo: true, check: function (v) { return REPO.test(v) ? '' : 'A repo is owner/name, like acme/web-app.'; },
-        go: function (v) { a.repos = [v]; return checkRepos(); } });
+      var parts = function (v) { return v.split(',').map(function (x) { return x.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, ''); }).filter(function (x, i, all) { return x && all.findIndex(function (y) { return y.toLowerCase() === x.toLowerCase(); }) === i; }); };
+      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name; ' + (ctx.maxRepos ? 'up to ' + ctx.maxRepos : 'several') + ' with a comma between them, the main one first)', repo: true, check: function (v) { return !parts(v).length || !parts(v).every(function (x) { return REPO.test(x); }) ? 'A repo is owner/name, like acme/web-app.' : parts(v).length > ctx.maxRepos ? 'A product can have at most ' + ctx.maxRepos + ' repos.' : ''; },
+        go: function (v) { a.repos = parts(v); return checkRepos(); } });
       markAsk();
     },
   };
@@ -1690,25 +1717,31 @@
   async function checkRepos() {
     busy = true;
     clearAnswers();
-    say('Let me check I can reach ' + a.repos[0] + '...');
-    var r = await api('POST', '/portal-api/repo-check', { repo: a.repos[0] });
+    var names = a.repos.join(', ');
+    say('Let me check I can reach ' + names + '...');
+    var checks = await Promise.all(a.repos.map(function (repo) { return api('POST', '/portal-api/repo-check', { repo: repo, connect: true }); }));
     busy = false;
-    if (r.status !== 200) {
-      say('I couldn\'t run the check on ' + a.repos[0] + ' just now.');
+    if (checks.some(function (r) { return r.status !== 200; })) {
+      say('I couldn\'t run the check on ' + names + ' just now.');
       markAsk();
       return chips([{ label: 'Check again', go: checkRepos }, { label: 'Change the repo', go: function () { ask('code'); } }]);
     }
-    var b = r.body || {};
-    say(b.summary || ('Checked ' + a.repos[0] + '.'));
-    if (b.verdict === 'ok') {
-      return askProtect();
+    var open = checks.map(function (r) { return r.body || {}; }).filter(function (b) { return !b.signIn; });
+    if (!open.length) {
+      say('After you save, you connect ' + names + ' on GitHub with one sign-in. ' + (a.repos.length > 1 ? 'Their' : 'Its') + ' branch rules stay as they are.');
+      return leaveRules();
     }
-    (b.apps || []).forEach(function (app) {
-      if (app.permission) return sayPermission(app.permission);
-      if (app.permissionHelp) return say(app.permissionHelp);
-      if (app.state === 'validated' || !app.installUrl) return;
-      say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
+    open.forEach(function (b) {
+      say(b.summary || ('Checked ' + (b.repo || names) + '.'));
+      if (b.verdict === 'ok') return;
+      (b.apps || []).forEach(function (app) {
+        if (app.permission) return sayPermission(app.permission);
+        if (app.permissionHelp) return say(app.permissionHelp);
+        if (app.state === 'validated' || !app.installUrl) return;
+        say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
+      });
     });
+    if (open.every(function (b) { return b.verdict === 'ok'; })) return askProtect();
     markAsk();
     chips([
       { label: 'Check again', cls: 'primary', go: checkRepos },
@@ -1716,17 +1749,21 @@
       { label: 'Continue (Flo checks again at onboarding)', go: function () { return askProtect(); } },
     ]);
   }
+  function leaveRules() {
+    a.protectBranch = 'no';
+    sub = null;
+    tick('code', true);
+    return next('code');
+  }
   // An existing repo is changed only after a clear yes (docs/guided-setup.md, "Branch protection on an existing repo").
   function protectRules(repo) {
     return 'Should Flo protect the default branch of ' + repo + '? If you say yes, these rules apply to everyone, admins included:\n- Changes go in only through a pull request with one approval, and new commits need a new approval.\n- A check named test must pass. If nothing in the repo reports a check with that name, no pull request can merge.\n- No force push, and the branch cannot be deleted.\nIf you say no, Flo changes no rules on this repo.';
   }
   function askProtect() {
-    if (repoRefusal()) {
-      a.protectBranch = 'no';
-      sub = null;
-      say('Flo leaves the branch rules of ' + a.repos[0] + ' as they are. ' + repoRefusal());
-      tick('code', true);
-      return next('code');
+    // Flo sets rules on one repo of a product. The page of the product warns about each repo that has none.
+    if (repoRefusal() || a.repos.length > 1) {
+      say('Flo leaves the branch rules of ' + a.repos.join(', ') + ' as they are. ' + repoRefusal());
+      return leaveRules();
     }
     sub = 'protect';
     clearAnswers();
@@ -1855,6 +1892,10 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      if (r.body && r.body.connectUrl) {
+        say('Saved! ' + a.name + ' is registered. One thing is left: connect ' + a.repos.join(', ') + ' on GitHub with one sign-in.');
+        return githubStep(r.body.connectUrl);
+      }
       if (r.body && r.body.githubStepUrl && !prove) {
         say('Saved! ' + a.name + ' is registered. One thing is left: create its repo on GitHub as yourself. Flo then sets up the rest.');
         return githubStep(r.body.githubStepUrl);
@@ -1915,15 +1956,15 @@
   }
   function askRepo(p, q) {
     clearAnswers();
-    if (q.kind === 'claimed' && p.kind === 'existing') {
+    if (q.kind === 'claimed' && (p.kind === 'existing' || p.hasRepo)) {
       say('The repo ' + q.repo + ' already belongs to another product in this fleet, so it can\'t be used here.');
       return askOtherRepo(p, q);
     }
     if (q.kind === 'prove') {
       say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
-        + ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.');
+        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.'));
       chips([
-        { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
+        p.connectUrl ? { label: 'Connect on GitHub', cls: 'primary', go: function () { goTo(p.connectUrl); } } : { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
       ].concat(p.hasRepo ? [{ label: 'Go on without it', go: async function () {
         var r = await repoApi(p, { action: 'drop-repo' });
@@ -1960,7 +2001,7 @@
     markAsk();
   }
   function askOtherRepo(p, q) {
-    chips(q.kind === 'prove' ? [{ label: 'Get a code for ' + q.repo, go: function () { return getRepoCode(p, q); } }] : []);
+    chips(q.kind === 'prove' && !p.connectUrl ? [{ label: 'Get a code for ' + q.repo, go: function () { return getRepoCode(p, q); } }] : []);
     nameField({ label: 'Repository (owner/name)', check: function (v) { return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(v) ? '' : 'Write it as owner/name, like acme/widget-shop.'; },
       go: async function (v) {
         busy = true;
@@ -1996,9 +2037,9 @@
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
-    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
+    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' || p.hasRepo ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
-    if (p.kind !== 'existing') list.push(renameChip(p, q));
+    if (p.kind !== 'existing' && !p.hasRepo) list.push(renameChip(p, q));
     if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();
@@ -2023,6 +2064,7 @@
   function showRepoRun(p, b, alreadySaid) {
     b = b || {};
     var run = b.flowRun || {};
+    p.connectUrl = b.connectUrl || '';
     if (b.product) { p.kind = b.product.kind; p.name = b.product.name; p.hasRepo = (b.product.repos || []).length > 0; p.protectYes = Boolean(b.product.branchProtectionYes); }
     if (['queued', 'running', 'stuck'].indexOf(run.state) >= 0) {
       var list = [{ label: 'See how it went', cls: 'primary', go: function () { return openRepo(p); } }];

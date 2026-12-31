@@ -19,6 +19,7 @@ import { assertNoSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
 import { resolveIntentMap, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
+import { keptAgent, type KnownFleetStore } from '../setup/known-fleet.ts';
 
 /** The same states as a Flo run (registry/product.ts). */
 export type ArchieRunState = FlowRunState;
@@ -125,6 +126,8 @@ export interface FactoryArchieOptions {
   timeoutMs?: number;
   /** Look up the installed Archie on the factory agent list when no id or company was set. Default true. */
   findInstalled?: boolean;
+  /** The agents' ids for a person who may not read the factory's list. */
+  known?: KnownFleetStore;
   /** Starts with no certain outcome. Give it the portal data folder so they survive a restart. */
   startAttempts?: StartAttempts;
   /** The service token run checks read with, when one is configured (docs/flow-handoff.md, section 7). */
@@ -146,11 +149,13 @@ export class FactoryArchieRunner {
   private readonly attempts: StartAttempts;
   private readonly now: () => number;
   private readonly findInstalled: boolean;
+  private readonly known?: KnownFleetStore;
   private readonly resolveSkill: () => Promise<IntentMapResolution>;
 
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
     this.findInstalled = opts.findInstalled ?? true;
+    this.known = opts.known;
     this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env }));
     this.archieAgentId = opts.archieAgentId;
     this.factory = new FactoryClient(opts);
@@ -264,7 +269,7 @@ export class FactoryArchieRunner {
     }
     if (this.findInstalled && auth.sessionId) {
       const list = await this.factory.read(auth.sessionId, grant, '/api/v1/registry/agents');
-      const pick = pickInstalledAgent('archie', archie, list);
+      const pick = pickInstalledAgent('archie', archie, list, await keptAgent(this.known, 'archie'));
       if (pick.kind === 'ambiguous') {
         return failed('Archie was not started.', ambiguousMessage('archie', archie, pick.candidates));
       }

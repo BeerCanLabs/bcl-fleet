@@ -340,6 +340,9 @@ The portal wakes her when nothing has happened for an hour. On the factory it ca
 
 ### Setup shows whether Tessa and Thanos may start their CI jobs
 
+The readiness list has "Product teams set up repos with one GitHub sign-in" on a factory that offers it ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)): what is missing, each exact value, and
+the button that allows it on the factory as the signed-in admin (`POST /portal-api/github-sign-in`).
+
 The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
 both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
 
@@ -551,6 +554,9 @@ it, and the fleet recommends no answer and marks none.
   it. Nothing is saved and Flo is not woken. An existing product without a yes to protection is saved whatever the answer.
 
 ### A repo is registered only by someone who can write to it (December 28, 2026)
+
+When the factory offers the GitHub sign-in, an admin of the repo shows it there instead, and nobody posts a code
+([github-repo-setup.md](github-repo-setup.md)). What follows is for a factory that does not.
 
 Naming a repo is not enough to have it. On a portal pointed at a factory, an existing product is saved without its repo, and
 the repo is registered once it is shown to be the team's. Until then the product asks for it (`reposToProve`), agents are
