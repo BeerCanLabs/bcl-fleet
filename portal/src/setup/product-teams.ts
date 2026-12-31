@@ -500,8 +500,11 @@ const NOT_FINISHED: Done = { status: 502, message: 'Approved. The portal could n
 const answerCame = (a: Answer | null): boolean => !a || (a.status > 0 && a.status < 500 && a.status !== 408 && a.status !== 429);
 const done = (a: Answer): boolean => a.status >= 200 && a.status < 300;
 const codeOf = (a: Answer | null): string => { const e = rec((a as FactoryAnswer | null)?.body).error; return typeof e === 'string' ? e : ''; };
-const REPO_PROBLEMS = ['repository_not_reachable', 'default_branch_not_supported', 'github_unavailable'];
+const REPO_PROBLEMS = ['repository_not_reachable', 'repository_taken', 'default_branch_not_supported', 'github_unavailable'];
 const isRepoProblem = (a: Answer | null): boolean => REPO_PROBLEMS.includes(codeOf(a));
+
+/** The repo a refusal is about: the factory's sentence begins with it. */
+const named = (a: Answer | null): string => { const repo = /^([\w.-]+\/[\w.-]+) /.exec(String(rec((a as FactoryAnswer | null)?.body).message ?? ''))?.[1]; return repo ? ` (${repo})` : ''; };
 
 /** Why the product's team is not as it should be, for its people. Empty when this factory makes no teams for the portal at all. */
 function sayProblem(a: Answer | null): string {
@@ -515,6 +518,7 @@ function sayProblem(a: Answer | null): string {
     case 'last_member': return 'Nobody would be left on the product\'s team, so the factory did not change it. Put somebody else on the product first.';
     case 'agent_full': return 'The factory has no room for another product. A factory admin has to look at it.';
     case 'repository_not_reachable': return `The fleet's GitHub Apps cannot reach ${typeof repo === 'string' ? repo : 'the repo'} yet, so Tessa and Thanos cannot start their jobs there. Add the apps to the repo.`;
+    case 'repository_taken': return `A repo of this product already belongs to another product, so the fleet does not work in it for this one. Somebody on that product's team, or a fleet admin, can allow both${named(a)}.`;
     case 'default_branch_not_supported': return `Tessa and Thanos cannot start jobs on the default branch of ${typeof repo === 'string' ? repo : 'the repo'}. Give it a plain name, such as main.`;
     case 'github_unavailable': return 'GitHub did not answer, so it is not known yet whether Tessa and Thanos can start their jobs in the repo. The portal tries again.';
     // The portal is older or newer than what it may do here: nobody on the team can change that, and the product works as before.

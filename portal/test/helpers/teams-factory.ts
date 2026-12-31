@@ -96,6 +96,9 @@ export class TeamsFactory {
     }
     const far = this.approval && (body.repositories ?? []).find((r: string) => this.unreachable.has(r));
     if (far) return [422, { error: 'repository_not_reachable', repository: far, agent: 'acme-tessa' }];
+    // A repo belongs to one product, unless somebody who may change the other product too asks.
+    const taken = (body.repositories ?? []).find((r: string) => !team?.repositories.some((had) => had.toLowerCase() === r.toLowerCase()) && [...this.teams].some(([other, t]) => other !== id && !this.admins.has(who) && !t.members.includes(who) && t.repositories.some((had) => had.toLowerCase() === r.toLowerCase())));
+    if (taken) return [409, { error: 'repository_taken', message: `${taken} already belongs to another product. Ask somebody in that product's team, or an admin` }];
     if (counts) this.added++;
     if (!team) this.used.add(id);
     const createdBy = team?.createdBy ?? who;
