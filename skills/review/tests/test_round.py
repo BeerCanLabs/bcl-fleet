@@ -100,11 +100,13 @@ class RoundTest(unittest.TestCase):
     def test_what_is_found_on_an_approved_map_is_a_note_unless_it_is_a_blocker(self):
         path, name = f"/repos/{REPO}/pulls/{PR}", "docs/epic-maps/epic-7.json"
 
-        def saved(ref="fleet/epic-map-7-v1-epic-7", by="Bot", file=name, full=REPO):
+        def saved(ref="fleet/epic-map-7-v1-epic-7", by="Bot", file=name, full=REPO, status="modified", portal={"product": "p", "map": "epic-7"}, said_by=None):
             live = Live(repo())
             was = live.answers[path]
             live.answers[path] = {**was, "user": {**was["user"], "type": by}, "changed_files": 1, "head": {**was["head"], "ref": ref, "repo": {"full_name": full}}}
-            live.answers[f"{path}/files{PAGE}"] = [{"filename": file, "status": "modified", "patch": "@@ -1,9 +1,9 @@\n" + "\n".join(f"+line {n}" for n in range(1, 10))}]
+            live.answers[f"{path}/files{PAGE}"] = [{"filename": file, "status": status, "patch": "@@ -1,9 +1,9 @@\n" + "\n".join(f"+line {n}" for n in range(1, 10))}]
+            mark = json.dumps({"v": 1, "epic": 7, **({"portal": portal} if portal else {})})
+            live.answers[f"/repos/{REPO}/issues/7/comments{PAGE}"] = [{"user": said_by or was["user"], "body": f"The map.\n\n<!-- fleet-epic-map {mark} -->", "created_at": "2026-01-01T00:00:00Z"}]
             return live
         bug = {**BUG, "file": name}
         got, factory = run(live := saved(), juror([bug]))
@@ -114,12 +116,17 @@ class RoundTest(unittest.TestCase):
         got, _ = run(live := saved(), juror([{**bug, "severity": "blocker"}]))
         self.assertEqual((got["outcome"], kinds(live)), ("send_back", ["comments"]), got)
         self.assertEqual(run(live, juror())[0].get("already_reviewed"), True, "a blocker stays")
-        for other in ({"ref": "story-7"}, {"by": "User"}, {"ref": "fleet/epic-map-8-v1"}, {"full": "someone/fork"}):
+        for other in ({"ref": "story-7"}, {"by": "User"}, {"ref": "fleet/epic-map-8-v1"}, {"full": "someone/fork"}, {"status": "renamed"}, {"portal": None}, {"said_by": DEV}):
             self.assertEqual(run(saved(**other), juror([bug]))[0]["outcome"], "send_back", other)
         live = saved(by="User")
         run(live, juror([bug]))
         live.answers[path]["user"] = {**live.answers[path]["user"], "type": "Bot"}
         self.assertEqual(run(live, juror([{**bug, "line": 40, "finding": "another place"}]))[0]["outcome"], "approve", "sent back before this rule: nobody may change the file, so the round is held again")
+        live = saved(by="User")
+        run(live, juror([bug]))
+        live.answers[path]["user"] = {**live.answers[path]["user"], "type": "Bot"}
+        got, factory = run(live, juror([{**bug, "severity": "blocker"}], "drop"))
+        self.assertEqual((got["outcome"], len(factory.started)), ("approve", 6), "a blocker in a later round gets its vote too")
 
     def test_the_next_round_knows_the_last_one_from_github_alone(self):
         live = Live(repo())

@@ -14,7 +14,7 @@ import merge_gate
 import pin_check
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
-from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, redact, with_marker
+from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, read_marker, redact, with_marker
 from round_tally import SHORTENED, late_hints
 from fleet_write import WriteLost, check_text, comment, send
 
@@ -144,22 +144,29 @@ def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
 
 
 def _approved_map(pull: dict) -> bool:
-    """Whether this pull request does nothing but save an intent map the product team approved in the Product Portal: Flo's own branch, an app as its
-    author, and the map's file alone. The team decided what is in it and it is locked, so nobody could act on a send-back
-    (process/review-loop.md). Flo merges it only while it is the map approved in the portal."""
+    """Whether this pull request does nothing but save an intent map the product team approved in the Product Portal: Flo's own branch, the map's
+    file alone, and Flo's own record on the epic, which her tool writes only after the portal said that the map is approved. The team decided what
+    is in it and it is locked, so nobody could act on a send-back (process/review-loop.md)."""
+    repo, base = pull["repo"], f"/repos/{pull['repo']}"
     if pull["changed_files"] != 1 or rec(pull["user"]).get("type") != "Bot":
         return False
-    head = rec(rec(read(f"/repos/{pull['repo']}/pulls/{pull['number']}")).get("head"))
+    head = rec(rec(read(f"{base}/pulls/{pull['number']}")).get("head"))
     named = re.match(r"fleet/epic-map-(\d{1,9})-v", text(head.get("ref")))
-    if named is None or not same_login(text(rec(head.get("repo")).get("full_name")), pull["repo"]):
+    if named is None or text(head.get("sha")) != pull["head"] or not same_login(text(rec(head.get("repo")).get("full_name")), repo):
         return False
-    return [rec(f).get("filename") for f in read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")] == [f"docs/epic-maps/epic-{int(named.group(1))}.json"]
+    epic = int(named.group(1))
+    if [(rec(f).get("filename"), rec(f).get("status") in ("added", "modified")) for f in read_all(f"{base}/pulls/{pull['number']}/files")] != [(f"docs/epic-maps/epic-{epic}.json", True)]:
+        return False
+    # The last map named on the epic decides: one handed over on GitHub was approved by nobody.
+    named_there = [(mark, c) for c in read_all(f"{base}/issues/{epic}/comments") if (mark := read_marker(text(rec(c).get("body")), "fleet-epic-map")) and mark.get("epic") == epic]
+    return bool(named_there) and bool(rec(named_there[-1][0].get("portal")).get("map")) and same_login(text(rec(named_there[-1][1].get("user")).get("login")), pull["author"])
 
 
 def _as_notes(reviews: list[dict]) -> list[dict]:
-    """Everything below a blocker as a nit, which is written down and sends nothing back."""
+    """Everything below a blocker as a nit, which is written down and sends nothing back. A blocker gets its vote in every round: nothing on this
+    map changes between rounds, so none was found late."""
     note = lambda f: f if f.get("severity") == "blocker" else {**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"}
-    return [{**r, "findings": [note(f) for f in r.get("findings") or []]} for r in reviews]
+    return [{**r, "findings": [note(f) for f in [*(r.get("findings") or []), *(r.get("late_blockers") or [])]], "late_blockers": []} for r in reviews]
 
 
 def _count_again(pull: dict, settings: dict, last: dict, ids: list[str], max_loops) -> dict:
@@ -216,7 +223,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         return pin
     records, notes_only = _records(pull, reviewer), _approved_map(pull)
     here = [r for r in records if r[1]["head_sha"] == pull["head"] and r[1]["outcome"] not in ("review_error", "needs_split")]
-    if notes_only and here and here[-1][1]["outcome"] == "send_back" and not any(k.get("severity") == "blocker" for k in _carry(here)["kept"]):
+    if notes_only and here and here[-1][1]["outcome"] in ("send_back", "close_rethink") and not any(k.get("severity") == "blocker" for k in _carry(here)["kept"]):
         # Sent back for what is a note on an approved map. Nobody may change that file, so no new commit would come.
         here = []
     if here:
@@ -250,6 +257,8 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     head = first["head_sha"]
     if first["base"] != pull["base"]:
         raise GateReadError("head_moved", "the base changed while the jurors ran, so their verdict is void; start a new round")
+    if notes_only and head != pull["head"]:
+        raise GateReadError("head_moved", "a commit came before the jurors started, and it may hold more than the approved map; start a new round")
     given = {k: v for k, v in (("juror_count", rec(config).get("juror_count")), ("max_retry_loops", rec(config).get("max_retry_loops")), ("keep_threshold", rec(config).get("keep_threshold"))) if v is not None}
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
                "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "accepted_late_blockers": accepted, "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
