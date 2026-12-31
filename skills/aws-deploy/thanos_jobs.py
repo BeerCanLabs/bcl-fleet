@@ -168,7 +168,7 @@ def _previews(arguments: dict) -> dict:
 #: A job takes up to about ten minutes, and another one of the product may have to end first.
 FIX_SECONDS, PAUSE_SECONDS = 20 * 60, 15
 #: What passes by itself. No person can do anything about it.
-PASSES = ("job_running", "github_unreachable", "portal_unreachable", "start_unknown", "http_500", "http_502", "http_503", "http_504")
+PASSES = ("job_running", "github_unreachable", "portal_unreachable", "upstream_unreachable", "upstream_timeout", "addon_unavailable", "unhealthy", "start_unknown", "http_500", "http_502", "http_503", "http_504")
 
 
 def _passes(err: JobError | fleet_portal.PortalError) -> bool:
@@ -197,8 +197,12 @@ def _one_after_another(product: str, out: dict) -> None:
 
 def _why(out: dict) -> object:
     """The cause the command found: a job that could not be made is in its output, and not in the reason."""
-    job = out.get("output", {}).get("cicdJob") if isinstance(out.get("output"), dict) else None
-    return (job.get("detail") if isinstance(job, dict) else None) or out.get("reason")
+    made = out.get("output", {}).get("cicdJob") if isinstance(out.get("output"), dict) else None
+    if not isinstance(made, dict):
+        return out.get("reason")
+    notes = made["job"].get("notes") if isinstance(made.get("job"), dict) else None
+    # When a part of it failed, detail tells what did work.
+    return "; ".join(n for n in notes or [] if isinstance(n, str) and re.search(r"\bnot (granted|created|updated)\b", n)) or made.get("detail") or out.get("reason")
 
 
 def _fix_checks(arguments: dict) -> dict:

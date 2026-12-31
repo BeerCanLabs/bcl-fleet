@@ -147,6 +147,9 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertEqual((out["succeeded"], out["wake_flow"]["checks"]), (False, "person"))
         self.assertIn("no permission", out["wake_flow"]["needs"])
         self.assertIn("no quota", self.fix(ok=False, records={}, reason="it gave no reason", output={"cicdJob": {"status": "failed", "detail": "no quota"}})["wake_flow"]["needs"])
+        half = {"status": "failed", "detail": "set up", "job": {"notes": ["no wake is set", "Cloud Build trigger x not created: no access"]}}
+        said = self.fix(ok=False, records={}, output={"cicdJob": half})["wake_flow"]["needs"]
+        self.assertEqual(("no access" in said, "set up" in said, "no wake" in said), (True, False, False), said)
         self.fake.portal[("PUT", f"{BASE}/cicd-job")] = (403, {"error": "x", "errors": ["not allowed"]})
         self.assertIn("not allowed", self.fix()["wake_flow"]["needs"])
         self.fake.runs.clear()
@@ -161,6 +164,9 @@ class ThanosJobsTest(unittest.TestCase):
             self.assertEqual((out["finished"], out["wake_flow"]["checks"]), (False, "fixed"))
             out = self.ask(FIX, **FLOW)
         self.assertEqual((out["error"], out["wake_flow"]["checks"]), ("job_running", "fixed"), "a job that runs is nothing for a person")
+        self.fake.portal[("GET", f"{BASE}/results")] = (502, {"error": "upstream_unreachable"})
+        with mock.patch.object(thanos_jobs, "FIX_SECONDS", 0):
+            self.assertEqual(self.ask(FIX, **FLOW)["wake_flow"]["checks"], "fixed", "nor is a portal that starts again")
 
     def test_a_job_that_runs_ends_first_and_an_outage_is_waited_out(self):
         self.assertTrue(self.ask(START, action="cicd-status")["ok"])
