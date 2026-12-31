@@ -13,7 +13,7 @@ import jurors
 import merge_gate
 import pin_check
 import tally
-from fleet_github import GateReadError, assert_same_head, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
+from fleet_github import GateReadError, assert_same_head, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, read_marker, redact, with_marker
 from round_tally import SHORTENED, late_hints
 from fleet_write import WriteLost, check_text, comment, send
@@ -158,7 +158,8 @@ def _approved_map(pull: dict) -> bool:
     if [(rec(f).get("filename"), rec(f).get("status") in ("added", "modified")) for f in read_all(f"{base}/pulls/{pull['number']}/files")] != [(f"docs/epic-maps/epic-{epic}.json", True)]:
         return False
     # The last map named on the epic decides: one handed over on GitHub was approved by nobody.
-    named_there = [(mark, c) for c in read_all(f"{base}/issues/{epic}/comments") if (mark := read_marker(text(rec(c).get("body")), "fleet-epic-map")) and mark.get("epic") == epic]
+    named_there = [(mark, c) for c in read_all(f"{base}/issues/{epic}/comments") if (mark := read_marker(text(rec(c).get("body")), "fleet-epic-map")) and mark.get("epic") == epic
+                   and (rec(c.get("user")).get("type") == "Bot" or may_write(repo, text(rec(c.get("user")).get("login"))))]
     return bool(named_there) and bool(rec(named_there[-1][0].get("portal")).get("map")) and same_login(text(rec(named_there[-1][1].get("user")).get("login")), pull["author"])
 
 

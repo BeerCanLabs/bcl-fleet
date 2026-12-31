@@ -309,8 +309,8 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
     if why == "checks_not_green":
         e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values, but without checks and needs.")
     about = f"{pull['head']} no blocker"
-    if outcome in ("send_back", "close_rethink") and not any(k.get("severity") == "blocker" for k in records(rec(last.get("carry")).get("kept"))) and not e._said(pr, "map_review", digest(about)[:32]):
-        # What is less than a blocker is a note on an approved map (process/review-loop.md). Rev counts it so when he looks again, once for a commit.
+    if outcome in ("send_back", "close_rethink") and not any(k.get("severity") == "blocker" for k in records(rec(last.get("carry")).get("kept"))):
+        # What is less than a blocker is a note on an approved map (process/review-loop.md). Rev counts it so when he looks again.
         event = _event("review-requested", f"{pr}-{pull['head'][:12]}", repo=e.repo, pr=pr, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
         e.wake("map_review", "rev", pr, about, f"pull request #{pr} was sent back without a blocker, and on a map the team approved the rest is a note.",
                f"Review pull request #{pr} of {e.repo} with review_run_round. {event} When you wake Flo, give her this payload back with the outcome.")
