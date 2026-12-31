@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { buildDefinition, INTENT_MAP_SKILL, REPO_ROOT } from '../src/definition.ts';
@@ -92,8 +92,14 @@ for (const id of FLEET_SKILLS) {
   });
 
   test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, () => {
-    const out = execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: skillDir(id), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
-    assert.equal(typeof out, 'string');
+    // On the unpacked package alone: a test that reads a file of this repo passes here and is refused by the factory.
+    const alone = mkdtempSync(join(tmpdir(), `package-${id}-`));
+    try {
+      execFileSync('tar', ['-xzf', '-', '-C', alone], { input: packSkillDir(skillDir(id)) });
+      const manifest = execFileSync('find', [alone, '-name', 'skill.yaml', '-not', '-path', '*/tests/*'], { encoding: 'utf8' }).trim();
+      const out = execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: dirname(manifest), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.equal(typeof out, 'string');
+    } finally { rmSync(alone, { recursive: true, force: true }); }
   });
 }
 

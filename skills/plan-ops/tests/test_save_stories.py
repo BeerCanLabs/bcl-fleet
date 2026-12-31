@@ -14,7 +14,8 @@ from fleet_issues import digest
 from tests import fake_hub
 from tests.fake_hub import ARCHIE, REPO, Hub, a_map
 
-TEMPLATES = Path(plan_ops.__file__).resolve().parents[2] / "process" / "templates"
+#: Copies of process/templates: the factory runs these tests on the skill's folder alone (scripts/pack-skill.mjs, SHARED_FILES).
+TEMPLATES = Path(__file__).resolve().parent / "fixtures"
 IDS = {"product_id": "shop", "map": "epic-3"}
 BACK, FRONT = issue_docs.STORY_EXAMPLE
 TEN = [f"d{n}" for n in range(1, 11)]
@@ -71,7 +72,6 @@ class ContentTest(Case):
             template, optional = (TEMPLATES / f"{name}.md").read_text(encoding="utf-8"), {"draft_architecture_check"}
             self.assertEqual(keys(template) - optional, keys(self.body(number)), name)
             self.assertEqual(set(heads(template)), set(heads(self.body(number))), name)
-            self.assertEqual((TEMPLATES / f"{name}.schema.json").read_bytes(), (Path(plan_ops.__file__).parent / f"{name}.schema.json").read_bytes(), "run node scripts/pack-skill.mjs --sync-shared")
         self.assertIn("screen: \"Pay\"", self.body(42))
 
     def test_every_error_of_an_epic_comes_at_once_and_nothing_is_saved(self):
