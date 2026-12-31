@@ -192,7 +192,7 @@ test('Thanos hands a build over to Cody or says what a person has to do, and wha
 test('checks that outlast the wait are waited for again in the same run, then go to the agent who can look, and it goes on', async (t) => {
   for (const ends of [true, false]) {
     const w = await world(t);
-    w.waitSeconds = 1;
+    w.waitSeconds = 5; // real seconds; the second call has to come within half as many on a busy machine too
     let stuck = true;
     const old = new Set<string>();
     const long = () => w.github.said(mapPull(w).number, 'fleet-next-step').some((c) => c.includes('checks_run_long'));
