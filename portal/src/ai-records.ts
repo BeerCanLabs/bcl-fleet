@@ -13,6 +13,8 @@ export interface AiApproval {
   person: string;
   /** What their AI called itself. */
   ai: string;
+  /** What was approved, in the portal's words, from the call itself. Missing in records from before it was written. */
+  what?: string;
   /** What the person told it to approve, as the AI wrote it down. */
   told: string;
   /** The call it made. */
@@ -63,6 +65,13 @@ export class AiRecords {
     if (!e) return;
     e.status = status;
     this.add({ id, status });
+  }
+
+  /** What became of it, for people. */
+  static outcome(e: Pick<AiApproval, 'status'>): string {
+    const s = e.status;
+    return s === undefined ? 'It is not known whether it was carried out.' : s === 207 ? 'Done in part. Your AI was told what is missing.' : s < 400 ? 'Done.'
+      : s < 500 ? 'Refused: it was not carried out.' : 'It did not work. Part of it may have been done.';
   }
 
   /** The newest first. */

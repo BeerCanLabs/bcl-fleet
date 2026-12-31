@@ -152,7 +152,7 @@ repo from an earlier try is taken up again.
 | `client_secret_refused` | GitHub does not take the client secret the factory has. Do step 2 of the one-time setup again. |
 
 With another status nothing was done, the authorization does not count as used, and the body is `{ "error": "<code>" }`: `400 bad_input`, `400 state_invalid`, `401 unauthorized`,
-`403 forbidden`, `409 busy`, `503 not_ready`, and only from `start` `503 github_unavailable`. `busy` means that another finish
+`403 forbidden`, `409 busy`, `503 not_ready`, `503 state_file_damaged` and `503 repo_record_not_written` (the factory could not read or write its own notes, so it began nothing), and only from `start` `503 github_unavailable`. `busy` means that another finish
 for the same repo is running. It does not use the state up, so the portal sends the same code and state again, up to six times with three
 seconds between. It waits up to 60 seconds for each answer. It says each code in its own words and never shows the factory's text. After
 `unauthorized` the person signs in to the portal again and starts the step anew.

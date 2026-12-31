@@ -107,7 +107,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
 
   // A person's own AI: approved, seen and ended by the person in their browser.
-  { methods: 'GET', path: AI_PAGE_PATH, access: 'page' },
+  { methods: 'GET POST', path: AI_PAGE_PATH, access: 'page' },
   { methods: 'POST', path: `${AI_PAGE_PATH}/decide`, access: 'page', confirm: true },
   { methods: 'POST', path: `${AI_PAGE_PATH}/end`, access: 'page' },
   { methods: 'GET', path: '/api/ai/access', access: 'session' },
@@ -135,7 +135,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/small-work', access: 'handler', agents: ['flow'], handler: 'the product that claims the repo' },
   { methods: 'GET', path: '/api/small-work/:request', access: 'handler', agents: ['flow', 'archie'], handler: 'the request\'s product' },
   { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: ['archie'], handler: 'the request\'s product' },
-  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product', ai: 'when told' },
   { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: ['flow'], unregistered: true },
   { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true, ai: 'when told' },
   { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: ['flow', 'archie'], handler: 'the product that claims the repo' },
@@ -149,7 +149,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/products', access: 'session' },
   { methods: 'GET', path: '/api/products/:product', access: 'product' },
   { methods: 'GET', path: '/api/products/:product/enablement', access: 'product' },
-  { methods: 'POST', path: '/api/products/:product/activate', access: 'product' },
+  { methods: 'POST', path: '/api/products/:product/activate', access: 'product', ai: 'when told' },
   { methods: 'GET', path: '/api/products/:product/billing', access: 'product', costOwner: true },
   { methods: 'POST', path: '/api/products/:product/billing/approve', access: 'product', costOwner: true, confirm: true },
   { methods: 'POST', path: '/api/products/:product/billing/withdraw', access: 'product', costOwner: true, confirm: true },

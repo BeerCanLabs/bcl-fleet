@@ -31,6 +31,24 @@ export function offeredCalls(): OfferedCall[] {
   });
 }
 
+const plain = (segment: string): string => { try { return decodeURIComponent(segment); } catch { return segment; } };
+let offered: OfferedCall[] | undefined;
+/** The call at an address, with the ids in it. Null when no words name it. */
+export function callAt(method: string, parts: readonly string[]): { call: OfferedCall; path: Record<string, string> } | null {
+  let best: { call: OfferedCall; path: Record<string, string>; exact: number } | null = null;
+  for (const call of offered ??= offeredCalls()) {
+    const want = call.path.split('/').filter(Boolean);
+    if (call.method !== method || want.length !== parts.length || !want.every((w, i) => w.startsWith(':') || w === parts[i])) continue;
+    const exact = want.filter((w) => !w.startsWith(':')).length;
+    if (!best || exact > best.exact) best = { call, exact, path: Object.fromEntries(want.flatMap((w, i) => (w.startsWith(':') ? [[w.slice(1), plain(parts[i]!)]] : []))) };
+  }
+  return best;
+}
+/** The names of the required fields that a request does not have. */
+export function missingFields(fields: CallWords['body'], given: Record<string, unknown>): string[] {
+  return fieldsOf(fields).required.filter((k) => given[k] === undefined || given[k] === null || given[k] === '');
+}
+
 export const pathFields = (path: string): string[] => [...path.matchAll(/:([a-z]+)/gi)].map((m) => m[1]!);
 /** The fields without their `!`, and the names of those that had one. */
 export function fieldsOf(fields: Record<string, Schema> = {}): { properties: Record<string, Schema>; required: string[] } {

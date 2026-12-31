@@ -36,6 +36,8 @@ export interface PageApproval {
   authorityRoles: string[];
   approvedBy?: string;
   approvedRole?: string;
+  /** The person's own AI that sent the approval, by the name it gave itself. */
+  throughAi?: string;
   lockedRevision?: number;
   flowProgress?: string;
   flowResult?: string;
@@ -641,7 +643,7 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
     ? `<div class="approval-box" id="approval-box">` +
       `<h2>Approval</h2>` +
       (approval.locked
-        ? `<p class="approval-ok">This epic map is locked at revision ${approval.lockedRevision ?? approval.revision}. ${esc(approval.approvedBy ?? '')} approved it as ${esc(approval.approvedRole ?? '')}.</p>` +
+        ? `<p class="approval-ok">This epic map is locked at revision ${approval.lockedRevision ?? approval.revision}. ${esc(approval.approvedBy ?? '')} approved it as ${esc(approval.approvedRole ?? '')}${approval.throughAi ? `, through their AI, &ldquo;${esc(approval.throughAi)}&rdquo;` : ''}.</p>` +
           `<p>${esc(approval.flowProgress ?? 'Flo has taken over the work.')}</p>` +
           (approval.flowResult ? `<p>${esc(approval.flowResult)}</p>` : '')
         : `<p>Signed in as ${esc(approval.actor)}${approval.role ? ` · role ${esc(approval.role)}` : ''}.</p>` +

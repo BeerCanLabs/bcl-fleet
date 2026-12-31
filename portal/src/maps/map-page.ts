@@ -358,7 +358,7 @@ function revisionBox(r: NonNullable<PageLinks['revision']>): string {
 function approvalBox(a: NonNullable<PageLinks['approval']>): string {
   return '<section class="pm-box approval-box" id="approval-box"><h2>Approval</h2>' +
     (a.locked
-      ? `<p class="approval-ok">This epic map is locked at revision ${a.lockedRevision ?? a.revision}. ${esc(a.approvedBy ?? '')} approved it as ${esc(a.approvedRole ?? '')}.</p>` +
+      ? `<p class="approval-ok">This epic map is locked at revision ${a.lockedRevision ?? a.revision}. ${esc(a.approvedBy ?? '')} approved it as ${esc(a.approvedRole ?? '')}${a.throughAi ? `, through their AI, &ldquo;${esc(a.throughAi)}&rdquo;` : ''}.</p>` +
         `<p>${esc(a.flowProgress ?? 'Flo has taken over the work.')}</p>` +
         (a.flowResult ? `<p>${esc(a.flowResult)}</p>` : '')
       : `<p>Signed in as ${esc(a.actor)}${a.role ? ` · role ${esc(a.role)}` : ''}.</p>` +

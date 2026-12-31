@@ -80,6 +80,7 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
 | `PORTAL_SESSION_IDLE_MINUTES` | Optional. A session nobody used for this long ends. Default 60. |
 | `PORTAL_SESSION_MAX_HOURS` | Optional. A session ends this long after sign-in, however much it is used. Default 12. |
+| `PORTAL_TRUSTED_PROXY_COUNT` | Optional. How many proxies are in front of the portal, 0 to 8; on a factory the factory's own number. Used only to count new AI sign-ins by address. |
 | `PORTAL_FAIR_USE_FACTOR` | Optional. Multiplies the fair-use limits below. Default 1. `0` turns them off. |
 | `PORTAL_SESSION_LIMIT` | Optional. The most sessions kept at once. Default 5000. The least recently used ends first. One person keeps at most 10. |
 
@@ -107,11 +108,12 @@ A person can let their own AI, from any vendor, use the portal as them. The AI n
 Root [AGENTS.md](../AGENTS.md) tells an AI how.
 
 1. The AI asks for a code: `POST /api/ai/sign-in` with `{"name": "what it calls itself"}`. No sign-in is needed. The answer
-   has `device_code` (only the AI keeps it), `user_code` such as `KTRX-9QHM`, `verification_uri`,
-   `verification_uri_complete` (the link with the code in it), `expires_in` (600 seconds) and `interval` (5 seconds).
-2. The AI shows the person the link and the code. The person opens the link, signs in to the portal as usual, sees the code
-   and what the AI calls itself, and presses **Approve** or **Refuse**. The page says what is allowed, that the portal can't
-   check the name, and to refuse a code their own AI did not show them.
+   has `device_code` (only the AI keeps it), `user_code` such as `KTRX-9QHM`, `verification_uri` (the link),
+   `expires_in` (600 seconds) and `interval` (5 seconds).
+2. The AI shows the person the link and the code. The person opens the link, signs in to the portal as usual, types the code,
+   sees what the AI calls itself, and presses **Approve** or **Refuse**. The link has no code in it, so a link that somebody
+   sends around lets nobody in by one press. The page says what is allowed, that the portal can't check the name, and to type
+   a code only when the person asked their own AI just now.
 3. The AI asks for its token: `POST /api/ai/token` with `{"device_code": "…"}`, waiting `interval` seconds between two
    questions. Until the person decided the answer is 400 with `error`: `authorization_pending`, or `slow_down` when it asks
    too often. `access_denied` means refused, `expired_token` means run out, used or unknown. Then once 200 with
@@ -124,7 +126,7 @@ the factory's or GitHub's token, a password or a cookie. A request with it is ju
 products, the same team rules, a fleet admin only if they are one. A cookie on the same request does not count.
 
 **When it ends.** After 8 hours, or with the person's session if that ends sooner (12 hours after they signed in). At once when the person presses
-**End now**, signs out of the browser they approved it in, is no longer known to the factory (asked before every decision,
+**End now**, signs out of the portal in any browser, is no longer known to the factory (asked before every decision,
 and otherwise every five minutes), or when the portal restarts. While it lasts every page of the portal says "An AI agent
 acts for you until 6:00 PM" with **End now**, in any browser where the person is signed in. The AI does not keep that browser
 signed in: an hour without use ends it there as before. `/ui/ai` lists who acts for the person and what they told it to
@@ -136,18 +138,32 @@ gives the rule for the rest:
 - *may*: reading, and ordinary work such as registering a product, adding the agents to its repos or sending a PRD.
 - *when told*: every approval and every change of a team or a setting. An AI gives an approval only when told to. The call
   must carry `"toldByPerson"` in its JSON body: what the person told the AI to approve, in 10 to 500 characters. Without it
-  the answer is 403 `person_must_tell`. The portal writes down the person, their AI, those words, the call and the time in
-  `ai-approvals.jsonl` in the data folder before it carries the call out, and the answer after it. If it can't write, nothing
-  is approved. The portal can't know whether the person really said it. That is why the record exists and the person sees it.
-- *person only*: letting an AI in, creating and installing GitHub Apps and signing in to GitHub. Every page is for a person
+  the answer is 403 `person_must_tell`. `"protectBranch": true` needs it too, wherever it is sent. The portal writes down the
+  person, their AI, what is approved, those words, the call and the time in `ai-approvals.jsonl` in the data folder before it
+  carries the call out, and the answer after it. If it can't write, nothing is approved.
+  *What is approved* is the portal's own description, made from the call that is carried out: "Approve map epic-1 of
+  widget-shop, revision 3". Of settings it has only the names of those that change, and it never has a secret. `/ui/ai` shows
+  it first, then the result (done, done in part, refused, did not work), then what the AI says it was told. The portal can't
+  know whether the person really said that. That is why the record exists and the person sees both.
+  A call of an AI has to have every field that [calls.md](calls.md) marks as required, or it is 400 `field_missing`. So an
+  approval always names the revision or version the person read. A map approved this way says "through their AI".
+- *person only*: letting an AI in, signing in and out of the portal, creating and installing GitHub Apps and signing in to
+  GitHub. Every page is for a person
   in a browser too; what a page does has a call of its own. The answer is 403 `person_only`, with the link for the person
   in `url`.
 
 **Against misuse.** Codes work for ten minutes and once. Whoever opens a code first is the only one who can decide it. The
 form works only from the portal's own page, for that person's session and that request. Codes and tokens are kept in memory,
-tokens and device codes only as SHA-256 hashes, and none is logged. A person can enter 20 wrong codes in ten minutes; the
-portal hands out 60 new codes a minute in all; at most 5 AIs act for one person, and a sixth ends the first. An AI counts
-against the person's fair use.
+tokens and device codes only as SHA-256 hashes, and none is logged. A person can enter 20 wrong codes in ten minutes; at
+most 5 AIs act for one person, and a sixth ends the first. An AI counts against the person's fair use. A call that was still
+being sent when the person pressed **End now** is not carried out.
+
+**How many sign-ins.** Asking for a code needs no sign-in, so somebody could ask without end. Nobody is refused because of
+others: at most 10,000 codes wait at once, and then the oldest that no person has opened goes. When
+`PORTAL_TRUSTED_PROXY_COUNT` is set, one network address also gets no more than 30 codes a minute, and it is the address
+with the most codes that loses its oldest. The setting is the number of proxies in front, the same as
+`FACTORY_TRUSTED_PROXY_COUNT` of the factory, which passes `X-Forwarded-For` on as it came. Without it the portal can't tell
+which address in that header is true, so it uses none.
 
 A login in front of the factory that only a browser can pass, such as an access proxy, stops an AI too. Whoever runs it has
 to let calls to the portal's `/api` and `/portal-api` through to the portal, which checks each of them.

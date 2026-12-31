@@ -183,6 +183,8 @@ export interface ProductFacts {
   idea: { state: 'none' | 'working' | 'failed'; detail?: string } | { state: 'drawn' };
   /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
   maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean }>;
+  /** Whoever asks is not on the team, such as a fleet admin: who is on it. */
+  outside?: readonly string[];
 }
 
 export function productSteps(f: ProductFacts): Step[] {
@@ -250,28 +252,35 @@ export function productSteps(f: ProductFacts): Step[] {
 
   const open = f.maps.find((m) => !m.approved);
   const approved = f.maps.filter((m) => m.approved);
+  /** Approved, and Flo was not told to go on it: that comes before another map is approved. */
+  const waitsForGo = approved.find((m) => !m.go);
   const mapLink = (mapId: string) => `${productPage}/maps/${mapId}`;
   const approve = (): Draft => {
-    const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: ['send-prd'] };
-    const last = approved[0] ?? open;
+    const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: open && waitsForGo ? ['tell-flo-to-go'] : ['send-prd'] };
+    const last = open ?? approved[0];
     const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
       : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
-    if (approved.length) return { ...step, ...call, state: 'done' };
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
+    if (approved.length) return { ...step, ...call, state: 'done' };
     if (f.idea.state === 'working') return { ...step, ...call, ...blocked('Archie is drawing the map. Ask again in a few minutes.') };
     return { ...step, ...call, state: 'open' };
   };
   const go = (): Draft => {
-    const at = approved.find((m) => !m.go);
-    const shown = approved.find((m) => m.go) ?? at ?? open;
+    const shown = waitsForGo ?? approved[0] ?? open;
     return {
-      id: 'tell-flo-to-go', title: 'Tell Flo to go', who: 'product team', ai: 'when told', after: ['connect-github', 'approve-map'],
-      state: approved.some((m) => m.go) ? 'done' : 'open',
+      id: 'tell-flo-to-go', title: 'Tell Flo to go', who: 'product team', ai: 'when told', after: ['connect-github', 'add-agents', ...(approved.length ? [] : ['approve-map'])],
+      state: approved.length && !waitsForGo ? 'done' : 'open',
       ...(shown ? { call: { method: 'POST', path: `/api/products/${id}/maps/${shown.mapId}/go`, body: { ...TOLD } }, link: mapLink(shown.mapId) } : { link: `${productPage}/maps` }), click: 'Press "Tell Flo to go" on the approved map.',
     };
   };
-  const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may', call: { method: 'POST', path: '/portal-api/products', body: { name: p.name } } };
-  return inTurn([register, connect(), add(), idea(), approve(), go()]);
+  const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may', call: { method: 'POST', path: '/portal-api/products', body: {
+    name: '<the product\'s name>', kind: '<new: the repo is created; existing: its repos are there>', techLead: '<how the tech lead signs in, such as user:pat>',
+    repos: ['<only for existing: a repo, as owner/name>'], productId: '<only for new: an id in small letters with dashes>',
+  } } };
+  const steps = inTurn([register, connect(), add(), idea(), approve(), go()]);
+  if (!f.outside) return steps;
+  const team = f.outside.length ? ` On the team: ${listOf([...f.outside])}.` : '';
+  return steps.map((s) => (s.state === 'next' ? { ...s, ...blocked(`Only the product's team can do this, and you are not on it.${team} One of them does it, or adds you to the team.`) } : s));
 }
 
 /** Who does a step, for a page. */

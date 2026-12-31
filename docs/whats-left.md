@@ -57,13 +57,16 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 | `connect-github` | Each repo is connected to the product. |
 | `add-agents` | All six agents are on each repo. It names each repo where one is missing. |
 | `send-prd` | A PRD or a chat reached Archie, or a map is there. |
-| `approve-map` | A map is approved. While Archie draws, this is blocked, with "Ask again in a few minutes". |
-| `tell-flo-to-go` | Flo was told to go on an approved map. |
+| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is blocked, with "Ask again in a few minutes". |
+| `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |
 
 For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds
 the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
 ([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
 is why an open `add-agents` is for a person only.
+
+Only the product's team can do these. A fleet admin who is not on the team sees the list too; what would be next is then
+`blocked`, and `why` names who is on the team.
 
 Code: `portal/src/setup/steps.ts` judges, `stepsOfFleet` and `stepsOfProduct` in `portal/src/server.ts` read. Tests:
 `portal/test/steps.test.ts`, `portal/test/whats-left.test.ts` and `portal/test/github-repo-setup.test.ts`.

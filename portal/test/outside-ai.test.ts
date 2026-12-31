@@ -56,9 +56,9 @@ test('an AI that has only the public repo signs in, does what is next, and is st
   assert.equal((await call('POST', '/api/ai/token', { device_code: asked.device_code })).json.error, 'authorization_pending');
 
   // The person: one link, the factory's own sign-in, one press.
-  const { cookie, to } = await f.signIn(P, ADA, ['admin'], asked.verification_uri_complete.slice(P.length));
-  assert.ok(to.endsWith(`/ui/ai?code=${asked.user_code}`), to);
-  const page = await (await fetch(asked.verification_uri_complete, { headers: { cookie } })).text();
+  const { cookie, to } = await f.signIn(P, ADA, ['admin'], asked.verification_uri.slice(P.length));
+  assert.ok(to.endsWith('/ui/ai'), to);
+  const page = await (await fetch(asked.verification_uri, { method: 'POST', headers: { cookie, origin: new URL(P).origin }, body: new URLSearchParams({ code: asked.user_code }) })).text();
   assert.ok(page.includes(asked.user_code) && page.includes('Outside AI'));
   await fetch(`${P}/ui/ai/decide`, { method: 'POST', headers: { cookie, origin: new URL(P).origin }, body: new URLSearchParams({ code: asked.user_code, proof: /name="proof" value="([^"]+)"/.exec(page)![1]!, decision: 'approve' }) });
 

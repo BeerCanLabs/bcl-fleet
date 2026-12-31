@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fleetSteps, productSteps, settingsBody, type FleetFacts, type ProductFacts, type Step } from '../src/setup/steps.ts';
+import { CALLS } from '../src/calls.ts';
+import { fieldsOf } from '../src/openapi.ts';
 import type { FleetAppRow } from '../src/setup/factory-readiness.ts';
 import type { SetupApprovalView } from '../src/setup/product-teams.ts';
 
@@ -126,6 +128,39 @@ test('a product: connected, then PRD, map and go, one after the other', () => {
   const go = at(product({ maps: [map({ approved: true }), map({ mapId: 'epic-2' })] }), 'tell-flo-to-go');
   assert.deepEqual([go.state, go.call!.path], ['next', '/api/products/widget-shop/maps/epic-1/go']);
   assert.deepEqual(Object.values(states(product({ maps: [map({ approved: true, go: true })] }))), Array(6).fill('done'));
+});
+
+test('Flo is told to go only when the agents are on the repo', () => {
+  for (const [state, add] of [['missing', 'next'], ['not-installed', 'blocked'], ['unknown', 'blocked']] as const) {
+    const some = agents.map((a) => (a.name === 'Cody' ? { ...a, state } : a));
+    const steps = product({ github: { ...shop.github, repos: [{ repo: 'acme/shop', registered: true, agents: some }] }, maps: [map({ approved: true })] });
+    assert.deepEqual([at(steps, 'add-agents').state, at(steps, 'tell-flo-to-go').state], [add, 'later'], state);
+  }
+});
+
+test('a second map that waits for approval is shown while the first is built, or while Archie works on another', () => {
+  const second = map({ mapId: 'epic-2', title: 'Returns', revision: 1 });
+  for (const idea of [{ state: 'drawn' as const }, { state: 'working' as const }]) {
+    const steps = product({ idea, maps: [map({ approved: true, go: true }), second] });
+    const approve = at(steps, 'approve-map');
+    assert.deepEqual([approve.state, approve.title, approve.call!.path], ['next', 'Approve the intent map: Returns', '/api/products/widget-shop/maps/epic-2/approve']);
+    assert.equal(at(steps, 'tell-flo-to-go').state, 'done');
+  }
+  // The approved one that Flo was not told about comes first.
+  const steps = product({ maps: [map({ approved: true, go: true }), map({ mapId: 'epic-3', approved: true }), second] });
+  assert.deepEqual([at(steps, 'tell-flo-to-go').state, at(steps, 'tell-flo-to-go').call!.path, at(steps, 'approve-map').state], ['next', '/api/products/widget-shop/maps/epic-3/go', 'later']);
+});
+
+test('the call that registers a product has every required field and says what may stand there', () => {
+  const { path, body } = at(product(), 'register-product').call!;
+  for (const name of [...fieldsOf(CALLS[`POST ${path}`]!.body).required, 'repos', 'productId']) assert.ok(name in body, name);
+  assert.match(String(body.kind), /new.*existing/);
+});
+
+test('someone who is not on the team, such as a fleet admin, is not told to do what only the team can', () => {
+  const steps = product({ outside: ['user:ana.po'] });
+  assert.ok(!steps.some((s) => s.state === 'next'));
+  assert.deepEqual([at(steps, 'send-prd').state, at(steps, 'send-prd').why], ['blocked', 'Only the product\'s team can do this, and you are not on it. On the team: user:ana.po. One of them does it, or adds you to the team.']);
 });
 
 test('a product whose repo is not connected cannot be told to go, whatever is approved', () => {

@@ -4,7 +4,7 @@
 
 import { request, type IncomingMessage } from 'node:http';
 import { AGENT_HEADER } from './agent-credential.ts';
-import { fieldsOf, offeredCalls, pathFields, pathFieldSchema, TOLD_FIELD, whoMay, type OfferedCall } from './openapi.ts';
+import { fieldsOf, missingFields, offeredCalls, pathFields, pathFieldSchema, TOLD_FIELD, whoMay, type OfferedCall } from './openapi.ts';
 
 export const MCP_PATH = '/api/mcp';
 /** The newest first. */
@@ -46,6 +46,7 @@ export function callOf(c: OfferedCall, args: Obj): { path: string; body?: string
     if (rest[name] !== undefined) query.set(name, String(rest[name]));
     delete rest[name];
   }
+  problem ||= [...missingFields(c.words.query, args), ...missingFields(c.words.body, args)].map((name) => `${name} is needed.`).join(' ');
   if (problem) return { problem };
   return { path: path + (query.size ? `?${query}` : ''), ...(c.method === 'GET' ? {} : { body: JSON.stringify(rest) }) };
 }

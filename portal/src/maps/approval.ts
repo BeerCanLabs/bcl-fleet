@@ -17,6 +17,8 @@ export interface MapApproval {
   /** The epic's issue number when the map says one. */
   epicNumber: number | null;
   approvedBy?: string;
+  /** The person's own AI that sent the approval, because they told it to. */
+  throughAi?: string;
   role?: string;
   approvedAt?: string;
   /** The approved map itself, only when it is approved: Flo's tool saves it in the repo, and Archie's compares it with the file there. */
@@ -37,5 +39,5 @@ export function mapApproval(productId: string, map: string, lock: MapLock | null
   if (!lock) return no('The team has not approved this map on its page yet.');
   if (!shown || (lock.contentHash !== undefined && lock.contentHash !== about.contentHash)) return no('The stored map is not the one the team approved.');
   if (current!.revision !== lock.revision) return no(`The team approved revision ${lock.revision}, and there is a newer one, ${current!.revision}.`);
-  return { ...about, approved: true, approvedBy: lock.approvedBy, role: lock.role, approvedAt: lock.lockedAt, data };
+  return { ...about, approved: true, approvedBy: lock.approvedBy, ...(lock.throughAi ? { throughAi: lock.throughAi } : {}), role: lock.role, approvedAt: lock.lockedAt, data };
 }

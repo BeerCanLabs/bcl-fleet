@@ -91,8 +91,10 @@ import {
 } from './session.ts';
 import { AI_ACCESS_MS, AI_PAGE_PATH, AiAccessDesk, aiTokenOf, cleanCode, type AiAccess } from './ai-access.ts';
 import { MCP_PATH, answerMcp } from './mcp.ts';
-import { OPENAPI_PATH, openApi } from './openapi.ts';
+import { callAt, missingFields, OPENAPI_PATH, openApi } from './openapi.ts';
 import { AiRecords } from './ai-records.ts';
+import { WHAT } from './ai-what.ts';
+import { clientAddress, trustedProxyCount } from './client-address.ts';
 import { fleetSteps, productSteps, type Step } from './setup/steps.ts';
 import { FleetModels } from './setup/fleet-models.ts';
 import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
@@ -592,6 +594,7 @@ function safeReturnTo(value: string | null): string {
 }
 /** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
 const AI_CHECK_MS = 5 * 60_000;
+const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
 const AI_TOKEN_ANSWERS: Record<string, string> = {
   authorization_pending: 'The person has not decided yet. Ask again after the interval.',
   slow_down: 'You ask too often. Wait for the interval, then ask again.',
@@ -1347,6 +1350,7 @@ export function createPortal(deps: PortalDeps) {
   // A person's own AI acts under their session: it ends with it, and keeps it while the person is not in the browser.
   const aiAccess = deps.aiAccess ?? new AiAccessDesk();
   const aiRecords = deps.aiRecords ?? new AiRecords();
+  const proxies = trustedProxyCount();
   aiAccess.onHold = (id, until) => sessions.hold?.(id, until);
   const endSession = (s: PortalSession): Promise<void> => {
     aiAccess.endSession(s.id);
@@ -1774,8 +1778,12 @@ export function createPortal(deps: PortalDeps) {
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
         return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
       }
+      // Signing in and out is the person's own, although these addresses are open to everybody.
+      if (aiToken && parts[0] === 'auth') {
+        return send(res, 403, { error: 'person_only', errors: ['Signing in and out of the portal is for the person, in their own browser. An AI ends its own access with POST /api/ai/end.'], url: portalAddress(req) + AI_PAGE_PATH });
+      }
       if (aiToken && rule.access !== 'public') {
-        if (!session) return send(res, 401, { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] });
+        if (!session) return send(res, 401, AI_ENDED);
         if (aiMay(rule, req.method ?? '') === 'person only') {
           return send(res, 403, { error: 'person_only', errors: ['Only the person can do this, in their own browser. Give them the link.'], url: personLink(req, url) });
         }
@@ -1859,19 +1867,36 @@ export function createPortal(deps: PortalDeps) {
       if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public' && rule.path !== MCP_PATH) {
         // Read here, so that the handler sees the same call without the AI's word that it was told to.
         const text = await rawBody(req);
+        // The person may have ended it while the rest of the call was on its way.
+        if (!aiAccess.find(aiToken!)) return send(res, 401, AI_ENDED);
         const { toldByPerson, ...rest } = (text ? parseJsonBody(text) : {}) as Record<string, unknown>;
         // The list of what is left marks what the AI has to fill in like this.
         const left = [toldByPerson, rest].map(leftOpen).find(Boolean);
         if (left) return send(res, 400, { error: 'placeholder_left', errors: [`Fill in ${left} first. Nothing was changed.`] });
         readBodies.set(req, Object.keys(rest).length ? JSON.stringify(rest) : '');
-        if (aiMay(rule, req.method ?? '') === 'when told') {
+        const at = callAt(req.method ?? '', parts);
+        // Whether a repo's main branch gets protected is a decision wherever it is said.
+        const isDecision = aiMay(rule, req.method ?? '') === 'when told' || Boolean(rest.protectBranch === true && at && WHAT[at.call.key]);
+        const lacking = missingFields(at?.call.words.body, rest);
+        const incomplete = { error: 'field_missing', errors: [`${lacking.join(' and ')} ${lacking.length === 1 ? 'is' : 'are'} needed, so nothing was changed. GET ${OPENAPI_PATH} says what each call takes.`] };
+        if (!isDecision && lacking.length) return send(res, 400, incomplete);
+        if (isDecision) {
           const told = typeof toldByPerson === 'string' ? toldByPerson.replace(/[\p{C}\s]+/gu, ' ').trim() : '';
           if (told.length < 10 || told.length > 500) {
             return send(res, 403, { error: 'person_must_tell', errors: ['This is the person\'s decision. Show them what would be approved and ask. When they tell you to in their own words, send the same call again with "toldByPerson" in the JSON body: what they told you to approve, in 10 to 500 characters.'] });
           }
-          // Without a record nothing is approved: an error here ends the request.
+          if (lacking.length) return send(res, 400, incomplete);
+          if (findSecrets(told).length) return send(res, 400, { error: 'secret_rejected', errors: ['toldByPerson looks like it holds a secret, so nothing was changed. Leave it out.'] });
+          // What is approved is described from the call itself. Without words for it, or without a record, nothing is
+          // approved: an error here ends the request.
+          const describe = at && WHAT[at.call.key];
+          if (!describe) throw new Error(`no words for what ${req.method} ${rule.path} approves`);
+          const saved = url.pathname === '/portal-api/fleet-settings' || url.pathname === '/api/admin/settings' ? withoutFleetDefaults(settings)
+            : parts[1] === 'products' && parts[3] === 'config' ? (await deps.configs.latest(params.product ?? ''))?.overrides ?? {} : undefined;
+          const body = saved && parts[3] !== 'config' ? withoutFleetDefaults(rest) : rest;
+          const what = describe({ path: at.path, body: body as Record<string, unknown>, ...(saved ? { saved: saved as Record<string, unknown> } : {}) });
           const product = params.product ?? params.id;
-          const record = aiRecords.begin({ person: session.principal, ai: ai.name, told, call: `${req.method} ${url.pathname}`, ...(product ? { product } : {}) });
+          const record = aiRecords.begin({ person: session.principal, ai: ai.name, what, told, call: `${req.method} ${url.pathname}`, ...(product ? { product } : {}) });
           res.once('finish', () => { try { aiRecords.finish(record, res.statusCode); } catch (err) { logError(req, err); } });
         }
       }
@@ -2161,6 +2186,7 @@ export function createPortal(deps: PortalDeps) {
         }));
         return productSteps({
           base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps,
+          ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
           idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || run.state === 'unknown' ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
         });
       };
@@ -2271,12 +2297,11 @@ export function createPortal(deps: PortalDeps) {
         });
       }
       if (url.pathname === '/api/ai/sign-in') {
-        const asked = aiAccess.start((await jsonBody(req) as { name?: unknown }).name);
-        if (!asked) return send(res, 429, { error: 'too_many_requests', errors: ['Too many sign-ins were started just now. Try again in a minute.'], retryAfterSeconds: 60 }, { 'retry-after': '60', 'cache-control': 'no-store' });
-        const page = portalAddress(req) + AI_PAGE_PATH;
+        const asked = aiAccess.start((await jsonBody(req) as { name?: unknown }).name, clientAddress(req, proxies));
+        if (!asked) return send(res, 429, { error: 'too_many_requests', errors: ['Too many sign-ins were started from your network address just now. Try again in a minute.'], retryAfterSeconds: 60 }, { 'retry-after': '60', 'cache-control': 'no-store' });
+        // The link has no code in it: the person types the one their own AI shows them, so a link that somebody sent does nothing.
         return send(res, 200, {
-          device_code: asked.deviceCode, user_code: asked.userCode, verification_uri: page,
-          verification_uri_complete: `${page}?code=${asked.userCode}`, expires_in: asked.expiresIn, interval: asked.interval,
+          device_code: asked.deviceCode, user_code: asked.userCode, verification_uri: portalAddress(req) + AI_PAGE_PATH, expires_in: asked.expiresIn, interval: asked.interval,
         }, { 'cache-control': 'no-store' });
       }
       if (url.pathname === '/api/ai/token') {
@@ -2295,15 +2320,17 @@ export function createPortal(deps: PortalDeps) {
         const person = { company: settings.company_name, principal: session.principal, isAdmin: admin };
         const sessionEndsAt = sessions.endsAt?.(session.id) ?? Date.now() + AI_ACCESS_MS;
         const yours = (status: number, ok?: boolean, text = '') => html(res, status, yourAiPage({ ...person, list: aiAccess.list(session.principal), approvals: aiRecords.list((e) => e.person === session.principal).slice(0, 20), ...(text ? { said: { ok: ok!, text } } : {}) }));
-        const notThere = (why: 'unknown' | 'too-many') => (why === 'too-many'
+        const notThere = (why: 'unknown' | 'decided' | 'too-many') => (why === 'decided' ? yours(200, true, 'You have decided about this code already. Below is who acts for you now.') : why === 'too-many'
           ? yours(429, false, 'Too many wrong codes. Wait ten minutes, then ask your AI for a new one.')
           : yours(404, false, 'This code does not work. It was used already, it ran out after ten minutes, somebody else opened it first, or it was mistyped. Ask your AI for a new one.'));
-        if (req.method === 'GET') {
-          if (!url.searchParams.has('code')) return yours(200);
-          const asked = aiAccess.look(cleanCode(url.searchParams.get('code')), { id: session.id, principal: session.principal });
+        if (req.method === 'GET') return yours(200);
+        const form = new URLSearchParams(await rawBody(req));
+        if (url.pathname === AI_PAGE_PATH) {
+          const code = cleanCode(form.get('code'));
+          if (!code) return yours(400, false, 'A code has eight letters or digits, such as ABCD-2345.');
+          const asked = aiAccess.look(code, { id: session.id, principal: session.principal });
           return typeof asked === 'string' ? notThere(asked) : html(res, 200, askPage({ ...person, asked, endsAt: Math.min(Date.now() + AI_ACCESS_MS, sessionEndsAt) }));
         }
-        const form = new URLSearchParams(await rawBody(req));
         if (url.pathname === `${AI_PAGE_PATH}/end`) {
           aiAccess.end(session.principal, form.get('id') || undefined);
           return redirect(res, safeReturnTo(form.get('back')));
@@ -2311,7 +2338,7 @@ export function createPortal(deps: PortalDeps) {
         const decision = form.get('decision');
         if (decision !== 'approve' && decision !== 'refuse') return yours(400, false, 'Press Approve or Refuse.');
         const done = aiAccess.decide({ code: cleanCode(form.get('code')), proof: form.get('proof') ?? '', approve: decision === 'approve', by: { id: session.id, principal: session.principal }, sessionEndsAt });
-        if (done === 'unknown' || done === 'too-many') return notThere(done);
+        if (done === 'unknown' || done === 'decided' || done === 'too-many') return notThere(done);
         return done === 'refused' ? yours(200, true, 'Refused. The AI got nothing.') : yours(200, true, `Approved. Go back to your AI: “${done.name}” acts for you now.`);
       }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
@@ -2366,7 +2393,11 @@ export function createPortal(deps: PortalDeps) {
         return redirect(res, returnTo, { 'set-cookie': sessionCookie(created.id, publicOrigin.startsWith('https:')) });
       }
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
-        if (session) await endSession(session);
+        if (session) {
+          // Every AI of this person, also one they let in from another browser.
+          aiAccess.end(session.principal);
+          await endSession(session);
+        }
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
       if (req.method === 'GET' && url.pathname === '/ui/flow-client.js') {
@@ -3790,7 +3821,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const lock = locks.get(id, m.mapId);
           // The initiative has no revisions and is not approved.
           const revision = m.map.kind === 'epic-map' ? lock?.revision ?? revisions.current(id, m.mapId, m.data).revision : null;
-          return { id: m.mapId, title: m.map.title, kind: m.map.kind, revision, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
+          return { id: m.mapId, title: m.map.title, kind: m.map.kind, revision, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy, ...(lock.throughAi ? { throughAi: lock.throughAi } : {}) } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
         };
         if (!parts[4]) return send(res, 200, { productId: id, maps: listProductMaps(id, drafts).map(shown) });
         const found = resolveProductMap({ productId: id, mapId: parts[4], drafts });
@@ -3920,6 +3951,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           revision,
           contentHash: hashContent(current.data),
           approvedBy: actor,
+          ...(ai ? { throughAi: ai.name } : {}),
           role: authority.role ?? '',
           lockedAt: new Date().toISOString(),
           flow,

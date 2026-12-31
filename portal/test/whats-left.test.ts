@@ -102,7 +102,7 @@ test('models: the list names the call, the call sets them as the admin, and then
 test('an AI that sends the list\'s own marks back, without filling them in, changes nothing', async (t) => {
   const w = await world(t);
   const asked = (await w.call({}, 'POST', '/api/ai/sign-in', { name: 'Test AI' })).json;
-  const page = await w.call(w.ada, 'GET', `/ui/ai?code=${asked.user_code}`);
+  const page = { text: await (await fetch(`${w.base}/ui/ai`, { method: 'POST', headers: w.ada, body: new URLSearchParams({ code: asked.user_code }) })).text() };
   const proof = /name="proof" value="([^"]+)"/.exec(page.text)![1]!;
   await fetch(`${w.base}/ui/ai/decide`, { method: 'POST', headers: w.ada, body: new URLSearchParams({ code: asked.user_code, proof, decision: 'approve' }) });
   const ai = { authorization: `Bearer ${(await w.call({}, 'POST', '/api/ai/token', { device_code: asked.device_code })).json.access_token}` };

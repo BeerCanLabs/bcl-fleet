@@ -12,7 +12,7 @@ If the portal is not there yet, start with [No portal yet](#no-portal-yet).
 curl -s -X POST "$P/api/ai/sign-in" -H 'content-type: application/json' -d '{"name":"<what you are called>"}'
 ```
 
-Show the person `verification_uri_complete` and `user_code`. They open the link, compare the code and press Approve. Keep
+Show the person `verification_uri` and `user_code`. They open the link, type the code and press Approve. Keep
 `device_code` to yourself. Never ask for a password, a key or a token.
 
 Ask for your token every `interval` seconds, for at most `expires_in` seconds:

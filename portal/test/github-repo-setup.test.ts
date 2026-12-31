@@ -1059,9 +1059,11 @@ for (const [status, error, said] of [
 // The factory is restarting, or its client secret for Flo's app is not the current one. Neither is about the person.
 for (const [finish, said] of [
   [{ status: 503, body: { error: 'not_ready' } }, /The factory is not ready for this step, so nothing was done/],
+  [{ status: 503, body: { error: 'state_file_damaged' } }, /can(?:&#39;|')t read its own notes about this step, so nothing was done/],
+  [{ status: 503, body: { error: 'repo_record_not_written' } }, /could not write down that this repo is being set up, so nothing was done/],
   [refusal('client_secret_refused'), /does not accept the client secret of Flo&#39;s app that the factory has, so nothing was done\. A fleet admin sets/],
 ] as const) {
-  withWorld(`HTTP ${finish.status} ${JSON.stringify(finish.body).includes('not_ready') ? 'not_ready' : 'client_secret_refused'}: nothing is kept, and the person can start again`, { offers: true, finish }, async (w) => {
+  withWorld(`HTTP ${finish.status} ${/not_ready|state_file_damaged|repo_record_not_written/.exec(JSON.stringify(finish.body))?.[0] ?? 'client_secret_refused'}: nothing is kept, and the person can start again`, { offers: true, finish }, async (w) => {
     await w.save();
     const r = await w.back(await w.go());
     assert.match(r.text, said);

@@ -49,7 +49,7 @@ test('everything a person can do on a page has a call an AI may send, or is for 
     '* /ui/setup/github-app/start': 'Create GitHub App for an agent', '* /ui/setup/github-app/callback': 'Create GitHub App for an agent',
     'GET POST /ui/admin/settings': 'Answer the fleet configuration questions and save', 'GET POST /ui/products/:id/github': 'Let Flo create the repo, or start Flo',
     'POST /ui/products/:id/team': 'Add a person to the team, or take one off', 'GET POST /ui/products/:id/**': 'Upload a PRD',
-    'POST /ui/ai/decide': 'Approve or refuse an AI', 'POST /ui/ai/end': 'End now', 'GET POST /auth/login': 'Sign in', 'POST /auth/logout': 'Sign out',
+    'GET POST /ui/ai': 'Approve or refuse an AI', 'POST /ui/ai/decide': 'Approve or refuse an AI', 'POST /ui/ai/end': 'End now', 'GET POST /auth/login': 'Sign in', 'POST /auth/logout': 'Sign out',
   };
   const writable = ROUTES.filter((r) => (r.access === 'page' || r.path.startsWith('/auth/')) && r.methods !== 'GET').map((r) => `${r.methods} ${r.path}`);
   assert.deepEqual(writable.sort(), Object.keys(sentTo).sort());
@@ -68,7 +68,7 @@ test('every place in the pages that sends something is one of the known actions'
   const known: Record<string, string[]> = {
     'server.ts': ['Sign out', 'Sign in'],
     'setup/github-app-create.ts': ['Create GitHub App for an agent'],
-    'ui/ai-access.ts': ['End now', 'Approve or refuse an AI', 'End now'],
+    'ui/ai-access.ts': ['End now', 'Approve or refuse an AI', 'End now', 'Approve or refuse an AI'],
     'ui/html.ts': ['Answer the fleet configuration questions and save'],
     'ui/intake.ts': ['Let Flo create the repo, or start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
@@ -138,7 +138,7 @@ async function world(t: TestContext) {
   const aiFor = async (who: string, roles: string[] = []) => {
     const cookie = (await f.signIn(base, who, roles)).cookie;
     const asked = (await call({}, 'POST', '/api/ai/sign-in', { name: 'Test AI' })).json;
-    const proof = /name="proof" value="([^"]+)"/.exec((await call({ cookie }, 'GET', `/ui/ai?code=${asked.user_code}`)).text)![1]!;
+    const proof = /name="proof" value="([^"]+)"/.exec(await (await fetch(`${base}/ui/ai`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ code: asked.user_code }) })).text())![1]!;
     await fetch(`${base}/ui/ai/decide`, { method: 'POST', headers: { cookie }, body: new URLSearchParams({ code: asked.user_code, proof, decision: 'approve' }) });
     return { cookie, headers: { 'x-portal-agent-token': (await call({}, 'POST', '/api/ai/token', { device_code: asked.device_code })).json.access_token as string } };
   };
@@ -169,6 +169,8 @@ test('MCP: hello, the tools, and what is not there', async (t) => {
   assert.deepEqual((await w.mcp(ana.headers, 'ping')).json.result, {});
   assert.deepEqual([(await w.mcp(ana.headers, 'resources/list')).json.error.code, (await w.mcp(ana.headers, 'tools/call', { name: 'nope' })).json.error.code], [-32601, -32602]);
   assert.equal((await w.mcp({ ...ana.headers, 'mcp-protocol-version': '1999-01-01' }, 'ping')).status, 400);
+  // A page on another site, with its own origin.
+  assert.equal((await w.call({ ...ana.headers, origin: 'https://ai.example' }, 'POST', '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' })).json.error, 'cross_site_request');
   assert.deepEqual([(await w.call(ana.headers, 'GET', '/api/mcp')).status, (await w.call(ana.headers, 'DELETE', '/api/mcp')).status, (await w.call(ana.headers, 'POST', '/api/mcp', '[]')).status], [405, 405, 400]);
 });
 

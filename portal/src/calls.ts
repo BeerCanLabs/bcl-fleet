@@ -88,7 +88,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'POST /portal-api/products': { name: 'register_product', does: 'Registers a product. You are its first team member. Then ask what is left.', body: {
     ...productName, 'kind!': oneOf('new: the repo is created. existing: the repos are there.', 'new', 'existing'), repos: list('For an existing product: its repos, as owner/name.'),
     'techLead!': text('How the tech lead signs in, such as user:pat.'), pm: text('How the product manager signs in. You, without it.'), productId: text('The product\'s id, in small letters with dashes. Needed for a new product.'),
-    purpose: text('What it is for.'), protectBranch: yes('Existing product with one repo: true lets Flo protect its default branch.'), costCenter: text('The cost center, with the cost package.'),
+    purpose: text('What it is for.'), protectBranch: yes('Existing product with one repo: true lets Flo protect its default branch. An AI sends true only with toldByPerson.'), costCenter: text('The cost center, with the cost package.'),
   } },
   'POST /api/products': { name: 'register_product_plain', does: 'Registers a product with repos that are there, with a whole team.', body: { ...productName, 'repos!': list('Its repos, as owner/name.'), 'techLead!': text('How the tech lead signs in.'), 'pm!': text('How the product manager signs in.'), team }, more: true },
 
@@ -101,7 +101,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'POST /portal-api/products/:product/github': { name: 'change_product_github', does: 'Starts Flo, or adds a repo or leaves one out. The GitHub sign-in itself is for the person, on the page.', body: { 'action!': oneOf('What to do.', 'flo', 'add-repo', 'leave-out'), repo: text('For add-repo and leave-out: owner/name.') } },
   'POST /portal-api/products/:product/repo': { name: 'answer_about_repo', does: 'Answers what Flo asked about the product\'s repo.', body: {
     'action!': oneOf('code: get a one-time code that shows the repo is yours. check: Flo looks for it. rename: another name for the new repo. other-repo: another repo instead. drop-repo: without it. retry: again. leave: do not protect the branch.', 'code', 'check', 'rename', 'other-repo', 'drop-repo', 'retry', 'leave'),
-    repoName: text('For rename.'), repo: text('For other-repo: owner/name.'), protectBranch: yes('For check: true lets Flo protect the default branch.') } },
+    repoName: text('For rename.'), repo: text('For other-repo: owner/name.'), protectBranch: yes('For check: true lets Flo protect the default branch. An AI sends true only with toldByPerson.') } },
   'POST /portal-api/products/:product/prd': { name: 'send_prd', does: 'Sends a PRD to Archie, who draws the map from it.', body: { 'prd!': text('The PRD as text.') } },
   'GET /portal-api/products/:product/chat': { name: 'idea_chat', does: 'The chat with Flo about an idea, as it is now.' },
   'POST /portal-api/products/:product/chat': { name: 'talk_to_flo', does: 'Says something to Flo about an idea, or answers the short PRD she wrote from it.', body: { 'action!': oneOf('say: a message. new: a new idea. confirm: send her PRD to Archie. change: go on talking. retry: again.', 'say', 'new', 'confirm', 'change', 'retry'), message: text('For say and new.'), version: num('For confirm: the version of the PRD you read.') } },
@@ -157,7 +157,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'POST /api/products/:product/items/:item/approvals': { name: 'approve_item', does: 'Approves it, in the version the person read.', body: { 'version!': num('The version the person read.'), role: text('In which role.'), contentHash: text('The hash of the text that was read.') } },
   'GET /api/products/:product/grooming': { name: 'grooming', does: 'The proposed epics and stories.' },
   'POST /api/products/:product/grooming/propose': { name: 'propose_epics', does: 'Proposes epics from a PRD.', body: { 'prd!': text('The PRD as text.'), start_number: num('The number of the first epic.') } },
-  'POST /api/products/:product/grooming/epics/:epic/approve': { name: 'approve_epic', does: 'Approves an epic and its map, in the versions the person read.', body: { role: text('In which role.'), epic_version: num('The version of the epic that was read.'), map_version: num('The version of its map that was read.') } },
+  'POST /api/products/:product/grooming/epics/:epic/approve': { name: 'approve_epic', does: 'Approves an epic and its map, in the versions the person read.', body: { role: text('In which role.'), 'epic_version!': num('The version of the epic that was read.'), 'map_version!': num('The version of its map that was read.') } },
   'POST /api/products/:product/grooming/epics/:epic/breakdown': { name: 'break_down_epic', does: 'Breaks an approved epic into stories.' },
 
   // Small work, runs and costs.

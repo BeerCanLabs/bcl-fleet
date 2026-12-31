@@ -183,6 +183,7 @@ export async function renderPortalMap(opts: {
       approveUrl: `/api/products/${opts.productId}/maps/${opts.mapId}/approve`,
       authorityRoles: (opts.authorityRoles ?? []).slice(),
       approvedBy: lock?.approvedBy,
+      throughAi: lock?.throughAi,
       approvedRole: lock?.role,
       lockedRevision: lock?.revision,
       flowProgress: lock?.flow.progress,
