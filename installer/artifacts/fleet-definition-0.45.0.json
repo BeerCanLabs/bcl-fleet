@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.45.0",
-  "bclFleetCommit": "8c67678f75f16984fa186f8253e5c0353b278994",
+  "bclFleetCommit": "7220c8714c6330ebde2a0b07a679d7448b27e3da",
   "roles": [
     {
       "role": "flow",
@@ -17,7 +17,7 @@
         },
         {
           "id": "flow-ops",
-          "version": "0.3.7",
+          "version": "0.4.0",
           "addon": "fleet"
         },
         {
@@ -95,6 +95,11 @@
             {
               "method": "GET",
               "path": "/api/products/{product}/map-approvals/{map}",
+              "hold": false
+            },
+            {
+              "method": "GET",
+              "path": "/api/products/{product}/epic-reviews/{epic}",
               "hold": false
             },
             {
@@ -228,7 +233,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.9.5",
+          "version": "0.9.6",
           "addon": "fleet"
         },
         {

@@ -38,7 +38,7 @@ const proof = (repo: string) => ({
 
 interface Fake { wakes: Array<Record<string, any>>; run: Record<string, unknown> }
 
-const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }];
+const CURRENT = [{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }, { id: 'flow-ops', version: '9.0.0' }];
 
 async function setup(wakeState = 'STARTING', adopted: unknown = CURRENT) {
   const registry = new InMemoryProductRegistry();
@@ -121,7 +121,7 @@ test('DONE without a structured result: the run is failed and says plainly that 
 test('an answer that cannot be read names older skills as a possible cause, only when the factory did not say the versions', async () => {
   const silent = { state: 'DONE', result: 'handled 1 turn(s)' };
   const onlyRepo = { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' };
-  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
+  const cause = / each step is safe to repeat\. A possible cause: the factory did not say which skill versions Flo has, and with skills older than rules \d+\.\d+\.\d+ and onboard-product \d+\.\d+\.\d+ and flow-ops \d+\.\d+\.\d+ Flo does not know how to answer\. A factory admin can check this and run factory fleet upgrade\.$/;
   for (const [adopted, run, named] of [
     [null, silent, true],
     [[{ id: 'rules', version: '9.0.0' }], silent, true],

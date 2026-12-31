@@ -16,7 +16,7 @@ export function goPanel(opts: {
   lock: MapLock;
   canGo: boolean;
   factoryRunner: boolean;
-  /** An epic or a story of this map is known. */
+  /** A story of this map is known. */
   workBegun: boolean;
 }): string {
   const flow = opts.lock.flow;
@@ -32,7 +32,7 @@ export function goPanel(opts: {
     if (flow.result) lines.push(`<p>${escapeHtml(flow.result)}</p>`);
     if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
   }
-  if (idle) lines.push('<p id="flow-go-idle">No story of this map is known yet. The other agents may still be writing them. When nothing has come after a while, Flo can be told to go again: she goes on from what is there and makes nothing twice.</p>');
+  if (idle) lines.push('<p id="flow-go-idle">No story of this map is known yet. The other agents may still be writing them. When nothing has come after half an hour, Flo can be told to go again: she looks at what is there and takes the next step from it.</p>');
   if (!started && opts.canGo) {
     const label = flow.runId || flow.state === 'failed' || flow.state === 'unknown' ? 'Tell Flo to go again' : 'Tell Flo to go';
     lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">${label}</button></form>`);

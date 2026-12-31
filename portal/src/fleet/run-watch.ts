@@ -31,7 +31,7 @@ export const isUnfinished = (state: string): boolean => state === 'queued' || st
 /** Flo may be started: there is no run, or it failed, or the factory does not know it. */
 export const mayStartAgain = (run: { runId: string; state: string }): boolean => !run.runId || run.state === 'failed' || run.state === 'lost';
 
-/** Flo's run on an approved map ended well, and yet no epic or story of the map is known: the work may never have begun. */
+/** Flo's run on an approved map ended well, and yet no story of the map is known: the work may never have begun. */
 export const endedWithoutWork = (run: { runId: string; state: string; purpose?: string }, workBegun: boolean): boolean =>
   !workBegun && Boolean(run.runId) && run.state === 'succeeded' && run.purpose === 'map-handoff';
 

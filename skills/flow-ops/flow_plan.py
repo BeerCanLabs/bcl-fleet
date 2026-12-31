@@ -109,7 +109,7 @@ def save_map(repo, epic, data=None, part=None, parts=None, product=None, map_id=
         made = mine[0]
     else:
         made = _done(lambda: send("POST", f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": default, "body": said}), (201,), "the map's pull request")
-    return {"saved": False, "pr": made.get("number"), "branch": branch, "version": shape["version"], "path": shape["file"]}
+    return {"saved": False, "pr": made.get("number"), "opened": not mine, "branch": branch, "version": shape["version"], "path": shape["file"]}
 
 
 def show_map(repo, epic, take_back=None) -> dict:
@@ -143,8 +143,12 @@ def show_map(repo, epic, take_back=None) -> dict:
         page = text(latest.get("html_url")).removesuffix(f"/commit/{commit}")  # the repository's own page, as GitHub names it
         where = f"[its file at this commit]({page}/blob/{commit}/{path})" if page and commit else f"`{path}`"
         how = "on its page in the Product Portal (one that has no page there has to be drawn there first)" if in_portal else f"with the label `{APPROVED}`"
-        words = (f"The epic map on {default}: {where}. When Rev's review of the epic is clean, a person of the product team approves the map "
-                 f"{how}. An approval counts for this version only.\n\n{epic_maps.as_text(shape) if shape else ''}")
+        ids = epic_maps.from_portal(repo, epic) if in_portal else None
+        if ids and epic_maps.same_map(epic_maps.approved_map(ids), data):
+            asks = f"The team approved it in the Product Portal as `{ids['map']}`, so nobody has to approve it again."
+        else:
+            asks = f"When Rev's review of the epic is clean, a person of the product team approves the map {how}. An approval counts for this version only."
+        words = f"The epic map on {default}: {where}. {asks}\n\n{epic_maps.as_text(shape) if shape else ''}"
         out.update(posted=True, commit=commit, **comment(repo, epic, with_marker(words.rstrip(), format_marker(SHOWN, {"v": 1, "epic": epic, "sha256": sha, "commit": commit}))))
         valid = settle()  # one that came while this was posted is for the map before
     if not in_portal:

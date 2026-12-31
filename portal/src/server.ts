@@ -1275,12 +1275,11 @@ export function createPortal(deps: PortalDeps) {
     const records = currentRecords(demoRecords.get(productId), maps);
     return currentMaps(maps).map((m) => mapProgress(m, stories.list(productId), records));
   };
-  /** An epic was Ready with the map, or a story of it is known. */
-  const workBegun = (productId: string, mapId: string, lock: MapLock): boolean =>
-    lock.epicIssue !== undefined || demoRecords.get(productId).links.some((l) => l.map === mapId);
+  /** A story of the map is known. A Ready epic alone is not enough: the wake that comes after it can be lost too. */
+  const workBegun = (productId: string, mapId: string): boolean => demoRecords.get(productId).links.some((l) => l.map === mapId);
   /** Flo may be told to go: she was not started, it failed, or she ended and no work of the map is known. */
   const mayGo = (productId: string, mapId: string, lock: MapLock): boolean =>
-    mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId, lock));
+    mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId));
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -2478,7 +2477,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             lock: shownLock,
             canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
             factoryRunner: isFactoryFlowRunner(flowRunner),
-            workBegun: workBegun(product.productId, mapId, shownLock),
+            workBegun: workBegun(product.productId, mapId),
           });
           return html(res, 200, withGoPanel(shownPage, panel));
         } catch (err) {

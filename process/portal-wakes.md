@@ -31,16 +31,13 @@ The person in `go.by` told you to go on the approved epic map in `map`. Build an
 Thanos and Tessa. When `map.data` is not there, the map was too large to send: your tools read it from the Product Portal by `map.id`.
 
 **Start the work in this run.** Looking at the branches is not the work, and a run that only looks has started nothing. Call
-`flow_ops_instructions` and, when you have it, `stories_list` in the same step as `rules_sheet`. Then do the first of these that is not done yet:
+`flow_ops_next_step` with `repo` (`event.repo`), `product_id` (`product.id`) and `map_id` (`map.id`), and do what its answer says in `do`:
 
-1. The map has no epic issue in the repo, or you do not know of one: wake Archie with `wake_agent`. Tell him to save the epic of the
-   approved map, with the repo, `product_id` (`product.id`) and `map_id` (`map.id`). An epic that is there already is not made twice.
-2. The epic is there and the map is not in the repo: save it with `flow_ops_save_map` and hand its pull request to Rev.
-3. The map is merged and has no stories: wake Archie for the stories, with the repo and the epic.
-4. There are stories, and the epic's current text has no clean review: hand the epic to Rev for its review.
-5. The review is clean: check the stories with `flow_ops_check_ready`, ask with `stories_next` which may start, and hand those to Cody.
+- `wake`: call `wake_agent` for each entry of `wakes`, all in one step, with its `message` unchanged.
+- `tell_team`: a person decides. Say `why` in the final answer; the tool has written it on GitHub.
+- `wait` or `none`: wake nobody, and say `why`.
 
-The agent you wake wakes you when it is done, with its result; then you do the next of these steps. So do not wait for it. Say in the final answer which step you took and the run you started.
+The agent you wake wakes you when it is done; then you call the same tool again. So do not wait for it. Say in the final answer which step it was and the run you started.
 
 When the data holds `branchCheck`, call `check_default_branches` with its repos. When it holds `fleetWorkflows`, call
 `add_fleet_workflows` with what it holds, unchanged, in the same step. The first only reads: change nothing in the repos for it. For an unprotected branch say the reason; when a person has to merge the pull request

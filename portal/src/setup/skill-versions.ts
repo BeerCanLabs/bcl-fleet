@@ -3,10 +3,13 @@
 
 import { rec, type FactoryAnswer } from './factory-client.ts';
 
-/** The first version of each skill that has the steps the portal's messages leave out. */
+/**
+ * The first version of each skill that has the steps the portal's messages leave out. For a go on an approved map these are also
+ * Flo's tool for the next step (flow-ops) and Archie's for the epic and its stories (plan-ops).
+ */
 export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = {
-  flow: { rules: '0.4.7', 'onboard-product': '0.6.4' },
-  archie: { rules: '0.4.7' },
+  flow: { rules: '0.4.8', 'onboard-product': '0.6.4', 'flow-ops': '0.4.0' },
+  archie: { rules: '0.4.7', 'plan-ops': '0.3.0' },
 };
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;

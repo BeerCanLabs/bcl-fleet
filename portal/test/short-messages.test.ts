@@ -111,8 +111,8 @@ test('what the message leaves out is in the agent\'s rules, in the same answer i
 
 test('an agent with older skills is not started, and the page says what to do; a factory that does not say its versions stops nobody', async () => {
   for (const [adopted, starts] of [
-    [[{ id: 'rules', version: '0.4.6' }, { id: 'onboard-product', version: '9.0.0' }, MAPS], false],
-    [[{ skillId: 'rules', version: '0.4.10' }, { skillId: 'onboard-product', version: '0.10.0' }, MAPS], true],
+    [[{ id: 'rules', version: '0.4.6' }, { id: 'onboard-product', version: '9.0.0' }, { id: 'flow-ops', version: '9.0.0' }, { id: 'plan-ops', version: '9.0.0' }, MAPS], false],
+    [[{ skillId: 'rules', version: '0.4.10' }, { skillId: 'onboard-product', version: '0.10.0' }, { skillId: 'flow-ops', version: '0.10.0' }, { skillId: 'plan-ops', version: '0.10.0' }, MAPS], true],
     [[{ id: 'rules' }, MAPS], true],
     [undefined, true],
   ] as const) {
@@ -124,9 +124,16 @@ test('an agent with older skills is not started, and the page says what to do; a
     assert.equal(skillsUnread('flow', adopted as never), !said);
     assert.equal(f.wakes.length, starts ? 2 : 0);
     if (starts) continue;
-    assert.equal(go.failure, 'Flo has older skills than this portal works with: rules 0.4.6 (needs 0.4.7). A factory admin runs factory fleet upgrade and approves the new versions; then tell Flo to go.');
+    assert.equal(go.failure, 'Flo has older skills than this portal works with: rules 0.4.6 (needs 0.4.8). A factory admin runs factory fleet upgrade and approves the new versions; then tell Flo to go.');
     assert.match(prd.failure!, /^Archie has older skills .*; then submit the PRD again\.$/);
   }
+});
+
+test('a go also looks at Archie, whom Flo wakes first', async () => {
+  const f = factory([{ id: 'rules', version: '9.0.0' }, { id: 'onboard-product', version: '9.0.0' }, { id: 'flow-ops', version: '9.0.0' }, { id: 'plan-ops', version: '0.2.7' }, MAPS]);
+  const go = await f.flo.takeOverApprovedMap({ product: PRODUCT, mapId: 'epic-1', revision: 1, authorization: f.auth } as never);
+  assert.match(go.failure!, /^Archie has older skills than this portal works with: plan-ops 0\.2\.7 \(needs 0\.3\.0\)\..*then tell Flo to go\.$/);
+  assert.equal(f.wakes.length, 0);
 });
 
 test('the versions the portal asks for are ones this fleet ships', () => {

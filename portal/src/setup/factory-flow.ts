@@ -344,7 +344,10 @@ export class FactoryFlowRunner implements FlowRunner {
       flow = pick.id;
     }
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(flow)}/skills`));
-    const old = skillsTooOld('flow', 'Flo', adopted, again);
+    // On a go Flo's first step is often to wake Archie, and with old skills he would stop there unseen.
+    const archie = what === 'go' && flow.endsWith('-flow') ? flow.replace(/-flow$/, '-archie') : null;
+    const old = skillsTooOld('flow', 'Flo', adopted, again)
+      ?? (archie ? skillsTooOld('archie', 'Archie', adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`)), again) : undefined);
     if (old) return this.failure(by, 'Flo was not started.', old);
     if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
     const outcome = await this.attempts.start({

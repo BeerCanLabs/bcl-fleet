@@ -54,10 +54,10 @@ told to use "only the values in onboarding", got no such values, and stopped wit
   onboard-product skill. A factory may check a wake's text as a person's input. On December 30, 2026 a content filter stopped Flo's
   onboarding because the message held her tool calls and answer format, which read like a prompt attack; the plain sentence passed.
   `portal/test/short-messages.test.ts` keeps every message like that.
-- **Update the skills before the portal starts anyone.** An agent whose `rules` (or Flo's `onboard-product`) is older than
+- **Update the skills before the portal starts anyone.** An agent that has a skill older than
   `NEEDED_SKILLS` in `portal/src/setup/skill-versions.ts` is not started, and the page names the skill and the version. When the
   factory does not say which versions an agent has, the agent is started, and when its answer cannot be read the page names older skills
-  as a possible cause. Order: `factory fleet upgrade`, approve and adopt the two
+  as a possible cause. On a go the portal looks at Archie's skills too, because Flo's first step is often to wake him. Order: `factory fleet upgrade`, approve and adopt the
   skills, then the portal; the older portal works with the newer skills.
 - Archie uses the intent map skill installed on him; its text is never in a message ([archie-intent-map.md](archie-intent-map.md), section 10).
 
@@ -91,6 +91,34 @@ saves that map in the repo. Archie's tool makes a story only when the map file t
 
 Code: `portal/src/quality/ready.ts`, `portal/src/dor/intent-map.ts`, `portal/src/maps/approval.ts`. Tests: `portal/test/ready-intent-map.test.ts`.
 
+## From the go to the first story
+
+`flow_ops_next_step` (`skills/flow-ops/flow_next.py`) finds the next step from GitHub and the portal each time, so Flo calls the same tool on the go and
+whenever Archie or Rev wakes her about the epic. It remembers nothing itself. The first line that applies is the step:
+
+| What is there | What happens |
+|---|---|
+| no epic issue | Flo wakes Archie to save it |
+| the epic's header is not valid | Flo wakes Archie with the errors |
+| the approved map is not in the repo | the tool saves it, and waits up to 15 minutes for the checks of its pull request |
+| checks green, Rev has not looked at this commit | Flo wakes Rev |
+| Rev approved | the tool merges through the merge gate and shows the map on the epic |
+| Rev sent the map back, a check failed, none ran, or they still run after 15 minutes | a person decides; it is said once on the pull request and in Flo's answer |
+| a demo has no story, or the epic does not list one | Flo wakes Archie, with the demos or stories |
+| the epic's current text has no clean review in the portal | Flo wakes Rev; when Rev sent it back, Archie with the findings |
+| a story is not Ready | Flo wakes Archie with the errors |
+| stories may start | the tool opens the phase issue and takes their places; Flo wakes Cody for each |
+
+- **Slow checks.** GitHub's check events do not reach Flo on a factory, and the factory has no one-time wake. After the 15 minutes someone tells Flo
+  to go again when the checks are green.
+- **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
+  Asked again within 30 minutes, it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
+  The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
+- **An approved map that Rev sends back** cannot be changed in its pull request. The team has a changed map drawn and approves that one, or someone who may
+  write to the repo merges the pull request.
+
+Tests: `portal/test/approved-map-chain.test.ts` (a real portal and the real tools of Flo, Archie and Rev, with scripted agents), `skills/flow-ops/tests/test_next.py`.
+
 ## Design
 
 ### 1. Approval locks the map and waits for the go
@@ -112,8 +140,8 @@ method, such as a `GET` from a pasted or linked address, starts nothing and answ
   does not hold decision authority; `409` when the map is not locked (not approved yet).
 - When Flo was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
-- A run of Flo that ended well has not always started the work. While no epic was Ready with the map and no story of it is
-  known, the page says so and shows **Tell Flo to go again**. Each step is safe to repeat. On December 30, 2026 a first go
+- A run of Flo that ended well has not always started the work. While no story of the map is known, the page says so and shows
+  **Tell Flo to go again**. A second go takes the next step from what is there ([the way to the first story](#from-the-go-to-the-first-story)). On December 30, 2026 a first go
   only looked at the branches, and the page had no way to go on.
 - Two goes for the same locked map that arrive together (a double click, or two tabs) start Flo once. The
   second waits for the first and then returns the run the first recorded.

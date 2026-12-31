@@ -1,0 +1,126 @@
+// A stand-in for the factory's sign-in, agents and runs, for tests of what the portal starts. Records every call; never a real factory.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+export type Call = { method: string; path: string; auth: string; body: unknown };
+
+export interface FactoryOpts {
+  wakeStatus?: number;
+  wakeState?: string;
+  unreachable?: boolean;
+  noRunId?: boolean;
+  runState?: string;
+  expireFirstToken?: boolean;
+  /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
+  cody?: { policy: Record<string, unknown>; put?: number };
+}
+
+/** Stand-in for the factory authorization server and API. Records every call; never a real factory. */
+export async function fakeFactory(opts: FactoryOpts = {}) {
+  const codes = new Map<string, { challenge: string; redirect: string }>();
+  const tokens = new Set<string>();
+  const refresh = new Map<string, string>();
+  const calls: Call[] = [];
+  const runs = new Map<string, Record<string, unknown>>();
+  /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
+  const agents = { down: false };
+  let n = 0;
+  const server = createServer(async (req, res) => {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const url = new URL(req.url ?? '/', base);
+    const json = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    let raw = '';
+    for await (const c of req) raw += c;
+    if (url.pathname === '/.well-known/oauth-protected-resource') return json(200, { resource: `${base}/api`, authorization_servers: [base] });
+    if (url.pathname === '/.well-known/oauth-authorization-server') {
+      return json(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/api/v1/auth/register` });
+    }
+    if (url.pathname === '/api/v1/auth/register' && req.method === 'POST') return json(201, { client_id: 'mcpc_portal' });
+    if (url.pathname === '/authorize') {
+      const back = new URL(url.searchParams.get('redirect_uri')!);
+      back.searchParams.set('state', url.searchParams.get('state') ?? '');
+      const code = 'code-' + Math.random().toString(36).slice(2);
+      codes.set(code, { challenge: url.searchParams.get('code_challenge')!, redirect: url.searchParams.get('redirect_uri')! });
+      back.searchParams.set('code', code);
+      res.writeHead(302, { location: back.toString() });
+      return res.end();
+    }
+    if (url.pathname === '/token' && req.method === 'POST') {
+      const form = new URLSearchParams(raw);
+      n += 1;
+      if (form.get('grant_type') === 'refresh_token') {
+        const rt = form.get('refresh_token') ?? '';
+        if (!refresh.has(rt)) return json(400, { error: 'invalid_grant' });
+        refresh.delete(rt);
+        const t = `tok-refreshed-${n}`;
+        const r2 = `rt-${n}`;
+        tokens.add(t);
+        refresh.set(r2, t);
+        return json(200, { access_token: t, refresh_token: r2, expires_in: 600 });
+      }
+      const code = form.get('code') ?? '';
+      const entry = codes.get(code);
+      codes.delete(code);
+      const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');
+      if (!entry || entry.challenge !== challenge) return json(400, { error: 'invalid_grant' });
+      const t = `tok-${n}`;
+      const rt = `rt-${n}`;
+      tokens.add(t);
+      refresh.set(rt, t);
+      return json(200, { access_token: t, refresh_token: rt, expires_in: opts.expireFirstToken ? -100 : 600 });
+    }
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (url.pathname === '/api/v1/whoami') {
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      return json(200, { actor: 'user:pat.po', roles: [] });
+    }
+    if (opts.cody && tokens.has(bearer)) {
+      if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
+      if (url.pathname === '/api/v1/agents/acme-cody/policy') {
+        if (req.method === 'GET') return json(200, { ...opts.cody.policy, revision: 'p1:1' });
+        if (opts.cody.put) return json(opts.cody.put, { error: 'forbidden' });
+        opts.cody.policy = JSON.parse(raw) as Record<string, unknown>;
+        return json(200, opts.cody.policy);
+      }
+    }
+    const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
+    if (wake && agents.down) return void req.socket.destroy();
+    if (wake && req.method === 'POST') {
+      calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      if (opts.wakeStatus && opts.wakeStatus !== 202) return json(opts.wakeStatus, { error: 'refused' });
+      const runId = `run-${calls.length}`;
+      const run = { runId, agentId: wake[1], state: opts.wakeState ?? 'STARTING' };
+      runs.set(runId, { ...run, state: opts.runState ?? 'WORKING' });
+      return json(202, opts.noRunId ? { agentId: wake[1] } : run);
+    }
+    const get = url.pathname.match(/^\/api\/v1\/runs\/([^/]+)$/);
+    if (get && req.method === 'GET') {
+      calls.push({ method: 'GET', path: url.pathname, auth: bearer, body: null });
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const run = runs.get(get[1]!);
+      return run ? json(200, run) : json(404, { error: 'not_found' });
+    }
+    return json(404, { error: 'not_found' });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { server, url, calls, runs, agents, unreachable: Boolean(opts.unreachable) };
+}
+
+export const cookieOf = (res: Response, name: string) =>
+  (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
+
+/** Signs a person in to the portal through that factory; the answer is the session cookie. */
+export async function factorySignIn(base: string): Promise<string> {
+  const start = await fetch(`${base}/auth/factory/start?returnTo=%2Fui%2Fproducts`, { redirect: 'manual' });
+  const login = cookieOf(start, 'portal_login');
+  const auth = await fetch(start.headers.get('location')!, { redirect: 'manual' });
+  const cb = new URL(auth.headers.get('location')!);
+  const back = await fetch(base + cb.pathname + cb.search, { redirect: 'manual', headers: { cookie: login } });
+  const session = cookieOf(back, 'portal_session');
+  assert.ok(session, 'factory sign-in creates a portal session');
+  return session;
+}
