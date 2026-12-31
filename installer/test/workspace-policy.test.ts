@@ -13,7 +13,7 @@ const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9._
 function issue(v: unknown): string | undefined {
   const w = v as { repositories?: unknown[]; packageSites?: unknown[] };
   for (const k of Object.keys(w)) if (k !== 'repositories' && k !== 'packageSites') return `unknown workspace field ${k}`;
-  if (!Array.isArray(w.repositories) || !w.repositories.length || w.repositories.length > 50) return 'workspace.repositories must list 1 to 50 repositories';
+  if (!Array.isArray(w.repositories) || w.repositories.length > 50) return 'workspace.repositories must list at most 50 repositories'; // none since a team can bring its own
   if (!w.repositories.every((r) => typeof r === 'string' && REPOSITORY.test(r))) return 'not valid; use owner/name';
   if (new Set(w.repositories.map((r) => String(r).toLowerCase())).size !== w.repositories.length) return 'workspace.repositories lists a repository twice';
   return undefined;
@@ -62,6 +62,12 @@ test('an admin\'s own package sites stay, also none; what somebody adds in betwe
   const busy = factory({}, { between: { workspace: { repositories: ['acme/other'], packageSites: ['pypi.org'] } } });
   await allowWorkspace(busy.request, 'acme-cody', ['acme/web']);
   assert.deepEqual(busy.f.policy.workspace, { repositories: ['acme/other', 'acme/web'], packageSites: ['pypi.org'] });
+});
+
+test('an agent gets an empty workspace, and the text says so without naming repos', async () => {
+  const { request } = factory({});
+  assert.deepEqual([(await allowWorkspace(request, 'acme-cody', [])).detail, (await allowWorkspace(request, 'acme-cody', [])).detail], ['acme-cody has a workspace now', 'acme-cody has a workspace']);
+  assert.match((await allowWorkspace(factory({}, { put: { status: 403, error: 'forbidden' } }).request, 'acme-cody', [])).detail, /can also give it one on the factory: in the policy of acme-cody, workspace \{"repositories": \[\]\}$/);
 });
 
 test('a name the factory does not take does not keep the other repos out', async () => {

@@ -112,6 +112,19 @@ test('an upgrade never writes over what a product added to a policy after the pl
   });
 });
 
+test('a policy the factory refuses for another reason than a change since the plan is said with that reason', async () => {
+  await withFactory({}, async (factory) => {
+    const ctx = context();
+    await install(factory, ctx);
+    factory.agents.get('acme-flow')!.policy.routes = [];
+    factory.refusePolicy = 'action_grants_differ';
+    const r = await fleet(factory, ctx, 'upgrade', '--yes');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out + r.err, /policy for acme-flow failed \(HTTP 409, action_grants_differ\)/);
+    assert.doesNotMatch(r.out + r.err, /changed since the plan/);
+  });
+});
+
 test('an upgrade rewrites a soul text the installer wrote and leaves one edited on the factory', async () => {
   await withFactory({}, async (factory) => {
     const ctx = context();

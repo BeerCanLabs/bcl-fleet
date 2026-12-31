@@ -35,7 +35,7 @@ export function allowRepositories(repos: readonly string[]): (now: Readonly<Poli
   };
 }
 
-const byHand = (agentId: string, repos: string[]) => `A factory admin, who holds policy.set, can also add ${repos.length === 1 ? 'it' : 'them'} on the factory: in the policy of ${agentId}, workspace.repositories ${JSON.stringify(repos)}`;
+const byHand = (agentId: string, repos: string[]) => !repos.length ? `A factory admin, who holds policy.set, can also give it one on the factory: in the policy of ${agentId}, workspace {"repositories": []}` : `A factory admin, who holds policy.set, can also add ${repos.length === 1 ? 'it' : 'them'} on the factory: in the policy of ${agentId}, workspace.repositories ${JSON.stringify(repos)}`;
 
 /** Whether the factory has the system workspaces carry git on; undefined when it does not say. */
 export async function hasWorkspaces(read: Read): Promise<boolean | undefined> {
@@ -73,8 +73,8 @@ export async function allowWorkspace(request: PolicyRequest, agentId: string, re
   if (full) return { state: 'full', missing, detail: `the factory lets one agent work in ${MAX_REPOSITORIES} repositories, and this would be more. A factory admin takes some off ${agentId} first` };
   const refused = missing.filter((r) => !REPOSITORY.test(r));
   if (!('reason' in set) && refused.length) return { state: 'unknown', missing: refused, detail: `the factory does not take the name ${refused.join(', ')}; the other repos are allowed` };
-  if (set.status === 'changed') return { state: 'ready', missing: [], detail: `${agentId} may now work in ${missing.join(', ')}` };
-  if (!('reason' in set)) return { state: 'ready', missing: [], detail: `${agentId} may work in ${repos.join(', ')} already` };
+  if (set.status === 'changed') return { state: 'ready', missing: [], detail: missing.length ? `${agentId} may now work in ${missing.join(', ')}` : `${agentId} has a workspace now` };
+  if (!('reason' in set)) return { state: 'ready', missing: [], detail: repos.length ? `${agentId} may work in ${repos.join(', ')} already` : `${agentId} has a workspace` };
   if (/unknown policy field workspace/.test(set.reason)) return { state: 'factory-too-old', missing, detail: `this factory has no workspaces yet, so ${agentId} cannot build, test or push code there. Update the factory first` };
   if (/workspace_not_configured/.test(set.reason)) return { state: 'factory-too-old', missing, detail: 'this factory has no workspace image (FACTORY_WORKSPACE_IMAGE). The person who runs the factory sets it; a factory release normally does' };
   if (set.status === 'not-allowed') return { state: 'not-allowed', missing, detail: `${set.reason}. ${byHand(agentId, missing)}` };

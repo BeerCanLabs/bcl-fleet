@@ -64,7 +64,7 @@ async function writeOne(t: FactoryTransport, w: PlanWrite, tokens: Array<string 
     // The revision is the one the plan read (factory.ts). A newer one here would write over what was added since, such as
     // what a product got on the factory in between.
     const put = await t.request('PUT', `/api/v1/agents/${encodeURIComponent(w.id)}/policy`, w.policy);
-    if (put.status === 409) throw new Error(`policy for ${w.id} changed since the plan; re-run to re-plan`);
+    if (put.status === 409 && (!errorOf(put.body) || errorOf(put.body) === 'policy_revision_conflict')) throw new Error(`policy for ${w.id} changed since the plan; re-run to re-plan`);
     if (put.status !== 200) throw new Error(`policy for ${w.id} failed (HTTP ${put.status}${errorOf(put.body) ? `, ${safeFactoryError(errorOf(put.body), tokens)}` : ''})`);
     return 'updated';
   }
