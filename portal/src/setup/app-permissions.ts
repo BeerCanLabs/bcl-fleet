@@ -2,7 +2,7 @@
 // step"). Every address is built here on GitHub's own web origin from checked names; none is taken from the factory as it is.
 
 import type { GitHubPermissions } from '../../../access/interface.ts';
-import { missingPermissions, SETUP_PERMISSIONS } from '../github/identities.ts';
+import { missingPermissions } from '../github/identities.ts';
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
@@ -11,7 +11,7 @@ const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 export interface PermissionLink { label: string; url: string }
 /** One app's permission change: what to change, and where on GitHub. */
 export interface PermissionHelp {
-  kind: 'add' | 'accept' | 'remove';
+  kind: 'add' | 'accept';
   agent: string;
   /** The app's current name on GitHub; '' when the factory did not give it. */
   app: string;
@@ -68,20 +68,19 @@ export function permissionHelp(kind: PermissionHelp['kind'], agent: string, owne
     : { label: `Open ${byLogin}'s GitHub Apps`, url: pages.apps };
   const accept: PermissionLink = { label: `Accept the change on ${where}`, url: pages.accept };
   const find = `open ${listName}, open ${agent}'s app there, then Permissions & events`;
-  const text = kind === 'remove'
-    ? pages.current
-      ? `${app} still holds ${list}, which ${agent} needs only while she sets up a repo. When no repo is being set up, set it to No access on the app's Permissions & events page.`
-      : `${app} still holds ${list}, which ${agent} needs only while she sets up a repo. When no repo is being set up, ${find}. Set it to No access and save.`
-    : kind === 'accept'
-      ? `${app} has ${list} on the app, but GitHub still refused. An owner of ${where} accepts the new permission on the installation.` + (pages.current ? '' : ` To check the app, ${find}.`)
-      : pages.current
-        ? `${app} needs ${list}. Set it on the app's Permissions & events page and save, then accept the change on ${where}.`
-        : `${app} needs ${list}. Open ${listName}, open ${agent}'s app there, then Permissions & events. Set it there and save, then accept the change on ${where}.`;
-  const links = kind === 'remove' ? [change] : kind === 'accept' ? [accept, change] : [change, accept];
+  const text = kind === 'accept'
+    ? `${app} has ${list} on the app, but GitHub still refused. An owner of ${where} accepts the new permission on the installation.` + (pages.current ? '' : ` To check the app, ${find}.`)
+    : pages.current
+      ? `${app} needs ${list}. Set it on the app's Permissions & events page and save, then accept the change on ${where}.`
+      : `${app} needs ${list}. Open ${listName}, open ${agent}'s app there, then Permissions & events. Set it there and save, then accept the change on ${where}.`;
+  const links = kind === 'accept' ? [accept, change] : [change, accept];
   return { kind, agent, app: pages.app, org: where, permissions: words, text, links };
 }
 
-/** Flo's app on `org` from the factory's installations answer, and whether it holds her setup permission. */
+/** What creating a repo and protecting its default branch needs. */
+const CREATES_REPOS: GitHubPermissions = { administration: 'write' };
+
+/** Flo's app on `org` from the factory's installations answer, and what it lacks for creating a repo. */
 export function flowAppOn(answer: { status: number; body: unknown } | null, org: string): { owner: Record<string, unknown>; missing: string[] | null } | null {
   if (answer?.status !== 200) return null;
   const b = rec(answer.body);
@@ -90,5 +89,5 @@ export function flowAppOn(answer: { status: number; body: unknown } | null, org:
   const owner = here.find((o) => o.installed === true) ?? here[0];
   if (!owner) return null;
   const perms = owner.permissions && typeof owner.permissions === 'object' && !Array.isArray(owner.permissions) ? owner.permissions as GitHubPermissions : null;
-  return { owner, missing: perms && Object.keys(perms).length ? missingPermissions(SETUP_PERMISSIONS.flow!, perms) : null };
+  return { owner, missing: perms && Object.keys(perms).length ? missingPermissions(CREATES_REPOS, perms) : null };
 }

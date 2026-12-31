@@ -1,8 +1,11 @@
 // docs/guided-setup.md, "Every setup screen shows the next step" (#266). The factory is a fake fetch.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { agentWorkDetail } from '../../access/factory-limits.ts';
-import { InMemoryProductRegistry, type FlowRunRecord } from '../src/registry/product.ts';
+import { FileProductRegistry, InMemoryProductRegistry, type FlowRunRecord } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import { appPages, flowAppOn, permissionHelp } from '../src/setup/app-permissions.ts';
 import { GuidedFlowRunner, permissionReads } from '../src/setup/guided-flow.ts';
@@ -101,14 +104,14 @@ test('a refusal while the app holds Administration asks to accept it on the inst
   assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/installations');
 });
 
-test('after onboarding, removing the temporary Administration links to the app', async () => {
+test('after onboarding, nobody is asked to change Flo\'s app', async () => {
   const s = await setup(WITH);
   s.fake.live = { currentApp: 'flow-new' };
   await s.start();
   const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
   assert.equal(run.state, 'succeeded', run.failure);
-  assert.equal(run.onboarding?.permission?.kind, 'remove');
-  assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/apps/flow-new/permissions');
+  assert.equal(run.onboarding?.permission, undefined);
+  assert.doesNotMatch(run.progress, /Administration/);
 });
 
 test('a failed factory run shows the error it stored', async () => {
@@ -135,7 +138,7 @@ test('Cody is said to be unable to build only when the factory has no workspaces
 });
 
 test('without the current app name, permission help leads to the organization\'s list and does not use the stored name', () => {
-  for (const kind of ['add', 'remove', 'accept'] as const) {
+  for (const kind of ['add', 'accept'] as const) {
     const h = permissionHelp(kind, 'Flo', { org: 'BeerCanLabs', app: 'flow-agent-factory-c33a' }, 'BeerCanLabs', ['administration:write'], 'https://github.com')!;
     const apps = 'https://github.com/organizations/BeerCanLabs/settings/apps';
     assert.equal(h.app, '');
@@ -162,7 +165,7 @@ test('a failed factory run whose error looks like a secret is recorded as failed
   assert.equal(JSON.stringify(saved).includes(token), false);
 });
 
-test('one request reads Flo\'s setup permission once, and the next request reads it again', async () => {
+test('one request reads Flo\'s permission once, and the next request reads it again', async () => {
   const s = await setup(WITH);
   await s.start();
   const request = permissionReads();
@@ -172,12 +175,13 @@ test('one request reads Flo\'s setup permission once, and the next request reads
     const saved = (await s.registry.get(s.product.productId))!;
     const run = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
     assert.equal(run.onboarding?.permission?.kind, 'accept');
-    assert.equal((await s.runner.setupPermission(s.auth, 'example-org'))?.kind, 'remove');
+    assert.equal(await s.runner.setupPermission(s.auth, 'example-org'), 'held');
     assert.equal(s.fake.reads, 1);
   });
   s.fake.permissions = WITHOUT;
   await permissionReads()(async () => {
-    assert.equal((await s.runner.setupPermission(s.auth, 'example-org'))?.kind, 'add');
+    const lacks = await s.runner.setupPermission(s.auth, 'example-org');
+    assert.equal(lacks !== 'held' && lacks?.kind, 'add');
   });
   assert.equal(s.fake.reads, 2);
 });
@@ -191,4 +195,15 @@ test('an answer in words that holds something like a secret is not shown, and sh
   assert.match(run.failure!, /What Flo answered is not shown: /);
   assert.doesNotMatch(run.failure!, /She said/);
   assert.equal(JSON.stringify(run).includes(token), false);
+});
+
+test('a run saved when people were told to take Administration away is read without that advice', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'removal-advice-'));
+  const old = new FileProductRegistry(dir);
+  await old.register({ name: 'Notes', repos: ['acme/notes'], techLead: 'user:a', pm: 'user:a' });
+  const progress = 'Flo onboarded Notes. ' + "Flo's GitHub App also holds Administration (write), which she needs only while she sets up a repo. When no repo is being set up, the person who manages the app removes it on GitHub under Permissions & events. Before the next brand-new product, add it again and accept the request. " + 'The default branch is protected.';
+  await old.recordFlowRun('notes', { runId: 'r', state: 'succeeded', progress, startedBy: 'user:a', purpose: 'onboarding', onboarding: { permission: { kind: 'remove', text: 'x', links: [] } as never } });
+  const run = (await new FileProductRegistry(dir).get('notes'))!.flowRun!;
+  assert.equal(run.progress, 'Flo onboarded Notes. The default branch is protected.');
+  assert.deepEqual(run.onboarding, {});
 });

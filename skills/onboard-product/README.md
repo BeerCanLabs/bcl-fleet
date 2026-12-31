@@ -104,8 +104,7 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 Flo's GitHub App needs, on the organization:
 
-- **Administration (write)**, only while she sets up a repo: to create it, set its topics and the default branch ruleset.
-  Nothing else she does needs it, so it can be removed on GitHub once the repo is set up. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
+- **Administration (write)**, to create a repo, set its topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
   Administration (write) there."
 - **Organization projects (write)**, to create and link the board.
 - **Contents (write)**, to commit `sdlc.yaml`.

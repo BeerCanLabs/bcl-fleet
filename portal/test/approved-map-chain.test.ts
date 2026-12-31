@@ -165,19 +165,27 @@ test('a wake that names only the pull request or only the epic is enough', async
   assert.ok(other.error, 'a pull request that is not there is an error');
 });
 
-test('a story that is not Ready goes back to Archie, and the others start', async (t) => {
+test('a story that is not Ready goes back to Archie while the others start, and a list that lost its stories is made whole', async (t) => {
   const w = await world(t);
   w.lose = (wake) => wake.agent === 'archie' && wake.message.includes('fix-stories');
+  let spoilt = false;
   await w.go();
   await w.settle((run) => {
-    const second = [...w.github.issues.values()].find((i) => /^demo: "?d2"?$/m.test(i.body));
-    if (run.agent === 'archie' && second) second.body = second.body.replace(/^goal: .*$/m, 'goal: ""');
+    if (spoilt || run.agent !== 'archie' || !run.answer.stories) return;
+    spoilt = true;
+    const second = [...w.github.issues.values()].find((i) => /^demo: "?d2"?$/m.test(i.body))!;
+    second.body = second.body.replace(/^goal: .*$/m, 'goal: ""');
+    epics(w)[0]!.body = epics(w)[0]!.body.replace(/^stories: .*$/m, 'stories: []');
   });
+  assert.ok(w.steps().includes('stories_not_listed'), w.steps().join());
   const { answer } = w.runs.at(-1)!;
   assert.deepEqual([answer.step, answer.wakes.map((x: { agent: string }) => x.agent), answer.not_ready.length], ['stories_start', ['cody', 'cody', 'archie'], 1]);
   assert.ok(!answer.started.includes(answer.not_ready[0]));
-  assert.deepEqual(w.wakesOf('archie').at(-1)!.stories.map((s: { story: number }) => s.story), answer.not_ready);
   assert.equal(await w.go(), false, 'the work has begun');
   const again = await w.tool('flow', 'flow-ops', 'flow_ops_next_step', { repo: REPO, epic: answer.epic });
   assert.deepEqual([again.do, again.wakes, again.not_ready], ['wait', undefined, answer.not_ready], 'asked again it wakes nobody');
+  // The wake was not lost after all: Archie corrects the story, and Flo finds nothing wrong any more.
+  w.queue.push(w.woken.findLast((x) => x.agent === 'archie')!);
+  await w.settle();
+  assert.equal(w.runs.at(-1)!.answer.not_ready, undefined, JSON.stringify(w.runs.at(-1)!.answer));
 });

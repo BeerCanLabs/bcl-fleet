@@ -2104,16 +2104,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
             // Account and credential reference are not in the guidelines; only cloud, region and environment are offered.
             const prefill = environment && !environment.recorded ? cloudPrefill(settings.cloud) : null;
-            // Flo's setup permission as it stands now, before she is started and after she finished.
+            // Whether Flo's app may create repos, as it stands now.
             const going = p?.flowRun && isUnfinished(p.flowRun.state);
             const org = settings.new_product.github_org;
             const setup = !going && GITHUB_ORG_RE.test(org) && flowRunner instanceof GuidedFlowRunner
               ? await onPage(flowRunner.setupPermission({ principal: session.principal, sessionId: session.id }, org).catch(() => null), null) : null;
             const done = p?.flowRun?.state === 'succeeded' && p.repos.length > 0;
-            const setupPermission = setup && (done ? setup.kind === 'remove' : setup.kind === 'add') ? setup : null;
-            const holdsSetupPermission = setup ? setup.kind === 'remove' : undefined;
+            const setupPermission = setup && setup !== 'held' && !done ? setup : null;
             return { status, body: { product: p, flowRun: p?.flowRun ?? null, repoQuestion: p ? repoQuestion(p) : null, plan, environment, prefill,
-              ...(flowRunner instanceof GuidedFlowRunner ? { setupPermission, ...(holdsSetupPermission !== undefined ? { holdsSetupPermission } : {}) } : {}) } as Record<string, unknown> };
+              ...(flowRunner instanceof GuidedFlowRunner ? { setupPermission, ...(setup ? { mayCreateRepos: setup === 'held' } : {}) } : {}) } as Record<string, unknown> };
           };
           const idTaken = (p: Product | null) => Boolean(p && !p.fleetTest);
           const takenAnswer = () => ({ status: 409, body: { error: 'fleet_test_product_id_taken', errors: [`A product team's product already uses the id ${FLEET_TEST_PRODUCT_ID}, so the fleet's test product cannot be made with it.`] } });

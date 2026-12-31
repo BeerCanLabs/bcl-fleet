@@ -9,7 +9,6 @@ import { parse } from 'yaml';
 import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
 import { productPage } from '../src/ui/intake.ts';
-import { REMOVE_SETUP_PERMISSION } from '../src/github/identities.ts';
 import { MemorySessionStore } from '../src/session.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
@@ -163,7 +162,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
   assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. "
-    + `${REMOVE_SETUP_PERMISSION}. Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
+    + `Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.board, 'example-org/projects/7');
   assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');

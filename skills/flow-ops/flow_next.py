@@ -305,7 +305,7 @@ def _all_stories(e: _Epic, shape: dict, said: str, stories: list[dict], green: s
     left = [s["number"] for s in stories if f"{e.repo}#{s['number']}".lower() not in listed]
     if left:
         e.wake("stories_not_listed", "archie", e.number, said + json.dumps(left), f"the epic does not list its stories {', '.join(f'#{n}' for n in left)}, so they can never be Ready.",
-               f"Add these stories to the stories list in the header of epic #{e.number} of {e.repo}. {_data(task='list-stories', **e.names, stories=left)} Then wake Flo with repo, epic, product_id, map_id and stories.", stories=left)
+               f"Add these stories to the stories list in the header of epic #{e.number} of {e.repo}: read them and give them to plan_ops_save_stories again, which lists every story of the epic. {_data(task='list-stories', **e.names, stories=left)} Then wake Flo with repo, epic, product_id, map_id and stories.", stories=left)
 
 
 def _reports(e: _Epic) -> tuple[list[tuple[dict, str]], dict]:

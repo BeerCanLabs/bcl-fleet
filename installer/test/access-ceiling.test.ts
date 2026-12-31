@@ -25,7 +25,11 @@ function broker(app: Partial<AppIdentityConfig> = {}) {
 
 test('each role may ask for its minimum permissions and what the fleet definition gives it', async () => {
   const b = broker().broker;
-  for (const [identity, required] of Object.entries(REQUIRED_PERMISSIONS)) await b.tokenFor(identity, ['acme/web'], required);
+  for (const [identity, required] of Object.entries(REQUIRED_PERMISSIONS)) {
+    const { administration, ...working } = required;
+    await b.tokenFor(identity, ['acme/web'], working);
+    if (administration) await b.tokenForOrg(identity, 'acme', { administration });
+  }
   for (const role of buildDefinition({ commit: 'abcdef1' }).roles) {
     const { workflows: _w, ...optional } = role.github!.optional as Record<string, 'read' | 'write'>;
     const { administration, ...working } = { ...role.github!.required, ...optional };
@@ -34,7 +38,7 @@ test('each role may ask for its minimum permissions and what the fleet definitio
   }
 });
 
-test('Flo holds the administration right only while she sets up a repo', async () => {
+test('only the token that creates a repo has the administration right, and it ends right after', async () => {
   // A stand-in GitHub that knows what each token may do.
   const live = new Map<string, Record<string, string>>();
   const seen: string[] = [];
@@ -69,10 +73,13 @@ test('Flo holds the administration right only while she sets up a repo', async (
   }
   await assert.rejects(flo(gh(201)).tokenForOrg('flow', 'acme', { administration: 'write', contents: 'write' }), { code: 'permission_exceeds_grant' }, 'administration comes alone');
   // Afterwards no token for the repo has it, not even when the instance gives Flo's app more.
-  const all: GitHubPermissions = { ...REQUIRED_PERMISSIONS.flow, administration: 'write' };
+  const all = REQUIRED_PERMISSIONS.flow;
+  const { administration: held, ...working } = all;
+  assert.equal(held, 'write');
   for (const b of [flo(gh(201)), flo(gh(201), { maxPermissions: all })]) {
     for (const administration of ['read', 'write'] as const) await assert.rejects(b.tokenFor('flow', ['acme/new'], { administration }), { code: 'permission_exceeds_grant' });
-    const work = await b.tokenFor('flow', ['acme/new'], REQUIRED_PERMISSIONS.flow);
+    await assert.rejects(b.tokenFor('flow', ['acme/new'], all), { code: 'permission_exceeds_grant' });
+    const work = await b.tokenFor('flow', ['acme/new'], working);
     assert.equal(work.permissions.administration, undefined);
   }
   assert.deepEqual(admin(), []);

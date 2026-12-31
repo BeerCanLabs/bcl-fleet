@@ -29,8 +29,6 @@ const PRODUCT = 'widget-shop';
 const file = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 const ENTRY: Record<string, string> = { 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules' };
 /** What Rev's jurors want to see in the epic, and what they say when it is not there. */
-/** plan-ops 0.3.0 takes what an epic and its stories say, and writes the texts itself. Before, Archie wrote the texts. */
-const TAKES_CONTENT = file('skills/plan-ops/plan_ops.py').includes('plan_ops_save_stories');
 const MEASURED = 'counted each week';
 const HOW_OFTEN = 'The success measure does not say how often anybody looks at it.';
 const FAST = 'Nine of ten deliveries arrive within 5 seconds';
@@ -176,42 +174,22 @@ export class ChainWorld {
   }
 
   private async archie(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
-    const on = { repo: data.repo, product_id: data.product_id, map: data.map_id };
     const [, , map] = await round(['rules', 'rules_sheet', { agent: 'archie' }], ['plan-ops', 'plan_ops_instructions', {}], ['plan-ops', 'plan_ops_read_approved_map', { product_id: data.product_id, map: data.map_id }]);
     assert.ok(map!.text, JSON.stringify(map));
-    const done = (answer: Json | undefined) => { assert.ok(answer && !answer.error, JSON.stringify(answer)); return answer; };
-    const measure = data.task === 'fix-epic' && (data.findings ?? []).some((f: Json) => f.finding === HOW_OFTEN) ? `${FAST}, ${MEASURED}.` : `${FAST}.`;
-    if (TAKES_CONTENT) return this.archieGivesContent(run, round, data, measure);
-    let stories: number[] = [];
-    if (data.task === 'save-epic') {
-      const [made] = await round(['plan-ops', 'plan_ops_save_epic', { ...on, title: 'Webhook delivery', text: epicText([], measure) }]);
-      run.answer = done(made);
-      data.epic = run.answer.number;
-    } else {
-      const [now] = await round(['plan-ops', 'plan_ops_read_issue', { repo: data.repo, number: data.epic }]);
-      const listed = [...(/^stories: \[(.*)\]$/m.exec(done(now).text)?.[1] ?? '').matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-      if (data.task === 'write-stories') {
-        const text = map!.text as string;
-        const lanes = new Map((JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as Json).demos.map((d: Json) => [d.id, d.lane_id]));
-        for (const made of await round(...(data.demos as Json[]).map(({ demo, name }): [string, string, Json] => ['plan-ops', 'plan_ops_save_story', { repo: data.repo, epic: data.epic, key: demo, title: name, text: storyText(data, demo, String(lanes.get(demo)), name) }]))) stories.push(done(made).number);
-      }
-      stories = [...new Set([...listed, ...stories])].sort((a, b) => a - b);
-      const [saved] = await round(['plan-ops', 'plan_ops_save_epic', { ...on, title: 'Webhook delivery', text: epicText(stories, measure), replaces_sha256: now!.text_sha256 }]);
-      run.answer = done(saved);
-    }
-    run.rounds++;
-    this.wake('flow', `Go on with the approved map. ${JSON.stringify({ repo: data.repo, epic: data.epic, product_id: data.product_id, map_id: data.map_id, ...(stories.length ? { stories } : {}) })}`);
-  }
-
-  /** The same with plan-ops 0.3.0, whose answer also holds the wake that goes on. */
-  private async archieGivesContent(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json, measure: string): Promise<void> {
+    const read = async (...numbers: number[]) => round(...numbers.map((number): [string, string, Json] => ['plan-ops', 'plan_ops_read_issue', { repo: data.repo, number }]));
+    const save = (stories: Json[]) => round(['plan-ops', 'plan_ops_save_stories', { repo: data.repo, epic: data.epic, stories }]);
     if (data.task === 'write-stories') {
-      [run.answer] = await round(['plan-ops', 'plan_ops_save_stories', { repo: data.repo, epic: data.epic, stories: (data.demos as Json[]).map(({ demo, name }) => storyContent(demo, name)) }]) as [Json];
+      [run.answer] = await save((data.demos as Json[]).map(({ demo, name }) => storyContent(demo, name))) as [Json];
+    } else if (data.task === 'fix-stories' || data.task === 'list-stories') {
+      const there = await read(...(data.stories as Array<number | Json>).map((s) => (typeof s === 'number' ? s : s.story as number)));
+      [run.answer] = await save(there.map((s) => ({ ...storyContent(/^demo: "?([a-z0-9-]+)"?$/m.exec(s.text)![1]!, 'Written again'), ...(data.task === 'fix-stories' ? { replaces_sha256: s.text_sha256 } : {}) }))) as [Json];
     } else {
-      const sha = data.epic ? (await round(['plan-ops', 'plan_ops_read_issue', { repo: data.repo, number: data.epic }]))[0]!.text_sha256 as string : undefined;
+      const sha = data.epic ? (await read(data.epic))[0]!.text_sha256 as string : undefined;
+      const measure = (data.findings ?? []).some((f: Json) => f.finding === HOW_OFTEN) ? `${FAST}, ${MEASURED}.` : `${FAST}.`;
       const content = { title: 'Webhook delivery', success_measure: measure, scope: { in: ['Signed deliveries', 'Retries'], out: ['Other transports'] }, why: 'Missed events are the top support request.' };
       [run.answer] = await round(['plan-ops', 'plan_ops_save_epic', { repo: data.repo, product_id: data.product_id, map: data.map_id, content, ...(sha ? { replaces_sha256: sha } : {}) }]) as [Json];
     }
+    // The answer holds the wake that goes on, word for word.
     assert.ok(run.answer.next?.message, JSON.stringify(run.answer));
     run.rounds++;
     this.wake('flow', run.answer.next.message);
@@ -266,29 +244,6 @@ export class ChainWorld {
 }
 
 // --- what the scripted Archie writes ----------------------------------------------------------------------------------
-
-function epicText(stories: number[], measure: string): string {
-  const front = /^---\n([\s\S]*?)\n---/.exec(file('process/templates/examples/epic.example.md'))![1]!;
-  return `---\n${front
-    .replace(/^number: .*$/m, 'number: {{number}}')
-    .replace(/^success_measure: .*$/m, `success_measure: ${measure}`)
-    .replace(/^stories: .*$/m, `stories: [${stories.map((n) => `"#${n}"`).join(', ')}]`)
-    .replace(/^epic_map: .*$/m, 'epic_map: "docs/epic-maps/epic-{{number}}.json"')
-    .replace(/^signatures:[\s\S]*$/m, 'signatures: []')}\n---\n\n# Epic: Webhook delivery\n\n**Success measure:** ${measure}\n`;
-}
-
-function storyText(on: Json, demo: string, lane: string, name: string): string {
-  const front = /^---\n([\s\S]*?)\n---/.exec(file('process/templates/examples/story.example.md'))![1]!;
-  return `---\n${front
-    .replace(/^ref: .*$/m, 'ref: "#{{number}}"')
-    .replace(/^epic: .*$/m, `epic: "#${on.epic}"`)
-    .replace(/^slice: .*$/m, `slice: ${lane}\nmap: ${on.map_id}\ndemo: ${demo}`)
-    .replace(/^layer: .*$/m, 'layer: backend')
-    .replace(/^api_contract:\n(?: .*\n)+/m, 'api_contract:\n  role: none\n')
-    .replace(/^title: .*$/m, `title: ${name}`)
-    .replace(/^dependencies: .*$/m, 'dependencies: []')
-    .replace(/^signatures:[\s\S]*$/m, 'signatures: []')}\n---\n\n# Story: ${name}\n`;
-}
 
 const storyContent = (key: string, title: string): Json => ({
   key, title, goal: `As a developer, I can see "${title}" so that no event is lost.`, layer: 'backend', api_contract: { role: 'none' }, size_hours: 3,

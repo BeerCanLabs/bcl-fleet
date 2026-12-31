@@ -174,7 +174,7 @@ export function repoSetupPage(opts: {
   const repo = escapeHtml(opts.repo ?? '');
   const button = (action: string, label: string) => `<form method="post" action="${here}"><input type="hidden" name="action" value="${action}"><button type="submit">${label}</button></form>`;
   const list = (items: string[]) => `<ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
-  const alert = (text: string, more = '') => `<div class="alert" role="alert">${escapeHtml(text)}${more}</div>`;
+  const warningBox = (text: string, more = '') => `<div class="alert" role="alert">${escapeHtml(text)}${more}</div>`;
   const link = (x: AppOnRepo, label: string) => (x.url ? `<a href="${escapeHtml(x.url)}">${label}</a>` : label);
   const row = (x: AppOnRepo) => `${escapeHtml(x.name)}: ${x.state === 'on' ? 'on the repo' : x.state === 'missing' ? link(x, 'add the repo on GitHub')
     : x.state === 'not-installed' ? `not installed on the organization yet; an organization owner ${link(x, 'installs it once')}` : 'could not be checked now'}`;
@@ -184,7 +184,7 @@ export function repoSetupPage(opts: {
   const went = opts.outcome?.finish;
   const missing = (opts.apps ?? []).filter((x) => x.state === 'missing');
   if (went?.kind === 'problem') {
-    parts.push(alert(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', opts.outcome!.flo ? alert(opts.outcome!.flo) : '');
+    parts.push(warningBox(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', opts.outcome!.flo ? warningBox(opts.outcome!.flo) : '');
     if (went.ssoUrl) parts.push(`<p><a href="${escapeHtml(went.ssoUrl)}">Authorize single sign-on on GitHub</a></p>`);
     if (p && went.repoExists) parts.push(`<p><a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Decide about the repo</a></p>`);
   } else if (went) {
@@ -192,16 +192,16 @@ export function repoSetupPage(opts: {
     const full = escapeHtml(went.repo);
     parts.push(`<p>${went.createdNow ? `${full} is created.` : went.madeEarlier ? `${full} was created for this product in an earlier try.` : `This is what happened on ${full}.`}${went.admin ? ' You are its admin.' : ''}`
       + `${went.login ? ` GitHub account: ${escapeHtml(went.login)}.` : ' The factory did not say which GitHub account was used.'}${opts.outcome!.flo === '' ? ' Flo now sets up the rest.' : ''}</p>`,
-      opts.outcome!.flo ? alert(opts.outcome!.flo, carryOn) : '', list(went.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)),
+      opts.outcome!.flo ? warningBox(opts.outcome!.flo, carryOn) : '', list(went.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)),
       opts.outcome!.floWaits && !opts.going ? '<p>Flo starts once her app is on the repo. Do this step again then.</p>' : '');
   }
-  if (opts.outcome?.notKept) parts.push(alert('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
+  if (opts.outcome?.notKept) parts.push(warningBox('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
   if (opts.working) {
     const minutes = Math.max(1, Math.ceil(opts.working.msLeft / 60_000));
     parts.push(opts.working.unanswered ? `<p>The factory did not say whether it is done with the product's repo, so nothing else is started for it now. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.</p>`
       : `<p>The product's repo is being set up on GitHub now. This can take a minute. The result is on <a href="${here}">this step's page</a> when it is done.</p>`);
   } else if (opts.problem) {
-    parts.push(alert(opts.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
+    parts.push(warningBox(opts.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
   } else {
     if (opts.apps && (!opts.create || missing.length || opts.apps.some((x) => x.state === 'not-installed'))) {
       parts.push(opts.apps.every((x) => x.state === 'on') ? `<p>All six GitHub Apps are on ${repo}.</p>` : went?.kind === 'done' ? `<p>What is left on ${repo}:</p>${list(opts.apps.filter((x) => x.state !== 'on').map(row))}` : `<p>The fleet's GitHub Apps on ${repo}:</p>${list(opts.apps.map(row))}`);

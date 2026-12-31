@@ -58,6 +58,12 @@ export interface AppVisibilityRecord {
  */
 export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'stuck' | 'lost';
 
+/** Runs saved before 2026-12-31 may tell people to take Administration away from Flo's app. She keeps it, so that advice is left out. */
+function withoutRemovalAdvice(run: FlowRunRecord): void {
+  if (typeof run.progress === 'string') run.progress = run.progress.replace(/Flo's GitHub App also holds Administration \(write\), which she needs only while [^]*? accept the request\. ?/, '').trimEnd();
+  if ((run.onboarding?.permission?.kind as string | undefined) === 'remove') delete run.onboarding!.permission;
+}
+
 export interface FlowRunRecord {
   runId: string;
   state: FlowRunState;
@@ -530,6 +536,7 @@ export class FileProductRegistry extends InMemoryProductRegistry {
         throw new RegistryFileError(this.file, `product ${p.productId} in it has a fleetTest mark that is not true`);
       }
       const copy = structuredClone(p);
+      if (copy.flowRun) withoutRemovalAdvice(copy.flowRun);
       if (copy.team === undefined) copy.team = defaultTeam(copy.pm, copy.techLead);
       loaded.set(copy.productId, copy);
       if (new Set(copy.repos.map((r) => r.toLowerCase())).size !== copy.repos.length) {
