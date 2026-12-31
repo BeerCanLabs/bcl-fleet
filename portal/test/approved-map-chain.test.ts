@@ -378,6 +378,61 @@ test('an approved map that Rev sends back waits for the team; nobody changes it,
   arrived(w);
 });
 
+const IN_THE_MAP = { severity: 'bug', section: 'Epic map', finding: 'A criterion of the second demo is not in its action.', suggested_fix: 'Name it.' };
+const NOT_APPROVED = { severity: 'blocker', section: 'Status', finding: 'The map says it is only proposed.', suggested_fix: 'Approve it.' };
+
+test('what a juror finds in the approved map stops no epic: the jurors know that it is approved, and Archie draws none', async (t) => {
+  const w = await world(t);
+  w.epicFindings = (prompt) => [IN_THE_MAP, ...(/"state": ?"proposed"/.test(prompt) || !prompt.includes('The product team approved this map') ? [NOT_APPROVED] : [])];
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(w.wakesOf('archie').length, 2, 'the epic and its stories, and no fix');
+  assert.match(w.github.said(epics(w)[0]!.number, 'fleet-epic-verdict').at(-1)!, /nit section Epic map — A criterion of the second demo/, 'it is written down');
+  const refused = await w.tool('archie', 'plan-ops', 'plan_ops_hand_over_map', { repo: REPO, epic: epics(w)[0]!.number, map: { version: 2 } });
+  assert.equal(refused.error, 'map_from_portal');
+  assert.match(refused.reason, /wake Flo with: .*"map_id"/);
+});
+
+test('an epic sent back by a review that did not know of the approval is reviewed again and goes on', async (t) => {
+  const w = await world(t);
+  w.epicFindings = () => [NOT_APPROVED, IN_THE_MAP];
+  w.lose = (wake) => wake.agent === 'flow' && wake.message.includes('send_back');
+  await w.go();
+  await w.settle();
+  const report = w.github.comments.get(epics(w)[0]!.number)!.findLast((c) => String(c.body).includes('<!-- fleet-epic-verdict'))!;
+  assert.match(String(report.body), /"map_approved":true/);
+  report.body = String(report.body).replace(',"map_approved":true', '').replace('"kept":[', `"kept":[${JSON.stringify({ id: 'm9', severity: 'bug', section: 'Epic map', finding: IN_THE_MAP.finding })},`);
+  let asked = '';
+  // The same words again, and one more, are notes: they make no round fail.
+  w.epicFindings = (prompt) => { asked = prompt; return [IN_THE_MAP, { severity: 'nit', section: 'Status', finding: 'Short.' }]; };
+  w.lose = () => false;
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(w.wakesOf('archie').length, 2, 'nobody changed the text');
+  assert.ok(asked.includes(NOT_APPROVED.finding) && !asked.includes(IN_THE_MAP.finding), 'only the blocker is looked at again');
+});
+
+test('a blocker in the approved map itself is for the team, and their answer that the map stays is enough', async (t) => {
+  const w = await world(t);
+  w.epicFindings = () => [{ ...IN_THE_MAP, severity: 'blocker' }];
+  await w.go();
+  await w.settle();
+  const { answer } = w.runs.at(-1)!;
+  assert.deepEqual([answer.step, answer.do], ['epic_map_sent_back', 'tell_team']);
+  assert.match(answer.why, /locked[\s\S]*changed map in the Product Portal[\s\S]*A criterion of the second demo/);
+  assert.equal(w.wakesOf('archie').length, 2);
+  await w.go();
+  await w.settle();
+  assert.equal(w.runs.at(-1)!.answer.step, 'epic_map_sent_back', 'nobody answered yet');
+  w.github.say(epics(w)[0]!.number, { login: 'pat', type: 'User' }, 'The map stays. The criterion is meant so.');
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(w.wakesOf('archie').length, 2, 'the text was never the problem');
+});
+
 test('a wake that names only the pull request or only the epic is enough', async (t) => {
   const w = await world(t);
   w.lose = (wake) => wake.agent === 'rev';

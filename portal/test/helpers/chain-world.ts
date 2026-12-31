@@ -54,6 +54,8 @@ export class ChainWorld {
   lose: (wake: Wake) => boolean = () => false;
   /** What a juror finds in the approved map. */
   mapFinding: Json | null = null;
+  /** What each juror finds in the epic, instead of the finding that is fixed once. */
+  epicFindings: ((prompt: string) => Json[]) | null = null;
   /** Ask flow_ops_next_step a second time in every run of Flo's, and keep that answer beside the first. */
   twice = false;
   /** What Thanos and Cody do about checks that do not pass, and what they tell Flo. */
@@ -295,6 +297,7 @@ export class ChainWorld {
     const list = prompt.split('MERGED LIST')[1];
     if (list) return { votes: [...new Set([...list.matchAll(/"id": ?"([^"]+)"/g)].map((m) => m[1]!))].map((finding_id) => ({ finding_id, vote: 'keep' })) };
     if (!prompt.includes('"section": ""')) return { findings: this.mapFinding ? [this.mapFinding] : [] };
+    if (this.epicFindings) return { findings: this.epicFindings(prompt) };
     return { findings: prompt.includes(MEASURED) ? [] : [{ severity: 'blocker', section: 'Success measure', finding: HOW_OFTEN, suggested_fix: 'Say it.' }] };
   }
 }

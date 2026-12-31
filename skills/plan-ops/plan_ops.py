@@ -394,6 +394,9 @@ def _list_on_epic(repo: str, epic: int, made: dict[int, dict]) -> str:
 def _hand_over_map(repo, epic, data, part=None, parts=None, replaces=None) -> dict:
     repo, epic = checked(repo, epic)
     read_issue(repo, epic)  # refuses a pull request
+    if ids := epic_maps.from_portal(repo, epic):
+        raise GateReadError("map_from_portal", f"the map of {repo}#{epic} is {ids['map']} of the product {ids['product']}, and the team approved it in the Product Portal. It stays as it is. When Rev sent the epic back, "
+                            f"correct its text with plan_ops_save_epic, or a story with plan_ops_save_stories. Only when the team asked for another map, draw one in the portal. When nothing is left to change, wake Flo with: {_wake(repo, epic, ids, 'The epic was looked at.')['message']}")
     return epic_maps.hand_over(repo, epic, data, part or 1, parts or 1, replaces)
 
 
