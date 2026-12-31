@@ -168,13 +168,16 @@ From GitHub's published API data (`server-to-server-permissions.json` in `github
 | `POST /orgs/{org}/repos`, `POST /repos/{template}/generate` | works | `administration` or `repository_creation` (write) |
 | `PUT /user/installations/{id}/repositories/{repo}` | works, for an admin of the repo | `installation_repositories` (write) |
 
-**Not settled**, so to be tried on a real organization before a factory answers `ready`:
+**Tried on GitHub on December 31, 2026**, in a test organization, with a token that a person gave Flo's app and with the permissions above:
 
-1. May Flo's app, with the person's token, add a repo to **another** app's installation? The call does not say that it is limited to
-   the app's own, but `GET /user/installations` lists only the app's own.
-2. Is a repo that the person created with Flo's app in Flo's installation at once? A user token reaches only repos that the app is on.
-3. For the same reason: can an existing repo that Flo's app is not on yet be added at all?
-4. Can a manifest ask for `installation_repositories`? GitHub's description of app permissions does not list it.
+1. Flo's app, with the person's token, adds a repo to **another** app's installation: `PUT` answered `204`, and the repo was on the other app's list.
+2. A repo that the person created with Flo's app was in Flo's installation at once. Flo's app was on all repositories there.
+
+**Not settled**, so to be tried before a factory whose apps are on selected repositories answers `ready`:
+
+1. Is a new repo in Flo's installation at once when her app is on selected repositories?
+2. Can an existing repo that Flo's app is not on yet be added at all? A user token reaches only repos that the app is on.
+3. Can a manifest ask for `installation_repositories`? GitHub's description of app permissions does not list it.
 
 The same data says that `PUT` also takes an app's **installation** token. If that is so, Flo could add the apps without a person.
 
@@ -203,10 +206,9 @@ Add it to Cody's app. `$CODY_INSTALLATION` is the number at the end of the app's
 curl -s -o /dev/null -w '%{http_code}\n' -X PUT https://api.github.com/user/installations/$CODY_INSTALLATION/repositories/$REPO_ID -H "authorization: Bearer $USER_TOKEN"
 ```
 
-`204`, and then the repo in `GET /installation/repositories` with Cody's own token, settles question 1. Look for it with Flo's token
-for question 2, repeat the `PUT` with a repo that Flo's app is not on for question 3, and with Flo's installation token for
-the last point. If question 1 is answered with `403` or `404`, one authorization covers creating the repo and Flo's own app, and the
-links stay for the other five.
+For what is not settled, put Flo's app on selected repositories first. Then look for the new repo with Flo's token for question 1, repeat
+the `PUT` with Flo's own installation and a repo that her app is not on for question 2, and with Flo's installation token for the last point.
+When question 2 is answered with `403` or `404`, a person still adds an existing repo to Flo's app once, and the rest follows from there.
 
 Code: `portal/src/setup/github-repo-setup.ts` and `repoSetupPage` in `portal/src/ui/intake.ts`. Tests:
 `portal/test/github-repo-setup.test.ts`.
