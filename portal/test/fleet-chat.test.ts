@@ -1102,6 +1102,25 @@ test('"Use another name": the chat takes a repo name only, and the product keeps
   } finally { c.close(); }
 });
 
+test('where the person creates the repo on GitHub, the chat leads there after saving', async () => {
+  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
+  Object.assign(kept.a, { kind: 'new', plannedRepo: 'acme/pantry', techLead: 'user:admin', pm: 'user:admin' });
+  kept.step = 'recap';
+  const c = await startChat({
+    mode: 'product', admin: false, saved: complete, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
+    intercept: async (path, init, response) => (path === '/portal-api/products' && init.method === 'POST'
+      ? Response.json({ product: { productId: 'pantry', name: 'Pantry', kind: 'new' }, flowRun: null, repoQuestion: null, githubStepUrl: '/ui/products/pantry/github' }, { status: 201 }) : response),
+  });
+  try {
+    c.recap().querySelector('button.save')!.click();
+    await c.settle();
+    assert.match(c.lastSaid(), /^Saved! Pantry is registered\. One thing is left: create its repo on GitHub as yourself/);
+    assert.deepEqual(c.chipLabels(), ['Continue']);
+    await c.click('Continue');
+    assert.equal(c.location.href, '/ui/products/pantry/github');
+  } finally { c.close(); }
+});
+
 test('a stuck check of a repo is no dead end: the chat goes on to a new code or another repo; a running one is waited for', async () => {
   for (const state of ['stuck', 'running'] as const) {
     const registry = new InMemoryProductRegistry();

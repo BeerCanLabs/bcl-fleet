@@ -444,6 +444,9 @@ On a factory, Flo onboards a brand-new product, including the fleet's test produ
 ([skills/onboard-product](../skills/onboard-product/README.md), #202). The portal does not create repos or boards and
 never calls GitHub for it.
 
+Where the factory offers it, the person who saves the product creates the repo with their own GitHub authorization, and Flo is
+started after that ([github-repo-setup.md](github-repo-setup.md)). She finds her mark on the repo and goes on with it as hers.
+
 1. **What Flo is given.** When a brand-new product is saved (or the test product is created, or **Start Flo again**
    is sent), the portal wakes Flo with `product-saved`, the fleet configuration, and an `onboarding` object computed
    from the saved new-product guidelines (`planNewProduct` and `buildSdlcYaml`): `org`, `repoName`, `repo`,

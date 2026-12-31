@@ -48,7 +48,7 @@ import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
 import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, saidBy } from './intake/archie-result.ts';
-import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage } from './ui/intake.ts';
+import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage, repoSetupPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
 import { hashContent, hashDocument } from './approval/content.ts';
@@ -104,6 +104,7 @@ import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, 
 import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
+import { appsOnRepo, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, REPO_RENAMED, repoSetupPath, type RepoToCreate } from './setup/github-repo-setup.ts';
 import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
@@ -141,7 +142,7 @@ interface BillingStoreLike {
 import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion } from './setup/repo-ownership.ts';
 import { maybeOldSkills } from './setup/skill-versions.ts';
-import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck } from './setup/factory-flow.ts';
+import { flowAgentIdFromEnv, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
 import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
@@ -553,6 +554,8 @@ function acceptsGzip(req: IncomingMessage): boolean {
 function signInReturn(url: URL, req: IncomingMessage): { to: string; page: boolean } {
   if (url.pathname === '/') return { to: '/ui/setup', page: true };
   if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) return { to: '/ui/setup?apps=1', page: true };
+  // GitHub's one-time code does not go into a link; the person starts again from the product.
+  if (url.pathname === GITHUB_REPO_CALLBACK_PATH) return { to: '/ui/products', page: true };
   // The map page's own form posts the go to the API; the person returns to the map.
   const go = /^\/api\/products\/([^/]+)\/maps\/([^/]+)\/go$/.exec(url.pathname);
   if (go && isForm(req)) return { to: `/ui/products/${go[1]}/maps/${go[2]}`, page: true };
@@ -1311,6 +1314,7 @@ export function createPortal(deps: PortalDeps) {
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, reads: setupReads, ...factoryFetchOpt }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
+  const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase }) : null;
   const publicOrigin = originOrNone(publicBase);
   const basePath = normalizeBasePath(deps.basePath);
   const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
@@ -1572,6 +1576,8 @@ export function createPortal(deps: PortalDeps) {
        * (docs/guided-setup.md, "A repo is registered only by someone who can write to it"). Until then the product has no
        * repo. A portal with no factory has nobody to ask, and its typed names prove nothing either.
        */
+      const repoSetupOffered = async (by: PortalSession): Promise<boolean> =>
+        Boolean(githubRepoSetup && isFactoryFlowRunner(flowRunner) && await githubRepoSetup.offered(by, settings.new_product.github_org));
       const askForRepos = (registration: RegistrationInput): RegistrationInput =>
         (isFactoryFlowRunner(flowRunner) && registration.kind !== 'new' && registration.repos.length
           ? { ...registration, kind: 'existing', repos: [], reposToProve: registration.repos } : registration);
@@ -1597,7 +1603,13 @@ export function createPortal(deps: PortalDeps) {
         if (teamErrors.length) return { status: 400, body: { error: 'team_not_factory_identity', errors: teamErrors } };
         const product = await deps.registry.register(askForRepos(registration), maxRepos);
         // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
-        if (product.reposToProve?.length) return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product) } };
+        if (product.reposToProve?.length) {
+          return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
+        }
+        // The person creates the repo with their own GitHub authorization, where the factory can do that. Flo starts after it.
+        if (product.kind === 'new' && !product.fleetTest && await repoSetupOffered(signedIn)) {
+          return { status: 201, body: { product, flowRun: null, repoQuestion: null, githubStepUrl: repoSetupPath(product.productId) } };
+        }
         const flowRun = await flowRunner.start({
           product,
           authorization: { principal: signedIn.principal, sessionId: signedIn.id },
@@ -2214,6 +2226,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const plan = planNewProduct(await defaults(), { name: saved.name, scope_id: saved.productId, repo_name: repoName });
             if (!plan.configured) return no(409, 'new_product_not_configured', 'Fleet configuration is not complete, so Flo cannot create a repo yet.');
             if (await claimedByOther(plan.repo!)) return no(409, 'repo_claimed', repoClaimedText(plan.repo!));
+            if (await repoSetupOffered(session)) {
+              if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
+              await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null });
+              const renamed = await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: REPO_RENAMED, startedBy: session.principal });
+              return answer(renamed, { githubStepUrl: repoSetupPath(saved.productId) });
+            }
             // Whether the name is free on GitHub is known when Flo creates the repo; if it is not, she stops again.
             return start(await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null }), false);
           }
@@ -2447,6 +2465,60 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           products,
         }));
       }
+      // A product's repo with the person's own GitHub authorization (docs/github-repo-setup.md).
+      if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (parts[0] === 'ui' && parts[1] === 'products' && parts[2] && parts[3] === 'github' && parts.length === 4)) {
+        const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
+        if (!session) return html(res, 401, signInPage('/ui/products'), noStore);
+        const who = { company: settings.company_name, principal: session.principal, isAdmin: admin };
+        const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
+        const done = isReturn && githubRepoSetup ? await githubRepoSetup.finish(session, { code: url.searchParams.get('code') ?? '', state: url.searchParams.get('state') ?? '' }) : null;
+        const productId = isReturn ? done?.productId : parts[2];
+        const found = productId ? await deps.registry.get(productId) : null;
+        const page = (status: number, view: Omit<Parameters<typeof repoSetupPage>[0], keyof typeof who>) => html(res, status, repoSetupPage({ ...who, ...view }), noStore);
+        if (isReturn && !found) return page(done?.kind === 'problem' ? done.status : 404, { problem: done?.kind === 'problem' ? done.message : 'There is nothing to finish here.' });
+        if (!found) return send(res, 404, { error: 'product_not_found' });
+        if (!isProductMember(found, session.principal)) return html(res, 404, intakeForbiddenPage(who));
+        if (!appSetupFactory) return page(409, { product: found, problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' });
+        const saved = await onPage(withFreshFlowRun(found, session), found);
+        const going = Boolean(saved.flowRun && (isUnfinished(saved.flowRun.state) || saved.flowRun.state === 'unknown'));
+        const startFlo = async () => flowRunner.start({ product: saved, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults() });
+        const toCreate = saved.kind === 'new' && !saved.repos.length;
+        const refusal = toCreate ? repoCreationRefusal(settings, admin) : '';
+        if (done?.kind === 'done') {
+          const on = (r: { result: string } | undefined) => r?.result === 'added' || r?.result === 'already';
+          const left = done.apps.every(on) ? undefined : await appsOnRepo(inspectorFor(req, setupDeadline), done.repo);
+          // Flo knows the repo by its mark and goes on with it, once her app is on it. Before that she would take it for someone else's.
+          const waits = toCreate && !on(done.apps.find((a) => a.name === 'Flo'));
+          const run = toCreate && !going && !refusal && !waits ? await startFlo() : null;
+          return page(200, { product: saved, repo: done.repo, result: done, ...(left ? { apps: left } : {}), ...(run ? { flo: run.state === 'failed' ? run.failure ?? run.progress : '' } : {}), ...(waits ? { floWaits: true } : {}) });
+        }
+        if (done?.kind === 'problem') {
+          // She stops before the repo that is there, and the team is asked whose it is, as when she meets it herself.
+          if (done.repoExists && toCreate && !going && !refusal) await startFlo();
+          return page(done.status, { product: saved, problem: done.message, ...(done.ssoUrl ? { ssoUrl: done.ssoUrl } : {}), ...(done.repoExists ? { decide: true } : {}) });
+        }
+        const plan = toCreate ? onboardingInput(saved, await defaults()) : null;
+        if (plan && !plan.ready) return page(409, { product: saved, problem: 'Fleet configuration is not complete, so no repo can be created yet. A fleet admin completes it.' });
+        const repo = plan?.ready ? plan.repo : saved.repos[0] ?? saved.reposToProve?.[0];
+        if (!repo) return page(409, { product: saved, problem: 'This product has no repo yet.' });
+        if (refusal) return page(403, { product: saved, problem: refusal });
+        const holder = await deps.registry.productForRepo(repo);
+        if (holder && holder.productId !== saved.productId) return page(409, { product: saved, problem: repoClaimedText(repo) });
+        const offered = Boolean(githubRepoSetup && isFactoryFlowRunner(flowRunner) && await onPage(githubRepoSetup.offered(session, repo.split('/')[0]!), false));
+        if (req.method === 'POST') {
+          if (going) return page(409, { product: saved, problem: 'Flo is still working on this product. Try again when she is done.' });
+          const action = isForm(req) ? new URLSearchParams(await rawBody(req)).get('action') : null;
+          if (action === 'flo' && toCreate) { await startFlo(); return redirect(res, `/ui/products/${encodeURIComponent(saved.productId)}`, noStore); }
+          if (action !== 'github' || !offered) return page(409, { product: saved, problem: 'This step is not possible now. Nothing was changed.' });
+          const create: RepoToCreate | undefined = plan?.ready ? {
+            visibility: plan.visibility, description: plan.description, template: plan.template, topics: ['fleet-created', `fleet-made-${repoOwnership.mark(saved.productId)}`],
+          } : undefined;
+          const started = await githubRepoSetup!.start(session, { productId: saved.productId, repo, ...(create ? { create } : {}) });
+          return started.kind === 'go' ? redirect(res, started.url, noStore) : page(started.status, { product: saved, problem: started.message });
+        }
+        const apps = toCreate ? undefined : await appsOnRepo(inspectorFor(req, setupDeadline), repo);
+        return page(200, { product: saved, repo, offered, going, ...(plan?.ready ? { create: { visibility: plan.visibility } } : {}), ...(apps ? { apps } : {}) });
+      }
       if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
         if (!session) return html(res, 401, signInPage(url.pathname));
         const product = await deps.registry.get(parts[2]);
@@ -2468,6 +2540,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             draft: drafts.current(product.productId),
             archieRun: archieRuns.latestForProduct(product.productId),
             factoryArchie: Boolean(archieRunner),
+            repoSetup: Boolean(appSetupFactory),
           }));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {

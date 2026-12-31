@@ -1775,8 +1775,13 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
       progress('saved');
       var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
+      if (r.body && r.body.githubStepUrl && !prove) {
+        say('Saved! ' + a.name + ' is registered. One thing is left: create its repo on GitHub as yourself. Flo then sets up the rest.');
+        return githubStep(r.body.githubStepUrl);
+      }
       var notStarted = run.state === 'failed' && !run.runId;
       say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : notStarted ? '' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
+      if (prove && r.body.githubStepUrl) say('First, the fleet\'s GitHub Apps need to be on the repo:', { links: [{ label: 'Add them on GitHub', url: r.body.githubStepUrl }] });
       var question = r.body && r.body.repoQuestion;
       var saidRun = null;
       var outcome = function (x) {
@@ -1823,6 +1828,11 @@
     return p.then ? p.then() : undefined;
   }
   function renameChip(p, q) { return { label: 'Use another name', go: function () { return askRepoName(p, q); } }; }
+  function githubStep(url) {
+    clearAnswers();
+    chips([{ label: 'Continue', cls: 'primary', go: function () { goTo(url); } }]);
+    return markAsk();
+  }
   function askRepo(p, q) {
     clearAnswers();
     if (q.kind === 'claimed' && p.kind === 'existing') {
@@ -1891,6 +1901,7 @@
         var r = await repoApi(p, { action: 'rename', repoName: v });
         busy = false;
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); markAsk(); return askRepoName(p, q); }
+        if (r.body.githubStepUrl) { say('Okay. Create the repo on GitHub as yourself. Flo then sets up the rest.'); return githubStep(r.body.githubStepUrl); }
         return showRepoRun(p, r.body);
       } });
     markAsk();
