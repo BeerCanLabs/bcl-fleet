@@ -435,7 +435,24 @@ rule. `cicd --create` makes it then, and removes its trigger when it runs after 
 - It runs as the service account `<prefix>-pr`, which may write its own logs and push to the image store `<prefix>-pr`, and
   nothing else. It has no secret and no deploy tool. Images there are deleted after 14 days.
 - Nothing it writes is believed. `preview up` asks Cloud Build for its record of a successful build by that trigger, of that
-  commit, for that pull request, and runs the image by the digest in the record.
+  commit, for that pull request, and runs the image by the digest in the record. The build step hands that digest to Cloud Build
+  (`results.buildStepOutputs`) after its push.
+
+**A version without a `Dockerfile`.** The first pull request of a new product holds only its map, and the `Dockerfile` comes with
+the first story. Every check has to be green before the fleet merges, so on both clouds:
+
+- **The build** ends well, says "There is nothing to build yet" and pushes nothing. With a `Dockerfile`, a build or push that
+  fails still fails the job.
+- **A deleted `Dockerfile` fails the build**: the job looks for one in the version's history. Cloud Build fetches one commit only,
+  so the job asks for the rest first. When that is refused, the build ends well and its log says that the history could not be read.
+- **The deploy job** after a merge, and on AWS after any build, ends well with `status: "skipped"` and "there is nothing to deploy
+  yet". It writes no deployment record, posts nothing and starts nobody. When the last record is of a merge that was deployed, a
+  merge without a `Dockerfile` is a failed deploy, whatever the build could see.
+- **A preview** is left out: `preview up` answers `status: "skipped"` with the reason and exits 0, and `preview sync` lists the pull
+  request under `waiting`. On AWS both say that the image store has no build of it.
+
+A job made by an earlier version fails on such a version until `cicd --create` runs again. A check that failed before stays red: the
+build has to be run again, or the pull request needs a new commit.
 
 To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
 `Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each

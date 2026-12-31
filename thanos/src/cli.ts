@@ -37,7 +37,7 @@ import { ciContext } from './ci-context.ts';
 import { BuildRefused, pushVerifiedImage, readBuild } from './handoff.ts';
 import { fetchDeployment, publishDeployment } from './publish.ts';
 import { assertNoOtherTurn, deployInTurn, turnStore } from './deploy-in-turn.ts';
-import { assertNoPreviews, listPreviews, previewDown, previewSettings, previewSweep, previewSync, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
+import { assertNoPreviews, listPreviews, NoImage, previewDown, previewSettings, previewSweep, previewSync, previewUp, pullClosed, setPreviewSettings } from './previews.ts';
 import { onFactory } from '../../access/factory-addon.ts';
 import { openPortalState } from './portal-state.ts';
 import { assertMayCreate, pushSwitch, switchProblem, ThanosOff } from './switch.ts';
@@ -119,6 +119,14 @@ async function report(r: DeploymentRecord): Promise<number> {
   const wake = r.status === 'failed' ? await startThanos({ ...r, ...(pr ? { pr } : {}), repo }) : undefined;
   out({ ...r, ...(posted && pr ? { pr } : {}), ...(posted ? { pullRequest: posted } : {}), ...(wake ? { thanos: wake } : {}) });
   return r.status === 'deployed' ? 0 : 1;
+}
+
+/** The version has no Dockerfile. Before the first story that is as it should be; once a merge was deployed, it is a failed deploy. */
+async function nothingToDeploy(env: EnvironmentRecord, sha: string, pr?: number): Promise<number> {
+  const last = pr ? undefined : await readDeployment(stateDir, env.product, env.environment);
+  if (last && !last.pr) throw new Error(`this version has no Dockerfile, but ${env.product} was deployed to ${env.environment} before, so the Dockerfile is missing`);
+  out({ product: env.product, environment: env.environment, sha, ...(pr ? { pr } : {}), status: 'skipped', reason: 'there is nothing to deploy yet: this version has no Dockerfile' });
+  return 0;
 }
 
 function minutes(name: string, fallback: number, least: number): number {
@@ -228,8 +236,11 @@ async function main(): Promise<number> {
         return 0;
       }
       deploying = { env, sha: build.sha, pr: build.pr };
-      input = { stateDir, env, sha: build.sha, pr: build.pr, image: await pushVerifiedImage(env, build), allowRealCloud };
+      const image = await pushVerifiedImage(env, build);
+      if (!image) return await nothingToDeploy(env, build.sha, build.pr);
+      input = { stateDir, env, sha: build.sha, pr: build.pr, image, allowRealCloud };
     } else {
+      if (flags.get('no-dockerfile') === true) return await nothingToDeploy(env, need('sha'));
       input = { stateDir, env, sha: need('sha'), pr: flag('pr') ? Number(flag('pr')) : undefined, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud };
     }
     const publish = cmd === 'deploy-build' || flags.get('publish') === true;
@@ -266,7 +277,13 @@ async function main(): Promise<number> {
     if (sub === 'list') { out(await listPreviews(stateDir, env)); return 0; }
     if (sub === 'up') {
       const [pr, sha] = [Number(need('pr')), need('sha')];
-      return report(await previewUp({ stateDir, env, pr, sha, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud, waitMinutes: minutes('wait-minutes', 60, 0), superseded: repo ? () => pullMovedOn(repo, pr, sha) : undefined }));
+      try {
+        return await report(await previewUp({ stateDir, env, pr, sha, buildDir: flag('build-dir') ? resolve(flag('build-dir')!) : undefined, image: flag('image'), allowRealCloud, waitMinutes: minutes('wait-minutes', 60, 0), superseded: repo ? () => pullMovedOn(repo, pr, sha) : undefined }));
+      } catch (e) {
+        if (!(e instanceof NoImage)) throw e;
+        out({ product: env.product, environment: 'pr-' + pr, sha, pr, status: 'skipped', reason: e.message });
+        return 0;
+      }
     }
     if (sub === 'down') { const pr = Number(need('pr')); await previewDown({ stateDir, env, pr, allowRealCloud }); out({ removed: pr }); return 0; }
     if (sub === 'sweep') {

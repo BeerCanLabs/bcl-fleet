@@ -11,7 +11,7 @@ import { cicdStatus, createCicdJob, readCicdJob } from '../src/cicd-job.ts';
 import { gcpCloudBuild, gcpPullBuild } from '../src/cicd.ts';
 import type { Exec, ExecResult } from '../src/exec.ts';
 import { openPulls } from '../src/pr-post.ts';
-import { listPreviews, previewDown, previewEnv, previewSync, previewUp, setPreviewSettings } from '../src/previews.ts';
+import { listPreviews, NoImage, previewDown, previewEnv, previewSync, previewUp, setPreviewSettings } from '../src/previews.ts';
 import { apply, destroy, plan } from '../src/provision.ts';
 import { readDeployment, readInfra, validateEnvironment } from '../src/record.ts';
 import { sharedStore } from '../src/shared-store.ts';
@@ -26,6 +26,8 @@ const env = validateEnvironment({ product: 'notes', cloud: 'gcp', account: 'my-p
 const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', missing: false });
 const no = (stderr: string): ExecResult => ({ code: 1, stdout: '', stderr, missing: false });
 const digestOf = (sha: string) => 'sha256:' + sha[0]!.repeat(64);
+/** What a build step hands to Cloud Build, as its record has it. */
+const said = (s: string) => Buffer.from(s).toString('base64');
 const PULLS = 'us-central1-docker.pkg.dev/my-project-1/bcl-notes-test-pr/app';
 
 function google() {
@@ -336,7 +338,8 @@ test('code nobody has approved is built apart: its own account, its own image st
   assert.match(grants[0]!, /artifacts repositories add-iam-policy-binding bcl-notes-test-pr /);
   assert.ok(g.calls.some((c) => /set-cleanup-policies bcl-notes-test-pr .*--no-dry-run/.test(c)));
   const spec = parse(gcpPullBuild(env));
-  assert.deepEqual([spec.steps.length, spec.images], [1, [`${PULLS}:$COMMIT_SHA`]]);
+  assert.deepEqual([spec.steps.length, spec.images], [1, undefined]);
+  assert.match(spec.steps[0].args[1], new RegExp(`docker push ${PULLS}:\\$COMMIT_SHA `));
   assert.doesNotMatch(gcpPullBuild(env), /secret(Env|Manager)|fleet-state|gcloud|THANOS|tool\.tgz/);
   // An account of its own needs its logging said, in both jobs.
   for (const s of [spec, parse(gcpCloudBuild(env))]) assert.deepEqual(s.options, { logging: 'CLOUD_LOGGING_ONLY' });
@@ -347,6 +350,7 @@ test('only Cloud Build\'s own record of this trigger, commit and pull request is
   const { dir, g } = await ready();
   const wrong: object[] = [
     { buildTriggerId: 'another' }, { status: 'FAILURE' }, { substitutions: { COMMIT_SHA: B, _PR_NUMBER: '7' } }, { substitutions: { COMMIT_SHA: A, _PR_NUMBER: '8' } },
+    { results: { buildStepOutputs: [said(`us-central1-docker.pkg.dev/other/x/app@${digestOf(A)}`)] } }, { results: { buildStepOutputs: [said(`${PULLS}@latest`)] } },
     { results: { images: [{ name: 'us-central1-docker.pkg.dev/other/x/app:' + A, digest: digestOf(A) }] } }, { results: { images: [{ name: `${PULLS}:${A}`, digest: 'latest' }] } }, { results: {} },
   ];
   for (const over of wrong) {
@@ -355,6 +359,16 @@ test('only Cloud Build\'s own record of this trigger, commit and pull request is
     await assert.rejects(previewUp({ stateDir: dir, env, pr: 7, sha: A, ...real }, g.exec), /no finished build/, JSON.stringify(over));
   }
   assert.deepEqual(await listPreviews(dir, env, g.exec), [], 'and no place was taken');
+});
+
+test('a pull request without a Dockerfile gets no preview, which is said and is no failure', async () => {
+  const { dir, g } = await ready();
+  g.built(7, A, { results: { buildStepOutputs: [said('no-dockerfile\n')] } });
+  g.built(8, B, { results: { buildStepOutputs: [said(`${PULLS}@${digestOf(B)}\n`)] } });
+  const r = await sync(dir, g, [{ pr: 7, sha: A }, { pr: 8, sha: B }]);
+  assert.deepEqual([r.failed, r.waiting, r.created.map((d) => [d.pr, d.status])], [[], [{ pr: 7, reason: 'pull request #7 has nothing to preview: aaaaaaaaaaaa has no Dockerfile' }], [[8, 'deployed']]]);
+  assert.equal(g.running.get('bcl-notes-pr-8')!.image, `${PULLS}@${digestOf(B)}`);
+  await assert.rejects(previewUp({ stateDir: dir, env, pr: 7, sha: A, ...real }, g.exec), NoImage);
 });
 
 test('one preview that fails halfway keeps its place and does not stop the others; it is removed when its pull request closes', async () => {

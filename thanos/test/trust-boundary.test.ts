@@ -125,7 +125,7 @@ test('build images are pinned by digest and downloads are checked against a chec
   for (const p of projects(f)) assert.match(p.environment.image, /@sha256:[0-9a-f]{64}$/, p.name);
   const g = gcpCloudBuild(gcp(), undefined, 'example-org/notes', github);
   const images = [...g.matchAll(/^\s+- name: (\S+)/gm)].map((m) => m[1]!);
-  assert.ok(images.length >= 4);
+  assert.equal(images.length, 3, 'one step each to build and push, to fetch the records and to deploy');
   for (const i of images) assert.match(i, /@sha256:[0-9a-f]{64}$/);
   for (const spec of [awsBuildspec(aws()), g]) {
     const downloads = (spec.match(/https:\/\/(nodejs|github)\.\S+/g) ?? []).length;
@@ -141,7 +141,7 @@ test('the deploy jobs run a pinned deploy tool from outside the checkout, and st
   assert.match(g, /node \/bcl\/tool\/thanos\/cli\.ts deploy /);
   assert.doesNotMatch(g, /\.bcl-fleet-state/, 'state is on a volume, not in /workspace');
   assert.doesNotMatch(g, /-fleet-state \S|rsync -r gs:\/\/\S+-fleet-state /, 'only the environment records are copied');
-  const buildStep = g.split(/\n {2}- name: /).find((s) => s.includes("'build', '-t'"))!;
+  const buildStep = g.split(/\n {2}- name: /).find((s) => s.includes('docker build -t'))!;
   assert.doesNotMatch(buildStep, /volumes|secretEnv/);
   const a = awsBuildspec(aws());
   assert.doesNotMatch(a, /docker build|node bcl-fleet\//);
