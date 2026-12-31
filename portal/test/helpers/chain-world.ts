@@ -1,11 +1,9 @@
 // The way from a person's go to the first story, with everything real but GitHub, the factory and the models: the portal's
 // server, the skills' tools, and agents that do only what a tool's answer or a message says. A wake is a message in a queue.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { InMemoryConfigStore } from '../../src/config/store.ts';
 import { FactorySignIn } from '../../src/factory-signin.ts';
 import { DraftStore } from '../../src/intake/drafts.ts';
@@ -19,6 +17,7 @@ import { FakeGitHub } from './fake-github.ts';
 import { freePort } from './free-port.ts';
 import type { TeamsFactory } from './teams-factory.ts';
 import { saveWithProvenRepo } from './proven-repo.ts';
+import { skillTool } from './skill-tool.ts';
 import { wokenWith } from './woken-with.ts';
 
 type Json = Record<string, any>;
@@ -337,15 +336,7 @@ export class ChainWorld {
   private async call(agent: string, skill: string, name: string, args: Json, runId: string): Promise<Json> {
     const env = this.gateway.run(`acme-${agent}`, runId);
     this.github.tokens.set(env.FACTORY_RUN_TOKEN, { login: `acme-${agent}[bot]`, type: 'Bot' });
-    // Everything here is plain http, and Python would read all of the computer's certificates for each request: half the time of a call.
-    const child = spawn('python3', [fileURLToPath(new URL('run-skill-tool.py', import.meta.url)), skill, ENTRY[skill]!, name], {
-      env: { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },
-    });
-    let out = '', err = '';
-    child.stdout.on('data', (c) => { out += c; });
-    child.stderr.on('data', (c) => { err += c; });
-    child.stdin.end(JSON.stringify(args));
-    const code = await new Promise((r) => child.on('close', r));
+    const { code, out, err } = await skillTool([skill, ENTRY[skill]!, name], { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null', ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) }, JSON.stringify(args));
     assert.equal(code, 0, `${name}: ${err}`);
     assert.ok(out.length < 20_000 || says(name), `the factory cuts an answer of ${out.length} characters (${name})`);
     try { return JSON.parse(out) as Json; } catch { return { text: out }; }
