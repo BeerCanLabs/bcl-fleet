@@ -243,7 +243,7 @@ export class ProductTeams implements TeamSource {
       if (code !== 'team_id_used' && code !== 'team_exists') break;
       if (code === 'team_id_used') await this.o.send(sessionId, 'DELETE', `${this.path}/teams/${next}`);
       id = '';
-      had = workspaces = undefined;
+      ({ had, workspaces } = {} as { had?: typeof had; workspaces?: typeof workspaces });
     }
     const took = Boolean(answer && done(answer));
     // Some refusals are not a product's problem. That the factory still has who left, or not who came, is one.
