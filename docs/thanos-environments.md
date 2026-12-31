@@ -425,17 +425,25 @@ test data.
 **Google Cloud** has one job. It runs only for pushes to the configured branch, so everything it builds is merged, and
 its build may share a machine with the deploy role. It follows the same rules for the deploy tool (pinned copy,
 checksum, outside the checkout), for images and for downloads. State and the tool are on a volume, `/bcl`, not in
-`/workspace`, which is the Docker build context. It never runs for a pull request.
+`/workspace`, which is the Docker build context. It never runs for another branch or a pull request.
 
 Pull requests are built on Google Cloud only when previews are on (section 5b), by a job of their own that holds to the same
 rule. `cicd --create` makes it then, and removes its trigger when it runs after previews were turned off:
 
-- The trigger `<prefix>-pr` builds pull requests to the configured branch. One from an outside contributor waits for a comment
-  by someone with write access. Its commands are held by the trigger, not read from the repository.
+- The trigger `<prefix>-branch` builds every push to a branch of the repository itself, except the configured branch. Pushing there needs
+  write access, so what the fleet's apps and the team push is built at once, in a private and in a public repository. The check is on
+  the commit, so the pull request shows it. Its commands are held by the trigger, not read from the repository.
+- **A pull request from a fork is not built**: no trigger acts on pull requests. It has no check from this job and no preview. To
+  test one, someone with write access reads it and pushes its commits to a branch of the repository.
+- Until version 0.45.1 the trigger was `<prefix>-pr` and acted on pull requests. Google held each one of a GitHub App, which it does not
+  count as a collaborator, until a person wrote `/gcbrun`. `cicd --create` makes the new trigger first and then removes that one;
+  `--status` says `outdated` until then. The name of the check changes with it: a branch rule that requires the old name needs the new one.
+- A branch is built also when it has no pull request, at each push and when it is made. A build stops after 30 minutes at most, and
+  its image goes after 14 days. A build costs machine time only; a preview is made for an open pull request, never for a branch.
 - It runs as the service account `<prefix>-pr`, which may write its own logs and push to the image store `<prefix>-pr`, and
   nothing else. It has no secret and no deploy tool. Images there are deleted after 14 days.
 - Nothing it writes is believed. `preview up` asks Cloud Build for its record of a successful build by that trigger, of that
-  commit, for that pull request, and runs the image by the digest in the record. The build step hands that digest to Cloud Build
+  commit, and runs the image by the digest in the record. The build step hands that digest to Cloud Build
   (`results.buildStepOutputs`) after its push.
 
 **A version without a `Dockerfile`.** The first pull request of a new product holds only its map, and the `Dockerfile` comes with
@@ -465,7 +473,7 @@ with a credential that may also manage EventBridge rules. It turns the
 existing project into the deploy job, and creates the build job, the rule and the new webhook. The repository,
 branch and GitHub App are kept from the record; if the state directory has no `cicd/<product>/job.json`, give `--repo`,
 `--branch` and the GitHub flags again. Run `thanos apply` once to add the rule that deletes build output after 7 days, and to limit the task execution role.
-On GCP the same command updates the trigger in place. If it names an earlier build service account that the job no
+On GCP the same command replaces what the trigger of that name does, as a whole. If it names an earlier build service account that the job no
 longer uses, remove the roles that account was given.
 
 ### 4b. The deploy record on the pull request (GA gap 6)

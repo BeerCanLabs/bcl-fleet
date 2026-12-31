@@ -111,7 +111,7 @@ serves many repositories, each linked by a command. Not confirmed by them:
 - that Google refuses a second private connection in a network, which is why there is one for all
 - the value of `actor_id` when an app starts a job, and the form of `job_workflow_ref` for a tag
 - whether the role on the connection also lets the jobs read the code of repositories the app reaches
-- that the role on the connection alone is enough to link a repository, and that builds of pull requests there still name the number of the pull request
-  (`_PR_NUMBER`), without which no preview is made
+- that the role on the connection alone is enough to link a repository, and that a trigger for every branch but one builds a push of the fleet's
+  apps at once, shows its check on the pull request, and builds nothing when a branch is deleted
 - that Cloud Build's own account needs the role in step 5, which it uses to keep the connection's token
 - that GitHub's machines have `gcloud`. The job prints its version, and stops when it is missing

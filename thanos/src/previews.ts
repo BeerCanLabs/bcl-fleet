@@ -105,14 +105,14 @@ export interface PreviewUpInput extends PreviewInput {
 }
 
 /**
- * The image Cloud Build made of this commit of this pull request, by digest. Only Cloud Build's own record is believed: the
- * job that runs a pull request's code can write to its image store, but not to that record.
+ * The image Cloud Build made of this commit, by digest. Only Cloud Build's own record is believed: the job that runs a pull request's code can write to
+ * its image store, but not to that record. Branches are built, so the record names no pull request.
  */
 async function pullBuildImage(env: EnvironmentRecord, region: string, pr: number, sha: string, exec: Exec): Promise<string> {
   const c = await resolveCredentialAsync('gcp', env.credentialRef);
   if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
   const g = (args: string[]) => exec('gcloud', [...args, '--region', region, '--project', env.account, '--format=json', ...c.args], { env: credentialChildEnv(c) });
-  const name = cicdNames(env).gcpPullTrigger;
+  const name = cicdNames(env).gcpBranchTrigger;
   const t = await g(['builds', 'triggers', 'describe', name]);
   let trigger: { id?: string } | undefined;
   try { trigger = JSON.parse(t.stdout) as typeof trigger; } catch { /* reported below */ }
@@ -124,14 +124,14 @@ async function pullBuildImage(env: EnvironmentRecord, region: string, pr: number
   if (b.code !== 0 || !Array.isArray(builds)) throw new Error('the builds of pull requests could not be read: ' + (b.stderr.trim().split('\n').pop() ?? ''));
   const image = pullImage(env);
   for (const x of builds) {
-    if (x.buildTriggerId !== trigger.id || x.status !== 'SUCCESS' || x.substitutions?.COMMIT_SHA !== sha || x.substitutions._PR_NUMBER !== String(pr)) continue;
+    if (x.buildTriggerId !== trigger.id || x.status !== 'SUCCESS' || x.substitutions?.COMMIT_SHA !== sha) continue;
     // A build of an earlier trigger has its digest in `images`; now the build step says it (gcpPullBuild).
     const said = Buffer.from(x.results?.buildStepOutputs?.[0] ?? '', 'base64').toString('utf8').trim();
     if (said === NO_IMAGE) throw new NoImage(`pull request #${pr} has nothing to preview: ${sha.slice(0, 12)} has no Dockerfile`);
     const digest = said.startsWith(image + '@') ? said.slice(image.length + 1) : x.results?.images?.find((i) => i.name === `${image}:${sha}`)?.digest;
     if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) return `${image}@${digest}`;
   }
-  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet`);
+  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet; one from a fork gets none`);
 }
 
 /** The version gets no preview now, and nothing is wrong: it is not built yet, every place is taken, or it is not wanted any more. */

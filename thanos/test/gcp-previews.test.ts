@@ -2,7 +2,7 @@
 // what Terraform makes, what runs, what Cloud Build built and what is in the buckets, so what is left over shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -36,11 +36,11 @@ function google() {
   /** Everything Terraform made and has not destroyed, by the name of its state bucket. */
   const made = new Map<string, string[]>();
   const running = new Map<string, { labels: Record<string, string>; image: string; sha?: string }>();
-  const triggers = new Map<string, string[]>();
+  const triggers = new Map<string, any>();
   const accounts = new Set<string>();
   const builds: object[] = [];
   const calls: string[] = [];
-  const state = { failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[], unanswered: '', denied: false, refuseLink: false };
+  const state = { failImport: '', failApply: '', failDestroy: '', failTriggerDelete: false, connected: false, peered: [] as string[], unanswered: '', denied: false, refuseLink: false };
   const linked = new Map<string, string>();
   const where = new Map<string, string>();
   let gen = 0;
@@ -87,9 +87,13 @@ function google() {
     if (a.startsWith('builds repositories describe')) return linked.has(args[3]!) ? ok('{}') : no('NOT_FOUND');
     if (a.startsWith('builds repositories create')) { linked.set(args[3]!, opt('--remote-uri')); return ok(); }
     if (a.startsWith('builds triggers describe')) return triggers.has(args[3]!) && where.get(args[3]!) === opt('--region') ? ok(JSON.stringify({ id: 'id-of-' + args[3] })) : no('NOT_FOUND');
-    if (a.startsWith('builds triggers create github')) { triggers.set(opt('--name'), args); where.set(opt('--name'), opt('--region')); return ok(); }
+    if (a.startsWith('builds triggers import')) {
+      const t = parse(readFileSync(opt('--source'), 'utf8'));
+      if (state.failImport === t.name) return no('INVALID_ARGUMENT');
+      triggers.set(t.name, t); where.set(t.name, opt('--region')); return ok();
+    }
     if (a.startsWith('builds triggers delete') && state.failTriggerDelete) return no('PERMISSION_DENIED');
-    if (a.startsWith('builds triggers delete')) { triggers.delete(args[3]!); return ok(); }
+    if (a.startsWith('builds triggers delete')) return triggers.delete(args[3]!) ? ok() : no('NOT_FOUND: Requested entity was not found.');
     if (a.startsWith('builds list')) return ok(JSON.stringify(builds));
     if (a.startsWith('iam service-accounts create')) { accounts.add(args[3]!); return ok(); }
     if (a.startsWith('iam service-accounts describe')) return accounts.has(args[3]!.split('@')[0]!) ? ok() : no('NOT_FOUND');
@@ -97,7 +101,7 @@ function google() {
     return ok('{}');
   };
   /** Cloud Build's record of a finished pull request build. */
-  const built = (pr: number, sha: string, over: object = {}) => builds.push({ buildTriggerId: 'id-of-bcl-notes-test-pr', status: 'SUCCESS', substitutions: { COMMIT_SHA: sha, _PR_NUMBER: String(pr) }, results: { images: [{ name: `${PULLS}:${sha}`, digest: digestOf(sha) }] }, ...over });
+  const built = (pr: number, sha: string, over: object = {}) => builds.push({ buildTriggerId: 'id-of-bcl-notes-test-branch', status: 'SUCCESS', substitutions: { COMMIT_SHA: sha, BRANCH_NAME: 'branch-of-' + pr }, results: { images: [{ name: `${PULLS}:${sha}`, digest: digestOf(sha) }] }, ...over });
   return { exec, linked, buckets, objects, made, running, triggers, builds, built, calls, state };
 }
 
@@ -210,7 +214,7 @@ test('off is the default: nothing is built or created, and turning previews off 
   assert.equal((await cicdStatus(dir, env, g.exec)).status, 'outdated');
   g.state.failTriggerDelete = true;
   const kept = await createCicdJob(dir, env, { ...real }, g.exec);
-  assert.deepEqual([kept.status, kept.job!.buildJob], ['failed', 'bcl-notes-test-pr'], 'a job that could not be removed is not forgotten');
+  assert.deepEqual([kept.status, kept.job!.buildJob], ['failed', 'bcl-notes-test-branch'], 'a job that could not be removed is not forgotten');
   g.state.failTriggerDelete = false;
   const r = await createCicdJob(dir, env, { ...real }, g.exec);
   assert.deepEqual([[...g.triggers.keys()], r.job!.buildJob], [['bcl-notes-test-deploy'], undefined]);
@@ -228,7 +232,8 @@ test('with the project\'s one connection to GitHub, Thanos links the repository 
   const [[id, uri]] = [...g.linked] as [[string, string]];
   assert.match(id, /^[a-z0-9-]+-[0-9a-f]{8}$/);
   assert.equal(uri, `https://github.com/${REPO}.git`);
-  for (const t of g.triggers.values()) assert.match(t.join(' '), new RegExp(`--repository projects/my-project-1/locations/us-central1/connections/bcl-fleet/repositories/${id} --region us-central1 `));
+  for (const t of g.triggers.values()) assert.deepEqual([t.repositoryEventConfig.repository, t.github], [`projects/my-project-1/locations/us-central1/connections/bcl-fleet/repositories/${id}`, undefined]);
+  assert.ok(g.calls.filter((c) => c.includes('builds triggers import')).every((c) => c.includes('--region us-central1 ')));
   assert.equal((await cicdStatus(dir, env, g.exec)).status, 'exists');
   g.built(7, A);
   assert.equal((await answering(g, () => previewUp({ stateDir: dir, env, pr: 7, sha: A, ...real }, g.exec))).status, 'deployed');
@@ -238,7 +243,7 @@ test('with the project\'s one connection to GitHub, Thanos links the repository 
   // Turned off: the trigger is removed where it is.
   await setPreviewSettings(dir, 'notes', { enabled: false });
   await createCicdJob(dir, env, { ...real }, g.exec);
-  assert.ok(g.calls.some((c) => /triggers delete bcl-notes-test-pr --region us-central1/.test(c)));
+  assert.ok(g.calls.some((c) => /triggers delete bcl-notes-test-branch --region us-central1/.test(c)));
 });
 
 test('a project has one private connection for databases: a product uses the one that is there, and keeps its own', async () => {
@@ -275,11 +280,11 @@ test('when Google does not answer, nothing about the triggers is changed or forg
     assert.equal(r.status, 'failed');
     assert.match(r.detail, /could not look for .*503/);
     const kept = (await readCicdJob(dir, 'notes'))!;
-    assert.deepEqual([kept.triggerRegion, kept.buildJob, g.triggers.size], ['us-central1', 'bcl-notes-test-pr', 2]);
+    assert.deepEqual([kept.triggerRegion, kept.buildJob, g.triggers.size], ['us-central1', 'bcl-notes-test-branch', 2]);
   }
   g.state.unanswered = '';
   assert.equal((await createCicdJob(dir, env, { ...real }, g.exec)).status, 'updated');
-  assert.equal(g.triggers.has('bcl-notes-test-pr'), false, 'removed in its region');
+  assert.equal(g.triggers.has('bcl-notes-test-branch'), false, 'removed in its region');
   g.state.connected = false;
   assert.match((await createCicdJob(dir, env, { ...real }, g.exec)).detail, /is gone or may not be read: NOT_FOUND/);
   g.state.unanswered = 'services vpc-peerings list';
@@ -292,7 +297,7 @@ test('a repository Google does not let Thanos link is named with the reason', as
   const g = google();
   g.state.connected = g.state.refuseLink = true;
   await apply(dir, env, real, g.exec);
-  const exec: Exec = async (cmd, args, o) => args.slice(0, 3).join(' ') === 'builds triggers create' ? { code: 1, stdout: '', stderr: 'INVALID_ARGUMENT', missing: false } : g.exec(cmd, args, o);
+  const exec: Exec = async (cmd, args, o) => args.slice(0, 3).join(' ') === 'builds triggers import' ? { code: 1, stdout: '', stderr: 'INVALID_ARGUMENT', missing: false } : g.exec(cmd, args, o);
   const r = await createCicdJob(dir, env, { repo: REPO, ...real }, exec);
   assert.equal(r.status, 'failed');
   assert.match(r.job!.notes!.join(' '), /not created: INVALID_ARGUMENT \(could not link .*linked under another name\)/);
@@ -328,11 +333,14 @@ test('a trigger of a repository that was connected by hand stays where it is whe
   assert.deepEqual([again.status, again.job!.triggerRegion, g.linked.size], ['updated', undefined, 0]);
 });
 
-test('code nobody has approved is built apart: its own account, its own image store, no secret, and forks wait for a maintainer', async () => {
+test('code nobody has approved is built apart: its own account, its own image store, no secret, and only what is pushed to the repository itself', async () => {
   const { g, dir } = await ready();
-  const t = g.triggers.get('bcl-notes-test-pr')!.join(' ');
-  assert.match(t, /--pull-request-pattern \^main\$ --comment-control COMMENTS_ENABLED_FOR_EXTERNAL_CONTRIBUTORS_ONLY .*--service-account projects\/my-project-1\/serviceAccounts\/bcl-notes-test-pr@my-project-1\.iam/);
-  assert.doesNotMatch(g.triggers.get('bcl-notes-test-deploy')!.join(' '), /pull-request/);
+  const [branches, main] = ['branch', 'deploy'].map((x) => g.triggers.get('bcl-notes-test-' + x)!);
+  // A push needs write access. No trigger acts on a pull request, so one from a fork is not built and waits for nobody.
+  assert.deepEqual(branches.github, { owner: 'example-org', name: 'notes', push: { branch: '^main$', invertRegex: true } });
+  assert.deepEqual(main.github, { owner: 'example-org', name: 'notes', push: { branch: '^main$' } });
+  assert.equal(branches.serviceAccount, 'projects/my-project-1/serviceAccounts/bcl-notes-test-pr@my-project-1.iam.gserviceaccount.com');
+  assert.deepEqual([branches.build, main.build.images], [parse(gcpPullBuild(env)), undefined]);
   const grants = g.calls.filter((c) => c.includes('add-iam-policy-binding') && c.includes('bcl-notes-test-pr@'));
   assert.deepEqual(grants.map((c) => /--role (\S+)/.exec(c)![1]), ['roles/artifactregistry.writer', 'roles/logging.logWriter']);
   assert.match(grants[0]!, /artifacts repositories add-iam-policy-binding bcl-notes-test-pr /);
@@ -343,13 +351,36 @@ test('code nobody has approved is built apart: its own account, its own image st
   assert.doesNotMatch(gcpPullBuild(env), /secret(Env|Manager)|fleet-state|gcloud|THANOS|tool\.tgz/);
   // An account of its own needs its logging said, in both jobs.
   for (const s of [spec, parse(gcpCloudBuild(env))]) assert.deepEqual(s.options, { logging: 'CLOUD_LOGGING_ONLY' });
-  assert.deepEqual([(await readCicdJob(dir, 'notes'))!.buildJob, (await readCicdJob(dir, 'notes'))!.buildIdentity], ['bcl-notes-test-pr', 'bcl-notes-test-pr@my-project-1.iam.gserviceaccount.com']);
+  assert.deepEqual([(await readCicdJob(dir, 'notes'))!.buildJob, (await readCicdJob(dir, 'notes'))!.buildIdentity], ['bcl-notes-test-branch', 'bcl-notes-test-pr@my-project-1.iam.gserviceaccount.com']);
 });
 
-test('only Cloud Build\'s own record of this trigger, commit and pull request is believed', async () => {
+test('the trigger for pull requests of an earlier version is replaced, and goes only when the new one is there', async () => {
+  const { g, dir } = await ready();
+  const [OLD, NEW] = ['bcl-notes-test-pr', 'bcl-notes-test-branch'];
+  const file = join(dir, 'cicd/notes/job.json');
+  // As the earlier version left it.
+  g.triggers.delete(NEW); g.triggers.set(OLD, {});
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), buildJob: OLD }));
+  const status = await cicdStatus(dir, env, g.exec);
+  assert.deepEqual([status.status, /waits for a comment by a person; run thanos cicd --create/.test(status.detail)], ['outdated', true]);
+
+  g.state.failImport = NEW;
+  const failed = await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.deepEqual([failed.status, failed.job!.buildJob, g.triggers.has(OLD)], ['failed', OLD, true]);
+  g.state.failImport = ''; g.state.failTriggerDelete = true;
+  const both = await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.deepEqual([both.status, both.job!.buildJob, g.triggers.has(OLD), g.triggers.has(NEW)], ['failed', NEW, true, true]);
+  assert.match(both.job!.notes!.join(' '), /bcl-notes-test-pr not updated: it could not be removed: PERMISSION_DENIED/);
+  g.state.failTriggerDelete = false;
+  const done = await createCicdJob(dir, env, { ...real }, g.exec);
+  assert.deepEqual([done.status, done.job!.buildJob, g.triggers.has(OLD), g.triggers.has(NEW)], ['updated', NEW, false, true]);
+  assert.equal((await cicdStatus(dir, env, g.exec)).status, 'exists');
+});
+
+test('only Cloud Build\'s own record of this trigger and commit is believed', async () => {
   const { dir, g } = await ready();
   const wrong: object[] = [
-    { buildTriggerId: 'another' }, { status: 'FAILURE' }, { substitutions: { COMMIT_SHA: B, _PR_NUMBER: '7' } }, { substitutions: { COMMIT_SHA: A, _PR_NUMBER: '8' } },
+    { buildTriggerId: 'another' }, { status: 'FAILURE' }, { substitutions: { COMMIT_SHA: B } }, { substitutions: {} },
     { results: { buildStepOutputs: [said(`us-central1-docker.pkg.dev/other/x/app@${digestOf(A)}`)] } }, { results: { buildStepOutputs: [said(`${PULLS}@latest`)] } },
     { results: { images: [{ name: 'us-central1-docker.pkg.dev/other/x/app:' + A, digest: digestOf(A) }] } }, { results: { images: [{ name: `${PULLS}:${A}`, digest: 'latest' }] } }, { results: {} },
   ];

@@ -151,11 +151,14 @@ test('the deploy jobs run a pinned deploy tool from outside the checkout, and st
 test('GCP: the trigger only deploys the configured branch, also after it is changed', async () => {
   const calls: string[][] = [];
   const exec: Exec = async (_c, args) => { calls.push(args); return args[0] === 'auth' ? ok('fake@example.com') : ok('x'); };
-  const r = await createCicdJob(tmp(), gcp(), { repo: 'example-org/notes', branch: 'stable', allowRealCloud: true }, exec);
+  const dir = tmp();
+  const r = await createCicdJob(dir, gcp(), { repo: 'example-org/notes', branch: 'stable', allowRealCloud: true }, exec);
   assert.equal(r.status, 'updated', r.detail);
-  const up = calls.find((c) => c[0] === 'builds' && c[2] === 'update')!;
-  assert.equal(up[up.indexOf('--branch-pattern') + 1], '^stable$');
-  assert.ok(!calls.some((c) => c.join(' ').includes('--pull-request-pattern')));
+  const up = calls.filter((c) => c[0] === 'builds' && c[2] === 'import');
+  assert.equal(up.length, 1);
+  const trigger = readFileSync(up[0]![up[0]!.indexOf('--source') + 1]!, 'utf8');
+  assert.match(trigger, /\n  push:\n    branch: '\^stable\$'\nbuild:/);
+  assert.doesNotMatch(trigger, /pullRequest|invertRegex/);
 });
 
 test('local: the deployed app and its dependency install get an allow-list of variables, never the environment Thanos runs in', async () => {

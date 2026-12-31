@@ -2,7 +2,7 @@
 // Independent review of PR #124: regression tests for the defects it found.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -28,7 +28,7 @@ test('review #124: the CodeBuild role can list and describe the tasks and read t
   assert.ok(!policy.includes('ec2:CreateNetworkInterface'));
 });
 
-test('review #124: GCP trigger uses the local generated file (--inline-config); a trigger or webhook that cannot be created is reported failed; status reports a missing trigger', async () => {
+test('review #124: GCP trigger uses the local generated file, not one of the repository; a trigger or webhook that cannot be created is reported failed; status reports a missing trigger', async () => {
   const dir = tmp();
   const gcp = envOf({ product: 'notes', cloud: 'gcp', account: 'my-project-1', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default' });
   const calls: string[] = [];
@@ -43,8 +43,8 @@ test('review #124: GCP trigger uses the local generated file (--inline-config); 
   };
   const ok = await createCicdJob(dir, gcp, { repo: 'example-org/notes', allowRealCloud: true }, fake);
   assert.equal(ok.status, 'created', ok.detail);
-  assert.ok(calls.some((c) => c.includes('--inline-config')), calls.join('\n'));
-  assert.ok(!calls.some((c) => c.includes('--build-config')));
+  assert.ok(calls.some((c) => c.startsWith('builds triggers import --source ' + dir)), calls.join('\n'));
+  assert.doesNotMatch(readFileSync(join(dir, 'cicd/notes/trigger-bcl-notes-test-deploy.yaml'), 'utf8'), /filename:|gitFileSource:/);
   triggerFails = true;
   const bad = await createCicdJob(dir, gcp, { repo: 'example-org/notes', allowRealCloud: true }, fake);
   assert.equal(bad.status, 'failed', bad.detail);
