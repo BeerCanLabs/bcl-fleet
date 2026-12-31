@@ -53,11 +53,13 @@ export interface NewProductPlan {
 const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const CREDENTIAL_KEYS = ['token', 'privateKey', 'private_key', 'pat', 'apiKey', 'api_key', 'installationToken', 'githubToken'];
 
+/** The repo name the naming rule gives, in lowercase: many organizations refuse a capital letter in a new repo's name. */
 export function expandRepoName(rule: string, vars: { scope_id: string; name: string }): string {
   return String(rule)
     .split('{scope_id}').join(vars.scope_id)
     .split('{name}').join(vars.name)
-    .replace(/[^A-Za-z0-9_.-]+/g, '-')
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 100);
 }

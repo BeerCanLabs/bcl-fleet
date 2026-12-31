@@ -380,7 +380,7 @@
 
   // Plain words for each rule, with an example for a product named "Widget Shop" (ID widget-shop). Never a raw rule.
   function repoExample(rule) {
-    return expand(rule, 'widget-shop', 'Widget Shop').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
+    return expand(rule, 'widget-shop', 'Widget Shop').toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '');
   }
   function repoRuleText(rule) {
     if (!rule) return '(not set)';
