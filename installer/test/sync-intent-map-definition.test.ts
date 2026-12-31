@@ -5,7 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFINITION_VERSION, REPO_ROOT } from '../src/definition.ts';
+import { DEFINITION_VERSION, INTENT_MAP_SKILL, REPO_ROOT } from '../src/definition.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
 const PUBLISHED = join('installer', 'artifacts', `fleet-definition-${DEFINITION_VERSION}.json`);
@@ -20,18 +20,23 @@ function fleetCopy(): string {
   return fleet;
 }
 
-/** A local clone of the vendored skill, whose main has one newer commit that sets the skill version. */
+/** The package versions of the two commits of localSource: from their times, whatever the skill calls itself. */
+const HEAD_VERSION = '3.20270102.3040501';
+const NEWER_VERSION = '3.20270102.3040601';
+const at = (time: string) => ({ ...gitEnv, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time });
+
+/** A local clone of the vendored skill, whose main has one newer commit that sets the skill's own label. */
 function localSource(version: string): { dir: string; head: string; newer: string } {
   const dir = mkdtempSync(join(tmpdir(), 'sync-def-src-'));
   execFileSync('git', ['init', '-q', '-b', 'main', dir]);
   cpSync(join(REPO_ROOT, 'skills', 'intent-map'), dir, { recursive: true });
   rmSync(join(dir, 'SOURCE.md'));
   execFileSync('git', ['-C', dir, 'add', '-A'], { env: gitEnv });
-  execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'vendored'], { env: gitEnv });
+  execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'vendored'], { env: at('2027-01-02T03:04:05Z') });
   const head = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const yaml = join(dir, SKILL_YAML);
   writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^version: .*$/m, `version: ${version}`) + '# newer commit\n');
-  execFileSync('git', ['-C', dir, 'commit', '-q', '-am', `version ${version}`], { env: gitEnv });
+  execFileSync('git', ['-C', dir, 'commit', '-q', '-am', `version ${version}`], { env: at('2027-01-02T03:04:06Z') });
   const newer = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   return { dir, head, newer };
 }
@@ -74,29 +79,34 @@ test('the repository as committed: the published definition agrees with the vend
   assert.equal(publishedMatchesBuilder(REPO_ROOT), true);
 });
 
-test('syncing to a newer intent map that bumps its version also updates the published fleet definition', () => {
+test('syncing to a newer intent map also updates the published fleet definition', () => {
   const fleet = fleetCopy();
   const src = localSource('3.1.0');
   const before = published(fleet).bclFleetCommit;
   const r = sync(fleet, src.dir);
   assert.equal(r.status, 0, r.out);
   assert.match(readFileSync(join(fleet, 'skills', 'intent-map', 'SOURCE.md'), 'utf8'), new RegExp(`intent-map at ${src.newer.slice(0, 7)}`));
-  assert.match(readFileSync(join(fleet, 'installer', 'src', 'definition.ts'), 'utf8'), /INTENT_MAP_SKILL = \{ id: 'intent-map', version: '3\.1\.0'/);
-  assert.match(readFileSync(join(fleet, 'factory', 'intent-map', 'skill.yaml'), 'utf8'), /^version: 3\.1\.0$/m);
-  assert.equal(publishedIntentMap(fleet), '3.1.0');
+  assert.ok(readFileSync(join(fleet, 'installer', 'src', 'definition.ts'), 'utf8').includes(`INTENT_MAP_SKILL = { id: 'intent-map', version: '${NEWER_VERSION}'`));
+  const manifest = readFileSync(join(fleet, 'factory', 'intent-map', 'skill.yaml'), 'utf8').split('\n');
+  assert.ok(manifest.includes(`version: ${NEWER_VERSION}`));
+  assert.ok(manifest.includes('# Upstream label: 3.1.0'), 'what the skill calls itself stays readable');
+  assert.equal(publishedIntentMap(fleet), NEWER_VERSION);
   assert.equal(published(fleet).bclFleetCommit, before, 'bclFleetCommit is kept');
   assert.equal(publishedMatchesBuilder(fleet), true, 'the published definition matches the builder');
   const check = sync(fleet, src.dir, '--check');
   assert.equal(check.status, 0, check.out);
 });
 
-test('syncing to a newer intent map with the same version leaves the published fleet definition as it was', () => {
+test('a newer commit under the same label gets a higher version of its own', () => {
   const fleet = fleetCopy();
   const src = localSource('3.0.0');
-  const before = readFileSync(join(fleet, PUBLISHED), 'utf8');
+  execFileSync('git', ['-C', src.dir, 'reset', '-q', '--hard', src.head]);
+  assert.equal(sync(fleet, src.dir).status, 0);
+  assert.equal(publishedIntentMap(fleet), HEAD_VERSION);
+  execFileSync('git', ['-C', src.dir, 'reset', '-q', '--hard', src.newer]);
   const r = sync(fleet, src.dir);
   assert.equal(r.status, 0, r.out);
-  assert.equal(readFileSync(join(fleet, PUBLISHED), 'utf8'), before);
+  assert.equal(publishedIntentMap(fleet), NEWER_VERSION);
   assert.equal(publishedMatchesBuilder(fleet), true);
 });
 
@@ -107,7 +117,7 @@ test('--check detects a published fleet definition that disagrees with the vendo
   setPublishedIntentMap(fleet, '2.9.0');
   const r = sync(fleet, src.dir, '--check');
   assert.equal(r.status, 3, r.out);
-  assert.ok(r.out.includes(`installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json lists intent-map 2.9.0 for Archie, but the vendored skill is intent-map 3.0.0`), r.out);
+  assert.ok(r.out.includes(`installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json lists intent-map 2.9.0 for Archie, but the vendored skill is intent-map ${INTENT_MAP_SKILL.version}`), r.out);
   assert.equal(publishedIntentMap(fleet), '2.9.0', '--check changes nothing');
 });
 
@@ -119,10 +129,10 @@ test('after a sync left the published fleet definition behind, --check detects i
   setPublishedIntentMap(fleet, '3.0.0');
   const check = sync(fleet, src.dir, '--check');
   assert.equal(check.status, 3, check.out);
-  assert.ok(check.out.includes(`fleet-definition-${DEFINITION_VERSION}.json lists intent-map 3.0.0 for Archie, but the vendored skill is intent-map 3.1.0`), check.out);
+  assert.ok(check.out.includes(`fleet-definition-${DEFINITION_VERSION}.json lists intent-map 3.0.0 for Archie, but the vendored skill is intent-map ${NEWER_VERSION}`), check.out);
   const fix = sync(fleet, src.dir);
   assert.equal(fix.status, 0, fix.out);
-  assert.equal(publishedIntentMap(fleet), '3.1.0');
+  assert.equal(publishedIntentMap(fleet), NEWER_VERSION);
   assert.equal(publishedMatchesBuilder(fleet), true);
   assert.equal(sync(fleet, src.dir, '--check').status, 0);
 });
@@ -135,5 +145,5 @@ test('--check detects installer/src/definition.ts or the factory manifest naming
   writeFileSync(man, readFileSync(man, 'utf8').replace(/(BeerCanLabs\/intent-map at )[0-9a-f]{7,40}/, '$10000000'));
   const r = sync(fleet, src.dir, '--check');
   assert.equal(r.status, 3, r.out);
-  assert.match(r.out, /factory\/intent-map\/skill\.yaml names intent-map 3\.0\.0 at 0000000/);
+  assert.ok(r.out.includes(`factory/intent-map/skill.yaml names intent-map ${INTENT_MAP_SKILL.version} at 0000000`), r.out);
 });

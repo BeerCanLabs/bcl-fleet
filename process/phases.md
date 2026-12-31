@@ -44,7 +44,7 @@ Decided by Dale Sackrider, December 28, 2026.
 
 - **A demo that needs no person** (DETERMINISTIC on the map) is green when its stories are Done and its own checks have
   passed. Nobody has to accept it.
-- **A demo that needs a person** (INTERACTIVE) is green only when that interaction has taken place and was signed off,
+- **A demo that needs a person** (INTERACTIVE; newer maps say User-facing) is green only when that interaction has taken place and was signed off,
   after its stories are Done and its checks have passed. The product team says what the interaction is. Anyone on the
   product team may sign off, or let someone else do it for the team, including an agent. That sign-off counts fully.
 - **Work that needs a demo may start as soon as that demo is green.**

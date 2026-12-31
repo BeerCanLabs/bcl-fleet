@@ -7,7 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
+import { INTENT_MAP_SKILL, loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
 import { FakeFactory, type FakeFactoryOptions } from './fake-factory.ts';
 import { tempHome } from './helpers.ts';
 
@@ -100,7 +100,7 @@ test('d7: a skill registration the factory refuses (403, not allowed) is an open
 
 test('review of #183: when the intent map copy in use is at another version, Archie adopts the version the install registers', async () => {
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
-  // A local intent-map repository whose main is a newer copy, at version 3.1.0.
+  // A local intent-map repository whose main is a newer copy that calls itself 3.1.0.
   const src = mkdtempSync(join(tmpdir(), 'intent-map-src-'));
   execFileSync('git', ['init', '-q', '-b', 'main', src]);
   cpSync(join(REPO_ROOT, 'skills', 'intent-map'), src, { recursive: true });
@@ -113,10 +113,11 @@ test('review of #183: when the intent map copy in use is at another version, Arc
     const home = tempHome();
     const r = await oneCommand(f.url, home, { BCL_INTENT_MAP_UPDATE: '', BCL_INTENT_MAP_SOURCE: src });
     assert.notEqual(r.status, 1, r.out);
-    assert.match(r.out, /intent-map 3\.1\.0/);
-    assert.equal(f.catalogSkills.get('intent-map@3.1.0'), 'approved', r.out);
-    assert.equal(f.catalogSkills.has('intent-map@3.0.0'), false);
-    assert.ok(f.agents.get('acme-archie')!.skills.some((s) => s.id === 'intent-map' && s.version === '3.1.0'), JSON.stringify(f.agents.get('acme-archie')!.skills));
+    const [, version] = /intent-map (3\.\d{8}\.\d+) from the intent-map repository at [0-9a-f]{7}, which calls itself 3\.1\.0/.exec(r.out)!;
+    assert.notEqual(version, INTENT_MAP_SKILL.version);
+    assert.equal(f.catalogSkills.get(`intent-map@${version}`), 'approved', r.out);
+    assert.equal(f.catalogSkills.has(`intent-map@${INTENT_MAP_SKILL.version}`), false);
+    assert.ok(f.agents.get('acme-archie')!.skills.some((s) => s.id === 'intent-map' && s.version === version), JSON.stringify(f.agents.get('acme-archie')!.skills));
     assert.doesNotMatch(r.out, /refused the intent-map skill adoption/);
   });
   rmSync(src, { recursive: true, force: true });

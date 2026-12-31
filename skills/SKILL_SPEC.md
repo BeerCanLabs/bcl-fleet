@@ -16,8 +16,8 @@ skill is registered first"):
 - Logic that also exists in TypeScript runs the same test cases in both (`skills/review/test/python-parity.test.ts`).
 - `tests/` holds the package's tests (`python -m unittest discover`).
 
-`factory skill pack skills/<id>` packs each of them. The intent map skill (`skills/intent-map`) is the unchanged
-intent-map repository; `node scripts/pack-intent-map.mjs` builds its package.
+`factory skill pack skills/<id>` packs each of them. The intent map skill (`skills/intent-map`) is the
+intent-map repository with `factory/intent-map/local-changes.patch`, at a version made from its commit; `node scripts/pack-intent-map.mjs` builds its package.
 
 `fleet-skill.yaml`:
 

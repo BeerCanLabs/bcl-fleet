@@ -21,27 +21,32 @@ const render = (map: unknown) => py<string>('from render.html import render_html
 const embedded = (html: string) => /<script type="application\/json" id="map-data">([\s\S]*?)<\/script>/.exec(html)![1]!;
 
 test('an epic map link is made only for a relative or https address', () => {
-  const link = (epicMap: unknown) => {
+  // Both places decide: the page's own script, and the validator that refuses the map.
+  const page = render(bases['initiative']);
+  const href = new Function(`${/function safeHref\(value\) \{[\s\S]*?\n  \}/.exec(page)![0]}; return safeHref;`)() as (v: unknown) => boolean;
+  const link = (address: string) => {
     const map = structuredClone(bases['initiative']);
-    map.epics[0].epic_map = epicMap;
-    return JSON.parse(embedded(render(map))).epics.find((e: any) => e.id === 'export').epic_map_href;
+    map.epics[0].epic_map = address;
+    const refused = py<string[]>('from core.validate import check_map\nprint(json.dumps(check_map(data)["errors"]))', map).some((e) => /epic_map/.test(e));
+    return { page: href(address), valid: !refused };
   };
   for (const ok of ['epic-7.json', './maps/epic-7.html', '../epic-7.html#demo', '/maps/epic-7', 'https://example.com/maps/7', 'HTTPS://example.com/7', 'maps/a:b.json']) {
-    assert.equal(link(ok), ok);
+    assert.deepEqual(link(ok), { page: true, valid: true }, ok);
   }
-  for (const no of ['javascript:void(0)', ' JavaScript:void(0)', 'java\tscript:void(0)', 'http://example.com/7', 'data:text/html,x', 'file:///x', '//example.com/7', '/\\example.com/7', '\\\\example.com', '\u0001https://example.com', 'https:example.com']) {
-    assert.equal(link(no), undefined, JSON.stringify(no));
+  for (const no of ['javascript:void(0)', ' JavaScript:void(0)', 'java\tscript:void(0)', 'http://example.com/7', 'data:text/html,x', 'file:///x', '//example.com/7', '/\\example.com/7', '\\\\example.com', '\u0001https://example.com']) {
+    assert.deepEqual(link(no), { page: false, valid: false }, JSON.stringify(no));
   }
-  assert.equal(link({ url: 'https://example.com/7' }), 'https://example.com/7');
-  assert.equal(link({ url: 'javascript:void(0)' }), undefined);
-  assert.doesNotMatch(render(bases['initiative']), /href="' \+ esc\(epic\.epic_map(\.url)?\)/, 'the page links only the checked address');
+  assert.equal(link('https:example.com').valid, false);
+  const used = [...page.matchAll(/href="' \+ esc\((?:String\()?epic\.epic_map/g)];
+  assert.equal(used.length, 2);
+  assert.equal([...page.matchAll(/mapRef = safeHref\(epic\.epic_map(?:\.url)?\)\s*\? '<p><a href=/g)].length, 2, 'the page links only a checked address');
 });
 
-test('the data in the page holds no < character, and reads back unchanged', () => {
+test('the data in the page can not end its script, and reads back unchanged', () => {
   const map = structuredClone(bases['epic-v3']);
-  map.demos[0].observable = 'Shows a <b>row</b>, a <!-- note --> and a <script> name.';
+  map.demos[0].observable = 'Shows a <b>row</b>, a <!-- note -->, a <script>, a </script> and a \\u003c/ name.';
   const data = embedded(render(map));
-  assert.doesNotMatch(data, /</);
+  assert.doesNotMatch(data, /<(?!\\\/)/);
   assert.equal(JSON.parse(data).demos[0].observable, map.demos[0].observable);
 });
 

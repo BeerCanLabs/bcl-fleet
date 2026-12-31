@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime
 import re
 
-from .classify import HARNESS_RULE, classify_action, demo_execution
+from urllib.parse import urlsplit
+
+from .classify import SYSTEM_RULE, classify_action, demo_execution, demo_warnings, is_legacy_action, normalize_execution
 from .convert import v1_to_v3, v2_to_v3
 from .derive import longest_chain_depths
+from .handoff import HANDOFF_MARKER, check_contract_detail, check_handoff, is_marked
+from .independence import check_independence
 from .schema_check import schema_errors
 
 _SLUG = re.compile(r"\A[a-z][a-z0-9-]{0,48}\Z")
@@ -15,20 +20,267 @@ _NO_USER_FACING = re.compile(r"no\s+(user|client)[\s-]*facing\s+(change|outcome|
 
 _V3_KEYS = {
     "kind", "template", "version", "epic", "approval", "stories",
-    "lanes", "phases", "demos", "edges", "shared_contract", "closure",
+    "lanes", "phases", "demos", "edges", "shared_contract", "closure", "upfront_decisions",
+    "handoff", "defined_terms", "edge_cases", "cold_read",
 }
 _EPIC_KEYS = {"id", "title", "outcome", "number", "repo", "initiative_ref"}
 _DEMO_KEYS = {
     "id", "demo", "name", "lane_id", "phase", "value_statement", "demo_line",
     "observable", "sample_output", "acceptance_criteria", "status", "status_tone",
-    "stories", "actions",
+    "stories", "actions", "human_steps", "completed", "progress", "sign_off",
+    "independent_because",
 }
-_ACTION_KEYS = {"id", "summary", "driver", "execution", "surfaces", "intervention", "ambiguous", "human_eyes"}
+_HUMAN_STEP_KEYS = {"id", "kind", "when", "summary", "reason", "owner", "skippable", "risk_acknowledged", "expected_input", "depends_on"}
+_PROGRESS_KEYS = {"state", "waiting_on", "reason", "since"}
+_PROGRESS_STATES = ("in_progress", "waiting")
+_SIGN_OFF_KEYS = {"by", "on_behalf_of", "at", "note"}
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$")
+
+
+def is_valid_iso_date_or_datetime(value: object) -> bool:
+    """Return True if value is a valid ISO 8601 calendar date (YYYY-MM-DD) or date-time string."""
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not s or s != value:
+        return False
+    if _ISO_DATE_RE.match(s):
+        try:
+            date.fromisoformat(s)
+            return True
+        except ValueError:
+            return False
+    if _ISO_DATETIME_RE.match(s):
+        try:
+            datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return True
+        except ValueError:
+            return False
+    return False
+_HUMAN_STEP_KINDS = ("approval", "decision", "manual-action", "acceptance")
+_HUMAN_STEP_WHENS = ("before", "if-needed")
+_UPFRONT_KEYS = {"id", "question", "why_needed", "options", "owner", "status", "answer", "code", "applies_to", "expected_input"}
+_UPFRONT_STATUSES = ("open", "answered")
+
+
+def upfront_decision_status(item: dict) -> str:
+    """Status of an upfront decision; omitted status means 'open'."""
+    return "answered" if item.get("status") == "answered" else "open"
+
+
+def _check_upfront_decisions(data: dict, errors: list[str], warnings: list[str], demo_ids: set[str] | None = None) -> None:
+    """Validate root-level upfront_decisions[] and emit advisory approval warnings."""
+    items = data.get("upfront_decisions")
+    if items is None:
+        return
+    if not isinstance(items, list):
+        errors.append("upfront_decisions must be a list")
+        return
+    seen: set[str] = set()
+    open_count = 0
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            errors.append(f"upfront_decisions entry {index} must be an object")
+            continue
+        extra = set(item) - _UPFRONT_KEYS
+        if extra:
+            errors.append(f"upfront decision {index} has unknown fields: {', '.join(sorted(extra))}")
+        for req in ("id", "question"):
+            if req not in item:
+                errors.append(f"upfront decision {index} is missing {req!r}")
+        did = item.get("id")
+        label = did if isinstance(did, str) else f"entry {index}"
+        if "id" in item:
+            if not isinstance(did, str) or not _SLUG.fullmatch(did):
+                errors.append(f"upfront_decisions has an entry with invalid slug id {did!r}")
+            elif did in seen:
+                errors.append(f"upfront decision {did} is listed twice")
+            else:
+                seen.add(did)
+        if "question" in item:
+            q = item.get("question")
+            if not isinstance(q, str) or not 10 <= len(q) <= 300:
+                errors.append(f"upfront decision {label} question must be a string of 10 to 300 characters")
+        if "why_needed" in item:
+            why = item.get("why_needed")
+            if not isinstance(why, str) or not 5 <= len(why) <= 300:
+                errors.append(f"upfront decision {label} why_needed must be a string of 5 to 300 characters")
+        if "expected_input" in item:
+            exp = item.get("expected_input")
+            if not isinstance(exp, str) or not 5 <= len(exp) <= 300:
+                errors.append(f"upfront decision {label} expected_input must be a string of 5 to 300 characters")
+        if "options" in item:
+            opts = item.get("options")
+            if not isinstance(opts, list) or not 2 <= len(opts) <= 6:
+                errors.append(f"upfront decision {label} options must be a list of 2 to 6 choices")
+            else:
+                for opt in opts:
+                    if not isinstance(opt, str) or not 1 <= len(opt) <= 120:
+                        errors.append(f"upfront decision {label} options must be strings of 1 to 120 characters")
+                        break
+        if "owner" in item:
+            owner = item.get("owner")
+            if not isinstance(owner, str) or not 1 <= len(owner) <= 80:
+                errors.append(f"upfront decision {label} owner must be a string of 1 to 80 characters")
+        if "status" in item and item.get("status") not in _UPFRONT_STATUSES:
+            errors.append(f"upfront decision {label} status must be 'open' or 'answered'")
+        if "answer" in item:
+            ans = item.get("answer")
+            if not isinstance(ans, str) or not 1 <= len(ans) <= 300:
+                errors.append(f"upfront decision {label} answer must be a string of 1 to 300 characters")
+        if "code" in item:
+            code = item.get("code")
+            if not isinstance(code, str) or not re.fullmatch(r"D[1-9][0-9]{0,2}", code):
+                errors.append(f"upfront decision {label} code must look like 'D1', 'D2', ...")
+        if "applies_to" in item:
+            applies = item.get("applies_to")
+            if not isinstance(applies, list) or not applies:
+                errors.append(f"upfront decision {label} applies_to must be a non-empty list of demo ids")
+            else:
+                for ref in applies:
+                    if not isinstance(ref, str) or not _SLUG.fullmatch(ref):
+                        errors.append(f"upfront decision {label} applies_to entries must be demo id slugs")
+                    elif demo_ids is not None and ref not in demo_ids:
+                        errors.append(f"upfront decision {label} applies_to {ref!r} is not a known demo id")
+        if upfront_decision_status(item) == "answered":
+            ans = item.get("answer")
+            if not isinstance(ans, str) or not ans.strip():
+                warnings.append(f"upfront decision {label} is marked answered but has no answer recorded")
+        else:
+            open_count += 1
+    approval = data.get("approval") if isinstance(data.get("approval"), dict) else {}
+    if open_count and approval.get("state") == "approved":
+        errors.append(
+            f"Epic is marked approved while {open_count} upfront decision(s) remain open: "
+            "every upfront decision must be answered before the map can be approved"
+        )
+    elif open_count:
+        warnings.append(
+            f"{open_count} upfront decision(s) remain open: every upfront decision must be answered before the map can be approved"
+        )
+
+# High-precision cues that an actions[] entry is a pre-work approval gate, coordination step, or
+# human decision instead of proof that the work is done. Advisory only: they never change the
+# classification and never make a map invalid. Phrases are deliberately narrow so genuine
+# verification wording ("assert the approval status is stored", "check the badge is shown") is not flagged.
+_GATE_IN_ACTION = re.compile(
+    r"\b(?:get|gets|getting|obtain|obtains|seek|seeks|request|requests|await|awaits|wait\s+for|secure|secures)"
+    r"\s+(?:the\s+|an?\s+)?(?:(?!(?:assert|asserts|check|checks|verify|verifies|response|result|results|status|and|then)\b)[\w'-]+(?:'s)?\s+){0,3}?(?:explicit\s+|written\s+|formal\s+|final\s+)?approvals?\b"
+    r"|\bexplicit(?:ly)?\s+approv(?:al|ed|e)\b"
+    r"|\bapproval\s+(?:to|before|from)\b"
+    r"|\b(?:agree|agrees|coordinate|coordinates|schedule|schedules|negotiate|negotiates)\b[^.;]{0,80}?\bbefore\b"
+    r"|\bask\s+(?:the\s+)?[\w'-]+(?:\s+[\w'-]+){0,3}?\s+to\s+(?:decide|choose|pick|approve|confirm\s+whether)\b"
+    r"|\b(?:ask|check\s+with)\s+(?:the\s+)?(?:stakeholder|approver|owner|admin|product\s+team)\s+(?:for|to\s+give)\s+(?:the\s+)?(?:go-ahead|approval|permission)\b",
+    re.IGNORECASE,
+)
+
+
+def gate_action_warnings(demo: object) -> list[str]:
+    """Advisory warnings when an action reads like a human gate or decision, not a demo check."""
+    if not isinstance(demo, dict) or not isinstance(demo.get("actions"), list):
+        return []
+    out: list[str] = []
+    for action in demo["actions"]:
+        if not isinstance(action, dict) or not isinstance(action.get("summary"), str):
+            continue
+        m = _GATE_IN_ACTION.search(action["summary"])
+        if m:
+            out.append(
+                f"demo {demo.get('demo')} action {action.get('id')}: {m.group(0).strip()!r} reads like a human "
+                "approval, coordination step, or decision rather than proof of completed work. A demo shows work "
+                "that is already done; record approvals, decisions and manual steps in the demo's human_steps[] instead"
+            )
+    return out
+
+
+def _check_human_steps(did: str, demo: dict, errors: list[str], warnings: list[str] | None = None) -> None:
+    steps = demo.get("human_steps")
+    if steps is None:
+        return
+    if not isinstance(steps, list):
+        errors.append(f"demo {did} human_steps must be a list")
+        return
+    seen: set[str] = set()
+    for index, step in enumerate(steps, start=1):
+        if not isinstance(step, dict):
+            errors.append(f"demo {did} human_steps entry {index} must be an object")
+            continue
+        extra = set(step) - _HUMAN_STEP_KEYS
+        if extra:
+            errors.append(f"demo {did} human step {index} has unknown fields: {', '.join(sorted(extra))}")
+        for req in ("id", "kind", "when", "summary"):
+            if req not in step:
+                errors.append(f"demo {did} human step {index} is missing {req!r}")
+        sid = step.get("id")
+        label = sid if isinstance(sid, str) else f"entry {index}"
+        if "id" in step:
+            if not isinstance(sid, str) or not _SLUG.fullmatch(sid):
+                errors.append(f"demo {did} has a human step with invalid slug id {sid!r}")
+            elif sid in seen:
+                errors.append(f"human step {sid} is used twice on demo {did}")
+            else:
+                seen.add(sid)
+        if "kind" in step and step.get("kind") not in _HUMAN_STEP_KINDS:
+            errors.append(f"demo {did} human step {label} kind must be 'approval', 'decision', 'manual-action', or 'acceptance'")
+        if "when" in step and step.get("when") not in _HUMAN_STEP_WHENS:
+            errors.append(f"demo {did} human step {label} when must be 'before' or 'if-needed'")
+        if "summary" in step:
+            summ = step.get("summary")
+            if not isinstance(summ, str) or not 10 <= len(summ) <= 300:
+                errors.append(f"demo {did} human step {label} summary must be a string of 10 to 300 characters")
+        if "reason" in step:
+            reason = step.get("reason")
+            if not isinstance(reason, str) or not 5 <= len(reason) <= 300:
+                errors.append(f"demo {did} human step {label} reason must be a string of 5 to 300 characters")
+        if "expected_input" in step:
+            exp = step.get("expected_input")
+            if not isinstance(exp, str) or not 5 <= len(exp) <= 300:
+                errors.append(f"demo {did} human step {label} expected_input must be a string of 5 to 300 characters")
+        if "depends_on" in step:
+            deps = step.get("depends_on")
+            if not isinstance(deps, list) or not 1 <= len(deps) <= 8:
+                errors.append(f"demo {did} human step {label} depends_on must be a list of 1 to 8 items")
+            else:
+                for dep in deps:
+                    if not isinstance(dep, str) or not 1 <= len(dep) <= 120:
+                        errors.append(f"demo {did} human step {label} depends_on entries must be strings of 1 to 120 characters")
+                        break
+        if "owner" in step:
+            owner = step.get("owner")
+            if not isinstance(owner, str) or not 1 <= len(owner) <= 80:
+                errors.append(f"demo {did} human step {label} owner must be a string of 1 to 80 characters")
+        if "skippable" in step and not isinstance(step.get("skippable"), bool):
+            errors.append(f"demo {did} human step {label} skippable must be true or false")
+        if "risk_acknowledged" in step:
+            risk = step.get("risk_acknowledged")
+            if not isinstance(risk, str) or not 5 <= len(risk) <= 300:
+                errors.append(f"demo {did} human step {label} risk_acknowledged must be a string of 5 to 300 characters")
+        if step.get("skippable") is True:
+            if step.get("kind") != "acceptance":
+                if warnings is not None:
+                    warnings.append(
+                        f"demo {did} human step {label} sets skippable on a {step.get('kind')} step; "
+                        "skippable only applies to acceptance steps"
+                    )
+            else:
+                risk = step.get("risk_acknowledged")
+                if not isinstance(risk, str) or not risk.strip():
+                    errors.append(
+                        f"demo {did} human step {label} is a skippable acceptance and must record risk_acknowledged"
+                    )
+
+
+def is_skipped_acceptance(step: object) -> bool:
+    """A skippable acceptance step does not stop the flow."""
+    return isinstance(step, dict) and step.get("kind") == "acceptance" and step.get("skippable") is True
+
+_ACTION_KEYS = {"id", "summary", "user_facing", "user_sees", "execution", "driver", "surfaces", "intervention", "ambiguous", "human_eyes"}
 _APPROVAL_KEYS = {"required", "state", "approver"}
 _LANE_KEYS = {"id", "kind", "name", "span", "span_label"}
 _PHASE_KEYS = {"phase", "working"}
 _EDGE_KEYS = {"from", "to", "label", "intent"}
-_CONTRACT_KEYS = {"name", "kind", "value_or_signature", "owner_slice", "consumers", "notes"}
+_CONTRACT_KEYS = {"name", "kind", "value_or_signature", "owner_slice", "consumers", "notes", "schema", "schema_format", "schema_url"}
 _INIT_KEYS = {"kind", "template", "version", "initiative", "approval", "layers", "tracks", "epics", "edges"}
 _INIT_META_KEYS = {"id", "title", "summary"}
 _INIT_LAYER_KEYS = {"layer", "summary"}
@@ -46,6 +298,31 @@ def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def is_safe_link(value: object) -> bool:
+    """True for an https:// URL with a host, or a relative link with no scheme.
+
+    Rejects javascript:, data:, vbscript:, http:, file: and any other scheme, protocol-relative
+    links (//host/...), backslashes, and control characters or whitespace (which browsers may
+    strip, turning "java\tscript:" into a script URL).
+    """
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or len(text) > 300:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text) or "\\" in text:
+        return False
+    if text.startswith("//"):
+        return False
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return False
+    if parts.scheme:
+        return parts.scheme.lower() == "https" and bool(parts.netloc)
+    return True
+
+
 def outcome_problem(text: object) -> str | None:
     """Reject missing or non-client-facing outcomes."""
     if not isinstance(text, str) or len(text.strip()) < 10:
@@ -57,6 +334,27 @@ def outcome_problem(text: object) -> str | None:
 
 def _fail(errors: list[str], warnings: list[str] | None = None) -> dict:
     return {"ok": False, "errors": errors, "warnings": warnings or []}
+
+
+# "What you should expect from this demo" (observable) is one plain sentence (v0.10.0).
+OBSERVABLE_WARN_CHARS = 250
+OBSERVABLE_ERROR_CHARS = 1000
+
+
+def _observable_length(did: str, text: str, errors: list[str], warnings: list[str], marked: bool) -> None:
+    """Warn past 250 characters; refuse past 1,000 on maps marked handoff: "v1"."""
+    n = len(text)
+    msg = (
+        f"demo {did} observable is {n} characters: 'What you should expect from this demo' should be one plain "
+        f"sentence (at most {OBSERVABLE_WARN_CHARS} characters) saying what the person sees; move the detail "
+        f"into acceptance_criteria or sample_output"
+    )
+    if marked and n > OBSERVABLE_ERROR_CHARS:
+        errors.append(msg + f' (over {OBSERVABLE_ERROR_CHARS} characters on a map marked handoff: "v1")')
+    elif n > OBSERVABLE_ERROR_CHARS:
+        warnings.append(msg + " (existing map without the handoff marker: warning only)")
+    else:
+        warnings.append(msg)
 
 
 def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool) -> dict:
@@ -103,6 +401,12 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
             errors.append(f"approval has unknown fields: {', '.join(sorted(set(approval) - _APPROVAL_KEYS))}")
         if approval.get("state") not in ("proposed", "approved"):
             errors.append("approval.state must be 'proposed' or 'approved'")
+
+    _known_demo_ids = {
+        d.get("id") for d in (data.get("demos") if isinstance(data.get("demos"), list) else [])
+        if isinstance(d, dict) and isinstance(d.get("id"), str)
+    }
+    _check_upfront_decisions(data, errors, warnings, _known_demo_ids)
 
     lanes = data.get("lanes") if isinstance(data.get("lanes"), list) else []
     phases = data.get("phases") if isinstance(data.get("phases"), list) else []
@@ -209,6 +513,8 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
             errors.append(f"demo {did} demo_line must say what will be shown (at least 10 characters)")
         if not isinstance(demo.get("observable"), str) or len(demo["observable"].strip()) < 10:
             errors.append(f"demo {did} needs an observable walkthrough of what you see")
+        elif len(demo["observable"].strip()) > OBSERVABLE_WARN_CHARS:
+            _observable_length(did, demo["observable"].strip(), errors, warnings, is_marked(data))
         if "sample_output" in demo:
             so = demo["sample_output"]
             if not isinstance(so, dict) or not isinstance(so.get("heading"), str) or not isinstance(so.get("body"), str):
@@ -219,6 +525,73 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                 errors.append(f"demo {did} acceptance_criteria must be a list of strings")
         if "status_tone" in demo and demo["status_tone"] not in ("success", "warning", "danger", "accent", "neutral"):
             errors.append(f"demo {did} status_tone must be success, warning, danger, accent, or neutral")
+        if "completed" in demo:
+            if not isinstance(demo["completed"], bool):
+                errors.append(f"demo {did} completed must be true or false")
+            elif demo["completed"] is True:
+                appr = data.get("approval") if isinstance(data.get("approval"), dict) else {}
+                if appr.get("state") != "approved":
+                    warnings.append(
+                        f"demo {did} is marked completed, but completion tracking is for approved maps "
+                        f"(approval.state is {appr.get('state')!r}); the completed check is not drawn until the map is approved"
+                    )
+        if "progress" in demo:
+            prog = demo["progress"]
+            if not isinstance(prog, dict):
+                errors.append(f"demo {did} progress must be an object")
+            else:
+                unknown_p = sorted(set(prog.keys()) - _PROGRESS_KEYS)
+                if unknown_p:
+                    errors.append(f"demo {did} progress has unknown field(s): {', '.join(unknown_p)}")
+                pstate = prog.get("state")
+                if pstate not in _PROGRESS_STATES:
+                    errors.append(f"demo {did} progress.state must be 'in_progress' or 'waiting'")
+                if demo.get("completed") is True:
+                    errors.append(
+                        f"demo {did} cannot have both completed: true and progress; clear completion or remove progress"
+                    )
+                if pstate == "waiting":
+                    if not isinstance(prog.get("waiting_on"), str) or not prog["waiting_on"].strip():
+                        errors.append(f"demo {did} progress.waiting_on is required when state is 'waiting'")
+                    if not isinstance(prog.get("reason"), str) or not prog["reason"].strip():
+                        errors.append(f"demo {did} progress.reason is required when state is 'waiting'")
+                elif pstate == "in_progress":
+                    if "waiting_on" in prog:
+                        errors.append(f"demo {did} progress.waiting_on is not allowed when state is 'in_progress'")
+                    if "reason" in prog:
+                        errors.append(f"demo {did} progress.reason is not allowed when state is 'in_progress'")
+                if "since" in prog:
+                    if not is_valid_iso_date_or_datetime(prog["since"]):
+                        errors.append(
+                            f"demo {did} progress.since must be a valid ISO 8601 date (YYYY-MM-DD) or date-time"
+                        )
+                appr = data.get("approval") if isinstance(data.get("approval"), dict) else {}
+                if appr.get("state") != "approved":
+                    warnings.append(
+                        f"demo {did} has progress set, but progress tracking is for approved maps "
+                        f"(approval.state is {appr.get('state')!r}); progress badges are not drawn until the map is approved"
+                    )
+        if "sign_off" in demo:
+            so = demo["sign_off"]
+            if demo.get("completed") is not True:
+                errors.append(f"demo {did} sign_off requires completed: true")
+            if not isinstance(so, dict):
+                errors.append(f"demo {did} sign_off must be an object")
+            else:
+                unknown_so = sorted(set(so.keys()) - _SIGN_OFF_KEYS)
+                if unknown_so:
+                    errors.append(f"demo {did} sign_off has unknown field(s): {', '.join(unknown_so)}")
+                if not isinstance(so.get("by"), str) or not so["by"].strip():
+                    errors.append(f"demo {did} sign_off.by is required and must be a non-empty string")
+                if not is_valid_iso_date_or_datetime(so.get("at")):
+                    errors.append(
+                        f"demo {did} sign_off.at is required and must be a valid ISO 8601 date (YYYY-MM-DD) or date-time"
+                    )
+                if "on_behalf_of" in so and (not isinstance(so["on_behalf_of"], str) or not so["on_behalf_of"].strip()):
+                    errors.append(f"demo {did} sign_off.on_behalf_of must be a non-empty string")
+                if "note" in so and (not isinstance(so["note"], str) or not so["note"].strip()):
+                    errors.append(f"demo {did} sign_off.note must be a non-empty string")
+        _check_human_steps(did, demo, errors, warnings)
 
         actions = demo.get("actions")
         if not isinstance(actions, list) or not actions:
@@ -238,9 +611,30 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
             if aid in seen_actions:
                 errors.append(f"action {aid} is used twice on demo {did}")
             seen_actions.add(aid)
+            if "user_facing" in action:
+                if not isinstance(action["user_facing"], bool):
+                    errors.append(f"action {aid} on demo {did} user_facing must be true or false")
+                    continue
+                summ_a = action.get("summary")
+                if not isinstance(summ_a, str) or not 10 <= len(summ_a) <= 300:
+                    errors.append(f"action {aid} on demo {did} summary must be a string of 10 to 300 characters")
+                if "user_sees" in action:
+                    seen = action["user_sees"]
+                    if not isinstance(seen, str) or not 5 <= len(seen.strip()) or len(seen) > 300:
+                        errors.append(f"action {aid} on demo {did} user_sees must be a string of 5 to 300 characters")
+                    elif action["user_facing"] is False:
+                        errors.append(f"action {aid} on demo {did} has user_sees but user_facing is false; remove user_sees or set user_facing to true")
+            elif not is_legacy_action(action):
+                errors.append(
+                    f"action {aid} on demo {did} needs user_facing: true if someone using the product normally would "
+                    "see or experience this result, otherwise false"
+                )
+                continue
+            elif "user_sees" in action:
+                errors.append(f"action {aid} on demo {did} user_sees requires user_facing: true")
             expected, fired = classify_action(action)
-            if action.get("execution") != expected:
-                why = " ".join(fired) if fired else HARNESS_RULE
+            if normalize_execution(action.get("execution")) != expected:
+                why = " ".join(fired) if fired else SYSTEM_RULE
                 errors.append(
                     f"action {aid} on demo {did} is {expected}, not {action.get('execution')!r}. {why}"
                 )
@@ -410,6 +804,9 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
     for ref, count in covered.items():
         if count > 1:
             warnings.append(f"story {ref} appears in {count} demos: consider splitting it")
+    for demo in demos:
+        warnings.extend(demo_warnings(demo))
+        warnings.extend(gate_action_warnings(demo))
 
     if "shared_contract" in data:
         sc = data["shared_contract"]
@@ -427,6 +824,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                     if req not in item:
                         errors.append(f"shared_contract entry missing {req!r}")
                 cname = item.get("name")
+                check_contract_detail(item, errors, is_safe_link)
                 if isinstance(cname, str):
                     if cname in seen_names:
                         errors.append(f"shared_contract name {cname!r} is listed twice")
@@ -441,6 +839,9 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                     for c in consumers:
                         if c not in lane_by_id:
                             errors.append(f"shared_contract {cname!r} consumer {c!r} is not a known lane")
+
+    check_handoff(data, errors, warnings, set(demo_by_id), is_valid_iso_date_or_datetime)
+    check_independence(data, errors, warnings, is_marked(data))
 
     # Breakdown advisory: parallel slices are coupled by the Shared Contract, not by edges.
     _slice_ids = [l.get("id") for l in lanes if isinstance(l, dict) and l.get("kind") == "slice"]
@@ -498,7 +899,15 @@ def check_epic_map(data: dict) -> dict:
         res["source_template"] = "epic-map-v2"
         return res
     if tpl == "epic-map-v3":
-        res = _check_v3(data, cover_stories=False, require_value_statement=True)
+        # Every listed story must appear in at least one demo, so a dropped ticket is caught.
+        res = _check_v3(data, cover_stories=True, require_value_statement=True)
+        approval = data.get("approval") if isinstance(data.get("approval"), dict) else {}
+        if "handoff" not in data and approval.get("state") == "proposed":
+            res["warnings"] = list(res.get("warnings") or []) + [
+                f'no "handoff": "{HANDOFF_MARKER}" marker: this proposed map is treated as an existing map. '
+                "Every newly authored map must carry the marker, a concrete sample_output per demo, "
+                "and a cold_read before approval"
+            ]
         res["source_template"] = "epic-map-v3"
         return res
     return _fail(["template must be 'epic-map-v1', 'epic-map-v2', or 'epic-map-v3'"])
@@ -617,6 +1026,11 @@ def check_initiative_map(data: dict) -> dict:
             em = ep["epic_map"]
             if not isinstance(em, str) or not em.strip() or len(em) > 300:
                 errors.append(f"epic {eid} epic_map must be a non-empty string (<= 300 chars)")
+            elif not is_safe_link(em):
+                errors.append(
+                    f"epic {eid} epic_map {em!r} is not a safe link: use an https:// URL or a relative path "
+                    "(no javascript:, data:, http:, file:, or protocol-relative // links)"
+                )
         if "child_issues" in ep:
             ci = ep["child_issues"]
             if not isinstance(ci, list) or any(

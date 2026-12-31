@@ -20,7 +20,7 @@ from core.validate import check_map  # noqa: E402
 from render.html import render_html  # noqa: E402
 from render.svg import render_svg  # noqa: E402
 
-REFERENCES = ["breakdown-rules", "classification", "data-contract", "lanes-phases-initiatives", "visual-spec"]
+REFERENCES = sorted(p.stem for p in (HERE / "references").glob("*.md"))
 MAX_RESULT = 200_000
 
 

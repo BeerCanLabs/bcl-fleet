@@ -3,8 +3,9 @@
 // versions are immutable, so a test compares the repository with this file.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { packageRevision } from '../../fleet/intent-map-source.ts';
 import { GCP_THANOS_SKILL } from './cloud.ts';
 import { buildDefinition, INSTALLER_ROOT, INTENT_MAP_SKILL, REPO_ROOT } from './definition.ts';
 import { packageContentHash, packSkillDir, readManifest, skillDir } from './skill-package.ts';
@@ -27,7 +28,18 @@ export function definitionContentHash(def: FleetDefinition): string {
   return `sha256:${createHash('sha256').update(JSON.stringify({ ...content, roles })).digest('hex')}`;
 }
 
-/** The definition and fleet skills as they are in `root` now. The intent map is vendored and versioned upstream. */
+/** What the fleet adds to the intent map package, without the lines a sync rewrites. The rest of that package follows its commit. */
+function intentMapPart(root: string): string {
+  const dir = join(root, 'factory', 'intent-map');
+  const hash = createHash('sha256');
+  for (const f of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => e.name).sort()) {
+    const text = readFileSync(join(dir, f), 'utf8');
+    hash.update(`${f}\0`).update(f === 'skill.yaml' ? text.replace(/^(version: |# Upstream label: ).*$/gm, '$1').replace(/(BeerCanLabs\/intent-map at )[0-9a-f]{7,40}/, '$1') : text);
+  }
+  return `sha256:${hash.digest('hex')}`;
+}
+
+/** The definition and fleet skills as they are in `root` now. Of the intent map, only what the fleet adds to its package. */
 export function currentContent(root = REPO_ROOT, def: FleetDefinition = buildDefinition({ commit: 'content-lock' })): ContentLock {
   const ids = [...new Set([...def.roles.flatMap((r) => r.skills.map((s) => s.id)), GCP_THANOS_SKILL])].filter((id) => id !== INTENT_MAP_SKILL.id).sort();
   const skills: Record<string, string> = {};
@@ -35,6 +47,7 @@ export function currentContent(root = REPO_ROOT, def: FleetDefinition = buildDef
     const dir = skillDir(id, root);
     skills[`${id}@${readManifest(dir).version}`] = packageContentHash(packSkillDir(dir));
   }
+  skills[`factory/intent-map package revision@${packageRevision(root)}`] = intentMapPart(root);
   return { definition: { [def.version]: definitionContentHash(def) }, skills };
 }
 

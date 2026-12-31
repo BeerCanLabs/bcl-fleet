@@ -76,11 +76,17 @@ function num(v: unknown, fallback = 0): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
+/** The skill calls these USER_FACING and SYSTEM since its v0.7.0, and reads the earlier names as the same. */
+function executionOf(action: Record<string, unknown>): string | undefined {
+  const said = str(action.execution);
+  return ({ USER_FACING: 'INTERACTIVE', SYSTEM: 'DETERMINISTIC' } as Record<string, string>)[said] ?? (said || undefined);
+}
+
 function demoExecution(demo: Record<string, unknown>): 'INTERACTIVE' | 'DETERMINISTIC' {
   const actions = Array.isArray(demo.actions) ? demo.actions : [];
   if (!actions.length) return 'INTERACTIVE';
   for (const a of actions) {
-    if (!isObj(a) || a.execution !== 'DETERMINISTIC') return 'INTERACTIVE';
+    if (!isObj(a) || executionOf(a) !== 'DETERMINISTIC') return 'INTERACTIVE';
   }
   return 'DETERMINISTIC';
 }
@@ -134,7 +140,7 @@ function normalizeEpic(data: Record<string, unknown>): NormalizedMap {
           id: str(a.id) || undefined,
           summary: str(a.summary),
           driver: str(a.driver) || undefined,
-          execution: str(a.execution) || undefined,
+          execution: executionOf(a),
         }))
       : [];
     return {

@@ -36,6 +36,9 @@ function map() {
   d1.actions = [act('send', false, 'POST an event to the API and compare the stored row')];
   d2.actions = [act('watch', true, 'Open the delivery log and find the retried event')];
   d3.actions = [act('replay', false, 'POST a replay to the API and compare the stored row')];
+  // Two demos say it in the skill's words of today, one in the earlier words. Both count the same.
+  Object.assign(d1.actions[0], { execution: 'SYSTEM', user_facing: false });
+  Object.assign(d2.actions[0], { execution: 'USER_FACING', user_facing: true });
   m.demos = [d1, d2, d3];
   m.edges = [{ from: 'd1', to: 'd2', label: 'delivers', intent: 'Retries need a delivery that works first' }];
   return m;

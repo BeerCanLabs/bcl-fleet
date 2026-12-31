@@ -20,7 +20,7 @@ changed. `portal/src/maps/progress.ts` holds the rules; the first one that fits 
 | Waiting on Flo | A story is not Ready yet while others are done, or was given back or reopened, and nobody works on it |
 | In progress | Its stories are done, but the demo's own checks have not run on them yet or failed, or somebody tried the demo and it was not right |
 | Done | A demo that needs no person (DETERMINISTIC): its checks passed |
-| Waiting on your team: ready to try | A demo that needs a person (INTERACTIVE): its checks passed |
+| Waiting on your team: ready to try | A demo that needs a person (INTERACTIVE, or User-facing on newer maps): its checks passed |
 | Done | The same demo, once it is signed off |
 
 A demo stops being done when one of its stories is reopened, a story is added to it or taken away, its checks fail, or the team takes the

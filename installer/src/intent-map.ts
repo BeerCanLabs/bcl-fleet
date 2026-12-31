@@ -24,12 +24,12 @@ export async function prepareIntentMap(env: NodeJS.ProcessEnv = process.env): Pr
   let packageLine = '';
   try {
     const packer = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'pack-intent-map.mjs')).href) as {
-      pack(outDir: string, root?: string, skillDir?: string, commit?: string): string;
+      pack(outDir: string, root?: string, skillDir?: string, commit?: string, version?: string): string;
     };
     const outDir = join(cacheRoot(env), 'packages', resolution.copy.commit);
     rmSync(outDir, { recursive: true, force: true });
     mkdirSync(join(cacheRoot(env), 'packages'), { recursive: true });
-    packageFile = packer.pack(outDir, REPO_ROOT, resolution.copy.dir, resolution.copy.commit);
+    packageFile = packer.pack(outDir, REPO_ROOT, resolution.copy.dir, resolution.copy.commit, resolution.copy.version);
     packageLine = `\nIntent Map factory package: ${packageFile} (built from ${short(resolution.copy.commit)})`;
   } catch (e) {
     packageLine = `\nIntent Map factory package: not built (${e instanceof Error ? e.message : String(e)})`;
