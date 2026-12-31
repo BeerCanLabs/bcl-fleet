@@ -49,6 +49,7 @@ test('everything a person can do on a page has a call an AI may send, or is for 
     '* /ui/setup/github-app/start': 'Create GitHub App for an agent', '* /ui/setup/github-app/callback': 'Create GitHub App for an agent',
     'GET POST /ui/admin/settings': 'Answer the fleet configuration questions and save', 'GET POST /ui/products/:id/github': 'Let Flo create the repo, or start Flo',
     'POST /ui/products/:id/team': 'Add a person to the team, or take one off', 'GET POST /ui/products/:id/**': 'Upload a PRD',
+    'GET POST /ui/setup/approvals': 'Approve what the agents may do',
     'GET POST /ui/ai': 'Approve or refuse an AI', 'POST /ui/ai/decide': 'Approve or refuse an AI', 'POST /ui/ai/end': 'End now', 'GET POST /auth/login': 'Sign in', 'POST /auth/logout': 'Sign out',
   };
   const writable = ROUTES.filter((r) => (r.access === 'page' || r.path.startsWith('/auth/')) && r.methods !== 'GET').map((r) => `${r.methods} ${r.path}`);
@@ -69,6 +70,7 @@ test('every place in the pages that sends something is one of the known actions'
     'server.ts': ['Sign out', 'Sign in'],
     'setup/github-app-create.ts': ['Create GitHub App for an agent'],
     'ui/ai-access.ts': ['End now', 'Approve or refuse an AI', 'End now', 'Approve or refuse an AI'],
+    'ui/fleet-approvals.ts': ['Approve what the agents may do'],
     'ui/html.ts': ['Answer the fleet configuration questions and save'],
     'ui/intake.ts': ['Let Flo create the repo, or start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
