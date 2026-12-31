@@ -344,6 +344,13 @@ class RoundTest(unittest.TestCase):
         said = jurors._npm_facts(jurors._npm_packages(self.lock(before)), jurors._npm_packages(self.lock(after)))
         return {what: rest for what, rest in (line.split("): ", 1) for line in "\n".join(said).split("\n")) if rest != "none"}
 
+    def usual(self, before, after):
+        """The facts without the registry, when that is the one every package here should come from."""
+        said = self.facts(before, after)
+        registries = [said.pop(k) for k in list(said) if k.startswith("come from these registries")]
+        self.assertTrue(all(r.startswith('"registry.npmjs.org: ') for r in registries), registries)
+        return said
+
     def test_a_long_npm_lock_file_is_checked_and_not_shown(self):
         packages = {f"node_modules/p{n}": self.package(f"p{n}") for n in range(150)}
         answers = self.without_diff("web/package-lock.json", self.lock(packages))
@@ -355,7 +362,7 @@ class RoundTest(unittest.TestCase):
         self.assertNotIn(self.SUM, prompt)
 
     def test_nothing_unusual_in_a_lock_file_is_left_unsaid(self):
-        own, checksum, odd = "not from the address of this package and version on registry.npmjs.org (1", "without a sha512 checksum (1", "with fields or values that npm does not write (1"
+        own, checksum, odd = "not from the address that a registry gives this package and version (1", "without a sha512 checksum (1", "with fields or values that npm does not write (1"
         cases = (
             (self.package("a", resolved="https://evil.example/a.tgz", inBundle=True), {own}), (self.package("a", resolved="https://[x/y.tgz"), {own}),
             (self.package("a", resolved="local.tgz"), {own}), (self.package("a", resolved=f"{self.NPM}/b/-/b-1.0.0.tgz"), {own}), ({"version": "1.0.0", "integrity": self.SUM}, {own}),
@@ -366,13 +373,24 @@ class RoundTest(unittest.TestCase):
             (self.package("a", hasInstallScript=True), {"that run a script when installed (1"}), ({"resolved": "vendor/a", "link": True}, {"linked to a folder (1"}),
             ({**self.package("b"), "name": "b"}, {"installed under another name (an npm alias) (1"}), ({"version": "1.0.0", "inBundle": True}, set()), (self.package("a"), set()))
         for entry, expected in cases:
-            self.assertEqual(set(self.facts({}, {"node_modules/a": entry})) - {"added (1"}, expected, entry)
+            self.assertEqual(set(self.usual({}, {"node_modules/a": entry})) - {"added (1"}, expected, entry)
+
+    def test_every_registry_of_a_changed_package_is_told(self):
+        def at(host):
+            return {**self.package("a"), "resolved": f"https://{host}/a/-/a-1.0.0.tgz"}
+        what, odd = "come from these registries, judge each one", "not from the address that a registry gives this package and version (1"
+        said = self.facts({}, {"node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/a": at("evil.example")})
+        self.assertEqual((said[f"{what} (2"], said["from another registry than most (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
+        self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": at("evil.example")})[f"{what} (1"], '"evil.example: 1"')
+        for host in ("registry.npmjs.org@evil.example", "evil.example:8080", "registry.npmjs.org\\@evil.example", "REGISTRY.npmjs.org", "", "registry.npm\u0458s.org"):
+            self.assertIn(odd, self.facts({}, {"node_modules/a": at(host)}), host)
+        self.assertIn(odd, self.facts({}, {"node_modules/a": {**at("x"), "resolved": "http://registry.npmjs.org/a/-/a-1.0.0.tgz"}}))
 
     def test_a_lock_file_says_what_changed_and_not_what_was_there(self):
         before = {"node_modules/a": self.package("a", integrity="zz"), "node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/d": self.package("d")}
         after = {"node_modules/a": self.package("a", integrity="zz"), "node_modules/b": self.package("b", "2.0.0"), "node_modules/c": self.package("c", integrity="sha512-" + "b" * 86 + "==")}
-        self.assertEqual(self.facts(before, after), {"other version (1": '"node_modules/b 1.0.0 -> 2.0.0"', "same version, but another address or checksum (1": '"node_modules/c"', "removed (1": '"node_modules/d"'})
-        self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": self.package("a", bin={"a": "x"}, funding="y")}), {"changed in another way (1": '"node_modules/a: bin, funding"'})
+        self.assertEqual(self.usual(before, after), {"other version (1": '"node_modules/b 1.0.0 -> 2.0.0"', "same version, but another address or checksum (1": '"node_modules/c"', "removed (1": '"node_modules/d"'})
+        self.assertEqual(self.usual({"node_modules/a": self.package("a")}, {"node_modules/a": self.package("a", bin={"a": "x"}, funding="y")}), {"changed in another way (1": '"node_modules/a: bin, funding"'})
 
     def test_a_long_list_of_packages_goes_out_whole(self):
         packages = {f"node_modules/{'n' * 60}{i}": self.package(f"{'n' * 60}{i}") for i in range(300)}
