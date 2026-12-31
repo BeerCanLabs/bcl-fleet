@@ -11,8 +11,9 @@ from fleet_markers import is_int, one_line
 from fleet_write import WriteLost, send
 
 #: A check of a build or a deploy is Thanos's to solve. Every other one is about what is in the repo, which is Cody's.
+OF_THANOS = re.compile(r"cloud.?build|code.?build|deploy|preview|thanos", re.IGNORECASE)
 #: Cloud Build names its checks "<trigger> (<project>)", which is all there is when one was never reported.
-OF_THANOS = re.compile(r"cloud.?build|code.?build|deploy|preview|thanos|-(?:pr|branch) \(", re.IGNORECASE)
+BY_NAME = re.compile(r"-(?:pr|branch) \(")
 #: A check that ended like this found nothing wrong, so it runs again before anyone is woken for it.
 CUT_OFF = ("cancelled", "stale")
 WORKFLOWS = ".github/workflows"
@@ -37,7 +38,7 @@ def facts(repo: str, sha: str, names: list[str]) -> list[dict]:
 
 
 def owner(checks: list[dict]) -> str:
-    return "thanos" if any(OF_THANOS.search(f"{c['name']} {c.get('app', '')}") for c in checks) else "cody"
+    return "thanos" if any(OF_THANOS.search(f"{c['name']} {c.get('app', '')}") or (not c.get("app") and BY_NAME.search(c["name"])) for c in checks) else "cody"
 
 
 def commit_again(repo: str, epic: int, pr: int, head: str) -> str:

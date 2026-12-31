@@ -88,7 +88,7 @@ class NextTest(unittest.TestCase):
         self.assertEqual(got.exception.error, "commit_refused")
 
     def test_who_solves_a_check(self):
-        for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody")):
+        for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):
             self.assertEqual(flow_checks.owner([check]), who, check)
 
     def test_failed_checks_have_a_next_step_each_time_and_an_end(self):
@@ -124,17 +124,23 @@ class NextTest(unittest.TestCase):
             "a branch that was behind, shown late": {"lag": 20, "behind": True, "calls": [""], "want": ["run", "wake rev"]},
             "Cody's issue could not be made": {"app": "", "broken": 1, "calls": ["", ""], "want": ["issue_not_saved", "wake cody"]},
             "Cody's repair waits for its review": {"app": "", "repair": 9, "calls": ["", "", ""], "want": ["wake cody", "wake rev", "wait"]},
+            "Cody says fixed while his repair waits": {"app": "", "repair": 9, "calls": ["", "fixed"], "want": ["wake cody", "wake rev"]},
+            "Rev approved Cody's repair": {"app": "", "repair": 9, "round": {"outcome": "approve"}, "calls": ["", "fixed"], "want": ["wake cody", "call"]},
+            "the push failed": {"lost": 1, "calls": ["fixed", "fixed"], "want": ["map_not_saved", "run", "wake rev"]},
         }.items():
             now, old, thanos = [1_000_000.0], "a" * 40, flow_next.digest("thanos 7")[:32]
             head, seen_at, got = [old], [0.0], []
             marks = [("map_checks", thanos, now[0] - 300)] if given["calls"][0] == "fixed" else []
-            broken = [given.get("broken", 0)]
+            broken, lost = [given.get("broken", 0)], [given.get("lost", 0)]
 
             def pull(repo, n):
                 shown = "c" * 40 if n == 9 else head[0] if now[0] >= seen_at[0] else old
                 return {"number": n, "repo": REPO, "state": "open", "draft": False, "head": shown, "base": "main", "default_branch": "main"}
 
             def commit(*_):
+                if lost[0]:
+                    lost[0] -= 1
+                    raise GateReadError("map_not_saved", "GitHub answered 502")
                 head[0], seen_at[0] = "b" * 40, now[0] + given.get("lag", 0)
                 got.append("run")
                 return head[0]
@@ -154,7 +160,7 @@ class NextTest(unittest.TestCase):
             for said in given["calls"]:
                 e = flow_next._Epic(REPO, IDS, False, None, said)
                 e.number = EPIC
-                with mock.patch.multiple(flow_next, read_pull=pull, _checks=checks, _now=lambda: now[0], _sleep=lambda s: now.__setitem__(0, now[0] + s), _round=lambda *_: {}, read_settings=lambda *_: {"required_checks": [], "reviewer_login": "rev"}), \
+                with mock.patch.multiple(flow_next, read_pull=pull, _checks=checks, _now=lambda: now[0], _sleep=lambda s: now.__setitem__(0, now[0] + s), _round=lambda p, _: given.get("round", {}) if p["number"] == 9 else {}, read_settings=lambda *_: {"required_checks": [], "reviewer_login": "rev"}), \
                         mock.patch.multiple(flow_checks, commit_again=commit, issue_for_cody=issue, repair_pull=lambda *_: given.get("repair", 0), facts=lambda *_: [{"name": "x", "conclusion": "failure", "app": given.get("app", "google-cloud-build")}]), \
                         mock.patch.object(e, "marks", side_effect=lambda _: list(marks)), mock.patch.object(e, "_write", side_effect=lambda on, step, key, text: marks.append((step, key, now[0]))):
                     try:

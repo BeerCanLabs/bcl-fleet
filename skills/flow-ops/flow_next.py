@@ -258,8 +258,9 @@ def _map(e: _Epic, data: dict, merge) -> None:
 def _map_pull(e: _Epic, pr: int, merge) -> None:
     e.at["pr"], began = pr, _now()
     if e.checks == "fixed":
-        ran, woken = (max((at for s, _, at in e.marks(pr) if s == step), default=0.0) for step in ("checks_again", "map_checks"))
-        if ran > woken > 0:
+        marks = e.marks(pr)
+        ran, before = max(((at, key) for s, key, at in marks if s == "checks_again"), default=(0.0, ""))
+        if ran > max((at for s, _, at in marks if s == "map_checks"), default=ran) and read_pull(e.repo, pr)["head"] != before:
             e.checks = ""  # said again: the checks were started again for it already
     while True:
         pull = read_pull(e.repo, pr)
@@ -317,7 +318,7 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
 def _run_again(e: _Epic, pull: dict) -> None:
     """Every check runs again, on a new commit. Written down first, so that it can never happen more often than counted."""
     pr = pull["number"]
-    e._write(pr, "checks_again", str(pr), "Flo starts the checks of this pull request again, with a new commit. The approved map stays as it is.")
+    e._write(pr, "checks_again", pull["head"], "Flo starts the checks of this pull request again, with a new commit. The approved map stays as it is.")
     try:
         sha = flow_checks.commit_again(e.repo, e.number, pr, pull["head"])
     except GateReadError as err:
@@ -357,6 +358,8 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     def person(why: str):
         e.tell(step, pr, digest(pull["head"] + why)[:32], f"{listed[0].upper()}{listed[1:]}. {why} Then, {GO_AGAIN}.", checks=checks)
 
+    if asked["cody"] and said not in ("person", "thanos"):
+        _repair(e, pr)
     if said == "person":
         person(e.needs or "The agent who looked at them says that a person has to act, and not what to do: look at the checks.")
     last = max(asked, key=lambda a: asked[a])
@@ -374,8 +377,6 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     issue: list[int] = []
     make = lambda: issue.append(flow_checks.issue_for_cody(e.repo, e.number, pr, f"{listed}. {e.needs}".strip()))  # noqa: E731
     instead = e.ask("map_checks", agent, pr, f"{agent} {pr}", f"{listed}.", since=max([*runs, other, 0.0]), **({"first": make} if agent == "cody" else {}))
-    if instead and agent == "cody":
-        _repair(e, pr)
     if instead and instead["do"] == "tell_team":
         e.tell("map_checks-stuck", pr, instead["key"], instead["why"], checks=checks)
     if instead:
@@ -384,21 +385,24 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     if issue:
         data["issue"] = issue[0]
     e.stop(step, "wake", f"{listed}.", checks=checks, wakes=[{"agent": agent, "message":
-           f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {_data(**data)} Then wake Flo with repo, epic, product_id, map_id, pr and checks."}])
+           f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {_data(**data)} At the end wake Flo as your rule sheet says under checks-failed."}])
 
 
 def _repair(e: _Epic, pr: int) -> None:
-    """Cody's repair of the checks may wait for its review, also when he did not say so."""
+    """Ends with what Cody's repair of the checks waits for, also when he did not say that there is one."""
     n = flow_checks.repair_pull(e.repo, e.number, pr)
     pull = read_pull(e.repo, n) if n else {}
     if not n or pull["draft"]:
         return
     settings = read_settings(e.repo, pull["default_branch"])
-    if _checks(pull, settings["required_checks"])[0] != "green" or _round(pull, reviewer_login(settings)):
+    last = _round(pull, reviewer_login(settings))
+    outcome, why = text(last.get("outcome")), f"pull request #{n} repairs the checks that the approved map waits for."
+    if _checks(pull, settings["required_checks"])[0] != "green" or outcome not in ("", "review_error", "approve"):
         return
+    if outcome == "approve":
+        e.stop("repair_review", "call", f"Rev approved it: {why} Call the tool in call. When it merges, go on with the next in its answer.", call={"tool": "flow_ops_merge", "arguments": {"repo": e.repo, "pr": n}})
     event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"])
-    if e.ask("repair_review", "rev", n, pull["head"], f"pull request #{n} repairs the checks that the approved map waits for.") is None:
-        e.stop("repair_review", "wake", f"pull request #{n} repairs the checks that the approved map waits for.", wakes=[{"agent": "rev", "message": f"Review pull request #{n} of {e.repo} with review_run_round. {event}"}])
+    e.wake("repair_review", "rev", n, f"{pull['head']} {last.get('url', '') if outcome else ''}", why, f"Review pull request #{n} of {e.repo} with review_run_round. {event}")
 
 
 def _test_workflow(e: _Epic, merge, waited: float) -> bool:
