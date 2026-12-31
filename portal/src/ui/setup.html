@@ -24,6 +24,10 @@
     .card h2{display:flex;align-items:center;gap:8px;font-size:15px;text-transform:uppercase;letter-spacing:1.2px;color:#8fd8cd;margin:0 0 12px}
     .card h2 .clip{width:18px;height:18px;flex:none}
     .checks{list-style:none;margin:0;padding:0}
+    h3.more{margin:18px 0 4px;font-size:13px;font-weight:600;color:#8fb3c2}
+    .checks li.next,.checks li.next .step-link{color:#fff;font-weight:700}
+    .checks li.next::before{border-color:#14b8a6;box-shadow:0 0 0 3px rgba(20,184,166,.25)}
+    .checks li.blocked::before{border-color:#e08a5f}
     .checks li{display:flex;align-items:center;gap:10px;padding:7px 0;color:#9fb9c4}
     .checks li::before{content:"";width:16px;height:16px;border-radius:3px;border:1.5px solid #4b6f80;flex:none;transition:all .25s}
     .checks li.done{color:#fff}
@@ -104,7 +108,9 @@
       <aside class="card">
 <!--FLEET-->
         <div id="fleet-card">
-        <h2>Fleet setup</h2>
+        <h2 id="fleet-heading">Fleet setup</h2>
+        <ul class="checks steps" id="fleet-steps" hidden></ul>
+        <h3 class="more">What the portal checks</h3>
         <ul class="checks" id="fleet-checks">
           <li data-fleet="fleet-config">Fleet configuration</li>
           <li data-fleet="draft">DRAFT drafting table</li>

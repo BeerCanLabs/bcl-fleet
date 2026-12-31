@@ -334,7 +334,7 @@ export class FactoryReadiness {
   }
 
   /** The six fleet agents as the factory lists them (id, name, state), found the way readiness finds them. */
-  async fleetAgents(session: PortalSession): Promise<{ problem: string; refused?: true } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
+  async fleetAgents(session: PortalSession): Promise<{ problem: string; refused?: true; missing?: true } | { agents: Array<{ role: string; name: string; id: string; state: string }> }> {
     const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
     if (!grant) return { problem: 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.' };
     const list = await this.call(session, grant, '/api/v1/registry/agents');
@@ -347,7 +347,7 @@ export class FactoryReadiness {
       const p = this.pick(role, rows);
       if (p.ambiguous) return { problem: `The factory lists more than one agent that could be ${name} (${p.ambiguous.join(', ')}). A factory admin retires the extra one first.` };
       const row = rows.find((x) => String(x.id ?? x.agentId ?? '') === p.id);
-      if (!row) return { problem: `${name} (${p.id}) is not installed on the factory yet. Install the fleet first.` };
+      if (!row) return { problem: `${name} (${p.id}) is not installed on the factory yet. Install the fleet first.`, missing: true };
       agents.push({ role, name, id: p.id!, state: typeof row.state === 'string' ? row.state : '' });
     }
     await this.known?.note({ agents: Object.fromEntries(agents.map((a) => [a.role, a.id])) });
@@ -636,6 +636,7 @@ export class FactoryReadiness {
     }
     const results: Array<{ name: string; id: string; result: AgentResult; reason: string }> = [];
     const needs = new Set<'budget' | 'model'>();
+    let unapproved = false;
     for (const [role, name] of ROLES) {
       const p = this.pick(role, rows);
       if (p.ambiguous) {
@@ -665,7 +666,7 @@ export class FactoryReadiness {
       const grants = await grantReads.get(role);
       const gaps = grants?.status === 200 ? actionGaps(grants.body) : grants?.status === 404 ? [] : undefined;
       if (!gaps) problems.push(`could not read which of its actions are approved (${grants ? `HTTP ${grants.status}` : 'the factory did not answer'})`);
-      else if (gaps.length) { problems.push(`${gaps.map(actionGapText).join(', and ')}. ${WHO_APPROVES_ACTIONS[0]!.toUpperCase()}${WHO_APPROVES_ACTIONS.slice(1)} approves them`); unknownOnly = false; }
+      else if (gaps.length) { problems.push(`${gaps.map(actionGapText).join(', and ')}. ${WHO_APPROVES_ACTIONS[0]!.toUpperCase()}${WHO_APPROVES_ACTIONS.slice(1)} approves them`); unknownOnly = false; unapproved = true; }
 
       if (!problems.length) results.push({ name, id, result: 'ok', reason: `state ${state}, model ${model}` });
       else results.push({ name, id, result: unknownOnly ? 'unknown' : 'attention', reason: problems.join('; ') });
@@ -683,7 +684,7 @@ export class FactoryReadiness {
       state: onlyUnknown ? 'not-checked' : 'not-ready',
       detail: `${onlyUnknown ? 'Not checked' : 'Not ready'}: ${text}.${ok.length ? ` The other ${ok.length} of six are ok.` : ''}`,
       gap: AGENTS_GAP,
-      ...(order.length ? { needs: order } : {}),
+      ...(order.length ? { needs: order } : {}), ...(unapproved ? { actions: true as const } : {}),
     };
   }
 

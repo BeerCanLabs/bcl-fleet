@@ -1,0 +1,281 @@
+// What is left before the fleet works, and before a product does: one list with the state of each step, who does it, and
+// the exact call or link for it (docs/whats-left.md). The portal's own pages and a person's AI read the same list. These
+// functions only judge what they are given; server.ts reads it. What could not be seen is said, never guessed.
+
+import type { AiMay } from '../access-policy.ts';
+import { FLEET_TEST_PRODUCT_ID } from '../registry/product.ts';
+import type { FleetAppRow } from './factory-readiness.ts';
+import { listOf, repoSetupPath, type RepoSetupState } from './github-repo-setup.ts';
+import type { ReadinessItem } from './guided.ts';
+import type { SetupApprovalView } from './product-teams.ts';
+import type { RepoQuestion } from './repo-ownership.ts';
+import type { CloudPrefill } from './thanos-env.ts';
+
+export type Who = 'product team' | 'repo admin' | 'fleet admin' | 'GitHub owner' | 'cloud admin';
+
+export interface Step {
+  id: string;
+  title: string;
+  /** later: an earlier step is open. blocked: something outside the list has to change first; `why` says what and who. */
+  state: 'done' | 'next' | 'later' | 'blocked';
+  who: Who;
+  /** The path is below the portal's own address. `<...>` in the body is for the caller to fill in. */
+  call?: { method: string; path: string; body: Record<string, unknown> };
+  link?: string;
+  click?: string;
+  ai: AiMay;
+  why?: string;
+}
+
+/** A step before it is known whether its turn has come. `after`: steps that have to be done first. */
+interface Draft extends Omit<Step, 'state'> { state: 'done' | 'open' | 'blocked'; after?: string[] }
+
+/** The first open step whose own needs are met is next; every other open one is later. */
+function inTurn(drafts: Draft[]): Step[] {
+  const done = (id: string) => drafts.find((d) => d.id === id)?.state === 'done';
+  const next = drafts.find((d) => d.state === 'open' && (d.after ?? []).every(done));
+  return drafts.map(({ after: _after, ...d }) => ({ ...d, state: d.state === 'open' ? (d.id === next?.id ? 'next' as const : 'later' as const) : d.state }));
+}
+
+/** What an AI puts into a call for something its person has to decide. */
+const TOLD = { toldByPerson: '<what the person told you to approve, in their words>' };
+const url = (base: string, path: string): string => base + path;
+const names = (rows: readonly { name: string }[]): string => listOf(rows.map((r) => r.name));
+const INSTALL_GUIDE = 'https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/it/install.md';
+
+export interface FleetFacts {
+  /** The portal's address, without a slash at its end. */
+  base: string;
+  /** Why nothing about the factory is known, such as a portal without one. */
+  noFactory?: string;
+  /** The six agents, or why they could not be read. `missing`: one is not on the factory. */
+  agents: { problem: string; missing?: true } | 'there';
+  org: string;
+  /** Each agent's GitHub App. Null: not read, because no organization is saved. */
+  apps: { problem: string } | { rows: FleetAppRow[] } | null;
+  /** The portal can send a person to GitHub to create an app. */
+  canCreateApps: boolean;
+  readiness: ReadinessItem[];
+  settings: Record<string, unknown>;
+  /** What the fleet configuration still misses, by its key. */
+  missing: Array<{ key: string; label: string }>;
+  /** The fleet's test product, which Thanos's cloud account is checked with. */
+  testProduct: { environment: boolean } | null;
+  prefill: CloudPrefill | null;
+  approval: SetupApprovalView | null;
+}
+
+/** The settings as they are, with a mark at each one that is missing: the body that saves them. */
+export function settingsBody(settings: Record<string, unknown>, missing: FleetFacts['missing']): Record<string, unknown> {
+  const body = structuredClone(settings);
+  for (const { key, label } of missing) {
+    const [a, b] = key.split('.') as [string, string?];
+    if (!b) body[a] = `<${label}>`;
+    else body[a] = { ...(body[a] as Record<string, unknown> | undefined), [b]: `<${label}>` };
+  }
+  return body;
+}
+
+export function fleetSteps(f: FleetFacts): Step[] {
+  const item = (id: string) => f.readiness.find((r) => r.id === id);
+  const agents = item('agents');
+  const setupPage = url(f.base, '/ui/setup');
+  const appsPage = url(f.base, '/ui/setup?apps=1');
+  const unseen = f.noFactory ?? (typeof f.agents === 'object' ? f.agents.problem : '');
+  const blocked = (why: string) => ({ state: 'blocked' as const, why });
+
+  const install = (): Draft => {
+    const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Run the install command it gives, with your factory\'s address.' };
+    if (f.noFactory) return { ...step, ...blocked(f.noFactory) };
+    if (typeof f.agents === 'object') return f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(f.agents.problem) };
+    if (agents?.actions) return { ...step, title: 'Install the fleet: approve what its agents may do', state: 'open', click: `Run the install command again and approve the actions it lists. ${agents.detail}` };
+    // Budget and model are a step of their own.
+    if (agents?.state === 'not-ready' && !agents.needs?.length) return { ...step, ...blocked(`An agent is installed, but can't run. A factory admin looks at it. ${agents.detail}`) };
+    return { ...step, state: 'done' };
+  };
+
+  const create = (): Draft => {
+    const step = { id: 'create-github-apps', title: 'Create the GitHub App of each agent', who: 'GitHub owner' as const, ai: 'person only' as const, link: appsPage, click: 'Press "Create GitHub App for ..." for each agent, and confirm on GitHub.', after: ['install-fleet'] };
+    if (unseen) return typeof f.agents === 'object' && f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(unseen) };
+    if (!f.org) return { ...step, state: 'open', after: ['install-fleet', 'choose-defaults'] };
+    if (!f.apps || 'problem' in f.apps) return { ...step, ...blocked(f.apps?.problem ?? 'The GitHub Apps were not read.') };
+    const none = f.apps.rows.filter((r) => r.state === 'no-app');
+    if (none.length) {
+      if (!f.canCreateApps) return { ...step, ...blocked('This portal does not know its own public address, so GitHub could not send you back here. A factory admin sets it.') };
+      return { ...step, state: 'open', click: `Press "Create GitHub App for ..." for ${names(none)}, and confirm on GitHub each time. You have to be an owner of ${f.org} and a fleet admin.` };
+    }
+    const unknown = f.apps.rows.filter((r) => r.state === 'unknown');
+    if (unknown.length) return { ...step, ...blocked(`The portal can't see the GitHub App of ${names(unknown)}. ${unknown[0]!.detail} A factory admin can look.`) };
+    return { ...step, state: 'done' };
+  };
+
+  const installApps = (): Draft => {
+    const step = { id: 'install-github-apps', title: 'Install the GitHub Apps on the organization', who: 'GitHub owner' as const, ai: 'person only' as const, link: appsPage, click: 'Press "Install ..." for each agent, and confirm on GitHub.', after: ['create-github-apps'] };
+    const rows = f.apps && 'rows' in f.apps ? f.apps.rows : [];
+    if (!rows.length || rows.some((r) => r.state === 'no-app')) return { ...step, state: 'open' };
+    const off = rows.filter((r) => r.state === 'not-installed');
+    if (off.length) {
+      const first = off.find((r) => r.installUrl);
+      const rest = off.filter((r) => r !== first);
+      return { ...step, state: 'open', ...(first ? { link: first.installUrl!, click: `Choose ${f.org} and press Install. This is ${first.name}'s app.${rest.length ? ` Then do the same for ${names(rest)}; ${appsPage} has each link.` : ''}` } : { click: `Install the app of ${names(off)} on ${f.org}.` }) };
+    }
+    const short = rows.filter((r) => r.state === 'missing-permissions');
+    if (short.length) {
+      const help = short.map((r) => r.permission).find((p) => p?.links.length);
+      return { ...step, state: 'open', title: 'Install the GitHub Apps on the organization: permissions are missing', ...(help ? { link: help.links[0]!.url } : {}), click: short.map((r) => r.permission?.text ?? r.detail).join(' ') };
+    }
+    const unknown = rows.filter((r) => r.state === 'unknown');
+    if (unknown.length) return { ...step, ...blocked(`The portal can't see whether the app of ${names(unknown)} is installed. ${unknown[0]!.detail} A factory admin can look.`) };
+    return { ...step, state: 'done' };
+  };
+
+  const models = (): Draft => {
+    const step = { id: 'choose-models', title: 'Choose the agents\' models', who: 'fleet admin' as const, ai: 'when told' as const, call: { method: 'POST', path: '/portal-api/fleet-models', body: { models: { all: '<a model that GET on the same address offers>' }, ...TOLD } }, after: ['install-fleet'] };
+    if (unseen) return typeof f.agents === 'object' && f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(unseen) };
+    if (agents?.needs?.includes('budget')) return { ...step, state: 'open', title: 'Choose the agents\' models: first the fleet\'s monthly budget', call: { method: 'POST', path: '/portal-api/fleet-budget', body: { monthlyUsd: '<an amount that GET on the same address offers, as a number>', ...TOLD } } };
+    if (agents?.needs?.includes('model')) return { ...step, state: 'open' };
+    if (!agents || agents.state === 'not-checked') return { ...step, ...blocked(`The portal can't see the agents' models. ${agents?.detail ?? ''} A factory admin can look.`.replace(/  /g, ' ')) };
+    return { ...step, state: 'done' };
+  };
+
+  const cloud = (): Draft => {
+    const step = { id: 'connect-cloud', title: 'Connect the cloud account for Thanos', who: 'cloud admin' as const, ai: 'when told' as const, after: ['install-fleet', 'choose-defaults'] };
+    const make = { call: { method: 'POST', path: '/portal-api/fleet-test-product', body: { ...TOLD } } };
+    const record = { call: { method: 'PUT', path: `/portal-api/thanos-environments/${FLEET_TEST_PRODUCT_ID}`, body: {
+      cloud: f.prefill?.cloud ?? '<aws or gcp>', account: '<the cloud account or project>', region: f.prefill?.region ?? '<region>', environment: f.prefill?.environment ?? '<environment>',
+      credentialRef: '<where the credential is kept, such as keymaster:thanos/name; never the credential>', ...TOLD,
+    } } };
+    if (f.noFactory) return { ...step, ...make, ...blocked(f.noFactory) };
+    const thanos = item('thanos');
+    if (thanos?.state === 'ready') return { ...step, ...record, state: 'done' };
+    if (!f.testProduct) return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: first the fleet\'s test product, which it is checked with' };
+    if (!f.testProduct.environment || thanos?.state === 'not-configured') return { ...step, ...record, state: 'open' };
+    return { ...step, ...record, ...blocked(thanos?.state === 'not-reachable' ? `Thanos can't use the cloud account yet. A cloud admin puts it right. ${thanos.detail}` : `It is not known whether Thanos can use the cloud account. ${thanos?.detail ?? ''} Ask again in a moment.`) };
+  };
+
+  const defaults = (): Draft => {
+    const step = { id: 'choose-defaults', title: 'Choose the defaults for new products and where they deploy', who: 'fleet admin' as const, ai: 'when told' as const };
+    return { ...step, state: f.missing.length ? 'open' : 'done', call: { method: 'PUT', path: '/portal-api/fleet-settings', body: { ...settingsBody(f.settings, f.missing), ...TOLD } } };
+  };
+
+  const approve = (): Draft => {
+    const v = f.approval;
+    const step = { id: 'approve-setup', title: 'Approve setup for later products', who: 'fleet admin' as const, ai: 'when told' as const, call: { method: 'PUT', path: '/portal-api/setup-approval', body: { perDay: v?.perDay ?? 20, ...TOLD } }, link: `${setupPage}?teams=1`, click: 'Read what is approved, then press Approve.', after: ['install-fleet'] };
+    if (f.noFactory) return { ...step, ...blocked(f.noFactory) };
+    if (!v || v.state === 'unread') return { ...step, ...blocked(v?.message || 'The factory did not say whether setup is approved. Ask again in a moment.') };
+    if (v.state === 'too-old' || v.state === 'not-an-addon') return { ...step, ...blocked(v.message) };
+    if (v.pausedSince) return { ...step, state: 'open', title: 'Switch new products on again', call: { method: 'POST', path: '/portal-api/setup-approval/resume', body: { ...TOLD } }, click: `New products are paused since ${v.pausedSince}, because more were added in a day than is normal. Look at them, then press Switch on again.` };
+    if (v.state === 'none') return { ...step, state: 'open' };
+    if (v.missing.length && !v.going) return { ...step, state: 'open', title: 'Approve setup once more: a product has no team yet', click: `${listOf(v.missing)} ${v.missing.length === 1 ? 'has' : 'have'} no team on the factory yet. Press Approve once more.` };
+    return { ...step, state: 'done' };
+  };
+  return inTurn([install(), create(), installApps(), models(), cloud(), defaults(), approve()]);
+}
+
+export interface ProductFacts {
+  base: string;
+  product: { productId: string; name: string; kind?: string; repos: readonly string[]; reposToProve?: readonly string[] };
+  /** What the product's GitHub page says. */
+  github: RepoSetupState;
+  /** The question Flo has where the one GitHub sign-in is not offered. */
+  question: RepoQuestion | null;
+  /** The last PRD or idea sent to Archie: none, he works on it, it did not work out, or its map is there. */
+  idea: { state: 'none' | 'working' | 'failed'; detail?: string } | { state: 'drawn' };
+  /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
+  maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean }>;
+}
+
+export function productSteps(f: ProductFacts): Step[] {
+  const { product: p, github: g } = f;
+  const id = encodeURIComponent(p.productId);
+  const githubPage = url(f.base, repoSetupPath(p.productId));
+  const productPage = url(f.base, `/ui/products/${id}`);
+  const blocked = (why: string) => ({ state: 'blocked' as const, why });
+  const repos = g.repos.filter((r) => !r.problem);
+  const waiting = p.reposToProve ?? [];
+  const connected = p.repos.length > 0 && !waiting.length;
+
+  const connect = (): Draft => {
+    const step = { id: 'connect-github', title: 'Connect GitHub', who: 'repo admin' as const, ai: 'person only' as const, link: githubPage, click: 'Press "Sign in with GitHub".' };
+    if (connected) return { ...step, state: 'done' };
+    if (g.floWorking) return { ...step, ...blocked('Flo is working on the product\'s repo now. Ask again in a few minutes.') };
+    if (g.working) return { ...step, ...blocked('The product\'s repo is being set up on GitHub now. Ask again in a few minutes.') };
+    if (g.create) {
+      const made = { ...step, title: `Connect GitHub: create the repo ${g.create.repo}`, who: 'product team' as const };
+      return g.signIn ? { ...made, state: 'open', click: 'Press "Continue to GitHub". Your GitHub account must be allowed to create repos there.' }
+        : { ...made, state: 'open', ai: 'may', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: 'Press "Let Flo create it".' };
+    }
+    const taken = g.repos.filter((r) => r.problem && !p.repos.includes(r.repo));
+    if (!repos.length) return { ...step, ...blocked(`${g.problem ?? taken.map((r) => r.problem).join(' ')} ${g.problem ? '' : 'The product team chooses another repo.'}`.trim() || 'The portal can\'t see the product\'s repo.') };
+    const off = repos.filter((r) => r.agents.some((a) => a.name === 'Flo' && a.state === 'not-installed'));
+    if (off.length && !g.signIn && !g.addFlo) {
+      const orgs = [...new Set(off.map((r) => r.repo.split('/')[0]!))];
+      return { ...step, ...blocked(`Flo's GitHub App is not installed on ${listOf(orgs)}. A GitHub owner of ${listOf(orgs)} installs it. That is part of fleet setup.`) };
+    }
+    const add = g.addFlo?.[0];
+    if (add) {
+      const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
+      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${add.click}${more} Then open ${githubPage} and press "Sign in with GitHub".${add.unsure ? ' You can skip the first part if she is on it already.' : ''}` };
+    }
+    if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.` };
+    // The factory has no GitHub sign-in: Flo asks for a one-time code in an issue.
+    return { ...step, state: 'open', link: url(f.base, `/ui/setup/product?repo=${id}`), click: `Show Flo that ${listOf([...waiting])} is your team's: she gives a code, and an admin of the repo opens an issue with it.` };
+  };
+
+  const add = (): Draft => {
+    const step = { id: 'add-agents', title: `Add the agents to ${p.repos.length + waiting.length > 1 ? 'the repos' : 'the repo'}`, who: 'repo admin' as const, ai: 'person only' as const, link: githubPage, click: 'Press "Sign in with GitHub". The missing agents are added as you.', after: ['connect-github'] };
+    const on = (state: string) => repos.filter((r) => r.agents.some((a) => a.state === state));
+    const each = (state: string) => on(state).map((r) => `${r.repo}: ${names(r.agents.filter((a) => a.state === state))}`).join('; ');
+    if (!connected) return { ...step, state: 'open' };
+    if (on('missing').length) {
+      const title = `${step.title} (missing on ${each('missing')})`;
+      const first = on('missing')[0]!.agents.find((a) => a.state === 'missing' && a.url);
+      if (g.floWorking) return { ...step, title, ...blocked('Flo is working on the product now. Ask again in a few minutes.') };
+      if (g.signIn) return { ...step, title, state: 'open' };
+      return { ...step, title, state: 'open', ...(first?.url ? { link: first.url } : {}), click: `Choose "Only select repositories", pick the repo and press Save, for each: ${each('missing')}. ${githubPage} has each link.` };
+    }
+    if (on('not-installed').length) return { ...step, ...blocked(`Not installed on the organization: ${each('not-installed')}. A GitHub owner installs them. That is part of fleet setup.`) };
+    if (on('unknown').length) return { ...step, ...blocked(`The portal can't see whether these are on the repo: ${each('unknown')}. A fleet admin can look.`) };
+    if (g.problem || !repos.length) return { ...step, ...blocked(g.problem ?? 'The portal can\'t see the agents on the repo.') };
+    if (g.floCanStart) return { ...step, title: 'Start Flo on the connected repo', who: 'product team', ai: 'may', state: 'open', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: 'Press "Start Flo".' };
+    return { ...step, title: `${step.title}: ${listOf(repos.map((r) => r.repo))}`, state: 'done' };
+  };
+
+  const idea = (): Draft => {
+    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } } };
+    // A map that is approved, or waits for it, counts whatever became of a later idea.
+    if (f.idea.state === 'working' || f.idea.state === 'drawn' || f.maps.length) return { ...step, state: 'done' };
+    return { ...step, ...(f.idea.state === 'failed' ? { title: `Send the PRD again: ${f.idea.detail || 'Archie could not draw a map from it'}` } : {}), state: 'open' };
+  };
+
+  const open = f.maps.find((m) => !m.approved);
+  const approved = f.maps.filter((m) => m.approved);
+  const mapLink = (mapId: string) => `${productPage}/maps/${mapId}`;
+  const approve = (): Draft => {
+    const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: ['send-prd'] };
+    const last = approved[0] ?? open;
+    const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
+      : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
+    if (approved.length) return { ...step, ...call, state: 'done' };
+    if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
+    if (f.idea.state === 'working') return { ...step, ...call, ...blocked('Archie is drawing the map. Ask again in a few minutes.') };
+    return { ...step, ...call, state: 'open' };
+  };
+  const go = (): Draft => {
+    const at = approved.find((m) => !m.go);
+    const shown = approved.find((m) => m.go) ?? at ?? open;
+    return {
+      id: 'tell-flo-to-go', title: 'Tell Flo to go', who: 'product team', ai: 'when told', after: ['connect-github', 'approve-map'],
+      state: approved.some((m) => m.go) ? 'done' : 'open',
+      ...(shown ? { call: { method: 'POST', path: `/api/products/${id}/maps/${shown.mapId}/go`, body: { ...TOLD } }, link: mapLink(shown.mapId) } : { link: `${productPage}/maps` }), click: 'Press "Tell Flo to go" on the approved map.',
+    };
+  };
+  const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may', call: { method: 'POST', path: '/portal-api/products', body: { name: p.name } } };
+  return inTurn([register, connect(), add(), idea(), approve(), go()]);
+}
+
+/** Who does a step, for a page. */
+export const whoText = (s: Step): string => {
+  const who = { 'product team': 'you or your team', 'repo admin': 'an admin of the repo', 'fleet admin': 'a fleet admin', 'GitHub owner': 'an owner of the GitHub organization', 'cloud admin': 'whoever runs the cloud account' }[s.who];
+  return `${who}${s.ai === 'may' ? ', or your AI' : s.ai === 'when told' ? ', or their AI when told to' : ''}`;
+};

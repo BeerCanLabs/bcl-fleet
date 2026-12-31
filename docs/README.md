@@ -16,6 +16,7 @@
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
 - [thanos-environments.md](thanos-environments.md): how Thanos gets cloud credentials and an environment per product, what he creates, CI/CD deploys, and how Tessa tests the deployed test environment (#108, #111).
 - [github-repo-setup.md](github-repo-setup.md): a product's repo is created, and the fleet's GitHub Apps are added to it, with the person's own GitHub authorization; what the factory has to offer for it.
+- [whats-left.md](whats-left.md): the one list of what is still to be done for the fleet and for a product, for the pages and for a person's AI.
 - [guided-setup.md](guided-setup.md): the guided setup and configuration flow in the Product Portal chat: each question, its structured answers, and what it saves.
 - [it/install-path.md](it/install-path.md): the one install path that puts the six fleet agents on a factory.
 - [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | status`, which runs the same install.

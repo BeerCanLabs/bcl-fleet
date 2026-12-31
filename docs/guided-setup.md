@@ -280,9 +280,10 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
 The buttons after the readiness list lead to what the fleet admin needs to do next, in this order: create the
 GitHub App for each fleet agent, set the fleet budget, choose each agent's model (map demos d8, d9 and d10 in
 [maps/fleet-install-portal.epic-map.json](maps/fleet-install-portal.epic-map.json)). The first button is one honest
-primary button for the first unfinished step. Creating the GitHub Apps and setting the fleet budget are in the Portal
-(see "Guided setup creates each fleet agent's GitHub App" and "Guided setup sets the fleet budget" below); the models
-are not yet, so that button says what is coming:
+primary button for the first unfinished step. The page shows
+what is left as one list, which an AI can read too ([whats-left.md](whats-left.md)). The button is for the step that is next
+there. All three are in the Portal (see "Guided setup creates each fleet agent's GitHub App" and "Guided setup sets the
+fleet budget" below, and "Choose the agents' models" in whats-left.md). On a portal that cannot work out the list, the order is:
 
 1. **Next: create each agent's GitHub App** while the GitHub Apps item is not Ready;
 2. else **Next: set the fleet budget** while an agent waits for the fleet budget;
@@ -290,8 +291,7 @@ are not yet, so that button says what is coming:
    (see "The fleet's test product" below);
 4. else **Next: choose each agent's model** while an agent has no approved model.
 
-Picking the models button says what is coming and that it isn't in the portal yet, and offers the
-buttons again. Then come **Create the fleet's test product** (while it has not been created and it is not the next
+Picking the models button asks which model the agents use. Then come **Create the fleet's test product** (while it has not been created and it is not the next
 step) or **See the fleet's test product** (once it exists),
 **Set up a product**, **Change fleet configuration**, **Set up Thanos's environment for a product** (only once a
 product is registered, since that environment is per product) and **Check again**.

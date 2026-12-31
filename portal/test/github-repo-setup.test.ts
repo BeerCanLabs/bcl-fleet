@@ -1228,3 +1228,89 @@ withWorld('an internal repo from a template, saved before fleet setup refused it
   assert.match(text, /Flo creates acme\/widget-shop \(internal\)/);
   assert.equal((await w.press('github')).status, 409);
 });
+
+// ---- What is left (docs/whats-left.md): the same states, as steps.
+
+const stepsOf = async (w: World) => {
+  const r = await w.send('pat', 'GET', '/api/products/widget-shop/enablement');
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(Object.keys(r.json), ['steps']);
+  assert.deepEqual(r.json.steps.map((s: any) => s.id), ['register-product', 'connect-github', 'add-agents', 'send-prd', 'approve-map', 'tell-flo-to-go']);
+  for (const s of r.json.steps) {
+    assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
+    assert.equal(Boolean(s.why), s.state === 'blocked', s.id);
+  }
+  // The product's page shows this list and nothing else.
+  const page = (await w.send('pat', 'GET', '/ui/products/widget-shop')).text;
+  assert.deepEqual([...page.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => [m[1], m[2]]), r.json.steps.map((s: any) => [s.id, s.state]));
+  return Object.fromEntries(r.json.steps.map((s: any) => [s.id, s])) as Record<string, any>;
+};
+
+withWorld('what is left of an existing product with two repos: Flo by hand, one sign-in, then the PRD', { offers: true }, async (w) => {
+  await w.save(TWO);
+  let s = await stepsOf(w);
+  const github = 'https://portal.test/ui/products/widget-shop/github';
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].ai, s['connect-github'].who], ['next', 'https://github.com/apps/acme-flow-app/installations/new', 'person only', 'repo admin']);
+  assert.equal(s['connect-github'].click, `Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save. Then open ${github} and press "Sign in with GitHub".`);
+  assert.deepEqual(['add-agents', 'tell-flo-to-go'].map((id) => s[id].state), ['later', 'later']);
+  withFlo(w);
+  s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].click], ['next', github, 'Press "Sign in with GitHub". You have to be an admin of acme/club-web and acme/club-api. The missing agents are added at the same time.']);
+  await w.through(await w.go());
+  s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['add-agents'].state, s['add-agents'].title], ['done', 'done', 'Add the agents to the repos: acme/club-web and acme/club-api']);
+});
+
+withWorld('what is left when an app is not installed, or was taken off a repo again', { offers: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  w.notOnOrg.add('flow');
+  let s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].why], ['blocked', 'Flo\'s GitHub App is not installed on acme. A GitHub owner of acme installs it. That is part of fleet setup.']);
+  w.notOnOrg.clear();
+  w.installed.flow!.push('acme/old-shop');
+  await w.back(await w.go());
+  w.notOnOrg.add('rev');
+  s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['add-agents'].state], ['done', 'blocked']);
+  assert.match(s['add-agents'].why, /^Not installed on the organization: acme\/old-shop: Rev\. A GitHub owner installs them\./);
+  w.notOnOrg.clear();
+  w.installed.rev!.length = 0;
+  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'succeeded', progress: 'Done.', startedBy: 'user:pat' });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].ai], ['next', 'Add the agents to the repo (missing on acme/old-shop: Rev)', 'person only']);
+});
+
+withWorld('what is left when the person may not see the apps: it says so, and does not hold up the PRD', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if she is on it already\.$/);
+  await w.registry.claimAdminRepo('widget-shop', 'acme/old-shop');
+  const s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['add-agents'].state], ['done', 'blocked']);
+  assert.match(s['add-agents'].why, /^The portal can't see whether these are on the repo: acme\/old-shop: Flo, Archie, Cody, Rev, Tessa and Thanos\. A fleet admin can look\.$/);
+});
+
+withWorld('what is left of a new product: the person creates the repo, and someone else on the fleet sees no more than before', { offers: true }, async (w) => {
+  await w.save();
+  const s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].title, s['connect-github'].who], ['next', 'Connect GitHub: create the repo acme/widget-shop', 'product team']);
+  assert.equal((await w.send('outsider', 'GET', '/api/products/widget-shop/enablement')).status, 404);
+  assert.equal((await w.send(null, 'GET', '/api/products/widget-shop/enablement')).status, 401);
+  assert.equal((await w.send('pat', 'GET', '/api/setup/status')).status, 403);
+});
+
+withWorld('what a person presses on the GitHub page is a call too, except the sign-in', { offers: true }, async (w) => {
+  await w.save(TWO);
+  withFlo(w);
+  const post = (body: object, as: 'pat' | 'outsider' = 'pat') => w.send(as, 'POST', '/portal-api/products/widget-shop/github', JSON.stringify(body));
+  const only = await post({ action: 'github' });
+  assert.deepEqual([only.status, only.json.error, only.json.url], [403, 'person_only', 'https://portal.test/ui/products/widget-shop/github']);
+  assert.deepEqual([(await post({ action: 'add-repo', repo: 'nonsense' })).status, (await post({})).status, (await post({ action: 'flo' }, 'outsider')).status], [400, 400, 404]);
+  const added = await post({ action: 'add-repo', repo: 'acme/third' });
+  assert.deepEqual([added.status, added.json.repos.map((r: any) => r.repo), added.json.error], [200, [...TWO.repos, 'acme/third'], undefined]);
+  assert.deepEqual((await post({ action: 'leave-out', repo: 'acme/third' })).json.repos.map((r: any) => r.repo), TWO.repos);
+  await w.callback(await w.go());
+  const flo = await post({ action: 'flo' });
+  assert.deepEqual([flo.status, flo.json.floWorking, w.wakes.length], [200, true, 1], flo.text);
+  const late = await post({ action: 'add-repo', repo: 'acme/third' });
+  assert.deepEqual([late.status, late.json.error], [409, 'github_step_refused']);
+});
