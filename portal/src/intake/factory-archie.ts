@@ -12,7 +12,7 @@ import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartO
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { TeamStart, type TeamSource } from '../setup/product-teams.ts';
 import { adoptedSkills, adoptedVersion, olderVersion, skillsTooOld, skillsUnread } from '../setup/skill-versions.ts';
-import { wakeFits, wakeInput } from '../setup/wake-message.ts';
+import { fitChat, wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -106,6 +106,8 @@ export interface TalkRequest {
   mapId: string;
   revision: number;
   map: unknown;
+  /** What the person confirmed in the chat with Flo, when the map was drawn from that. */
+  summary?: string;
   /** The conversation on this map, its last message the one to answer. */
   chat: Array<{ from: 'person' | 'archie'; text: string }>;
   authorization: FlowRunAuthorization;
@@ -113,6 +115,7 @@ export interface TalkRequest {
 
 export const WAKE_TOO_LARGE =
   'The PRD is too large to send to Archie: the factory gives an agent at most 200,000 characters.';
+const MAP_TOO_LARGE = 'The map is too large to send to Archie: the factory gives an agent at most 200,000 characters. Upload a PRD for a part of it, so he draws a smaller one.';
 
 /** The skill as Archie is told of it. It is installed on him; its text is never in the message. */
 const SKILL = { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true };
@@ -179,9 +182,10 @@ export class FactoryArchieRunner {
     };
   }
 
-  async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization }): Promise<ArchieStartResult> {
+  /** `again`: how the person starts him again after a failure, when that is not by submitting the PRD. */
+  async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization; again?: string }): Promise<ArchieStartResult> {
     const prd = createHash('sha256').update(opts.prd).digest('hex').slice(0, 16);
-    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), 'submit the PRD again',
+    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), opts.again ?? 'submit the PRD again',
       `prd:${opts.product.productId}:${prd}`);
   }
 
@@ -199,16 +203,17 @@ export class FactoryArchieRunner {
   /** Archie's next turn in the talk on a map's page: an answer, or an answer and a changed map. */
   async startTalk(opts: TalkRequest): Promise<ArchieStartResult> {
     const by = opts.authorization.principal, product = opts.product;
-    return this.wake(opts.authorization, {
+    return this.wake(opts.authorization, fitChat({
       event: { type: 'map-chat', product: product.productId, map: opts.mapId, revision: opts.revision },
       source: 'product-portal',
       submittedBy: by,
       product: this.productOf(product),
       map: { id: opts.mapId, revision: opts.revision, data: opts.map },
+      ...(opts.summary ? { summary: opts.summary } : {}),
       chat: opts.chat,
       skill: SKILL,
       message: `${by} wrote to you on the page of draft map ${opts.mapId} (revision ${opts.revision}) for ${product.name} in the Product Portal. Please answer there.`,
-    }, 'press "Try again"', `talk:${opts.id}`, true);
+    }, 0), 'press "Try again"', `talk:${opts.id}`, true);
   }
 
   private productOf(product: Product): Record<string, unknown> {
@@ -288,7 +293,7 @@ export class FactoryArchieRunner {
     const version = row && adoptedVersion(row);
     used.skill = await this.skillUsed(version, row?.commit);
     input.skill = { ...SKILL, ...(version ? { version } : {}) };
-    if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);
+    if (!wakeFits(input)) return failed('Archie was not started.', input.map ? MAP_TOO_LARGE : WAKE_TOO_LARGE);
     const product = String(rec(input.event).product ?? '');
     const team = await TeamStart.of(this.o.teams, auth, product);
     if (team.wait) return failed('Archie was not started.', team.wait);

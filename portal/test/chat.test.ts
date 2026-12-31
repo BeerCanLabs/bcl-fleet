@@ -188,7 +188,8 @@ test('"Change it": Flo asks what to change and shows a new summary, and nothing 
   const x = await world(t);
   await toSummary(x);
   const flowBefore = x.w.wakes('flow').length;
-  const change = (await x.pat('POST', CHAT, { action: 'change' })).body;
+  assert.equal((await x.pat('POST', CHAT, { action: 'change', version: 7 })).body.error, 'other_summary', 'a summary that nobody read is not answered');
+  const change = (await x.pat('POST', CHAT, { action: 'change', version: 1 })).body;
   assert.deepEqual([change.step, change.messages.at(-1).text], ['person', 'What should I change?']);
   assert.equal(x.w.wakes('flow').length, flowBefore);
   assert.equal((await x.pat('POST', CHAT, { action: 'confirm', version: 1 })).status, 409, 'the old summary can not be confirmed now');
@@ -360,7 +361,7 @@ test('Archie\'s same map again is an answer, not a new revision; a map that can 
   assert.deepEqual([(await x.pat('GET', TALK)).body.revision, (await x.pat('GET', TALK)).body.messages.at(-1).text], [1, 'Yes.']);
 
   await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
-  for (const [end, says] of [[() => x.w.answers({ answer: 'Done.', intentMap: { initiative: null, epics: [{ kind: 'nonsense' }] } }), /could not be used/], [() => x.w.ends('FAILED'), /Press "Try again"/], [() => x.w.ends('DONE', { reply: 'I did it.' }), /Press "Try again"/]] as const) {
+  for (const [end, says] of [[() => x.w.answers({ answer: 'Done.', intentMap: { initiative: null, epics: [{ kind: 'nonsense' }] } }), /could not be used/], [() => x.w.ends('FAILED'), /Press "Try again"/], [() => x.w.answers({ something: 'else' }), /Press "Try again"/]] as const) {
     end();
     const failed = (await x.pat('GET', TALK)).body;
     assert.deepEqual([failed.step, failed.actions, failed.revision], ['failed', ['say', 'retry'], 1]);
@@ -404,7 +405,256 @@ test('what the agents write is read strictly: the last block counts, half a summ
   assert.deepEqual(floAnswer({ reply: `${reply({ chat: { question: 'Old?' } }).reply}${reply({ chat: { question: ' New? ' } }).reply}` }), { question: 'New?' });
   assert.equal(floAnswer(reply({ chat: { summary: { ...SUMMARY, doneWhen: [] } } })), null);
   assert.equal(floAnswer(reply({ chat: { question: `Use ${'ghp_'}${'a1B2'.repeat(9)}?` } })), null);
-  assert.equal(floAnswer({ reply: 'Who is it for?' }), null);
-  assert.deepEqual(talkAnswer(reply({ answer: ' Yes. ' })), { answer: 'Yes.', withMap: false });
+  assert.deepEqual(floAnswer({ reply: ' Who is it for? ' }), { question: 'Who is it for?' }, 'plain words are a question');
+  for (const damaged of ['```json\n{"chat": {"summary"', '{"chat": {', 'So "chat": {"question": "Who']) assert.equal(floAnswer({ reply: damaged }), null, damaged);
+  assert.deepEqual(talkAnswer(reply({ answer: ' Yes. ' })), { answer: 'Yes.' });
+  assert.deepEqual(talkAnswer({ reply: 'It is one step.' }), { answer: 'It is one step.' });
+  const map = { intentMap: { epics: [] } };
+  assert.deepEqual(talkAnswer({ reply: reply(map).reply + reply({ answer: 'Done.' }).reply }), { answer: 'Done.', map });
+  assert.deepEqual(talkAnswer(reply(map)), { answer: 'Here is the changed map.', map });
   assert.equal(talkAnswer(reply({ answer: ' ' })), null);
+});
+
+/** A comment on the map's first demo, ready to be sent. */
+const comment = (x: World, mapId: string, text = 'Which books?') => x.pat('POST', `/api/products/library/maps/${mapId}/comments`, { target: { kind: 'demo', id: epicMap('x').demos[0].id }, text });
+const changedMap = (says = 'Members only.') => ({ initiative: null, epics: [epicMap(SUMMARY.title, (m) => { m.version = 2; m.demos[0].observable = says; })] });
+
+test('one run of Archie at a time on a map, also when an older message is sent again', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`;
+  await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
+  x.w.ends('FAILED');
+  assert.equal((await x.pat('GET', TALK)).body.step, 'failed');
+  await comment(x, mapId);
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).status, 202);
+  x.w.ends('FAILED');
+  assert.equal((await x.pat('GET', TALK)).body.step, 'failed');
+  assert.equal((await x.pat('POST', TALK, { action: 'retry' })).body.step, 'archie');
+  const wakes = x.w.wakes('archie').length;
+  assert.equal((await comment(x, mapId, 'And?')).status, 409);
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).body.error, 'revision_in_progress');
+  assert.equal((await x.pat('POST', TALK, { action: 'retry' })).status, 409);
+  assert.equal(x.w.wakes('archie').length, wakes);
+});
+
+test('a map beside his words is used from whichever block it is in, and when the map did not change the portal says so', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const TALK = `/api/products/library/maps/${mapId}/talk`;
+  const tell = async (answer: unknown) => {
+    await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
+    x.w.ends('DONE', answer);
+    const view = (await x.pat('GET', TALK)).body;
+    assert.equal(view.step, 'ready', view.note);
+    return [view.revision, view.messages.at(-1).text, view.messages.at(-1).outcome];
+  };
+  const NOT = 'This answer did not change the map.';
+  assert.deepEqual(await tell(reply({ answer: 'Done.' })), [1, 'Done.', NOT]);
+  assert.deepEqual(await tell(reply({ answer: 'Done.', intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } })), [1, 'Done.', NOT], 'the same map again');
+  assert.deepEqual(await tell({ reply: 'I left it out.' }), [1, 'I left it out.', NOT], 'plain words are an answer, never a map');
+  assert.deepEqual(await tell({ reply: reply({ intentMap: changedMap() }).reply + reply({ answer: 'It is out.' }).reply }), [2, 'It is out.', undefined]);
+});
+
+test('a run that is stuck or out of budget says why and holds up neither chat nor the comments; what it brings later is not used', async (t) => {
+  const x = await world(t);
+  await x.say(IDEA);
+  x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  let view = await x.look();
+  assert.deepEqual([view.step, view.actions], ['failed', ['retry', 'say', 'new']]);
+  assert.match(view.problem, /^Flo has no budget left in the factory.*Press "Try again"/);
+  assert.equal((await x.pat('POST', CHAT, { action: 'retry' })).body.step, 'flo');
+  const chat = x.w.stores.ideaChats.current('library')!;
+  x.w.stores.ideaChats.put({ ...chat, run: { ...chat.run!, state: 'stuck', progress: 'Flo\'s run run-2 has been WORKING in the factory since noon.', watch: { ...chat.run!.watch!, factoryState: 'WORKING' } } });
+  view = await x.look();
+  assert.match(view.problem, /has been WORKING in the factory since noon\. Press "Try again"/);
+  assert.equal((await x.say('Members only.')).body.step, 'flo', 'and one can go on');
+  x.w.answers({ chat: { summary: SUMMARY } });
+  await x.look();
+  await x.pat('POST', CHAT, { action: 'confirm', version: 1 });
+  const first = x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  view = await x.look();
+  assert.deepEqual([view.step, view.actions], ['archie', ['retry', 'new']]);
+  assert.match(view.archie.text, /^Archie has no budget left.*Your summary is kept/);
+  assert.equal((await x.pat('POST', CHAT, { action: 'retry' })).body.archie.state, 'running');
+  const map = reply({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } });
+  x.factory.runs.set(first, { runId: first, state: 'DONE', result: map });
+  x.w.ends('DONE', map);
+  const mapId = (await x.look()).archie.maps[0].href.split('/').at(-1);
+  assert.equal(x.w.stores.drafts.history('library').length, 1, 'only one of the two drew the map');
+
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`;
+  await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
+  const slow = x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  view = (await x.pat('GET', TALK)).body;
+  assert.deepEqual([view.step, view.actions], ['failed', ['say', 'retry']]);
+  assert.match(view.note, /^Archie has no budget left/);
+  assert.equal((await comment(x, mapId)).status, 201);
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).status, 202);
+  x.factory.runs.set(slow, { runId: slow, state: 'DONE', result: reply({ answer: 'Late.', intentMap: changedMap('Late.') }) });
+  assert.equal((await x.pat('GET', TALK)).body.revision, 1);
+  x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  view = (await x.pat('GET', TALK)).body;
+  assert.match(view.note, /^Archie|You can send/);
+  assert.ok(view.actions.includes('say'));
+  assert.equal((await comment(x, mapId, 'And this?')).status, 201, 'comments go on too');
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).status, 202);
+});
+
+test('while it is not known whether Archie started, "Try again" is the same start, and its map comes to the chat', async (t) => {
+  const x = await world(t);
+  await toSummary(x);
+  x.factory.agents.down = true;
+  const asked = await x.pat('POST', CHAT, { action: 'confirm', version: 1 });
+  assert.deepEqual([asked.body.archie.state, asked.body.actions], ['unknown', ['retry', 'new']]);
+  assert.doesNotMatch(asked.body.archie.text, /submit the PRD/);
+  x.factory.agents.down = false;
+  assert.equal((await x.pat('POST', CHAT, { action: 'retry' })).body.archie.state, 'unknown');
+  assert.equal(x.w.wakes('archie').length, 0, 'no second start');
+  assert.deepEqual([x.w.stores.intake.listForProduct('library', PAT).length, x.w.stores.archieRuns.listForProduct('library').length], [1, 1]);
+  x.factory.agents.list = [{ runId: 'run-late', state: 'WORKING', input: { startKey: x.factory.agents.key } }];
+  x.factory.runs.set('run-late', { runId: 'run-late', state: 'DONE', result: reply({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } }) });
+  await x.look();
+  assert.equal((await x.look()).archie.maps.length, 1);
+  assert.equal(x.w.wakes('archie').length, 0);
+});
+
+test('what is sent to Archie is the map as it is after his last answer was read', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`;
+  await comment(x, mapId);
+  await x.pat('POST', `${MAP}/talk`, { action: 'say', message: 'Leave out the staff page.' });
+  x.w.answers({ answer: 'It is out.', intentMap: changedMap() });
+  const sent = await x.pat('POST', `${MAP}/send-to-archie`);
+  assert.deepEqual([sent.status, sent.body.revision], [202, 2]);
+  assert.deepEqual([x.w.data('archie').map.revision, x.w.data('archie').map.data.demos[0].observable, x.w.data('archie').comments.length], [2, 'Members only.', 1]);
+});
+
+test('a long chat goes on: the agents get the summary or the map with the latest messages, and the page says so', async (t) => {
+  const x = await world(t);
+  await x.say(IDEA);
+  x.w.answers({ chat: { question: 'Who is it for?' } });
+  await x.look();
+  const chat = x.w.stores.ideaChats.current('library')!;
+  chat.messages.push(...Array.from({ length: 80 }, (_, i) => ({ from: i % 2 ? 'flo' as const : 'person' as const, text: `${i} ${'"so" '.repeat(780)}`, at: chat.startedAt })));
+  x.w.stores.ideaChats.put({ ...chat, asked: chat.messages.length });
+  assert.match((await x.look()).note, /^This chat is long\. Flo may no longer read all of it/);
+  const said = await x.say('Members only.');
+  assert.equal(said.body.step, 'flo', said.body.problem);
+  const given = x.w.data('flow');
+  assert.ok(x.w.wakes('flow').at(-1)!.input.message.length <= 200_000);
+  assert.deepEqual([given.chat[0].text, given.chat.at(-1).text, given.chat.length + given.leftOut], [IDEA, 'Members only.', 83]);
+  x.w.ends('FAILED');
+  assert.equal((await x.look()).step, 'failed');
+  assert.equal((await x.pat('POST', CHAT, { action: 'retry' })).body.step, 'flo');
+  x.w.answers({ chat: { summary: SUMMARY } });
+  await x.look();
+  await x.pat('POST', CHAT, { action: 'confirm', version: 1 });
+  x.w.answers({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } });
+  const mapId = (await x.look()).archie.maps[0].href.split('/').at(-1);
+  for (let i = 0; i < 30; i++) {
+    const at = new Date(Date.now() - 60_000 + i).toISOString();
+    x.w.stores.archieRevisions.put({ id: `t${i}`, productId: 'library', mapId, said: `${i} ${'"so" '.repeat(390)}`, answer: '"so" '.repeat(790), fromRevision: 1, sentBy: PAT, commentIds: [], archieAgentId: 'acme-archie', runId: `run-t${i}`, state: 'succeeded', progress: '', sentAt: at, updatedAt: at });
+  }
+  const TALK = `/api/products/library/maps/${mapId}/talk`;
+  assert.match((await x.pat('GET', TALK)).body.note, /^This talk is long.*may no longer read all of the talk/);
+  const talk = (await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' })).body;
+  assert.equal(talk.step, 'archie', talk.note);
+  assert.equal(x.w.data('archie').chat.at(-1).text, 'Leave out the staff page.');
+  assert.ok(x.w.data('archie').leftOut > 0);
+  assert.equal(x.w.data('archie').summary, WORDS, 'he knows what was confirmed before he drew the map');
+});
+
+test('Flo\'s plain words are a question; the same new idea twice is one chat and one run', async (t) => {
+  const x = await world(t);
+  await x.say(IDEA);
+  x.w.ends('DONE', { reply: 'Who should see it: members or staff?' });
+  assert.deepEqual([(await x.look()).step, (await x.look()).messages.at(-1).text], ['person', 'Who should see it: members or staff?']);
+  const wakes = x.w.wakes('flow').length;
+  const both = await Promise.all([1, 2].map(() => x.pat('POST', CHAT, { action: 'new', message: 'Members renew a book.' })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.deepEqual([x.w.wakes('flow').length, x.w.stores.ideaChats.list('library').length], [wakes + 1, 2]);
+  x.w.answers({ chat: { question: 'Who is it for?' } });
+  await x.look();
+  x.factory.agents.down = true;
+  for (let i = 0; i < 2; i++) await x.pat('POST', CHAT, { action: 'new', message: 'A quiet room.' });
+  assert.equal(x.w.stores.ideaChats.list('library').length, 3, 'also while it is not known whether she started');
+});
+
+test('one missing answer about Archie\'s run in the talk is not yet a lost run', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const TALK = `/api/products/library/maps/${mapId}/talk`;
+  await x.pat('POST', TALK, { action: 'say', message: 'Why?' });
+  const runId = [...x.factory.runs.keys()].at(-1)!, run = x.factory.runs.get(runId)!;
+  x.factory.runs.delete(runId);
+  assert.equal((await x.pat('GET', TALK)).body.step, 'archie');
+  x.factory.runs.set(runId, run);
+  assert.equal((await x.pat('GET', TALK)).body.step, 'archie');
+  x.factory.runs.delete(runId);
+  await x.pat('GET', TALK);
+  const record = x.w.stores.archieRevisions.talk('library', mapId).at(-1)!;
+  x.w.stores.archieRevisions.put({ ...record, watch: { ...record.watch!, missingSince: new Date(Date.now() - 61_000).toISOString() } });
+  const lost = (await x.pat('GET', TALK)).body;
+  assert.deepEqual([lost.step, lost.actions], ['failed', ['say', 'retry']]);
+  assert.match(lost.note, /got lost/);
+});
+
+test('while a message\'s start of Archie is not confirmed, only "Try again" is offered and accepted, so no second Archie wakes', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`, PAGE = `/ui/products/library/maps/${mapId}`;
+  await comment(x, mapId);
+  const wakes = x.w.wakes('archie').length;
+  x.factory.agents.down = true;
+  const asked = (await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' })).body;
+  x.factory.agents.down = false;
+  assert.deepEqual([asked.step, asked.actions], ['failed', ['retry']]);
+  assert.match(asked.note, /only "Try again"/);
+  assert.equal((await x.pat('POST', TALK, { action: 'say', message: 'Another.' })).body.error, 'start_unconfirmed');
+  const sent = await x.pat('POST', `${MAP}/send-to-archie`);
+  assert.deepEqual([sent.status, sent.body.error], [409, 'start_unconfirmed']);
+  assert.doesNotMatch((await x.pat('GET', PAGE)).text, /<button type="button" id="send-archie">/);
+  const again = (await x.pat('POST', TALK, { action: 'retry' })).body;
+  assert.deepEqual([again.step, again.actions, again.messages.length], ['failed', ['retry'], 1]);
+  assert.equal(x.w.wakes('archie').length, wakes, 'no second start');
+  x.w.clock.now += 16 * 60_000;
+  assert.deepEqual((await x.pat('GET', TALK)).body.actions, ['say', 'retry'], 'after 15 minutes one goes on');
+});
+
+test('while the start on sent comments is not confirmed, "Try again" sends the same comments as the same start', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x);
+  const MAP = `/api/products/library/maps/${mapId}`, TALK = `${MAP}/talk`, PAGE = `/ui/products/library/maps/${mapId}`;
+  await comment(x, mapId);
+  const wakes = x.w.wakes('archie').length;
+  x.factory.agents.down = true;
+  assert.equal((await x.pat('POST', `${MAP}/send-to-archie`)).body.archieRevision.state, 'unknown');
+  x.factory.agents.down = false;
+  const view = (await x.pat('GET', TALK)).body;
+  assert.deepEqual([view.step, view.actions], ['failed', []]);
+  assert.match(view.note, /press "Try again" by the comments/);
+  assert.equal((await x.pat('POST', TALK, { action: 'say', message: 'And?' })).body.error, 'start_unconfirmed');
+  const page = (await x.pat('GET', PAGE)).text;
+  assert.match(page, /<button type="button" id="send-archie">Try again</);
+  assert.match(page, /nothing new goes to him for now/);
+  await comment(x, mapId, 'A second one.');
+  const again = await x.pat('POST', `${MAP}/send-to-archie`);
+  assert.deepEqual([again.status, again.body.archieRevision.state], [202, 'unknown']);
+  assert.equal(x.w.wakes('archie').length, wakes, 'no second start, also with a new comment');
+  assert.equal(x.w.stores.archieRevisions.listForMap('library', mapId).length, 1);
+});
+
+test('a held-up Archie run is left when a new idea is started, so its map does not come later', async (t) => {
+  const x = await world(t);
+  await toSummary(x);
+  await x.pat('POST', CHAT, { action: 'confirm', version: 1 });
+  const slow = x.w.ends('BLOCKED_BUDGET_EXCEEDED');
+  assert.deepEqual((await x.look()).actions, ['retry', 'new']);
+  await x.pat('POST', CHAT, { action: 'new', message: 'Members renew a book.' });
+  x.factory.runs.set(slow, { runId: slow, state: 'DONE', result: reply({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } }) });
+  await x.pat('GET', '/ui/products/library/maps');
+  assert.equal(x.w.stores.archieRuns.listForProduct('library')[0]!.state, 'failed');
+  assert.equal(x.w.stores.drafts.history('library').length, 0);
 });

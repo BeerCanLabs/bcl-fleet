@@ -34,7 +34,7 @@ until a fleet admin approves again or removes the team.
 | When | What |
 |---|---|
 | A product is added | It makes the team, as the person who adds it: the people on the product team, and its repos. While nobody is the product owner, who added it is on it too, as in the portal |
-| People or repos change | It tells the factory, at once or at the next start. Somebody who left the product is off its team too and can start no job for it, also when they added it. When something new may not be added now, the one who left is taken off all the same |
+| People or repos change | It tells the factory, at once or at the next start. Somebody who left the product is off its team too and can start no job for it, also when they added it. When something new may not be added now, the one who left is taken off all the same. When the factory did not take a change, the product's page says so and who still has access, and the next change or start sends it again |
 | Someone starts Flo or Archie | The job carries the product's team. A person on several teams is not asked: the job belongs to the product it was started for |
 | The portal wakes Flo by itself | The same, in the signed call. When the factory does not accept the team, nothing starts, and the map's page says why |
 | An agent wakes another one, or a helper or schedule starts | The factory keeps the team of the job that starts it |
@@ -59,6 +59,8 @@ jobs without a team share one memory:
   fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, every
   fleet admin sees at the top of each page that memory can be switched on, with the link to **Approve**. The portal cannot do it alone: the approval does not
   cover the settings of an agent, so it takes an admin's sign-in.
+
+When the factory does not show their settings, the portal takes nothing for known: fleet setup says so, and memory is not switched on until it can be read.
 
 Cody, Rev, Tessa and Thanos start each job with nothing. The team keeps memories apart, and the factory enforces it. Each wake from the portal, also the
 one it signs itself, names the product too (`project_id`), and the factory gives both on when one agent wakes another. So all jobs for a product use one notebook.

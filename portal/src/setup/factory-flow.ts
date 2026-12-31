@@ -22,7 +22,7 @@ import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-
 import { buildSdlcYaml } from './sdlc-yaml.ts';
 import { TeamStart, type TeamSource } from './product-teams.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
-import { wakeFits, wakeInput } from './wake-message.ts';
+import { fitChat, wakeFits, wakeInput } from './wake-message.ts';
 import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flo. */
@@ -730,10 +730,10 @@ export class FactoryFlowRunner implements FlowRunner {
     }, 'tell', `demo:${p.productId}:${id}`, {});
   }
 
-  /** Flo's next turn in the chat about an idea (intake/idea-chat.ts). She is given the whole conversation. */
+  /** Flo's next turn in the chat about an idea (intake/idea-chat.ts). She is given the whole conversation, or its first and latest messages when it got too long. */
   async answerIdea(o: { product: Product; chatId: string; messages: Array<{ from: 'person' | 'flo'; text: string }>; summary?: unknown; authorization: FlowRunAuthorization }): Promise<FlowRunRecord> {
     const p = o.product, by = o.authorization.principal;
-    return this.wake(o.authorization, {
+    return this.wake(o.authorization, fitChat({
       event: { type: 'idea-chat', product: p.productId },
       source: 'product-portal',
       submittedBy: by,
@@ -741,7 +741,7 @@ export class FactoryFlowRunner implements FlowRunner {
       chat: o.messages.map(({ from, text }) => ({ from, text })),
       ...(o.summary ? { summary: o.summary } : {}),
       message: `${by} wrote to you in the chat about a new idea for ${p.name} in the Product Portal. Please answer in that chat.`,
-    }, 'chat', `idea:${o.chatId}:${o.messages.length}`);
+    }, 1), 'chat', `idea:${o.chatId}:${o.messages.length}`);
   }
 
   /** Read a run whose answer goes to a chat. `finished`: it ended, with its result or with why there is none. */

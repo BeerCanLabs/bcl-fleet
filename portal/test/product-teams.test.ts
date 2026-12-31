@@ -94,7 +94,7 @@ test('the team follows the product, and nothing is sent when nothing changed', a
   await w.registry.claimRepo('shop', 'acme/shop-two');
   await Promise.all([w.teams.sync(as(PAT), 'shop'), w.teams.sync(as(PAT), 'shop')]);
   assert.equal(w.factory.requests.length, sent + 1);
-  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop-two']], 'who added it is on it while nobody is the product owner, as in the portal');
+  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop', 'acme/shop-two']], 'who added it is on it while nobody is the product owner, as in the portal');
   await w.registry.setTeam('shop', [{ id: SAM, role: 'product_owner' }]);
   await w.teams.sync(as(PAT), 'shop');
   assert.deepEqual(w.factory.teams.get('fleet-shop')!.members, [SAM], 'whoever is off the product may start no job for it');
@@ -218,6 +218,42 @@ test('nothing new may be added and everybody was replaced: the page names who st
   await w.add('Shop');
   await w.registry.setTeam('shop', [{ id: 'agent:helper', role: 'product_owner' }]);
   assert.match(await w.teams.sync(as(PAT), 'shop'), /^Nobody would be left on the product's team/);
+});
+
+test('a removal the factory did not take is said, and sent again', async () => {
+  const w = world();
+  await w.teams.approve(admin, 20);
+  await w.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }, { id: SAM, role: 'member' }] }, 5);
+  await w.teams.sync(as(PAT), 'shop');
+  await w.registry.setTeam('shop', [{ id: PAT, role: 'product_owner' }]);
+  // An answer that is no problem of the product's people in itself: this factory does not know the address now.
+  w.factory.old = true;
+  assert.match(await w.teams.sync(as(PAT), 'shop'), /does not know yet who and what belongs to this product now.* user:sam\.dev still has access/);
+  assert.match((await w.get('shop')).factoryTeam!.problem!, /at the next change or start\. user:sam\.dev still has access until then\.$/);
+  await w.teams.sync(as(PAT), 'shop');
+  assert.match((await w.get('shop')).factoryTeam!.problem!, /at the next change or start\. user:sam\.dev still has access until then\.$/, 'said once');
+  w.factory.old = false;
+  assert.equal(await w.teams.sync(as(PAT), 'shop'), '');
+  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, (await w.get('shop')).factoryTeam!.problem], [[PAT], undefined]);
+});
+
+test('settings of Flo and Archie that cannot be read are not taken for a memory they have, and nothing is switched on', async () => {
+  let unread = false;
+  const w = world(new InMemoryProductRegistry(), { underWay: async () => [] });
+  const send = (w.teams as unknown as { o: ProductTeamsOptions }).o.send;
+  (w.teams as unknown as { o: ProductTeamsOptions }).o.send = async (...a) => (unread && a[1] === 'GET' && a[2].endsWith('/settings') ? { status: 503, body: {} } : send(...a));
+  await w.add('Shop');
+  unread = true;
+  const said = await w.teams.approve(admin, 20);
+  assert.equal(said.status, 502);
+  assert.match(said.message, /did not show whether Flo and Archie remember/);
+  assert.equal(w.factory.settings.get('acme-flow')!.memory.archetype, 'purpose-built');
+  assert.match((await w.teams.view(admin)).missing.join(), /did not show whether Flo and Archie remember/);
+  assert.equal((await w.teams.item(admin))!.state, 'not-ready');
+  assert.equal((w.teams as unknown as { kept: { memoryWaits?: boolean } }).kept.memoryWaits, undefined, 'nothing is kept as known');
+  unread = false;
+  assert.equal((await w.teams.approve(admin, 20)).status, 200);
+  assert.equal(w.factory.settings.get('acme-flow')!.memory.archetype, 'team-member');
 });
 
 test('that an admin approved once is kept: after a withdrawal and a restart the first product waits for its team', async (t) => {

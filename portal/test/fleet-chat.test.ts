@@ -1243,7 +1243,7 @@ test('the test product step shows Fleet readiness, and a followed failure remove
 });
 
 test('after Flo succeeds, the main button is the first pending readiness action', async () => {
-  for (const pending of ['both', 'cody', 'none'] as const) {
+  for (const pending of ['both', 'signin', 'cody', 'none', 'unchecked', 'teams'] as const) {
     const environment = { recorded: true, environment: { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'dev', credentialRef: 'env:THANOS' } };
     const c = await startChat({
       saved: complete, search: '?testproduct=1',
@@ -1255,6 +1255,9 @@ test('after Flo succeeds, the main button is the first pending readiness action'
         return Response.json({ ...b, fleetTestProduct: undefined, readiness: [
           { id: 'github-apps', label: 'GitHub Apps', state: 'ready' },
           ...(pending === 'both' ? [{ id: 'agent-jobs', label: 'CI jobs', state: 'missing', canAllow: true }] : []),
+          ...(pending === 'signin' || pending === 'teams' ? [{ id: 'github-sign-in', label: 'GitHub sign-in', state: 'not-ready' }] : []),
+          ...(pending === 'unchecked' ? [{ id: 'github-sign-in', label: 'GitHub sign-in', state: 'not-checked' }] : []),
+          ...(pending === 'teams' ? [{ id: 'setup-approval', label: 'Teams', state: 'not-ready', canAllow: true }] : []),
           ...(pending !== 'none' ? [{ id: 'cody-workspace', label: 'Cody', state: 'missing', needs: ['repos'] }] : []),
         ] });
       },
@@ -1262,7 +1265,7 @@ test('after Flo succeeds, the main button is the first pending readiness action'
     try {
       await c.click("Create the fleet's test product");
       const primary = c.chipEls().filter((x) => x.classList.contains('primary')).map((x) => x.textContent);
-      const want = pending === 'both' ? 'Let Tessa and Thanos start their CI jobs' : pending === 'cody' ? "Let Cody work in the products' repos" : 'Next: set up a product';
+      const want = pending === 'both' ? 'Let Tessa and Thanos start their CI jobs' : pending === 'signin' ? 'Set up the GitHub sign-in for product teams' : pending === 'cody' || pending === 'unchecked' ? "Let Cody work in the products' repos" : pending === 'teams' ? 'Give each product its own team' : 'Next: set up a product';
       assert.deepEqual(primary, [want], c.chipLabels().join(' | '));
     } finally { c.close(); }
   }
@@ -1366,6 +1369,15 @@ test('the chat about an idea shows what the portal keeps: a question with a text
     next = view('person', ['say', 'new']);
     await timers.at(-1)!(); await c.settle();
     assert.equal(c.lastSaid(), 'Who should see it?');
+    assert.match(c.p.log.textContent, /tester\s*A page for late books\./, 'whose message it is');
+    // Somebody else on the team may write too: the page looks now and then, and what is typed stays.
+    field()!.value = 'Memb';
+    await timers.at(-1)!(); await c.settle();
+    assert.equal(field()!.value, 'Memb');
+    next = view('person', ['say', 'new'], { messages: [...said, { from: 'person', who: 'user:sam', text: 'Staff too.', at }, { from: 'flo', text: 'Which staff?', at }] });
+    await timers.at(-1)!(); await c.settle();
+    assert.match(c.p.log.textContent, /user:sam\s*Staff too\./);
+    assert.deepEqual([c.lastSaid(), field()!.value], ['Which staff?', 'Memb']);
     // A refused message stays in its field.
     status = 400; next = { error: 'secret_rejected', errors: ['That looks like it holds a password.'], chat: view('person', ['say', 'new']) };
     await send('Members.');
@@ -1377,6 +1389,11 @@ test('the chat about an idea shows what the portal keeps: a question with a text
     assert.deepEqual(box.querySelectorAll('dt').map((d) => d.textContent), ['Who it is for', 'What they can do', 'Not included', 'Done when']);
     assert.deepEqual(box.querySelectorAll('dd').map((d) => d.textContent), ['Members', 'See the books they have late', 'Nothing was named', 'A member sees them']);
     assert.deepEqual(c.chipLabels(), ['That\'s right', 'Change it']);
+    next = view('person', ['say', 'new'], { messages: [...said, { from: 'person', who: 'tester', text: 'Change it', at }, { from: 'flo', text: 'What should I change?', at }] });
+    await c.click('Change it');
+    assert.deepEqual(posts().at(-1), { action: 'change', version: 1 });
+    next = view('summary', ['confirm', 'change', 'say', 'new'], { messages: [...said, { from: 'flo', text: 'Here is what I understood:', at, summary }] });
+    await send('Nothing.');
     next = view('archie', ['retry', 'new'], { archie: { state: 'failed', text: 'Archie could not draw the map this time. Press "Try again".', maps: [] } });
     await c.click('That\'s right');
     assert.deepEqual(posts().at(-1), { action: 'confirm', version: 1 });
@@ -1392,4 +1409,36 @@ test('the chat about an idea shows what the portal keeps: a question with a text
     await send('Renew a book.');
     assert.deepEqual(posts().at(-1), { action: 'new', message: 'Renew a book.' });
   } finally { await c.close(); }
+});
+
+test('the look at the idea chat does nothing while a message is being sent, so the sent words do not come back', async () => {
+  const at = '2027-01-04T10:00:00.000Z';
+  const view = (step: string, actions: string[], texts: string[]) => ({ productId: 'library', productName: 'Library', step, actions, messages: texts.map((text) => ({ from: 'flo', text, at })) });
+  let next = view('person', ['say', 'new'], ['Who is it for?']);
+  let hold: Promise<void> | undefined;
+  const timers: Array<() => unknown> = [];
+  const c = await startChat({ mode: 'idea', product: 'library', timers, intercept: async (path, init, res) => {
+    if (path !== '/portal-api/products/library/chat') return res;
+    const answer = next;
+    if (init.method === 'POST') await hold;
+    return Response.json(answer);
+  } });
+  const field = () => c.p.answers.querySelector('textarea')!;
+  try {
+    let release = () => {};
+    hold = new Promise<void>((r) => { release = r; });
+    next = view('flo', [], ['Who is it for?']);
+    field().value = 'Members.';
+    c.p.answers.querySelector('form.nameform')!.dispatch('submit');
+    await new Promise((r) => setTimeout(r, 20));
+    // The portal has the message already and says Flo is thinking.
+    next = view('flo', [], ['Who is it for?', 'Members.']);
+    void timers.at(-1)!();
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    await c.settle();
+    next = view('person', ['say', 'new'], ['Who is it for?', 'And staff?']);
+    await timers.at(-1)!(); await c.settle();
+    assert.equal(field().value, '');
+  } finally { c.close(); }
 });

@@ -513,14 +513,18 @@ and talks with Archie about the draft he drew from it. Uploading a PRD works as 
 revision of the draft, and his answer is one line on what changed. A talk and comments that were sent (section 6) go one after the other,
 because both can change the map. Comments not sent yet move to the new revision. An approved map takes no message.
 
-Answers show up without reloading the page. The page asks the portal every 3 seconds, and every 15 after 3 minutes.
+When no new revision came of his answer, the portal says "This answer did not change the map" under it, whatever he wrote. He knows the summary the person confirmed, when he drew
+the map from one. An answer in plain words, without the JSON the portal asked for, is shown as Flo's question or Archie's answer, and never as a summary or a map.
+
+Answers show up without reloading the page. The page asks the portal every 3 seconds, and every 15 after 3 minutes. While it waits for a person it asks every
+30 seconds, because somebody else on the team may be writing. Each message has the name of who wrote it.
 
 **For a person's own AI.** The pages use these addresses, and so can an AI that is signed in for the person. `GET` says how it stands, in `step`, and what may
 be posted now, in `actions`. `POST` does one step and answers with the same view, and a refused one has `errors` in plain words. Only the product's team gets an answer.
 
 | Address | `action` in the body of a `POST` |
 |---|---|
-| `/portal-api/products/<id>/chat` | `say` with `message`; `confirm` with the `version` of the summary that was read; `change`; `retry`; `new` with `message` for another idea |
+| `/portal-api/products/<id>/chat` | `say` with `message`; `confirm` with the `version` of the summary that was read; `change` with the same `version`; `retry`; `new` with `message` for another idea |
 | `/api/products/<id>/maps/<map>/talk` | `say` with `message`; `retry` |
 
 **What is kept.** The chat is in `idea-chats.json` in the portal's data folder, with the product and its team: each message, each version of the summary, who confirmed
@@ -528,6 +532,13 @@ which one and when, the words Archie was given, and his session. A turn of the t
 stored before an agent is asked, so a restart loses none. A text with a password or key in it is refused and not stored.
 
 **When an answer does not come.** A run that failed, was lost or cannot be read shows why, with **Try again**. That sends the same message, or the same confirmed summary.
+While it is not known whether an agent started, trying again is the same start, so there is never a second run. For Archie on a map this holds for 15 minutes: only
+**Try again** is offered and accepted then, for the message or for the comments that were sent (the same ones), and the page says why. A run that is stuck, or whose agent has no budget left,
+shows why and holds up nobody: people can try again, write on, send comments or start a new idea. What such a run brings later is not used then.
+A single "no such run" from the factory is not taken for a lost run; a second one a minute later is.
+
+**When a chat gets long.** The factory gives an agent at most 200,000 characters. Flo is then given the first message, her last summary and the latest messages, and Archie the
+map as it is now and the latest messages. Both pages say so before it is needed. Nothing is dropped from what the portal keeps.
 
 **How the agents know it.** Each message is one wake, `idea-chat` for Flo and `map-chat` for Archie, with the conversation as data, for the product's team and project.
 [process/portal-wakes.md](../process/portal-wakes.md) says how they answer. They learn that with the rules skill 0.4.13, and the portal says so when the

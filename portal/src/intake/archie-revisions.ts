@@ -6,11 +6,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
-import { isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
+import { isHeldUp, isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
 import { epicIdOf, epicNumberIn } from './archie-result.ts';
 import { parseDataFile } from '../kept-file.ts';
+import { START_WAIT_MS } from '../setup/start-attempts.ts';
 
 export interface ArchieRevisionRecord {
   id: string;
@@ -115,6 +116,27 @@ export class ArchieRevisionStore {
 
   latestForMap(productId: string, mapId: string): ArchieRevisionRecord | null {
     return this.listForMap(productId, mapId).at(-1) ?? null;
+  }
+
+  /** The run that Archie works on this map with now, whichever record it is on: a message can be sent again after later ones. */
+  busy(productId: string, mapId: string): ArchieRevisionRecord | null {
+    return this.listForMap(productId, mapId).findLast((r) => isUnfinished(r.state) && !isHeldUp(r)) ?? null;
+  }
+
+  /**
+   * A start the factory did not confirm, while the portal still looks for its run. Archie may be working on this map, and another
+   * start would be a second run, so until then only the same message or the same comments are sent again ("Try again").
+   */
+  unconfirmed(productId: string, mapId: string, now: number): ArchieRevisionRecord | null {
+    return this.listForMap(productId, mapId).findLast((r) => r.state === 'unknown' && now < Date.parse(r.watch?.since ?? r.sentAt) + START_WAIT_MS) ?? null;
+  }
+
+  /** The team goes on without a run that is held up, so what it still brings is not used. */
+  leaveHeldUp(productId: string, mapId: string): void {
+    for (const r of this.listForMap(productId, mapId).filter(isHeldUp)) {
+      const why = `Archie's run ${r.runId} was held up, and the team went on without it.`;
+      this.put({ ...r, state: 'failed', progress: why, failure: why });
+    }
   }
 
   /** The latest time comments were sent. */

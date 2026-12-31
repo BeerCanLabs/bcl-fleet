@@ -163,7 +163,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/api/products/:product/map-approvals/:map', access: 'product', agents: ['archie', 'flow'] },
   { methods: 'POST', path: '/api/products/:product/map-steps/:map', access: 'agent', agents: ['flow'] },
   { methods: 'GET', path: '/api/products/:product/team', access: 'product' },
-  { methods: 'POST', path: '/api/products/:product/team', access: 'team', confirm: true },
+  { methods: 'POST', path: '/api/products/:product/team', access: 'member', confirm: true },
   { methods: 'PUT', path: '/api/products/:product/team', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
   { methods: 'GET', path: '/api/products/:product/config', access: 'product' },
   { methods: 'PUT', path: '/api/products/:product/config', access: 'handler', handler: 'the product owner (process/approval.md)', confirm: true },
