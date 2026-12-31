@@ -25,6 +25,8 @@ export const SHARED_FILES = {
   'epic_maps.py': { from: 'skills/flow-ops/epic_maps.py', to: ['plan-ops'] },
   'epic.schema.json': { from: 'process/templates/epic.schema.json', to: ['plan-ops'] },
   'story.schema.json': { from: 'process/templates/story.schema.json', to: ['plan-ops'] },
+  'tests/fixtures/epic.md': { from: 'process/templates/epic.md', to: ['plan-ops'] },
+  'tests/fixtures/story.md': { from: 'process/templates/story.md', to: ['plan-ops'] },
   'issue_text.py': { from: 'skills/board-ops/issue_text.py', to: ['plan-ops'] },
   'merge_rules.py': { from: 'skills/board-ops/merge_rules.py', to: ['flow-ops'] },
   'merge_gate.py': { from: 'skills/board-ops/merge_gate.py', to: ['flow-ops', 'review'] },
