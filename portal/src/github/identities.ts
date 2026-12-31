@@ -5,9 +5,10 @@ import type { FleetIdentity, GitHubPermissions } from '../../../access/interface
 
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
 export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa' | 'thanos', GitHubPermissions> = {
-  // Organization projects (write): Flo creates a brand-new product's board (#202). Administration: SETUP_PERMISSIONS.
+  // Organization projects (write): Flo creates a brand-new product's board (#202).
+  // Administration (write): she creates its repo, protects the default branch and sets the topics.
   // Workflows (write): she adds the starter workflow to a repo she creates, so its pull requests can merge.
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write', workflows: 'write' },
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write', workflows: 'write', administration: 'write' },
   // Issues (write): the rethink note on the story.
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
   // Issues (write): the round report on an epic. Contents stays read: Rev cannot push.
@@ -21,22 +22,6 @@ export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | '
   // writes commit statuses (deploy results) and issues (tickets). No contents or pull requests write: cannot push, approve or merge.
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
 };
-
-/**
- * What Flo needs only while she sets up a brand-new product's repo: Administration (write) creates it and its branch
- * ruleset. It would also let her change the rules that stop an agent from merging its own work, so it is no part of
- * her minimum. A new app starts with it; it is taken away on GitHub once the repo is set up.
- */
-export const SETUP_PERMISSIONS: Record<string, GitHubPermissions> = { flow: { administration: 'write' } };
-
-/** Said wherever Flo's app is seen to hold it. The factory gives her every permission her app has. */
-export const REMOVE_SETUP_PERMISSION = "Flo's GitHub App also holds Administration (write), which she needs only while she sets up a repo. When no repo is being set up, the person who manages the app removes it on GitHub under Permissions & events. Before the next brand-new product, add it again and accept the request";
-
-/** Whether an app with these permissions holds one its agent needs only for setup. */
-export function holdsSetupPermission(role: string, granted: Array<Record<string, string>>): boolean {
-  const setup = Object.hasOwn(SETUP_PERMISSIONS, role) ? Object.keys(SETUP_PERMISSIONS[role]!) : [];
-  return granted.some((g) => setup.some((k) => Boolean(g[k])));
-}
 
 /** The six fleet agents, each with its own GitHub App (docs/it/install-path.md). */
 export const REQUIRED_IDENTITIES: FleetIdentity[] = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
@@ -82,7 +67,7 @@ export function installLinks(apps: IdentityApp[], identities: FleetIdentity[], n
 
 /**
  * How a permission reaches a GitHub App that already exists. The factory cannot add it: GitHub asks two people.
- * New apps are created with every permission in REQUIRED_PERMISSIONS and SETUP_PERMISSIONS.
+ * New apps are created with every permission in REQUIRED_PERMISSIONS.
  */
 export const HOW_TO_ADD_PERMISSIONS = "An app that already exists does not get a new permission by itself: the person who manages the app adds it on GitHub under Permissions & events, and an owner of each organization that has the app then accepts the request in the organization's Settings, GitHub Apps. Until then the app keeps the permissions it has";
 

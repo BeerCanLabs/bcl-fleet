@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
-import { REQUIRED_PERMISSIONS, SETUP_PERMISSIONS } from '../src/github/identities.ts';
+import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
 import { githubAuthorizeUrl, githubSsoUrl } from '../src/setup/github-urls.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
@@ -22,7 +22,7 @@ import { wokenWith } from './helpers/woken-with.ts';
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const NAMES = ['Flo', 'Archie', 'Cody', 'Rev', 'Tessa', 'Thanos'];
 const CHALLENGE = createHash('sha256').update('verifier').digest('base64url');
-const PERMISSIONS = { ...REQUIRED_PERMISSIONS.flow, ...SETUP_PERMISSIONS.flow };
+const PERMISSIONS = REQUIRED_PERMISSIONS.flow;
 
 interface Opts {
   offers?: boolean | 'not-ready';

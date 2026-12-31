@@ -69,15 +69,16 @@ for (const method of ['GET', 'POST'] as const) {
       reads = 0;
       const call = () => fetch(base + '/portal-api/fleet-test-product', method === 'GET' ? { headers: { cookie } } : { method, headers: { cookie, 'content-type': 'application/json' }, body: '{}' });
       const res = await call();
-      const body = await res.json() as { flowRun: FlowRunRecord; holdsSetupPermission?: boolean; setupPermission?: { kind: string } | null };
+      const body = await res.json() as { flowRun: FlowRunRecord; mayCreateRepos?: boolean; setupPermission?: { kind: string } | null };
       assert.equal(res.status, 200, JSON.stringify(body));
       assert.equal(body.flowRun.state, method === 'GET' ? 'failed' : 'succeeded', JSON.stringify(body));
-      assert.equal(body.holdsSetupPermission, true);
+      assert.equal(body.mayCreateRepos, true);
+      assert.equal(body.setupPermission, null);
       assert.equal(reads, 1);
       if (method === 'GET') {
         fail = true;
         const later = await (await call()).json() as typeof body;
-        assert.equal(later.holdsSetupPermission, undefined);
+        assert.equal(later.mayCreateRepos, undefined);
         assert.equal(later.flowRun.onboarding?.permission?.kind, 'accept');
       }
     } finally { server.close(); }

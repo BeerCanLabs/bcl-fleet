@@ -13,7 +13,6 @@ import { FlowRunError, repoExistsText } from './flow-run.ts';
 import { RepoOwnership, provenCheck, sameRepo, type OwnershipCheck } from './repo-ownership.ts';
 import { assertNoSecrets, findSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
-import { REMOVE_SETUP_PERMISSION } from '../github/identities.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
@@ -549,7 +548,7 @@ export class FactoryFlowRunner implements FlowRunner {
       return {
         ...run,
         state: 'succeeded',
-        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}. ${REMOVE_SETUP_PERMISSION}. ${branchProtectionText(got.branchProtected)}`,
+        progress: `Flo's run ${id} in the factory onboarded ${p.name}: repo ${repo}${got.repoExisted ? ' (it already existed; Flo did not create it)' : ''}, board ${board}, sdlc.yaml commit ${sdlcCommit.slice(0, 12)}. ${branchProtectionText(got.branchProtected)}`,
       };
     }
     const missing = [

@@ -1157,27 +1157,20 @@ test('the product page\'s link asks the same question again, and tells someone o
 
 // Review fixes for #266.
 test('when Flo\'s permission cannot be read now, the test product keeps the links saved on her run', async () => {
-  for (const kind of ['add', 'remove'] as const) {
-    const saved = { ...help, kind };
-    const registry = new InMemoryProductRegistry();
-    const c = await startChat({
-      saved: complete, search: '?testproduct=1', registry,
-      flowRun: () => ({
-        runId: 'run-1', state: kind === 'add' ? 'failed' : 'succeeded', progress: 'x', purpose: 'onboarding',
-        onboarding: { planned, report: kind === 'add' ? { stopped: 'app_cannot_create_repos' } : { repo: 'acme/fleet-test-product' }, permission: saved as never },
-      }),
-      testProduct: (b) => ({ ...b, setupPermission: null }),
-    });
-    try {
-      await c.click("Create the fleet's test product");
-      assert.deepEqual(hrefs(c), help.links.slice(0, 2).map((l) => l.url), c.messages().join('\n'));
-    } finally { c.close(); }
-  }
+  const was = await startChat({
+    saved: complete, search: '?testproduct=1',
+    flowRun: () => ({ runId: 'run-1', state: 'failed', progress: 'x', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
+    testProduct: (b) => ({ ...b, setupPermission: null }),
+  });
+  try {
+    await was.click("Create the fleet's test product");
+    assert.deepEqual(hrefs(was), help.links.slice(0, 2).map((l) => l.url), was.messages().join('\n'));
+  } finally { was.close(); }
   // A current answer that Flo holds the permission replaces an old request to add it.
   const c = await startChat({
     saved: complete, search: '?testproduct=1',
     flowRun: () => ({ runId: 'run-1', state: 'failed', progress: 'x', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
-    testProduct: (b) => ({ ...b, setupPermission: null, holdsSetupPermission: true }),
+    testProduct: (b) => ({ ...b, setupPermission: null, mayCreateRepos: true }),
   });
   try {
     await c.click("Create the fleet's test product");

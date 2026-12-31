@@ -23,6 +23,7 @@ function wordsOf(result: string | undefined): string {
   text = text.replace(/\s+/g, ' ');
   return text.length > 400 ? text.slice(0, 400) + '…' : text;
 }
+const helpOf = (h: PermissionHelp | 'held' | null): PermissionHelp | null => (h === 'held' ? null : h);
 const appName = (h: PermissionHelp | null) => (h?.app ? ` ${h.app}` : '');
 
 type PermissionReads = WeakMap<object, Map<string, Promise<ReturnType<typeof flowAppOn>>>>;
@@ -53,8 +54,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
   }
 
   /**
-   * Flo's setup permission on `org`, from the factory: 'add' when her app lacks it, 'remove' when it holds it. Null when
-   * the factory cannot say.
+   * Flo's app on `org`, from the factory. Null when the factory cannot say.
    */
   private async readFlowApp(auth: FlowRunAuthorization, org: string): Promise<ReturnType<typeof flowAppOn>> {
     const grant = this.reader.readerGrant(auth);
@@ -68,7 +68,8 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     return flowAppOn(await this.reader.read(auth.sessionId, grant, `/api/v1/keymaster/agents/${encodeURIComponent(flow)}/github-app/installations`), org);
   }
 
-  async setupPermission(auth: FlowRunAuthorization, org: string, refused = false): Promise<PermissionHelp | null> {
+  /** Whether Flo's app may create repos on `org`: what to change when not, 'held' when it may, null when the factory cannot say. */
+  async setupPermission(auth: FlowRunAuthorization, org: string, refused = false): Promise<PermissionHelp | 'held' | null> {
     try {
       const store = permissionContext.getStore();
       let reading: Promise<ReturnType<typeof flowAppOn>>;
@@ -84,7 +85,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
       const origin = githubWebOrigin();
       if (app.missing?.length) return permissionHelp('add', 'Flo', app.owner, org, app.missing, origin);
       if (refused) return permissionHelp(app.missing ? 'accept' : 'add', 'Flo', app.owner, org, ['administration:write'], origin);
-      return app.missing ? permissionHelp('remove', 'Flo', app.owner, org, ['administration:write'], origin) : null;
+      return app.missing ? 'held' : null;
     } catch {
       return null;
     }
@@ -96,7 +97,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     const plan = p.kind === 'new' ? onboardingInput(p, input.defaults) : null;
     if (plan?.ready && auth.principal && !this.opts.startAttempts?.get(`save:${p.productId}`)) {
       const holder = await this.opts.registry.productForRepo(plan.repo);
-      const lacking = holder && holder.productId !== p.productId ? null : await this.setupPermission(auth, plan.org);
+      const lacking = holder && holder.productId !== p.productId ? null : helpOf(await this.setupPermission(auth, plan.org));
       if (lacking?.kind === 'add') {
         const run: FlowRunRecord = {
           runId: '', state: 'failed', progress: 'Flo was not started.', startedBy: auth.principal, purpose: 'onboarding',
@@ -151,14 +152,9 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     const planned = o?.planned;
     if (!o || !planned || o.permission || !run.runId) return run;
     const got = o.report;
-    if (run.state === 'succeeded') {
-      if (!got?.repo) return run;
-      const held = await this.setupPermission(auth, planned.org);
-      return held?.kind === 'remove' ? { ...run, onboarding: { ...o, permission: held } } : run;
-    }
     if (run.state !== 'failed' || !got) return run;
     if (got.stopped === 'app_cannot_create_repos') {
-      const help = await this.setupPermission(auth, planned.org, true);
+      const help = helpOf(await this.setupPermission(auth, planned.org, true));
       return {
         ...run,
         failure: `Flo could not create ${planned.repo}, because her GitHub App${appName(help)} needs Administration (write) on ${help?.org ?? planned.org}. ${help?.kind === 'accept' ? 'Accept the new permission on the installation' : 'Add it on GitHub and accept the change'}, then start Flo again.`,
@@ -166,7 +162,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
       };
     }
     if (Object.keys(got).length) return run;
-    const help = await this.setupPermission(auth, planned.org);
+    const help = helpOf(await this.setupPermission(auth, planned.org));
     if (help?.kind === 'add') {
       return {
         ...run,
