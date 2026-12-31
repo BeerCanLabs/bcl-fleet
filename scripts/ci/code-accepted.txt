@@ -21,6 +21,7 @@ python.lang.correctness.common-mistakes.string-concat-in-list skills/review/juro
 python.lang.correctness.common-mistakes.string-concat-in-list skills/rules/rules.py  # one sentence written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/cli/map.py  # one sentence written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/core/classify.py  # one sentence written over two lines
+python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/core/titles.py  # one pattern written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/core/validate.py  # one sentence written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/render/html.py  # one table row written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/render/svg.py  # one element written over two lines

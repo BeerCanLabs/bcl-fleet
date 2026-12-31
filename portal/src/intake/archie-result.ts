@@ -215,7 +215,8 @@ export function intentMapFromResult(result: unknown, known?: KnownMaps): ArchieI
   const epics: ArchieEpicMap[] = [];
   const places = placesOf(epicMaps, known);
   epicMaps.forEach((map, i) => {
-    const check = checkMap(map);
+    // An approved map that he drew again unchanged is not held to rules made since.
+    const check = checkMap(map, { stored: known?.maps.some((m) => m.approved !== null && m.approved === saidBy(map)) ?? false });
     if (!check.ok || check.kind !== 'epic-map') {
       errors.push(`epic map ${i + 1} is not valid: ${check.errors.join('; ') || 'not an epic map'}`);
       return;

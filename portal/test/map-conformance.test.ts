@@ -12,7 +12,7 @@ import { intentMapFromResult } from '../src/intake/archie-result.ts';
 import { checkEpicMap, type EpicMap } from '../src/epicmap/validate.ts';
 
 type Json = Record<string, any>;
-interface Case { name: string; base: string; expect: 'valid' | 'invalid' | 'slice-dependency'; set: Array<{ path: string; value?: unknown }> }
+interface Case { name: string; base: string; expect: 'valid' | 'invalid' | 'slice-dependency' | 'portal-refuses'; set: Array<{ path: string; value?: unknown }> }
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (p: string) => JSON.parse(readFileSync(root + p, 'utf8')) as Json;
@@ -44,7 +44,7 @@ const fromPython = python(maps);
 test('the Python validator gives the expected answer for every sample map', () => {
   suite.cases.forEach((c, i) => {
     const r = fromPython[i]!;
-    assert.equal(r.ok, c.expect === 'valid', `${c.name}: ${r.errors.join('; ')}`);
+    assert.equal(r.ok, c.expect === 'valid' || c.expect === 'portal-refuses', `${c.name}: ${r.errors.join('; ')}`);
     if (c.expect === 'slice-dependency') assert.ok(r.errors.every((e) => SLICE_RULE.test(e)), `${c.name}: ${r.errors.join('; ')}`);
   });
 });
@@ -52,9 +52,31 @@ test('the Python validator gives the expected answer for every sample map', () =
 test('the map design system agrees with the Python validator; slice dependencies are warnings unless asked for', () => {
   suite.cases.forEach((c, i) => {
     const r = checkMap(maps[i]);
-    assert.equal(r.ok, c.expect !== 'invalid', `${c.name}: ${r.errors.join('; ')}`);
+    assert.equal(r.ok, c.expect !== 'invalid' && c.expect !== 'portal-refuses', `${c.name}: ${r.errors.join('; ')}`);
+    if (c.expect === 'portal-refuses') {
+      assert.deepEqual(r.errors, ['map.epic.title must be at most 140 characters, got 141'], 'the one rule that only the portal has');
+      return;
+    }
     if (c.expect === 'slice-dependency') assert.ok(r.warnings.some((w) => SLICE_RULE.test(w)), c.name);
     assert.equal(checkMap(maps[i], { sliceIndependence: 'error' }).ok, fromPython[i]!.ok, `${c.name} with the slice rule on`);
+  });
+});
+
+test('both validators say the same of a title, and an earlier map only gets a warning for it', () => {
+  const titled = suite.cases.flatMap((c, i) => (c.name.includes('title') && c.set[0]!.path !== '/epics/0/title' && !c.name.startsWith('too long') ? [i] : []));
+  assert.ok(titled.length >= 24, `${titled.length} titles`);
+  const code = 'import json, sys; sys.path.insert(0, sys.argv[1]); from core.titles import title_findings; '
+    + 'print(json.dumps([[m for m, objective in title_findings(d) if objective] for d in json.load(sys.stdin)]))';
+  const said = JSON.parse(execFileSync('python3', ['-B', '-c', code, root + 'skills/intent-map'], { input: JSON.stringify(titled.map((i) => maps[i])), encoding: 'utf8' })) as string[][];
+  const about = (list: string[]) => list.filter((m) => /^(epic|initiative)\.title /.test(m));
+  titled.forEach((i, at) => {
+    const { name, base } = suite.cases[i]!;
+    const now = checkMap(maps[i]);
+    assert.deepEqual(about(base === 'handoff' ? now.errors : now.warnings), said[at], name);
+    assert.deepEqual(about(base === 'handoff' ? now.warnings : now.errors), [], name);
+    const stored = checkMap(maps[i], { stored: true });
+    assert.equal(stored.ok, true, `${name}: ${stored.errors.join('; ')}`);
+    assert.deepEqual(about(stored.warnings), said[at], name);
   });
 });
 
@@ -66,7 +88,7 @@ test('the portal accepts from Archie exactly the maps the shared rules accept', 
       ? { initiative: map, epics: [7, 8].map((n) => ({ ...structuredClone(suite.bases['epic-v3']!), epic: { ...suite.bases['epic-v3']!.epic, number: n } })) }
       : { initiative: null, epics: [map] };
     const run = () => intentMapFromResult({ intentMap: structuredClone(block) });
-    if (c.expect === 'invalid') assert.throws(run, /not valid|no intent map/, c.name);
+    if (c.expect === 'invalid' || c.expect === 'portal-refuses') assert.throws(run, /not valid|no intent map/, c.name);
     else assert.doesNotThrow(run, c.name);
   });
 });

@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 
 from core.convert import normalize_epic_map  # noqa: E402
+from core.titles import title_findings  # noqa: E402
 from core.validate import check_map  # noqa: E402
 from render.html import render_html  # noqa: E402
 
@@ -20,6 +21,9 @@ refused = [] if checked["ok"] else checked["errors"]
 if refused and (data.get("approval") or {}).get("state") == "approved":
     # The team approves a map in the portal, so what the skill asks of the author before an approval is not said against it.
     refused = check_map({**data, "approval": {**data["approval"], "state": "proposed"}})["errors"]
+# A title from before the skill's rule for titles is not said against a stored map. A new map from Archie has met the rule.
+titles = {message for message, _ in title_findings(data)}
+refused = [error for error in refused if error not in titles]
 if view is None:
     # The portal accepts slices that wait for each other (docs/archie-intent-map.md, section 9); the skill draws them too.
     view = data if data.get("kind") == "initiative-map" else normalize_epic_map(data)[0]

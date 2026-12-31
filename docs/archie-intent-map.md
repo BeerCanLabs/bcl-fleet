@@ -403,6 +403,11 @@ every shipped example and every stored map keeps working.
 - `validateMap` in the same file checks only what drawing a map needs. The portal uses it to open maps that are
   already stored, so a map stored under earlier rules still opens. The map page checks a stored map with `checkMap(map, { stored: true })`:
   rules newer than the map, such as a story no demo covers, are warnings there, so an earlier map keeps the skill's page. The local stand-in's drafts use it too.
+- Titles (skill v0.11.0, `src/titles.ts`): a new epic map with `"handoff": "v1"` is refused when `epic.title` has more than 50 characters or
+  7 words, or holds a version, a ticket number or ID, or a date. In any other map, and in an initiative map, that is a warning. What the skill
+  only advises (a verb first, sentence case, no list, not too few words) its own tool says to Archie; `checkMap` does not repeat it.
+- A map with an earlier title that is stored or approved opens, stays approved, and passes the Ready check and Flo's steps. Its page does not say
+  the title rule against it, and Archie may give an approved one back unchanged. A map he revises has to meet the rule, so its title may change then.
 - The YAML check (`portal/src/epicmap/validate.ts`) keeps its own messages ([process/epic-map.md](../process/epic-map.md)),
   uses the same dependency walk, and then applies `checkMap`.
 - `packages/map-design-system/conformance/cases.json` holds the valid and invalid sample maps.
@@ -414,6 +419,10 @@ dependent slices, and six of the shipped example maps (nine files) have them. So
 accept the map; `checkMap(map, { sliceIndependence: 'error' })` refuses it. Making it an error everywhere is the
 owner's decision, and needs those examples and `process/epic-map.md` to change first.
 
+**The length of an epic title.** The skill's validator takes an epic title of any length in a map without the handoff mark, and its own tests
+draw one of 488 characters, although its schema says 140. So `core/schema_check.py` leaves that one limit out, and the portal and `sdlc-map`
+keep it: `checkMap` refuses an epic title over 140 characters in every map, as before.
+
 **Changes to the vendored skill.** `factory/intent-map/local-changes.patch` holds what the fleet changes in
 `skills/intent-map`. They belong upstream in `BeerCanLabs/intent-map`:
 
@@ -421,7 +430,7 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
   accepts both.
 - `render/html.py`: no backslash inside an f-string's braces, which Python before 3.12 does not take.
 - `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
-  length limit is enforced.
+  length limit is enforced except that of `epic.title` (above).
 - `render/html.py`: in the map data in the page every `<` is escaped, so no text in a map can end the script it stands in. (The skill itself
   now links only relative and `https` addresses.)
 - `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
