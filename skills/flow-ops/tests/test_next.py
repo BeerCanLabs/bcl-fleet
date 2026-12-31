@@ -47,6 +47,19 @@ class NextTest(unittest.TestCase):
             self.assertEqual(got.exception.step["do"], want)
             self.assertEqual(["could not be reached" in w for w in wrote], [True] if agent == "rev" else [])
 
+    def test_a_storys_review_that_could_not_be_held_is_asked_for_again_and_only_then(self):
+        wrote, pull = [], {"number": 7, "state": "open", "draft": False, "head": "c" * 40, "default_branch": "main"}
+        with mock.patch.object(flow_next, "read", return_value={"head": {"ref": "story-12", "repo": {"full_name": REPO}}}), mock.patch.object(flow_next, "read_pull", side_effect=lambda *_: pull), \
+                mock.patch.object(flow_next._Epic, "marks", return_value=[]), mock.patch.object(flow_next._Epic, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_tell_portal") as told:
+            got = flow_next.next_step(None, REPO, pr=7, review_failed="no juror answered")
+            self.assertEqual((got["do"], [w["agent"] for w in got["wakes"]], wrote[0][0]), ("wake", ["rev"], 7))
+            self.assertIn("no juror answered", got["why"])
+            pull["draft"] = True
+            self.assertEqual(flow_next.next_step(None, REPO, pr=7, review_failed="no juror answered")["do"], "none")
+            with self.assertRaises(GateReadError) as other:
+                flow_next.next_step(None, REPO, pr=7)
+        self.assertEqual((other.exception.error, told.call_count, len(wrote)), ("not_a_map", 0, 1))
+
     def test_a_corrected_epic_is_another_reason_to_ask_for_its_stories(self):
         e, asked = flow_next._Epic(REPO, IDS, False, None), []
         e.number = EPIC
@@ -186,6 +199,8 @@ class NextTest(unittest.TestCase):
                         flow_next._map_pull(e, 7, merge)
                     except flow_next._Stop as stop:
                         got.append(" ".join([stop.step["do"], *(w["agent"] for w in stop.step.get("wakes", []))]))
+                        for wake in stop.step.get("wakes", []):
+                            self.assertTrue(wake["agent"] != "rev" or '"map_id"' in wake["message"], "Rev gives Flo back what she needs to go on")
                     except GateReadError as err:
                         got.append(err.error)
             self.assertEqual(got, given["want"], name)

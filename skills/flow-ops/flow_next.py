@@ -407,8 +407,8 @@ def _repair(e: _Epic, pr: int) -> None:
         return
     if outcome == "approve":
         e.stop("repair_review", "call", f"Rev approved it: {why} Call the tool in call. When it merges, go on with the next in its answer.", call={"tool": "flow_ops_merge", "arguments": {"repo": e.repo, "pr": n}})
-    event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"])
-    e.wake("repair_review", "rev", n, f"{pull['head']} {last.get('url', '') if outcome else ''}", why, f"Review pull request #{n} of {e.repo} with review_run_round. {event}")
+    event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
+    e.wake("repair_review", "rev", n, f"{pull['head']} {last.get('url', '') if outcome else ''}", why, f"Review pull request #{n} of {e.repo} with review_run_round. {event} When you wake Flo, give her this payload back with the outcome.")
 
 
 def _test_workflow(e: _Epic, merge, waited: float) -> bool:
@@ -623,6 +623,15 @@ def _tell_portal(e: _Epic, found: dict) -> None:
         pass
 
 
+def _review_again(e: _Epic, pr: int) -> None:
+    """The pull request of a story, whose review could not be held: Rev is asked again, as for every other one."""
+    pull = read_pull(e.repo, pr)
+    if pull["state"] != "open" or pull["draft"]:
+        e.stop("story_review", "none", f"Pull request #{pr} is closed or a draft, so no review waits.")
+    event = _event("review-requested", f"{pr}-{pull['head'][:12]}", repo=e.repo, pr=pr, head_sha=pull["head"])
+    e.wake("story_review", "rev", pr, pull["head"], f"pull request #{pr} waits for a review.", f"Review pull request #{pr} of {e.repo} with review_run_round. {event}")
+
+
 def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None, review_failed=None) -> dict:
     """`merge`: flow_ops_merge's own function. The step, with what is to be done: wake, again, call, wait, tell_team or none."""
     if checks not in (None, "", "fixed", "cody", "thanos", "person") or not isinstance(needs or "", str):
@@ -630,11 +639,18 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
     if not isinstance(review_failed or "", str):
         raise GateReadError("input_invalid", "review_failed is the reason of the review-outcome")
     repo = checked(repo, 1 if epic is None else epic)[0]
-    ids, epic = _ids(repo, product, map_id, epic, pr)
-    e = _Epic(repo, ids, again is True, limit, checks or "", one_line(plain_text(needs))[:500] if needs else "", one_line(plain_text(review_failed))[:300] if review_failed else "")
+    failed = one_line(plain_text(review_failed))[:300] if review_failed else ""
     try:
-        _walk(e, epic, merge)
+        ids, epic = _ids(repo, product, map_id, epic, pr)
+    except GateReadError as err:
+        if err.error != "not_a_map" or not failed:
+            raise
+        ids = None
+    e = _Epic(repo, ids or {"product": None, "map": None}, again is True, limit, checks or "", one_line(plain_text(needs))[:500] if needs else "", failed)
+    try:
+        _walk(e, epic, merge) if ids else _review_again(e, int(pr))
     except _Stop as found:
-        _tell_portal(e, found.step)
+        if ids:
+            _tell_portal(e, found.step)
         return found.step
     raise GateReadError("no_step", "no step was found")

@@ -146,8 +146,9 @@ class ThanosJobsTest(unittest.TestCase):
         out = self.fix(ok=False, reason="no permission", records={})
         self.assertEqual((out["succeeded"], out["wake_flow"]["checks"]), (False, "person"))
         self.assertIn("no permission", out["wake_flow"]["needs"])
-        self.fake.portal[("PUT", f"{BASE}/cicd-job")] = (503, {"error": "x", "errors": ["busy"]})
-        self.assertIn("busy", self.fix()["wake_flow"]["needs"])
+        self.assertIn("no quota", self.fix(ok=False, records={}, reason="it gave no reason", output={"cicdJob": {"status": "failed", "detail": "no quota"}})["wake_flow"]["needs"])
+        self.fake.portal[("PUT", f"{BASE}/cicd-job")] = (403, {"error": "x", "errors": ["not allowed"]})
+        self.assertIn("not allowed", self.fix()["wake_flow"]["needs"])
         self.fake.runs.clear()
         self.fake.jobs.clear()
         out = self.ask(FIX, **FLOW)
@@ -155,9 +156,23 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertEqual(self.ask(FIX, **{**FLOW, "pr": True})["error"], "input_invalid")
 
     def test_flo_goes_on_when_the_repair_still_runs_after_the_wait(self):
-        with mock.patch.object(thanos_jobs, "MAX_WAIT_SECONDS", 0):
+        with mock.patch.object(thanos_jobs, "FIX_SECONDS", 0):
             out = self.ask(FIX, **FLOW)
-        self.assertEqual((out["finished"], out["wake_flow"]["checks"]), (False, "fixed"))
+            self.assertEqual((out["finished"], out["wake_flow"]["checks"]), (False, "fixed"))
+            out = self.ask(FIX, **FLOW)
+        self.assertEqual((out["error"], out["wake_flow"]["checks"]), ("job_running", "fixed"), "a job that runs is nothing for a person")
+
+    def test_a_job_that_runs_ends_first_and_an_outage_is_waited_out(self):
+        self.assertTrue(self.ask(START, action="cicd-status")["ok"])
+        running, usual, down = self.fake.runs[-1], self.fake.answer, [503, 503, 503]
+
+        def pause(_):
+            down.pop() if down else running.update(status="completed")
+        self.fake.answer = lambda *asked: (down[-1], {}) if down else usual(*asked)
+        with mock.patch.object(thanos_jobs.time, "sleep", pause):
+            down.clear()
+            out = self.fix()
+        self.assertEqual((out["succeeded"], out["wake_flow"]["checks"], len(self.fake.sent("POST", "/dispatches"))), (True, "fixed", 2))
 
     def test_a_preview_job_takes_and_brings_back_the_records_of_the_previews(self):
         old, new = {**INFRA, "environment": "pr-3"}, {**INFRA, "environment": "pr-7"}

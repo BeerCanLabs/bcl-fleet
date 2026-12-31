@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import re
+import time
 import urllib.parse
 
 import fleet_portal
-from fleet_jobs import MAX_WAIT_SECONDS, JobError, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
+from fleet_jobs import JobError, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
 
 WORKFLOW = "fleet-thanos.yml"
 OUTPUT = "fleet-thanos"
@@ -164,6 +165,42 @@ def _previews(arguments: dict) -> dict:
     return {"settings": settings, "note": "On Google Cloud, start cicd-create next: it makes or removes the job that builds pull requests."}
 
 
+#: A job takes up to about ten minutes, and another one of the product may have to end first.
+FIX_SECONDS, PAUSE_SECONDS = 20 * 60, 15
+#: What passes by itself. No person can do anything about it.
+PASSES = ("job_running", "github_unreachable", "portal_unreachable", "start_unknown", "http_500", "http_502", "http_503", "http_504")
+
+
+def _passes(err: JobError | fleet_portal.PortalError) -> bool:
+    return err.error in PASSES or (err.error == "portal_failed" and " answered 5" in err.reason)
+
+
+def _one_after_another(product: str, out: dict) -> None:
+    """Starts cicd-create when no other job of the product runs, and stays until it ends. `out` keeps what is known, also when it raises."""
+    until = time.monotonic() + FIX_SECONDS
+    while True:
+        try:
+            if out.get("run_id") is None:
+                job = _start({"product_id": product, "action": "cicd-create"})
+                out.update(run_id=job["run_id"], finished=False, url=job.get("url"))
+                if job["run_id"] is None:
+                    return
+            left = int(until - time.monotonic())
+            out.update(_finished(product, read_product(product), out["run_id"], max(left, 0)))
+            if out["finished"] or left <= 0:
+                return
+        except (JobError, fleet_portal.PortalError) as err:
+            if not _passes(err) or time.monotonic() >= until:
+                raise
+            time.sleep(min(PAUSE_SECONDS, max(until - time.monotonic(), 0)))
+
+
+def _why(out: dict) -> object:
+    """The cause the command found: a job that could not be made is in its output, and not in the reason."""
+    job = out.get("output", {}).get("cicdJob") if isinstance(out.get("output"), dict) else None
+    return (job.get("detail") if isinstance(job, dict) else None) or out.get("reason")
+
+
 def _fix_checks(arguments: dict) -> dict:
     """The whole repair of a pull request's build job in one call: an agent has few steps, and a run that ends before it wakes Flo stops the work.
     Every answer holds what to wake her with, also when nothing worked."""
@@ -178,10 +215,7 @@ def _fix_checks(arguments: dict) -> dict:
     try:
         name = read_product(product)["environment"].get("environment")
         before = _kept(product, name)["cicdJob"]
-        job = _start({"product_id": product, "action": "cicd-create"})
-        out.update(run_id=job["run_id"], finished=False, url=job.get("url"))
-        if job["run_id"] is not None:
-            out.update(_finished(product, read_product(product), job["run_id"], MAX_WAIT_SECONDS))
+        _one_after_another(product, out)
         if not out["finished"] or out["succeeded"]:
             same = lambda record: {k: v for k, v in (record or {}).items() if k != "createdAt"}
             if out["finished"] and arguments.get("failed") is True and before and same(before) == same(_kept(product, name)["cicdJob"]):
@@ -190,10 +224,11 @@ def _fix_checks(arguments: dict) -> dict:
             else:
                 said = {"checks": "fixed"}
         else:
-            said = person(out.get("reason"))
+            said = person(_why(out))
     except (JobError, fleet_portal.PortalError) as err:
         out.update(succeeded=False, error=err.error, reason=err.reason)
-        said = person(err.reason)
+        # Flo starts the checks again, and comes back when they still fail. After three times in a day she tells the team.
+        said = {"checks": "fixed"} if _passes(err) else person(err.reason)
     return {**out, "wake_flow": {**known, **said}, "next": "Call wake_agent for Flo in your next step, with the values in wake_flow as the message. Flo starts the checks again; do not check them first."
             + (" Only when you can solve it yourself in one step do that before, and call this tool again." if said["checks"] == "person" else "")}
 
