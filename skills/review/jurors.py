@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import fleet_attempts
@@ -248,6 +249,8 @@ NPM_FIELDS = {"name", "version", "resolved", "integrity", "link", "dev", "option
               "engines", "os", "cpu", "libc", "bin", "funding", "deprecated", "workspaces", "dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
               "peerDependenciesMeta", "bundleDependencies", "acceptDependencies", "ideallyInert"}
 NPM_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+NPM_NAME = re.compile(r"(?:@[A-Za-z0-9~_-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~_-][A-Za-z0-9._~-]*")
+NPM_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")
 NPM_CHECKSUM = re.compile(r"sha512-[A-Za-z0-9+/]{86}==")
 #: The most files whose left-out diff is made here: each costs up to two reads.
 MAX_OWN_DIFFS = 40
@@ -289,10 +292,13 @@ def _named(what: str, names: list[str]) -> list[str]:
 def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
     """What changed in an npm lock file. A list holds only entries that are new or changed, and everything unusual about them."""
     said: dict[str, list[str]] = {k: [] for k in (
-        "not from the address of this package and version on registry.npmjs.org", "without a sha512 checksum", "with fields or values that npm does not write",
+        "come from these registries, judge each one", "from another registry than most of the file so far",
+        "not from the address that a registry gives this package and version", "without a sha512 checksum", "with fields or values that npm does not write",
         "that run a script when installed", "same version, but another address or checksum", "installed under another name (an npm alias)", "linked to a folder",
+        "said to come inside another package, so without address or checksum",
         "changed in another way", "other version", "added", "removed")}
     said["removed"] = [k for k in before if k not in after]
+    hosts: dict[str, list[str]] = {}
     for key, p in after.items():
         old = before.get(key)
         if p == old:
@@ -310,6 +316,8 @@ def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
         if "version" in p and not NPM_VERSION.fullmatch(version):
             odd.append(f"version {p['version']}")
         odd += [f"{k} {p[k]}" for k in ("link", "inBundle", "hasInstallScript") if k in p and p[k] is not True]
+        if key and ("\\" in key or {"", ".", ".."} & set(key.split("/")) or ("node_modules/" in key and not NPM_NAME.fullmatch(key.rsplit("node_modules/", 1)[-1]))):
+            odd.append("a place that npm does not write")
         if odd:
             said["with fields or values that npm does not write"].append(f"{key}: {', '.join(odd)}")
         if p.get("hasInstallScript"):
@@ -319,17 +327,26 @@ def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
             continue
         if "node_modules/" not in key and "resolved" not in p:
             continue  # the project itself and the folders of its workspaces
-        if p.get("inBundle") is True and "resolved" not in p:
-            continue  # comes inside the package that bundles it
         name = key.rsplit("node_modules/", 1)[-1]
         real = text(p.get("name")) or name
         if real != name:
             said["installed under another name (an npm alias)"].append(f"{key} is {real}")
-        # Only compared, never called: this skill reaches nothing but GitHub, through the factory.
-        if text(p.get("resolved")).partition("://") != ("https", "://", f"registry.npmjs.org/{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz"):
-            said["not from the address of this package and version on registry.npmjs.org"].append(f"{key}: {p.get('resolved')}")
+        if p.get("inBundle") is True and "resolved" not in p:
+            said["said to come inside another package, so without address or checksum"].append(key)  # npm may still download it
+            continue
+        host, _, path = text(p.get("resolved")).removeprefix("https://").partition("/")
+        # Without a real name, one odd text in both the place and the address would pass here and install something else.
+        if NPM_NAME.fullmatch(real) and text(p.get("resolved")).startswith("https://") and NPM_HOST.fullmatch(host) and path == f"{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz":
+            hosts.setdefault(host, []).append(key)
+        else:
+            said["not from the address that a registry gives this package and version"].append(f"{key}: {p.get('resolved')}")
         if not NPM_CHECKSUM.fullmatch(text(p.get("integrity"))):
             said["without a sha512 checksum"].append(key)
+    # Which registry is right is the juror's to judge: a skill names no host in its code. So every one is told.
+    known = [h for h in (text(p.get("resolved")).removeprefix("https://").partition("/")[0] for p in before.values()) if NPM_HOST.fullmatch(h)] or [h for h, keys in hosts.items() for _ in keys]
+    most = max((counts := Counter(known)), key=lambda h: counts[h], default="")
+    said["come from these registries, judge each one"] = [f"{h}: {len(keys)}" for h, keys in hosts.items()]
+    said["from another registry than most of the file so far"] = [f"{key}: {h}" for h, keys in hosts.items() if h != most for key in keys]
     out: list[str] = []
     for row in (row for what, names in said.items() for row in _named(what, names)):
         if out and len(out[-1]) + len(row) < LOCK_PIECE_CHARS:
