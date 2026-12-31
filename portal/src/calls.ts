@@ -25,7 +25,7 @@ const team = list('Everyone on the team.', group('A person.', { id: text('How th
 const settings = {
   company_name: text('The company.'),
   cloud: group('Where products are deployed.', { target: oneOf('The cloud.', 'aws', 'gcp'), region: text('The region.'), environment: text('The name of the environment.') }),
-  new_product: group('How new products are made.', { github_org: text('The GitHub organization.'), repo_visibility: oneOf('Who can see a new repo.', 'private', 'internal', 'public') }),
+  new_product: group('How new products are made.', { github_org: text('The GitHub organization.'), repo_visibility: oneOf('Who can see a new repo.', 'private', 'internal', 'public'), backlog_tool: oneOf('Where the board is.', 'github', 'jira'), base_branch: text('The main branch.') }),
   draft: group('The drafting table.', { answer: oneOf('Whether it is there already.', 'already-adopted', 'want-to-adopt'), drafting_table: text('Its repo, as owner/name.') }),
   repo_creation: group('Who may create product repos.', { who: oneOf('Who.', 'any-product-team', 'fleet-admins') }),
   thanos: group('Whether Thanos may create infrastructure and deploy.', { deploys: oneOf('The answer.', 'yes', 'no') }),

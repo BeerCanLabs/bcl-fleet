@@ -114,3 +114,17 @@ test('an AI that sends the list\'s own marks back, without filling them in, chan
   assert.equal((await w.call(ai, call.method, call.path, { models: { all: 'economy' }, toldByPerson: 'Use economy for all six agents' })).status, 200);
   assert.equal(w.writes[0]![0], ADA);
 });
+
+test('the call of a step works as it is given, once its marks are filled in', async (t) => {
+  const w = await world(t);
+  const { call } = step(await w.call(w.ada, 'GET', '/api/setup/status'), 'choose-defaults');
+  const answers: Record<string, string> = { company: 'Acme', org: 'acme', region: 'us-east-1', backlog_tool: 'github', target: 'aws', drafting_table: 'acme/drafts', answer: 'already-adopted', who: 'any-product-team', deploys: 'yes' };
+  const fill = (v: any, key = ''): any => (typeof v === 'string' && /^<.+>$/.test(v) ? Object.entries(answers).find(([k]) => key.includes(k))?.[1] ?? assert.fail(`no answer for ${key}: ${v}`)
+    : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, k)])) : v);
+  const { toldByPerson: _, ...body } = call.body;
+  const saved = await w.call(w.ada, call.method, call.path, fill(body));
+  assert.equal(saved.status, 200, saved.text);
+  assert.equal(step(await w.call(w.ada, 'GET', '/api/setup/status'), 'choose-defaults').state, 'done');
+  // What was read can be sent back.
+  assert.equal((await w.call(w.ada, 'PUT', call.path, (await w.call(w.ada, 'GET', call.path)).json.settings)).status, 200);
+});
