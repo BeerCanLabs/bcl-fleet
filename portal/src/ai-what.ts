@@ -1,6 +1,6 @@
 // What an AI was about to approve for its person, in the portal's own words (docs/portal-sign-in.md, "An AI gives an
 // approval only when told to"). It is written from the request that is carried out, and not from what the AI says about it.
-// Of settings only the names are written, and nothing that looks like a secret. test/ai-what.test.ts fails when a call
+// Of a setting the new value is written too when it is short, and nothing that looks like a secret or says where one is. test/ai-what.test.ts fails when a call
 // that an AI may only send when told to has no words here.
 
 import { isDeepStrictEqual } from 'node:util';
@@ -21,17 +21,32 @@ export function shown(v: unknown, longest = 120): string {
   return chars.length > longest ? `${chars.slice(0, longest).join('')}...` : text;
 }
 
-/** The names of the settings that would change, such as cloud.region. */
-export function changedNames(before: unknown, after: unknown, path = ''): string[] {
+/** The settings that would change, such as cloud.region, with the value each gets. */
+export function changes(before: unknown, after: unknown, path = ''): Array<{ name: string; value: unknown }> {
   if (isDeepStrictEqual(before, after)) return [];
   const [a, b] = [before, after].map((v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Obj : null));
-  if (!a && !b) return [path];
-  return [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].flatMap((k) => changedNames(a?.[k], b?.[k], path ? `${path}.${k}` : k));
+  // Gone, or no settings of their own: the value is all there is to say.
+  if (!b || (!a && (before !== undefined || !Object.keys(b).length))) return [{ name: path, value: after }];
+  return [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].flatMap((k) => changes(a?.[k], b?.[k], path ? `${path}.${k}` : k));
 }
 
+const LONGEST_VALUE = 100;
+const HIDDEN = /secret|password|token|api[_-]?key|private[_-]?key|credential|access[_-]?key/i;
+/** A setting's value in quotation marks, so that it can't look like the next setting. */
+function settingValue(name: string, v: unknown): string {
+  if (v === undefined || v === null || v === '') return 'empty';
+  const text = JSON.stringify(v);
+  if (HIDDEN.test(name) || HIDDEN.test(text) || /keymaster:/i.test(text)) return '(may say where a secret is, so it is not written down)';
+  if (findSecrets(v).length) return shown(v);
+  return [...text].length > LONGEST_VALUE ? '(too long to write down)' : shown(text, LONGEST_VALUE);
+}
+// Who answered and when: the portal writes these itself and takes them from no request.
+const OWN = /(^|\.)answered_(by|at)$/;
+
 const settings = (about: string) => ({ body, saved }: Asked): string => {
-  const names = saved ? changedNames(saved, body) : Object.keys(body);
-  return names.length ? `Change ${about}: ${shown(names.slice(0, 40).join(', '), 900)}${names.length > 40 ? ` and ${names.length - 40} more` : ''}` : `Save ${about} as it is`;
+  const all = changes(saved ?? {}, body).filter((c) => !OWN.test(c.name));
+  if (!all.length) return `Save ${about} as it is`;
+  return `Change ${about}: ${all.slice(0, 40).map((c) => `${shown(c.name, 80)} ${settingValue(c.name, c.value)}`).join(', ')}${all.length > 40 ? ` and ${all.length - 40} more` : ''}`;
 };
 const people = (v: unknown): string => (Array.isArray(v) ? v.slice(0, 30).map((m) => `${shown(obj(m).id, 60)} (${shown(obj(m).role, 40)})`).join(', ') + (v.length > 30 ? ` and ${v.length - 30} more` : '') : '(not a list)');
 const map = ({ path }: Asked): string => `map ${shown(path.map)} of ${shown(path.product)}`;

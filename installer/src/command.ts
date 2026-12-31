@@ -498,7 +498,7 @@ async function installOrUpgrade(o: FleetArgs, factory: string, io: CommandIo, ct
   code = setupExit(code, setup.finley);
   // Map d11: the Product Portal runs on the factory as the add-on service `fleet`, at <factory>/fleet.
   const portal = await installPortal({
-    transport, factory, company: answers.company, image: portalImage, tokens: tokensInUse,
+    transport, factory, company: answers.company, image: portalImage, trustedProxies: o.trustedProxies, tokens: tokensInUse,
     timeoutMs: ctx.portalTimeoutMs, pollMs: ctx.portalPollMs,
   });
   report.portal = portal;
@@ -653,7 +653,7 @@ async function approveCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Com
   const built: Record<string, string> = intentMap.packageFile ? { [`${INTENT_MAP_SKILL.id}@${intentMap.resolution.copy.version}`]: intentMap.packageFile } : {};
   const opts: ApprovalOpts = {
     transport, factory, company: record.company, definition,
-    packages: (skill) => { const pkg = fleetSkillPackage(skill, built); return pkg ? packageHashes(pkg) : []; },
+    packages: (skill) => packageHashes(skill, fleetSkillPackage(skill, built)),
     tokens: [env.FACTORY_TOKEN, env.FACTORY_OPERATOR_TOKEN, savedSignInToken(factory, env), ...(ctx.tokens ?? [])],
   };
   if (o.list === undefined) {
@@ -667,8 +667,8 @@ async function approveCmd(o: FleetArgs, factory: string, io: CommandIo, ctx: Com
   }
   const said = { list: o.list, as: who.actor, told: o.toldByPerson!.trim() };
   recordApproval(factory, { event: 'asked', ...said }, ctx.env);
-  const outcome = await approveList({ ...opts, id: o.list, told: said.told });
-  recordApproval(factory, { event: outcome.status, ...said, ...(outcome.status === 'changed' ? { now: outcome.list.id } : { approved: outcome.list.agents, catalog: outcome.list.catalog, results: outcome.results }) }, ctx.env);
+  const outcome = await approveList({ ...opts, id: o.list, said: { how: 'command', words: said.told } });
+  recordApproval(factory, { event: outcome.status, ...said, ...(outcome.status === 'changed' ? { now: outcome.list.id } : { asked: outcome.list.agents, catalog: outcome.list.catalog, results: outcome.results }) }, ctx.env);
   out(io, o.json ? `${JSON.stringify({ command: 'approve', signedInAs: who.actor, ...outcome }, null, 2)}\n` : renderOutcome(outcome));
   return outcome.status === 'done' ? EXIT.ok : outcome.status === 'partly' ? EXIT.check : outcome.status === 'changed' ? EXIT.parked : EXIT.error;
 }

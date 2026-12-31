@@ -464,8 +464,6 @@ function parseJsonBody(text: string): unknown {
 }
 
 const jsonBody = (req: IncomingMessage) => body(req);
-/** What the factory keeps as the reason when a person approves on the page. */
-const PRESSED_APPROVE = 'I approve this list (pressed Approve in the portal)';
 async function body(req: IncomingMessage): Promise<unknown> {
   const text = await rawBody(req);
   return text ? parseJsonBody(text) : {};
@@ -2357,7 +2355,7 @@ export function createPortal(deps: PortalDeps) {
         if (!admin) return html(res, 403, fleetApprovalsPage({ ...page, view: { problem: 'Only a fleet admin can see this.' } }));
         if (!fleetApprovals) return html(res, 409, fleetApprovalsPage({ ...page, view: { problem: 'This portal is not pointed at a factory, so there is nothing to approve.' } }));
         if (req.method === 'GET') return html(res, 200, fleetApprovalsPage({ ...page, view: await fleetApprovals.view(session, true) }));
-        const done = await fleetApprovals.approve(session, new URLSearchParams(await rawBody(req)).get('list'), PRESSED_APPROVE);
+        const done = await fleetApprovals.approve(session, new URLSearchParams(await rawBody(req)).get('list'), { how: 'pressed' });
         const view = done.body.list ? { list: done.body.list } : await fleetApprovals.view(session, true);
         return html(res, done.status, fleetApprovalsPage({ ...page, view, said: { ok: done.status === 200, text: done.body.message, ...(done.body.results && done.status !== 200 ? { results: done.body.results } : {}) } }));
       }
@@ -2630,7 +2628,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           }
           if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
           if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
-          const done = await fleetApprovals.approve(session, recordOf(await jsonBody(req)).list, saidByPerson || PRESSED_APPROVE);
+          const done = await fleetApprovals.approve(session, recordOf(await jsonBody(req)).list, ai ? { how: 'ai', ai: ai.name, words: saidByPerson } : { how: 'sent' });
           return send(res, done.status, done.body);
         }
         // The model of each fleet agent. Fleet admin only, with their own rights on the factory.

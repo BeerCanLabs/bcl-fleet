@@ -687,7 +687,7 @@ export class FakeFactory {
       const a = this.agents.get(decodeURIComponent(m[1]!));
       if (!a) return this.json(res, 404, { error: 'not_found' });
       if (method === 'GET') {
-        if (this.opts.realSkillShapes || this.opts.approvals) return this.json(res, 200, { agentId: a.id, adopted: a.skills, requests: [], revoked: [], available: [] });
+        if (this.opts.realSkillShapes || this.opts.approvals) return this.json(res, 200, { agentId: a.id, adopted: a.skills, requests: [...this.requested].filter(([k]) => k.startsWith(`${a.id}/`)).map(([k, r]) => ({ agentId: a.id, skillId: k.slice(a.id.length + 1), state: 'requested', ...r })), revoked: [], available: [] });
         return this.json(res, 200, { items: a.skills });
       }
       this.writes.push({ method, path });

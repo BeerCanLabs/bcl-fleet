@@ -87,6 +87,23 @@ test('d11: an upgrade with --portal-image at a new digest upgrades the Portal; w
   });
 });
 
+test('the number of proxies in front is given once, set on the Portal, and kept by later upgrades', async () => {
+  await withPortalFactory({}, async (f) => {
+    const e = env();
+    const settings = () => f.addons.get('fleet')!.settings;
+    const bad = await cli(['install', '--url', f.url, '--yes', '--portal-image', TEST_PORTAL_IMAGE, '--trusted-proxies', '9'], e);
+    assert.equal(bad.code, 2, bad.out);
+    assert.match(bad.out, /--trusted-proxies is a whole number from 0 to 8/);
+    assert.equal(f.writes.length, 0);
+    await cli(['install', '--url', f.url, '--yes', '--portal-image', TEST_PORTAL_IMAGE, '--trusted-proxies', '2'], e);
+    assert.deepEqual(settings(), { PORTAL_FLEET_COMPANY: 'acme', PORTAL_TRUSTED_PROXY_COUNT: '2' });
+    await cli(['upgrade', '--url', f.url, '--yes', '--portal-image', NEW_IMAGE], e);
+    assert.deepEqual(settings(), { PORTAL_FLEET_COMPANY: 'acme', PORTAL_TRUSTED_PROXY_COUNT: '2' });
+    await cli(['upgrade', '--url', f.url, '--yes', '--trusted-proxies', '0'], e);
+    assert.deepEqual(settings(), { PORTAL_FLEET_COMPANY: 'acme', PORTAL_TRUSTED_PROXY_COUNT: '0' });
+  });
+});
+
 test('d11: with no Portal image, the install reports the build step as an open step and does not fail', async () => {
   await withPortalFactory({}, async (f) => {
     const r = await oneCommand(f.url, env());

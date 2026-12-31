@@ -48,16 +48,20 @@ After an install or an upgrade the agents' new skills, and what they may do with
 (`policy.set`) and decide on skills. `install-fleet` is then next, with the call for it:
 
 - `GET /portal-api/fleet-approvals` answers the list: `id`, `fleetVersion`, `catalog` (versions approved in the factory's skill
-  catalog first), `agents`, and `waits`. Each agent has `skills` (`id`, `version`, `replaces`, `package`, `permissions`),
+  catalog first), `agents`, and `waits`. Each agent has `skills` (`id`, `version`, `replaces`, `package`, `permissions`,
+  and `notIncluded`: the systems its rules do not let it use, with how many of the skill's actions are left out there),
   `permissions` for the skills it has already, `portal` (its calls to this portal), and what its rules allow now: `systems`,
   `helpers`, `wakes`. A permission is `system`, `method`, `path` and `hold` (a person approves it each time). `waits` says what is
   not on the list and why: `upgrade`, `later`, `look`, or `other` for what is not this fleet's.
 - `POST` with `{"list": "<id>"}` approves exactly that list, with the person's own rights on the factory. An AI needs
-  `toldByPerson` too. 200: all of it. 207: part of it, and `results` has each with the factory's refusal. 403: the factory lets
-  this person approve none of it. 409: the list changed, so nothing was approved; `list` is the new one.
+  `toldByPerson` too. 200: all of it. 207: part of it, or the factory did not answer, or it approved another version that
+  somebody asked for at the same moment. `results` has each as `approved`, `refused`, `not tried`, `not known` or
+  `other version`; after the last two, check that agent on the factory. 403: the factory lets this person approve none of it.
+  409: the list changed, or this portal has not shown it since it started, so nothing was approved; `list` is the one there is now.
 
 A person reads the same list at `/ui/setup/approvals` and presses Approve. Each approval is in `fleet-approvals.jsonl` in the data
-folder, with the whole list, who approved it, their words and what became of it. A skill is on the list only when the factory
+folder: the list that was asked for (`asked`), the person, and `results`, which say what became of it. When an AI sent it,
+`throughAi` has its name and `told` what it says the person said; else `how` is `pressed` or `sent`. The factory gets the same as the reason. A skill is on the list only when the factory
 holds the very package this portal's fleet version ships. Before there is a portal, `fleet approve` does the same
 ([it/install.md](it/install.md), "Approve what the agents may do").
 

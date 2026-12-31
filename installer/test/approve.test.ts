@@ -75,7 +75,8 @@ test('that list is approved with the person\'s words, each agent starts again on
     for (const a of f.approvals.filter((x) => x.body.reason !== undefined)) assert.ok(String(a.body.reason).includes(TOLD) && String(a.body.reason).includes(list.id));
     const lines = readFileSync(join(fleetDir(f.url, env), 'approvals.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
     assert.deepEqual(lines.map((l) => [l.event, l.list, l.told, l.as]), [['asked', list.id, TOLD, 'user:admin'], ['done', list.id, TOLD, 'user:admin']]);
-    assert.deepEqual(lines[1]!.approved, list.agents);
+    assert.deepEqual(lines[1]!.asked, list.agents);
+    assert.ok(f.approvals.every((a) => a.body.reason === undefined || /Sent with fleet approve, which was told that the person said: "/.test(String(a.body.reason))));
 
     const again = await run('approve');
     assert.equal(again.code, 0);
@@ -125,11 +126,15 @@ test('a package that is not the one this fleet ships is never on the list, and n
 });
 
 test('a person without the right gets the factory\'s refusal; one who may only decide on skills gets part of it, and the rest waits for a policy owner', async () => {
-  await installed({ approvals: { mayApprove: false } }, async (f, run) => {
+  await installed({ approvals: { mayApprove: false } }, async (f, run, env) => {
     const list = await listed(run);
     const r = await run('approve', '--list', list.id, '--told-by-person', TOLD);
     assert.equal(r.code, 1);
+    assert.match(r.out, /^Nothing was approved\.\n/);
     assert.match(r.out, /the factory refused \(HTTP 403, forbidden\); it takes the role admin/);
+    const last = JSON.parse(readFileSync(join(fleetDir(f.url, env), 'approvals.jsonl'), 'utf8').trim().split('\n').at(-1)!) as Record<string, any>;
+    assert.equal(last.approved, undefined, 'what was asked is not what was approved');
+    assert.deepEqual([last.event, last.asked, last.results.some((x: { status: string }) => x.status === 'approved')], ['nothing', list.agents, false]);
     assert.ok(Object.values(skillsNow(f)).every((s) => s.length === 0));
     assert.equal((await listed(run)).id, list.id, 'the same list still waits');
   });
@@ -171,6 +176,72 @@ test('after a call that got no answer nothing more is sent, and what is left can
     assert.equal(rest.agents.flatMap((a) => a.skills).length, list.agents.flatMap((a) => a.skills).length - 2);
     assert.equal((await run('approve', '--list', rest.id, '--told-by-person', TOLD)).code, 0);
     assert.equal((await run('approve')).code, 0);
+  });
+});
+
+/** Somebody else asks for another version. `when`: before the installer reads what waits, or after. */
+function otherAsker(f: FakeFactory, when: 'before' | 'after') {
+  let first: string | undefined;
+  f.opts.answer = (method, path) => {
+    const m = /^\/api\/v1\/agents\/([^/]+)\/skills(?:\/([^/]+)\/adoption\/approve)?$/.exec(path);
+    if (!m || (when === 'before' ? method !== 'GET' : !m[2])) return undefined;
+    for (const [key, r] of f.requested) if (key.startsWith(`${m[1]}/`) && (first ?? key) === key) { first = key; f.requested.set(key, { ...r, version: '9.9.9' }); }
+    return undefined;
+  };
+}
+
+test('when somebody asks for another version at the same time, that one is not approved; if the factory does approve it, that is said', async () => {
+  for (const when of ['before', 'after'] as const) {
+    await installed({}, async (f, run) => {
+      const list = await listed(run);
+      const s = list.agents[0]!.skills[0]!;
+      const has = () => f.agents.get(list.agents[0]!.agent)!.skills.find((x) => x.id === s.id)?.version;
+      otherAsker(f, when);
+      const r = await run('approve', '--list', list.id, '--told-by-person', TOLD);
+      assert.equal(r.code, 3, r.out);
+      if (when === 'before') {
+        assert.equal(has(), undefined, 'not approved');
+        assert.match(r.out, new RegExp(`not tried {2}\\S+: ${s.id}@${s.version}: somebody asked for ${s.id} 9\\.9\\.9 at the same time`));
+        assert.doesNotMatch(r.out, /Another version/);
+      } else {
+        assert.equal(has(), '9.9.9');
+        assert.match(r.out, new RegExp(`Another version than the one on the list was approved\\. Check ${list.agents[0]!.agent} on the factory`));
+        assert.match(r.out, new RegExp(`other version {2}\\S+: ${s.id}@${s.version}: the factory approved 9\\.9\\.9`));
+      }
+    });
+  }
+});
+
+test('the headline is never that nothing was approved while the factory may have approved something', async () => {
+  await installed({}, async (f, run, _env, ctx) => {
+    for (const key of f.catalogSkills.keys()) f.catalogSkills.set(key, 'approved');
+    ctx.requestTimeoutMs = 1000;
+    const list = await listed(run);
+    f.opts.stall = (method, path) => method === 'POST' && path.endsWith('/adoption/approve');
+    const cut = await run('approve', '--list', list.id, '--told-by-person', TOLD);
+    f.opts.stall = undefined;
+    // The same when something in front of the factory gave up on it.
+    f.opts.answer = (method, path) => (method === 'POST' && path.endsWith('/adoption/approve') ? { status: 504, body: {} } : undefined);
+    const gone = await run('approve', '--list', list.id, '--told-by-person', TOLD);
+    for (const r of [cut, gone]) {
+      assert.equal(r.code, 3, r.out);
+      assert.doesNotMatch(r.out, /Nothing was approved/);
+      assert.match(r.out, new RegExp(`^The factory did not answer, so it is not known whether all of it was approved\\. Check ${list.agents[0]!.agent} on the factory`));
+      assert.match(r.out, /not known {2}\S+: \S+: no answer/);
+    }
+  });
+});
+
+test('what a skill needs at a system the agent may not use is said to be not included', async () => {
+  await installed({}, async (f, run) => {
+    const before = await listed(run);
+    const s = before.agents[0]!.skills[0]!;
+    f.packages.get(`${s.id}@${s.version}`)!.actions.push({ id: 'post', route: 'elsewhere', method: 'POST', path: '/x', hold: false });
+    const list = await listed(run);
+    const now = list.agents[0]!.skills.find((x) => x.id === s.id)!;
+    assert.deepEqual(now.notIncluded, [...s.notIncluded, { system: 'elsewhere', actions: 1 }]);
+    assert.ok(!now.permissions.some((p) => p.system === 'elsewhere'));
+    assert.match((await run('approve')).out, /Not included: .*1 action on elsewhere\. The agent's rules do not let it use/);
   });
 });
 

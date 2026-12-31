@@ -17,8 +17,8 @@ node installer/src/cli.ts fleet install --url https://factory.example --answers 
 ## Commands
 
 ```
-factory fleet install  --url <factory> [--answers <file>] [--company <slug>] [--portal-image <repo>@sha256:<digest>] [--auth pkce|device] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
-factory fleet upgrade  [--url <factory>] [--to <version>] [--portal-image <repo>@sha256:<digest>] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
+factory fleet install  --url <factory> [--answers <file>] [--company <slug>] [--portal-image <repo>@sha256:<digest>] [--trusted-proxies <0-8>] [--auth pkce|device] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
+factory fleet upgrade  [--url <factory>] [--to <version>] [--portal-image <repo>@sha256:<digest>] [--trusted-proxies <0-8>] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
 factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 factory fleet approve  [--url <factory>] [--list <id> --told-by-person "<what the person said>"] [--json]
 ```

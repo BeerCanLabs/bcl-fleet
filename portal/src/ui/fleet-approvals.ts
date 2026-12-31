@@ -1,7 +1,7 @@
 // The page where a fleet admin reads what the fleet's agents would be approved for, and approves exactly that
 // (docs/whats-left.md). The same list as GET /portal-api/fleet-approvals.
 
-import { nothingToApprove, waitText, type ApprovalResult, type Permission } from '../../../installer/src/approvals.ts';
+import { nothingToApprove, notIncludedText, waitText, type ApprovalResult, type Permission } from '../../../installer/src/approvals.ts';
 import type { FleetApprovalsView } from '../setup/fleet-approvals.ts';
 import { escapeHtml } from './html.ts';
 import { shell } from './intake.ts';
@@ -21,7 +21,7 @@ export function fleetApprovalsPage(o: { company: string; principal: string; view
   else {
     const { list } = o.view;
     const agents = list.agents.map((a) => `<div class="card"><h2>${e(a.name)}</h2>
-      ${a.skills.map((s) => `<p>Gets the skill <b>${e(s.id)}@${e(s.version)}</b>${s.replaces ? `, in place of ${e(s.replaces)}` : ''}.</p>${s.permissions.length ? `<details><summary>${count(s.permissions.length)} with it</summary>${calls(s.permissions, (i) => s.permissions[i]!.system)}</details>` : ''}`).join('')}
+      ${a.skills.map((s) => `<p>Gets the skill <b>${e(s.id)}@${e(s.version)}</b>${s.replaces ? `, in place of ${e(s.replaces)}` : ''}.</p>${s.permissions.length ? `<details><summary>${count(s.permissions.length)} with it</summary>${calls(s.permissions, (i) => s.permissions[i]!.system)}</details>` : ''}${s.notIncluded.length ? `<p class="meta">${e(notIncludedText(s))}</p>` : ''}`).join('')}
       ${a.permissions.length ? `<details><summary>${count(a.permissions.length)} for the skills it has</summary>${calls(a.permissions, (i) => a.permissions[i]!.system)}</details>` : ''}
       ${a.portal.length ? `<details><summary>${a.portal.length} calls to this portal</summary>${calls(a.portal, () => 'this portal')}</details>` : ''}
       <p class="meta">Its rules allow already: systems ${e(a.systems.join(', ') || 'none')}; helpers ${e(a.helpers.join(', ') || 'none')}; it may wake ${e(a.wakes.join(', ') || 'nobody')}.</p></div>`).join('');

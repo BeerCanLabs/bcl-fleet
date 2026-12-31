@@ -106,6 +106,7 @@ This needs a running Agent Factory and a factory admin. On a computer with Node 
    ```
 
    The image is built with `docker build -f portal/Dockerfile .` and pushed to a registry that the factory can pull from.
+   With proxies in front of the factory, add `--trusted-proxies <number>`, the factory's `FACTORY_TRUSTED_PROXY_COUNT`; ask IT.
    Without an image the fleet is installed, but the portal is not. Running it again is safe. Exit code 0: done. 4: open steps,
    which the output lists with who does each. 3: something needs a look. 1: it failed, and says why.
 4. The agents may do nothing until a factory admin who may set policy and decide on skills has approved it. This shows exactly
@@ -122,7 +123,8 @@ This needs a running Agent Factory and a factory admin. On a computer with Node 
    ```
 
    It approves that list and nothing else, as the person who signed in. If anything changed since, nothing is approved and you
-   get the new list. If the factory still checks a skill, ask for the list again in a few minutes.
+   get the new list. If the output says to check an agent, tell the person which, and ask for the list
+   again. If the factory still checks a skill, do that in a few minutes.
 5. The portal is at `https://<factory>/fleet`. Go on with [Sign in as the person](#1-sign-in-as-the-person) and
    `GET /api/setup/status`.
 

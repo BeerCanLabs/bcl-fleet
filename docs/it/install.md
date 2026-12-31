@@ -45,7 +45,9 @@ Chuck Finley is factory house staff for budget governance, not a fleet agent. Th
 Finley. It checks that the house staff agent `finley` is registered and reports whether he is available.
 
 Re-running the command is safe. `--portal-image` is the Product Portal image pinned by digest, which the install runs on the
-factory at `<factory>/fleet` (see [install-path.md](install-path.md), "The install puts the Portal at /fleet"). All commands and
+factory at `<factory>/fleet` (see [install-path.md](install-path.md), "The install puts the Portal at /fleet"). When proxies are in
+front of the factory, add `--trusted-proxies <0-8>` with the factory's own `FACTORY_TRUSTED_PROXY_COUNT`. The Portal uses it to
+limit new AI sign-ins by address ([portal-sign-in.md](../portal-sign-in.md)), and later upgrades keep it. All commands and
 options are in [`installer/README.md`](../../installer/README.md). `node fleet/cli.ts <factory>` is a short form of the install without a file: it takes the
 company and the Portal image from a local `fleet.json`.
 
@@ -66,9 +68,12 @@ as whoever signed in:
 - Only this fleet's agents and skills are on it, and a skill only when the factory holds the very package this fleet version
   ships. What is not on it, such as a skill the factory still checks, is named with what to do.
 - What the factory refuses is shown in its words. A person without the right can approve nothing here either.
+- When the factory does not answer, or approves another version that somebody asked for at the same moment, the output says
+  which agent to check.
+- What a skill does at a system the agent's rules do not let it use is not approved with it. The list says so.
 - The words are kept with the approval on the factory, and in `approvals.jsonl` beside the install record on this computer.
 
-Exit code 0: nothing is left to approve. 4: a list waits. 3: part of it was approved. 1: none of it.
+Exit code 0: nothing is left to approve. 4: a list waits. 3: part of it was approved, or it is not known. 1: none of it.
 
 Once the Portal runs, a fleet admin finds the same list there, on fleet setup and at `<factory>/fleet/ui/setup/approvals`, and
 their AI at `GET /portal-api/fleet-approvals`.

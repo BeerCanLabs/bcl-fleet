@@ -187,8 +187,22 @@ export function plainGzip(data: Buffer): Buffer {
 /** What the factory calls a package's hash: SHA-256 of its bytes, in hex. */
 export const packageSha256 = (pkg: Buffer): string => createHash('sha256').update(pkg).digest('hex');
 
-/** The hashes a package of the fleet can have on a factory: as it is packed now, and as this fleet packed it before. */
-export const packageHashes = (pkg: Buffer): string[] => [packageSha256(pkg), packageSha256(gzipSync(gunzipSync(pkg)))];
+/** The hash of the same package as this fleet packed it before, with a compressor. */
+export const packageSha256Before = (pkg: Buffer): string => packageSha256(gzipSync(gunzipSync(pkg)));
+
+type PackageLock = { packages: Record<string, string>; packagesBefore: Record<string, string> };
+let locked: PackageLock | undefined;
+
+/**
+ * The hashes a package of the fleet can have on a factory, for `fleet approve` and for the portal alike: what
+ * artifacts/content-lock.json holds for it. The portal image does not have all files of a package, so it can't pack one.
+ * `pkg`: the package as it is here, for a version the lock does not know, and for a compressor that is not the lock's.
+ */
+export function packageHashes(skill: { id: string; version: string }, pkg?: Buffer): string[] {
+  locked ??= { packages: {}, packagesBefore: {}, ...JSON.parse(readFileSync(join(REPO_ROOT, 'installer', 'artifacts', 'content-lock.json'), 'utf8')) as Partial<PackageLock> };
+  const key = `${skill.id}@${skill.version}`;
+  return [...new Set([locked.packages[key], locked.packagesBefore[key], ...(pkg ? [packageSha256(pkg), packageSha256Before(pkg)] : [])].filter((h) => h !== undefined))];
+}
 
 /** Packs a skill folder as a factory skill package: a POSIX ustar archive, gzipped, the same bytes every time. */
 export function packSkillDir(dir: string): Buffer {

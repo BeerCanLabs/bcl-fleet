@@ -1,8 +1,8 @@
 // What the portal writes down about a decision an AI sends (src/ai-what.ts): every such call has words, and they come from
-// the call and hold no value of a setting and no secret.
+// the call and hold no secret.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedNames, shown, WHAT } from '../src/ai-what.ts';
+import { changes, shown, WHAT } from '../src/ai-what.ts';
 import { offeredCalls, pathFields } from '../src/openapi.ts';
 
 test('every call that needs the person\'s word has words of the portal\'s own, and none are left over', () => {
@@ -18,13 +18,27 @@ test('every call that needs the person\'s word has words of the portal\'s own, a
   }
 });
 
-test('of settings only the names of those that change are written', () => {
+test('of settings those that change are written with their new value, so that a yes and a no are not the same', () => {
   const save = WHAT['PUT /portal-api/fleet-settings']!;
   const saved = { company_name: 'Acme', cloud: { target: 'aws', region: 'x' }, new_product: { checks: ['a'] } };
-  assert.equal(save({ path: {}, body: { ...saved, cloud: { target: 'aws', region: 'private-value' }, new_product: { checks: ['b'] } }, saved }), 'Change the fleet configuration: cloud.region, new_product.checks');
-  assert.equal(save({ path: {}, body: { company_name: 'Acme' }, saved }), 'Change the fleet configuration: cloud.target, cloud.region, new_product.checks');
+  assert.equal(save({ path: {}, body: { ...saved, cloud: { target: 'aws', region: 'us-east-1' }, new_product: { checks: ['b'] } }, saved }), 'Change the fleet configuration: cloud.region "us-east-1", new_product.checks ["b"]');
+  assert.equal(save({ path: {}, body: { company_name: 'Acme' }, saved }), 'Change the fleet configuration: cloud empty, new_product empty');
   assert.equal(save({ path: {}, body: saved, saved }), 'Save the fleet configuration as it is');
-  assert.deepEqual(changedNames({ a: 1 }, { a: { b: 1 } }), ['a.b']);
+  assert.deepEqual(changes({ a: 1 }, { a: { b: 1 } }), [{ name: 'a', value: { b: 1 } }]);
+  for (const v of ['yes', 'no']) assert.equal(save({ path: {}, body: { thanos: { deploys: v, answered_by: 'user:somebody', answered_at: 'now' } }, saved: { thanos: { deploys: '', answered_by: '', answered_at: '' } } }), `Change the fleet configuration: thanos.deploys "${v}"`, 'who answered is the portal\'s to say');
+  const rules = WHAT['PUT /api/products/:product/config']!;
+  assert.equal(rules({ path: { product: 'shop' }, body: { approval_rule: { roles: ['tech_lead'] }, deploy: { enabled: false } }, saved: {} }), 'Change the rules of shop: approval_rule.roles ["tech_lead"], deploy.enabled false');
+});
+
+test('a value of a setting that is long, a secret, or says where one is, is not written down, and none can look like another setting', () => {
+  const save = (body: Record<string, unknown>) => WHAT['PUT /portal-api/fleet-settings']!({ path: {}, body, saved: {} });
+  assert.equal(save({ company_name: 'x'.repeat(200) }), 'Change the fleet configuration: company_name (too long to write down)');
+  for (const value of [`ghp_${'a1B2'.repeat(9)}`, 'keymaster:thanos/shop']) {
+    const text = save({ company_name: value });
+    assert.ok(!text.includes(value) && /not written down/.test(text), text);
+  }
+  assert.doesNotMatch(save({ api_key: 'plain-words' }), /plain-words/);
+  assert.equal(save({ company_name: 'A", thanos.deploys "no' }), 'Change the fleet configuration: company_name "A\\", thanos.deploys \\"no"');
 });
 
 test('a value is one short line, and never a secret or where one is kept', () => {

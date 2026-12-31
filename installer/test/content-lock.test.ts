@@ -6,9 +6,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { contentLockIssues, currentContent, loadContentLock, recordContent } from '../src/content-lock.ts';
-import { fleetSkillPackage, plainGzip, readManifest, skillDir } from '../src/skill-package.ts';
+import { fleetSkillPackage, packageHashes, plainGzip, readManifest, skillDir } from '../src/skill-package.ts';
 import { buildDefinition, loadPublishedDefinition, REPO_ROOT } from '../src/definition.ts';
 
 test('the definition and every fleet skill hold what was recorded for their version', () => {
@@ -56,6 +56,15 @@ test('the lock names each package by the hash the factory gives it, and the same
   assert.ok(pkg.includes(tar.subarray(0, 512)));
   const mid = randomBytes(200_000);
   for (const data of [Buffer.alloc(0), Buffer.from('x'), mid.subarray(0, 65_535), mid.subarray(0, 65_536), mid]) assert.deepEqual(gunzipSync(plainGzip(data)), data);
+
+  // As it was packed before, a compressor was in it: both hashes are the fleet's own, also where the files are not (the portal).
+  const before = createHash('sha256').update(gzipSync(tar)).digest('hex');
+  assert.ok(lock.packagesBefore[key]);
+  assert.deepEqual(packageHashes({ id: 'flow-ops', version: key.split('@')[1]! }), [lock.packages[key], lock.packagesBefore[key]]);
+  assert.ok(packageHashes({ id: 'flow-ops', version: key.split('@')[1]! }, pkg).includes(before), 'also with another compressor than the lock\'s');
+  assert.deepEqual(packageHashes({ id: 'flow-ops', version: '0.0.0' }), []);
+  // Another compressor is no change of the content.
+  assert.deepEqual(contentLockIssues({ ...lock, packagesBefore: { ...lock.packagesBefore, [key]: '0'.repeat(64) } }, currentContent()), []);
 
   const other = { ...lock, packages: { ...lock.packages, [key]: '0'.repeat(64) } };
   assert.match(contentLockIssues(other, currentContent()).join('\n'), new RegExp(`package of skill ${key.replaceAll('.', '\\.')} changed without a version bump`));

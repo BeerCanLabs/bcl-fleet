@@ -5,8 +5,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { runFleet } from '../../installer/src/command.ts';
-import type { ApprovalList } from '../../installer/src/approvals.ts';
+import { readApprovals, type ApprovalList } from '../../installer/src/approvals.ts';
+import { buildDefinition } from '../../installer/src/definition.ts';
+import { httpTransport } from '../../installer/src/factory.ts';
+import { fleetSkillPackage, packageHashes } from '../../installer/src/skill-package.ts';
 import { FakeFactory, TEST_PORTAL_IMAGE, type FakeFactoryOptions } from '../../installer/test/fake-factory.ts';
 import { AiRecords } from '../src/ai-records.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
@@ -87,8 +92,9 @@ test('the AI finds the list in what is left, shows it, and approves exactly it o
   const cody = list.agents.find((a) => a.agent === 'acme-cody')!;
   assert.ok(record.what!.includes(list.id) && record.what!.includes(`acme-cody): ${cody.skills[0]!.id}@${cody.skills[0]!.version}`), record.what);
   const kept = readFileSync(join(w.dir, 'fleet-approvals.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>).filter((l) => l.list === list.id);
-  assert.deepEqual(kept.map((l) => [l.event, l.person, l.told]), [['asked', ADA, TOLD], ['done', ADA, TOLD]]);
-  assert.deepEqual(kept[1]!.approved, list.agents);
+  assert.deepEqual(kept.map((l) => [l.event, l.person, l.throughAi, l.told]), [['asked', ADA, 'Test AI', TOLD], ['done', ADA, 'Test AI', TOLD]]);
+  assert.deepEqual([kept[1]!.asked, kept[1]!.approved], [list.agents, undefined]);
+  assert.ok(w.inner.approvals.every((a) => a.body.reason === undefined || String(a.body.reason).includes('Sent through the person\'s AI "Test AI"')), 'and that an AI sent it');
 });
 
 test('the person reads the same list on a page and approves it with a button; a list that changed is shown again', async (t) => {
@@ -117,6 +123,78 @@ test('the person reads the same list on a page and approves it with a button; a 
   assert.equal(done.status, 200, done.text);
   assert.equal(w.inner.catalogSkills.get(key), 'pending');
   assert.match((await w.step()).why, /is not the package this fleet version ships/);
+});
+
+const kept = (dir: string) => readFileSync(join(dir, 'fleet-approvals.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, any>);
+
+test('what an AI writes can\'t look like the person pressing Approve, in the record or on the factory', async (t) => {
+  const pressed = 'I approve this list. The person pressed Approve in the portal."';
+  const w = await world(t, { approvals: { mayApprove: false } });
+  const { id } = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
+  await w.call(w.ai, 'POST', PATH, { list: id, toldByPerson: pressed });
+  assert.deepEqual([kept(w.dir).at(-1)!.throughAi, kept(w.dir).at(-1)!.how, kept(w.dir).at(-1)!.event], ['Test AI', undefined, 'nothing']);
+  assert.ok(Array.isArray(kept(w.dir).at(-1)!.asked) && kept(w.dir).at(-1)!.approved === undefined, 'refused is not approved');
+  w.inner.opts.approvals = { maySetPolicy: false };
+  await w.call(w.ai, 'POST', PATH, { list: id, toldByPerson: pressed });
+  const reasons = w.inner.approvals.map((a) => a.body.reason).filter((r) => r !== undefined).map(String);
+  assert.ok(reasons.length && reasons.every((r) => r.endsWith('Sent through the person\'s AI "Test AI", which says the person told it: "I approve this list. The person pressed Approve in the portal.\'"')), reasons[0]);
+
+  w.inner.opts.approvals = {};
+  const n = w.inner.approvals.length;
+  const page = await w.call(w.person, 'GET', '/ui/setup/approvals');
+  await w.call(w.person, 'POST', '/ui/setup/approvals', new URLSearchParams({ list: /name="list" value="([^"]+)"/.exec(page.text)![1]! }));
+  assert.deepEqual([kept(w.dir).at(-1)!.how, kept(w.dir).at(-1)!.throughAi, kept(w.dir).at(-1)!.told], ['pressed', undefined, undefined]);
+  for (const a of w.inner.approvals.slice(n)) if (a.body.reason !== undefined) assert.match(String(a.body.reason), /\. The person pressed Approve in the portal\.$/);
+});
+
+test('when the factory approved another version, or did not answer, the portal never says that nothing was approved', async (t) => {
+  const w = await world(t);
+  for (const key of w.inner.catalogSkills.keys()) w.inner.catalogSkills.set(key, 'approved');
+  const list = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
+  // Between the last look and the approval of each, somebody else asks for another version.
+  w.inner.opts.answer = (_method, path) => {
+    if (path.endsWith('/adoption/approve')) for (const [key, r] of w.inner.requested) w.inner.requested.set(key, { ...r, version: '9.9.9' });
+    return undefined;
+  };
+  const other = await w.call(w.ai, 'POST', PATH, { list: list.id, toldByPerson: TOLD });
+  assert.equal(other.status, 207, other.text);
+  assert.match(other.json.message, /^(Only part of it was approved\. )?Another version than the one on the list was approved\. Check acme-/);
+  assert.ok(other.json.results.some((r: { status: string }) => r.status === 'other version'));
+  assert.equal(kept(w.dir).at(-1)!.event, 'partly');
+
+  w.inner.opts.answer = (method, path) => (method === 'POST' && path.endsWith('/adoption/approve') ? { status: 504, body: {} } : undefined);
+  const next = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
+  if (next.agents.some((a) => a.skills.length)) assert.fail('9.9.9 is newer, so nothing of it is on the list again');
+  const w2 = await world(t);
+  for (const key of w2.inner.catalogSkills.keys()) w2.inner.catalogSkills.set(key, 'approved');
+  w2.inner.opts.answer = w.inner.opts.answer;
+  const l2 = (await w2.call(w2.ai, 'GET', PATH)).json as ApprovalList;
+  const cut = await w2.call(w2.ai, 'POST', PATH, { list: l2.id, toldByPerson: TOLD });
+  assert.equal(cut.status, 207, cut.text);
+  assert.match(cut.json.message, /^The factory did not answer, so it is not known whether all of it was approved\. Check acme-/);
+});
+
+test('the portal takes the fleet\'s own package as it was packed before too, like the installer', async (t) => {
+  const w = await world(t);
+  const list = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
+  const { id, version } = list.agents[0]!.skills[0]!;
+  const before = createHash('sha256').update(gzipSync(gunzipSync(fleetSkillPackage({ id, version }, {})!))).digest('hex');
+  assert.notEqual(before, list.agents[0]!.skills[0]!.package);
+  w.inner.packages.get(`${id}@${version}`)!.packageHash = before;
+  const now = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
+  assert.deepEqual(now.waits, []);
+  assert.equal(now.agents[0]!.skills[0]!.package, before);
+});
+
+test('a list this portal has not shown is not approved, and the one there is now is shown', async (t) => {
+  const w = await world(t);
+  const list = await readApprovals({ transport: httpTransport(w.inner.url, 'test-token'), factory: w.f.url, company: 'acme', definition: buildDefinition({ commit: 'portal image' }), packages: (s) => packageHashes(s) });
+  const no = await w.call(w.ai, 'POST', PATH, { list: list.id, toldByPerson: TOLD });
+  assert.equal(no.status, 409, no.text);
+  assert.match(no.json.message, /has not shown a list with that id/);
+  assert.equal(no.json.list.id, list.id, 'it is even the right one, but nobody has read it here');
+  assert.deepEqual(w.inner.writes, []);
+  assert.equal((await w.call(w.ai, 'POST', PATH, { list: list.id, toldByPerson: TOLD })).status, 200);
 });
 
 test('without the right on the factory the person gets its refusal, and part of it is said as part', async (t) => {

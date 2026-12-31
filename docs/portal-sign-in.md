@@ -80,7 +80,7 @@ redirect URI `<portal>/auth/callback`.
 | `PORTAL_DEV_TYPED_LOGIN` | Development only. See below. |
 | `PORTAL_SESSION_IDLE_MINUTES` | Optional. A session nobody used for this long ends. Default 60. |
 | `PORTAL_SESSION_MAX_HOURS` | Optional. A session ends this long after sign-in, however much it is used. Default 12. |
-| `PORTAL_TRUSTED_PROXY_COUNT` | Optional. How many proxies are in front of the portal, 0 to 8; on a factory the factory's own number. Used only to count new AI sign-ins by address. |
+| `PORTAL_TRUSTED_PROXY_COUNT` | Optional. How many proxies are in front of the portal, 0 to 8; on a factory the factory's own number, given to `fleet install` or `fleet upgrade` as `--trusted-proxies`. Used only to count new AI sign-ins by address. |
 | `PORTAL_FAIR_USE_FACTOR` | Optional. Multiplies the fair-use limits below. Default 1. `0` turns them off. |
 | `PORTAL_SESSION_LIMIT` | Optional. The most sessions kept at once. Default 5000. The least recently used ends first. One person keeps at most 10. |
 
@@ -142,11 +142,13 @@ gives the rule for the rest:
   person, their AI, what is approved, those words, the call and the time in `ai-approvals.jsonl` in the data folder before it
   carries the call out, and the answer after it. If it can't write, nothing is approved.
   *What is approved* is the portal's own description, made from the call that is carried out: "Approve map epic-1 of
-  widget-shop, revision 3". Of settings it has only the names of those that change, and it never has a secret. `/ui/ai` shows
+  widget-shop, revision 3". Of settings it has those that change, each with its new value when
+  that is short: `thanos.deploys "yes"`. It never has a secret, or where one is kept. `/ui/ai` shows
   it first, then the result (done, done in part, refused, did not work), then what the AI says it was told. The portal can't
   know whether the person really said that. That is why the record exists and the person sees both.
   A call of an AI has to have every field that [calls.md](calls.md) marks as required, or it is 400 `field_missing`. So an
-  approval always names the revision or version the person read. A map approved this way says "through their AI".
+  approval always names the revision or version the person read. A map approved this way says "through their AI", and an
+  approval of what the fleet's agents may do has the AI's name in the portal's record and in the reason the factory keeps.
 - *person only*: letting an AI in, signing in and out of the portal, creating and installing GitHub Apps and signing in to
   GitHub. Every page is for a person
   in a browser too; what a page does has a call of its own. The answer is 403 `person_only`, with the link for the person

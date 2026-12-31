@@ -10,7 +10,7 @@ import { packageRevision } from '../../fleet/intent-map-source.ts';
 import { pack } from '../../scripts/pack-intent-map.mjs';
 import { GCP_THANOS_SKILL } from './cloud.ts';
 import { buildDefinition, INSTALLER_ROOT, INTENT_MAP_SKILL, REPO_ROOT } from './definition.ts';
-import { packageContentHash, packageSha256, packSkillDir, readManifest, skillDir } from './skill-package.ts';
+import { packageContentHash, packageSha256, packageSha256Before, packSkillDir, readManifest, skillDir } from './skill-package.ts';
 import type { FleetDefinition } from './types.ts';
 
 export interface ContentLock {
@@ -18,6 +18,11 @@ export interface ContentLock {
   skills: Record<string, string>;
   /** SHA-256 of each skill's package as the factory gets it, by `id@version`: how an approval knows the fleet's own. */
   packages: Record<string, string>;
+  /**
+   * The same package as this fleet packed it before, with a compressor. That gives other
+   * bytes with another version of Node: it is written once for a version, and never compared.
+   */
+  packagesBefore: Record<string, string>;
 }
 
 export const CONTENT_LOCK_PATH = join(INSTALLER_ROOT, 'artifacts', 'content-lock.json');
@@ -57,16 +62,19 @@ export function currentContent(root = REPO_ROOT, def: FleetDefinition = buildDef
   const ids = [...new Set([...def.roles.flatMap((r) => r.skills.map((s) => s.id)), GCP_THANOS_SKILL])].filter((id) => id !== INTENT_MAP_SKILL.id).sort();
   const skills: Record<string, string> = {};
   const packages: Record<string, string> = {};
+  const packagesBefore: Record<string, string> = {};
   for (const id of ids) {
     const dir = skillDir(id, root);
     const pkg = packSkillDir(dir);
     skills[`${id}@${readManifest(dir).version}`] = packageContentHash(pkg);
     packages[`${id}@${readManifest(dir).version}`] = packageSha256(pkg);
+    packagesBefore[`${id}@${readManifest(dir).version}`] = packageSha256Before(pkg);
   }
   const intentMap = intentMapPackage(root);
   packages[`${INTENT_MAP_SKILL.id}@${intentMap.version}`] = packageSha256(intentMap.pkg);
+  packagesBefore[`${INTENT_MAP_SKILL.id}@${intentMap.version}`] = packageSha256Before(intentMap.pkg);
   skills[`factory/intent-map package revision@${packageRevision(root)}`] = intentMapPart(root);
-  return { definition: { [def.version]: definitionContentHash(def) }, skills, packages };
+  return { definition: { [def.version]: definitionContentHash(def) }, skills, packages, packagesBefore };
 }
 
 /** Each thing whose content is not what the lock holds for its version. */
@@ -84,7 +92,7 @@ export function contentLockIssues(lock: ContentLock, now: ContentLock): string[]
 
 export function loadContentLock(path = CONTENT_LOCK_PATH): ContentLock {
   const lock = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as Partial<ContentLock> : {};
-  return { definition: {}, skills: {}, packages: {}, ...lock };
+  return { definition: {}, skills: {}, packages: {}, packagesBefore: {}, ...lock };
 }
 
 /** Adds new versions to the lock. A version already locked keeps its content: changed content is refused. */
@@ -92,6 +100,6 @@ export function recordContent(now: ContentLock, path = CONTENT_LOCK_PATH): void 
   const lock = loadContentLock(path);
   const changed = contentLockIssues(lock, now).filter((i) => i.includes('without a version bump'));
   if (changed.length) throw new Error(changed.join('\n'));
-  const next: ContentLock = { definition: { ...lock.definition, ...now.definition }, skills: { ...lock.skills, ...now.skills }, packages: { ...lock.packages, ...now.packages } };
+  const next: ContentLock = { definition: { ...lock.definition, ...now.definition }, skills: { ...lock.skills, ...now.skills }, packages: { ...lock.packages, ...now.packages }, packagesBefore: { ...now.packagesBefore, ...lock.packagesBefore } };
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
 }

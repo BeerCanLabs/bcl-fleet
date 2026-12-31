@@ -3,26 +3,24 @@
 // same rules, as `fleet approve` of the installer: installer/src/approvals.ts. A skill is on it only when the factory holds
 // the very package this portal's fleet version ships, which installer/artifacts/content-lock.json names.
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentLine, approveList, nothingToApprove, readApprovals, type ApprovalList, type ApprovalOpts, type ApprovalResult } from '../../../installer/src/approvals.ts';
+import { agentLine, approveList, nothingToApprove, outcomeHeadline, readApprovals, type ApprovalList, type ApprovalOpts, type ApprovalResult, type Said } from '../../../installer/src/approvals.ts';
 import { AWS_THANOS_SKILL, cloudFromFactory, definitionForCloud, GCP_THANOS_SKILL } from '../../../installer/src/cloud.ts';
-import { buildDefinition, INSTALLER_ROOT } from '../../../installer/src/definition.ts';
+import { buildDefinition } from '../../../installer/src/definition.ts';
 import type { FactoryTransport } from '../../../installer/src/factory.ts';
+import { packageHashes } from '../../../installer/src/skill-package.ts';
 import { appendRecord } from '../ai-records.ts';
 import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 
 export type FleetApprovalsView = { problem: string } | { list: ApprovalList };
 
-/** SHA-256 of each package of this fleet version, by `id@version`. */
-const packages = (JSON.parse(readFileSync(join(INSTALLER_ROOT, 'artifacts', 'content-lock.json'), 'utf8')) as { packages: Record<string, string> }).packages;
 const LISTS_KEPT = 50;
 
 export interface ApproveAnswer { status: number; body: { message: string; results?: ApprovalResult[]; list?: ApprovalList } }
 
 export class FleetApprovals {
-  /** Lists somebody read, by id, so that the record of an approval can say what was on it. */
+  /** Lists somebody read, by id: only one of these is approved, and the record of an approval can say what was on it. */
   private readonly shown = new Map<string, ApprovalList>();
   private busy = false;
   private readonly o: { factory: Pick<FactoryReadiness, 'request' | 'fleetAgents'>; factoryUrl: string; forget: (sessionId: string) => void; dataDir?: string };
@@ -55,7 +53,7 @@ export class FleetApprovals {
     }
     return {
       transport, factory: this.o.factoryUrl, company: companies[0], definition: definitionForCloud(buildDefinition({ commit: 'portal image' }), cloud ?? 'unknown'),
-      packages: ({ id, version }) => { const h = packages[`${id}@${version}`]; return h ? [h] : []; },
+      packages: (skill) => packageHashes(skill),
     };
   }
 
@@ -80,19 +78,25 @@ export class FleetApprovals {
     return list ? `${list.agents.map(agentLine).join('; ')}` : 'not a list this portal has shown';
   }
 
-  /** Approves the list with this id, as this person. `told`: what they said, or that they pressed Approve. */
-  async approve(session: PortalSession, id: unknown, told: string): Promise<ApproveAnswer> {
+  /** Approves the list with this id, as this person. */
+  async approve(session: PortalSession, id: unknown, said: Said): Promise<ApproveAnswer> {
     if (typeof id !== 'string' || !id) return { status: 400, body: { message: 'Send the id of the list to approve.' } };
     if (this.busy) return { status: 409, body: { message: 'Somebody is approving right now. Read the list again in a moment.' } };
+    if (!this.shown.has(id)) {
+      const now = await this.view(session, true);
+      return { status: 409, body: 'problem' in now ? { message: `Nothing was approved. ${now.problem}` } : { message: 'Nothing was approved: this portal has not shown a list with that id since it started. Read the one there is now.', list: now.list } };
+    }
     this.busy = true;
+    // Only until the first thing is sent to the factory is it certain that nothing was approved.
+    let done: Awaited<ReturnType<typeof approveList>> | undefined;
     try {
       const o = await this.opts(session, true);
       if ('problem' in o) return { status: 409, body: { message: o.problem } };
-      const said = { list: id, person: session.principal, told };
-      const record = (line: object) => { if (this.o.dataDir) appendRecord(join(this.o.dataDir, 'fleet-approvals.jsonl'), { at: new Date().toISOString(), ...said, ...line }); };
+      const by = said.how === 'ai' ? { throughAi: said.ai, told: said.words } : { how: said.how };
+      const record = (line: object) => { if (this.o.dataDir) appendRecord(join(this.o.dataDir, 'fleet-approvals.jsonl'), { at: new Date().toISOString(), list: id, person: session.principal, ...by, ...line }); };
       record({ event: 'asked' });
-      const done = await approveList({ ...o, id, told });
-      record({ event: done.status, ...(done.status === 'changed' ? { now: done.list.id } : { catalog: done.list.catalog, approved: done.list.agents, results: done.results }) });
+      done = await approveList({ ...o, id, said });
+      record({ event: done.status, ...(done.status === 'changed' ? { now: done.list.id } : { catalog: done.list.catalog, asked: done.list.agents, results: done.results }) });
       if (done.status === 'changed') {
         this.shown.set(done.list.id, done.list);
         return { status: 409, body: { message: nothingToApprove(done.list) ? 'Nothing was approved: nothing is left to approve.' : 'Nothing was approved: the list has changed since it was read. Read the new one.', list: done.list } };
@@ -100,8 +104,9 @@ export class FleetApprovals {
       const refused = done.results.filter((x) => x.status !== 'approved');
       const why = refused.filter((x) => x.detail).slice(0, 3).map((x) => `${x.agent ? `${x.agent}: ` : ''}${x.what}: ${x.detail}`).join('. ');
       return done.status === 'done' ? { status: 200, body: { message: 'Approved.', results: done.results } }
-        : { status: done.status === 'partly' ? 207 : why.includes('(HTTP 403') ? 403 : 502, body: { message: `${done.status === 'partly' ? 'Only part of it was approved' : 'Nothing was approved'}. ${why}`, results: done.results } };
+        : { status: done.status === 'partly' ? 207 : why.includes('(HTTP 403') ? 403 : 502, body: { message: `${outcomeHeadline(done)} ${why}`, results: done.results } };
     } catch (e) {
+      if (done) return { status: 502, body: { message: `${done.status === 'changed' ? 'Nothing was approved: the list has changed since it was read.' : outcomeHeadline(done)} The portal could not write that down: ${e instanceof Error ? e.message : String(e)}.`, results: done.results } };
       return { status: 502, body: { message: `The portal could not read what is to approve, so nothing was approved: ${e instanceof Error ? e.message : String(e)}.` } };
     } finally {
       this.busy = false;
