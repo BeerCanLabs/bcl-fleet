@@ -103,14 +103,15 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 | the approved map is not in the repo | the tool saves it, and waits up to 15 minutes for the checks of its pull request |
 | checks green, Rev has not looked at this commit | Flo wakes Rev |
 | Rev approved | the tool merges through the merge gate and shows the map on the epic |
-| Rev sent the map back, a check failed, none ran, or they still run after 15 minutes | a person decides; it is said once on the pull request and in Flo's answer |
+| a check failed, none ran, or they take too long | Flo wakes Thanos or Cody with what the checks say; when they are repaired the tool starts the checks again |
+| Rev sent the approved map back | a person decides; it is said once on the pull request and in Flo's answer |
 | a demo has no story, or the epic does not list one | Flo wakes Archie, with the demos or stories |
 | the epic's current text has no clean review in the portal | Flo wakes Rev; when Rev sent it back, Archie with the findings |
 | a story is not Ready | Flo wakes Archie with the errors |
 | stories may start | the tool opens the phase issue and takes their places; Flo wakes Cody for each |
 
-- **Slow checks.** GitHub's check events do not reach Flo on a factory, and the factory has no one-time wake. After the 15 minutes someone tells Flo
-  to go again when the checks are green.
+- **Slow checks.** GitHub's check events do not reach Flo on a factory. After 15 minutes the tool answers `again`, and Flo calls it once more in the same
+  run. When they still run after that, the agent who can look at them is woken.
 - **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
   Asked again within 30 minutes, it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
   The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
@@ -118,6 +119,53 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
   write to the repo merges the pull request.
 
 Tests: `portal/test/approved-map-chain.test.ts` (a real portal and the real tools of Flo, Archie and Rev, with scripted agents), `skills/flow-ops/tests/test_next.py`.
+
+### Every way it can stop
+
+**Rule.** Flo keeps the work from hanging up. A problem goes to the agent who can solve it, with what is known, and that agent wakes her. A person is
+told only what is theirs, or what an agent did not solve in three tries in a day: one plain sentence that says who does what, on GitHub and in Flo's answer.
+
+| Stop (`step`) | Who can solve it | What Flo does |
+|---|---|---|
+| no epic, its text is not valid, a demo has no story, a story is not listed or not Ready (`epic_missing`, `epic_text`, `stories_missing`, `stories_not_listed`, `stories_not_ready`) | Archie | wakes him with the errors; stories that are Ready start meanwhile |
+| a check of a build or deploy fails (`map_checks_failed`) | Thanos | wakes him with name, conclusion, summary and address of each check |
+| any other check fails | Cody | opens an issue for it, once for each pull request, and wakes him with it |
+| a check was cancelled or is stale | Flo | starts the checks again, before she wakes anyone |
+| no check runs, and the repo has no workflow (`map_without_checks`) | Flo, Rev | adds the test workflow with `add_test_workflow`, in a pull request that Rev reviews and the gate merges; then starts the checks again |
+| no check runs, although there are workflows | Cody | wakes him: his workflow has to start on pull requests |
+| checks still run after 15 minutes (`map_checks_slow`) | time, then Thanos or Cody | looks again in the same run; then wakes the agent who can look |
+| Rev has not looked, his round failed, or his approval is for another commit (`map_review`, `epic_review`) | Rev | wakes him for the commit or text that is there now |
+| Rev sent the epic's text back (`epic_sent_back`) | Archie | wakes him with the findings |
+| GitHub refuses the merge because the branch is behind | Flo | takes the default branch in, once a day; checks and Rev look at the new commit |
+| Rev sent the approved map back (`map_sent_back`) | product team | tells them: a changed map, or a merge by hand. Agents may not change what was approved |
+| the map in the repo was changed by someone, or its approval is for another epic (`map_changed_by_someone`, `map_of_another_epic`) | product team | tells them |
+| someone closed the epic or a pull request of Flo's (`epic_closed`, `map_pull_closed`) | whoever wants it built | tells them to open it again |
+| Rev's GitHub login is not set, two agents share one app, a draft, no allowed merge method, a rule that refuses the merge (`map_not_merged`) | fleet admin or repo admin, named for each | tells them which setting |
+| the epic failed too many rounds, or Rev asks for a decision (`epic_held`, `epic_needs_a_person`) | product team | tells them; the limit is the product's `max_retry_loops` |
+| Thanos or Cody says that a person has to act, for example a missing permission or credential | the one the agent names | tells them in the agent's words |
+| an agent was woken three times in a day for the same thing, or the checks were started three times (`...-stuck`) | someone who looks at that agent's runs | tells them which agent and what for |
+| a story's run was lost | Cody, once more; then a person | gives the story's place again (stories skill) |
+| a story is `blocked` or was lost twice | a person | says it; the other stories go on |
+| every story that may start runs (`stories_running`) | nobody | Cody's end wakes her |
+| GitHub or the portal does not answer | time | calls the tool again, up to twice in the run |
+| the factory refuses a wake | fleet admin | says which agent; for a story she gives its place back |
+
+While the map is not merged, nothing else of its epic can start: a story is Ready only with the approved map on the default branch. Other epics go on.
+
+**The checks run again** when Flo puts a new commit on her own branch `fleet/epic-map-<epic>-...`; an app may not restart another app's checks. The commit
+takes in the default branch and leaves the map file as it is. It is never forced. Rev's approval is for one commit, so he looks at the new one, and the
+merge gate decides as always. This happens at most three times in a day for a pull request, and is written down before it is done.
+
+**A repair by Cody** has a pull request of its own. When `flow_ops_merge` merges it, its answer has `next`: Flo goes on with the epic that waited.
+
+**Lost wakes.** A wake that was not answered counts as lost after 30 minutes (Cody: two hours, because his repair is reviewed and merged first). Any wake
+or go after that starts the checks again, or wakes that agent once more, with no decision by a person. What is missing is something that wakes Flo by itself when
+an agent's run ends without waking her. The skills cannot do this with what they may do today, and turn on no schedule. One of these would close it:
+
+- the factory wakes an agent once at a given time, or tells the agent that sent a wake that the run it started has ended (it does this for helper runs only); or
+- Flo gets a webhook trigger with its own signing secret, as Thanos has for failed deploys, and the portal or GitHub calls it.
+
+Until then the portal's alert for stuck work (section 7) covers Flo's own runs only, and a team member presses the button on the map's page.
 
 ## Design
 

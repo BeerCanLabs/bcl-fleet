@@ -3,7 +3,8 @@
 GitHub and the portal are read each time, and nothing is remembered elsewhere, so any wake about the epic can ask. What Flo may do herself is
 done here: save the map, merge it through the merge gate, show it, open the phase issue and take a place for each story that may start. The rest is
 an agent to wake, with the message, or a person to tell. Whom Flo was told to wake is written on GitHub, so asking twice wakes nobody twice, and
-a wake that came to nothing is given again later.
+a wake that came to nothing is given again later. A problem goes to the agent who can solve it; a person is told only what is theirs, or what an
+agent could not solve in a day (docs/flow-handoff.md, "Every way it can stop").
 """
 from __future__ import annotations
 
@@ -16,11 +17,12 @@ from datetime import datetime, timezone
 import epic_maps
 import fleet_attempts
 import fleet_portal
+import flow_checks
 import flow_plan
 from fleet_github import GateReadError, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, records, reviewer_login, same_login, text
 from fleet_issues import checked, digest, find, keys_of, labels_of, read_issue, trusted
 from fleet_markers import format_marker, is_int, one_line, parse_epic_verdict, parse_verdict, read_marker, with_marker
-from fleet_write import comment
+from fleet_write import comment, plain_text
 
 MARK = "fleet-next-step"
 #: How long this waits for the checks of the map's pull request. Nothing tells Flo on a factory that checks have finished.
@@ -29,10 +31,23 @@ WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
+#: Cody has longer: his repair has to be reviewed and merged before the checks can pass.
+LONGER = {"cody": 2 * 3600}
+#: The checks of one pull request are started again this often in a day.
+MOST_RUNS = 3
 GO_AGAIN = "on the map's page in the Product Portal, tell Flo to go again"
 NO_CHECKS = "(no checks reported)"
 #: Reasons of the merge gate that Rev can settle with a round.
-FOR_REV = ("no_approval", "head_moved", "approval_has_no_verdict_record", "record_for_another_pull_request", "record_for_another_head", "late_blocker_accepted")
+FOR_REV = ("no_approval", "head_moved", "approval_has_no_verdict_record", "record_for_another_pull_request", "record_for_another_head", "late_blocker_accepted",
+           "approval_withdrawn", "verdict_is_not_approve", "later_verdict_unreadable")
+#: Reasons of the merge gate that only a person can settle: who, and what to do.
+FOR_PERSON = {
+    "reviewer_identity_not_configured": "A fleet admin has to set Rev's GitHub login (SDLC_REVIEWER_LOGIN, or review.reviewer_login in sdlc.yaml)",
+    "author_cannot_approve": "A fleet admin has to give Rev and Flo two different GitHub Apps, because nobody approves their own pull request",
+    "pull_request_is_draft": "Whoever made this pull request a draft has to mark it ready for review",
+    "merge_method_not_allowed": "An admin of the repo has to allow merge commits or squash merges",
+    "github_refused": "An admin of the repo has to see which rule of the default branch refuses Flo's merge, or whether her GitHub App lacks Contents (write)",
+}
 #: What the Ready check says about Rev's review of the epic; the rest of its errors on an epic are about the epic's text or map.
 ABOUT_REVIEW = re.compile(r"epic \S+ (has no clean review record|review (record|outcome|is stale)|text was not given)")
 _sleep, _now = time.sleep, time.time
@@ -48,8 +63,10 @@ class _Stop(Exception):
 class _Epic:
     """One epic on its way. `at` is what every answer says about it, `did` what this call did."""
 
-    def __init__(self, repo: str, ids: dict, again: bool, limit):
+    def __init__(self, repo: str, ids: dict, again: bool, limit, checks: str = "", needs: str = ""):
         self.repo, self.ids, self.again, self.limit = repo, ids, again, limit
+        # What the agent who looked at the checks said: fixed, or who has to go on, and what they need.
+        self.checks, self.needs = checks, needs
         self.number, self.did = 0, []
         self.at: dict = {"repo": repo, "product_id": ids["product"], "map_id": ids["map"]}
 
@@ -60,14 +77,18 @@ class _Epic:
     def stop(self, step: str, do: str, why: str, **more):
         raise _Stop({"step": step, "do": do, "why": why, **self.at, **({"epic": self.number} if self.number else {}), "did": self.did, **more})
 
-    def _said(self, on: int, step: str, key: str) -> list[float]:
-        """When this step was said about this very text or commit, oldest first."""
+    def marks(self, on: int) -> list[tuple[str, str, float]]:
+        """(step, key, when) of what was written down on an issue or pull request, oldest first."""
         out = []
         for post in read_all(f"/repos/{self.repo}/issues/{on}/comments"):
             mark = read_marker(text(post.get("body")), MARK)
-            if mark and (mark.get("step"), mark.get("key")) == (step, key) and trusted(self.repo, post):
-                out.append(_seconds(text(post.get("created_at"))))
+            if mark and trusted(self.repo, post):
+                out.append((text(mark.get("step")), text(mark.get("key")), _seconds(text(post.get("created_at")))))
         return out
+
+    def _said(self, on: int, step: str, key: str) -> list[float]:
+        """When this step was said about this very text or commit, oldest first."""
+        return [at for s, k, at in self.marks(on) if (s, k) == (step, key)]
 
     def _write(self, on: int, step: str, key: str, said: str) -> None:
         comment(self.repo, on, with_marker(said, format_marker(MARK, {"v": 1, "step": step, "key": key})))
@@ -79,11 +100,12 @@ class _Epic:
             self._write(on, step, key, f"**This waits for a person.** {why}")
         self.stop(step, "tell_team", why, said_on=on, posted=posted, **more)
 
-    def ask(self, step: str, agent: str, on: int, about: str, why: str) -> dict | None:
-        """None when the agent may be woken for this very text or commit, which is then written down; else what to do instead."""
+    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0) -> dict | None:
+        """None when the agent may be woken for this very text or commit, which is then written down; else what to do instead. A wake from before
+        `since` was answered, so it is no reason to wait. It counts all the same."""
         key, name = digest(about)[:32], agent.capitalize()
         asked = [at for at in self._said(on, step, key) if at > _now() - DAY]
-        left = int(asked[-1] + AGAIN_SECONDS - _now()) if asked else 0
+        left = int(asked[-1] + LONGER.get(agent, AGAIN_SECONDS) - _now()) if asked and asked[-1] > since else 0
         if left > 0 and not self.again:
             return {"do": "wait", "why": f"{name} was woken for this {int(_now() - asked[-1]) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
         if len(asked) >= MOST_WAKES:
@@ -244,15 +266,21 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
         settings = read_settings(e.repo, pull["default_branch"])
         state, names = _checks(pull, settings["required_checks"])
         waited = _now() - began
-        if state == "failed":
-            e.tell("map_checks_failed", pr, pull["head"], f"These checks failed on the approved map: {', '.join(names)[:400]}. The file is what the team approved, so nobody may change it here: someone has to look at the checks. When they pass, {GO_AGAIN}.")
-        if state == "none" and waited >= NO_CHECKS_SECONDS:
-            e.tell("map_without_checks", pr, pull["head"], f"No check ran on this pull request, and the fleet merges nothing without one. Give {e.repo} a CI workflow for pull requests, or review and merge this one yourself. Then, {GO_AGAIN}.")
         if state == "green":
             break
-        if waited >= WAIT_SECONDS:
-            e.tell("map_checks_slow", pr, pull["head"], f"The checks of this pull request still run after {WAIT_SECONDS // 60} minutes ({', '.join(names)[:400]}), and nothing tells Flo when they end. When they are green, {GO_AGAIN}: she goes on from here.")
-        _sleep(LOOK_SECONDS)
+        if state == "failed":
+            _solve(e, pull, "map_checks_failed", names, "do not pass")
+        elif state == "none" and waited >= NO_CHECKS_SECONDS:
+            if not e.checks and flow_checks.no_workflows(e.repo) and not _test_workflow(e, merge, waited):
+                _sleep(LOOK_SECONDS)
+                continue
+            _solve(e, pull, "map_without_checks", [], "no check runs on this pull request, although the repo has workflows")
+        elif state == "running" and (waited >= WAIT_SECONDS or e.checks) and _slow(e, pull, waited):
+            _solve(e, pull, "map_checks_slow", names, "have not ended, or were never reported")
+        else:
+            _sleep(LOOK_SECONDS)
+            continue
+        began = _now()  # they were started again
     done = merge(e.repo, pr, e.limit)
     if done["merged"]:
         e.did.append(f"merged pull request #{pr}")
@@ -267,13 +295,112 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
         e.wake("map_review", "rev", pr, about, f"the approved map waits for a review of pull request #{pr} at {pull['head'][:12]}; its checks are green.",
                f"Review pull request #{pr} of {e.repo} with review_run_round. {event} When you wake Flo, give her this payload back with the outcome.")
     if why == "checks_not_green":
-        e.stop("map_checks_slow", "wait", "A check started again while this was read. Call this once more.")
+        e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values.")
     if outcome in ("send_back", "close_rethink", "needs_human", "needs_split"):
         kept = [one_line(text(k.get("finding")))[:300] for k in records(rec(last.get("carry")).get("kept")) if text(k.get("finding"))][:10]
         e.tell("map_sent_back", pr, pull["head"], f"Rev did not pass the approved map ({outcome}; {last.get('url') or 'see the report on this pull request'}). What the team approved is locked, so no agent may change this file. The product team decides: "
                f"either Rev is right, then ask Archie for a changed map in the Product Portal, approve it there and tell Flo to go on that one; or the map stays as it is, then someone who may write to the repo merges this pull request, and, {GO_AGAIN}."
                + "".join(f"\n- {k}" for k in kept), findings=kept)
-    e.tell("map_not_merged", pr, f"{pull['head'][:24]}-{why}"[:80], f"The merge gate does not let the approved map in: {why}{': ' + text(done.get('why')) if done.get('why') else ''}. Someone has to settle that. Then, {GO_AGAIN}.", reason=why)
+    if why == "github_refused" and done.get("status") in (405, 409) and not any(s == "checks_again" and at > _now() - DAY for s, _, at in e.marks(pr)):
+        # The branch is behind the default one, which a rule can forbid. Rev and the checks look at the new commit.
+        _run_again(e, pull)
+        return _map_pull(e, pr, merge)
+    who = FOR_PERSON.get(why, "Someone of the product team who may write to the repo has to settle that on this pull request")
+    e.tell("map_not_merged", pr, f"{pull['head'][:24]}-{why}"[:80], f"The merge gate does not let the approved map in: {why}{': ' + text(done.get('why')) if done.get('why') else ''}. {who}. Then, {GO_AGAIN}.", reason=why)
+
+
+def _run_again(e: _Epic, pull: dict) -> None:
+    """Every check runs again, on a new commit. Written down first, so that it can never happen more often than counted."""
+    pr = pull["number"]
+    e._write(pr, "checks_again", str(pr), "Flo starts the checks of this pull request again, with a new commit. The approved map stays as it is.")
+    try:
+        sha = flow_checks.commit_again(e.repo, e.number, pr, pull["head"])
+    except GateReadError as err:
+        if err.error != "commit_refused":
+            raise
+        e.tell("map_checks_failed", pr, digest(pull["head"] + err.reason)[:32], f"{err.reason} Then, {GO_AGAIN}.")
+    e.did.append(f"started the checks of pull request #{pr} again at {sha[:12]}")
+
+
+def _slow(e: _Epic, pull: dict, waited: float) -> bool:
+    """Whether checks run for so long that someone has to look. Before that Flo looks again in this same run, which costs nothing."""
+    first = next((at for s, k, at in e.marks(pull["number"]) if (s, k) == ("checks_run_long", pull["head"])), None)
+    if waited < WAIT_SECONDS:
+        return first is not None
+    if first is None:
+        e._write(pull["number"], "checks_run_long", pull["head"], f"The checks of this pull request still run after {WAIT_SECONDS / 60:g} minutes. Flo looks again.")
+    if first is None or _now() - first < 1.5 * WAIT_SECONDS:
+        e.stop("map_checks_slow", "again", "The checks still run, and nothing wakes you when they end. Call this tool again now, in this run, with the same values; it waits for them.")
+    return True
+
+
+def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None:
+    """Returns when the checks were started again. Else it ends with the agent to wake who can get them to pass, or with a person to tell."""
+    pr, said, e.checks = pull["number"], e.checks, ""
+    marks = [m for m in e.marks(pr) if m[2] > _now() - DAY]
+    asked = {a: max((at for s, k, at in marks if (s, k) == ("map_checks", digest(f"{a} {pr}")[:32])), default=0.0) for a in ("thanos", "cody")}
+    runs = [at for s, _, at in marks if s == "checks_again"]
+    told = max((at for s, _, at in marks if s in ("map_checks_failed", "map_without_checks", "map_checks_slow", "map_checks-stuck")), default=0.0)
+    checks = flow_checks.facts(e.repo, pull["head"], names)
+    listed = f"these checks of the approved map {what}: {', '.join(names)[:400]}" if names else what
+
+    def person(why: str):
+        e.tell(step, pr, digest(pull["head"] + why)[:32], f"{listed[0].upper()}{listed[1:]}. {why} Then, {GO_AGAIN}.", checks=checks)
+
+    if said == "person":
+        person(e.needs or "The agent who looked at them says that a person has to act, and not what to do: look at the checks.")
+    last = max(asked, key=lambda a: asked[a])
+    open_ = asked[last] > max([*runs, 0.0])
+    # A wake that is old came to nothing, or its answer was lost, and a person who tells Flo to go again has done something.
+    answered = open_ and not e.again and (told > asked[last] or _now() - asked[last] >= LONGER.get(last, AGAIN_SECONDS))
+    # Nothing was found wrong: they were cut off, or the repo got its workflows after this commit.
+    try_first = not runs and all(c["conclusion"] in flow_checks.CUT_OFF for c in checks)
+    if said == "fixed" or (not said and (answered or try_first)):
+        if len(runs) < MOST_RUNS:
+            return _run_again(e, pull)
+        person(f"They were started again {len(runs)} times in a day, each time after an agent had looked at them. Someone who may write to the repo has to look at them.")
+    agent = said or (last if open_ else flow_checks.owner(checks))
+    other = asked["cody" if agent == "thanos" else "thanos"]
+    instead = e.ask("map_checks", agent, pr, f"{agent} {pr}", f"{listed}.", since=max([*runs, other, 0.0]))
+    if instead and instead["do"] == "tell_team":
+        e.tell("map_checks-stuck", pr, instead["key"], instead["why"], checks=checks)
+    if instead:
+        e.stop(step, "wait", instead["why"], checks=checks)
+    data = {"type": "checks-failed", "task": "fix-checks", **e.names, "pr": pr, "head_sha": pull["head"], "checks": checks, **({"needs": e.needs} if e.needs else {})}
+    if agent == "cody":
+        data["issue"] = flow_checks.issue_for_cody(e.repo, e.number, pr, f"{listed}. {e.needs}".strip())
+    e.stop(step, "wake", f"{listed}.", checks=checks, wakes=[{"agent": agent, "message":
+           f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {_data(**data)} Then wake Flo with repo, epic, product_id, map_id, pr and checks."}])
+
+
+def _test_workflow(e: _Epic, merge, waited: float) -> bool:
+    """The repo has nothing that checks a pull request, so Flo adds the test workflow through a pull request of its own, which Rev reviews and the
+    gate decides. False: look at the checks again. True: there is something for an agent to solve."""
+    there = flow_checks.test_pull(e.repo)
+    if there is None:
+        e.stop("map_without_checks", "call", f"No check runs on pull requests of {e.repo}, and the fleet merges nothing without one. Call the tool in call. When it answers pull-request, call this tool again with the same values; "
+               "otherwise call this tool with checks and needs as it answered.", call={"tool": "add_test_workflow", "arguments": {"repo": e.repo, "registered": True}})
+    n = int(there["number"])
+    if there.get("state") != "open":
+        if not there.get("merged_at"):
+            e.checks, e.needs = "person", f"Someone closed pull request #{n}, which adds a test workflow. Someone who may write to the repo has to open it again, or add a workflow that checks pull requests."
+        return True
+    pull = read_pull(e.repo, n)
+    settings = read_settings(e.repo, pull["default_branch"])
+    state = _checks(pull, settings["required_checks"])[0]
+    if state in ("running", "none") and waited < WAIT_SECONDS:
+        return False
+    done = merge(e.repo, n, e.limit)
+    if done["merged"]:
+        e.did.append(f"merged pull request #{n} with the test workflow")
+        e.checks = "fixed"
+        return True
+    last = _round(pull, reviewer_login(settings))
+    if state == "green" and done.get("reason") in FOR_REV and text(last.get("outcome")) in ("", "review_error", "approve"):
+        event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
+        e.wake("test_workflow_review", "rev", n, f"{pull['head']} {last.get('url', '')}", f"pull request #{n} adds the test workflow that the approved map waits for.", f"Review pull request #{n} of {e.repo} with review_run_round. {event} When you wake Flo, give her this payload back with the outcome.")
+    e.checks, e.needs = "cody", f"Pull request #{n} adds a test workflow and cannot be merged: {'its checks are not green' if state != 'green' else text(done.get('reason'))} {last.get('url', '')}".strip()
+    return True
 
 
 def _stories(e: _Epic, board: dict) -> list[dict]:
@@ -448,11 +575,13 @@ def _walk(e: _Epic, epic: int, merge) -> None:
     _start(e, shape, stories, green)
 
 
-def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None) -> dict:
-    """`merge`: flow_ops_merge's own function. The step, with what is to be done: wake, wait, tell_team or none."""
+def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None) -> dict:
+    """`merge`: flow_ops_merge's own function. The step, with what is to be done: wake, again, call, wait, tell_team or none."""
+    if checks not in (None, "", "fixed", "cody", "thanos", "person") or not isinstance(needs or "", str):
+        raise GateReadError("input_invalid", "checks is fixed, cody, thanos or person, and needs one sentence")
     repo = checked(repo, 1 if epic is None else epic)[0]
     ids, epic = _ids(repo, product, map_id, epic, pr)
-    e = _Epic(repo, ids, again is True, limit)
+    e = _Epic(repo, ids, again is True, limit, checks or "", one_line(plain_text(needs))[:500] if needs else "")
     try:
         _walk(e, epic, merge)
     except _Stop as found:

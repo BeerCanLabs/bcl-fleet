@@ -25,7 +25,7 @@ READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
 SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_write.py", "send"), ("fleet_jobs.py", "_ci")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
-PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql"), ("flow_plan.py", "_graphql")}
+PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql"), ("flow_plan.py", "_graphql"), ("flow_checks.py", "_sent")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
 FACTORY = ("_factory",)
 #: The commands an agent runs besides its tools, and which skill holds the grant for their portal calls.
@@ -62,7 +62,7 @@ NEEDS = [
     # A path only known when it runs can be a workflow file.
     (r"PUT /repos/\{\}/contents/.*\{\}.*", {"contents": "write", "workflows": "write"}),
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
-    (r"POST /repos/\{\}/git/refs", {"contents": "write"}),
+    (r"POST /repos/\{\}/git/(refs|trees|commits)|PATCH /repos/\{\}/git/refs/heads/fleet/epic-map-.*", {"contents": "write"}),
     (r"(POST|PATCH) /repos/\{\}/issues(/\{\})?", {"issues": "write"}),
     (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
     (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),

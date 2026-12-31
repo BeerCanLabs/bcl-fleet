@@ -351,7 +351,7 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "add_fleet_workflows", "protect_default_branch", "check_repo_access"])
+        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "create_linked_board", "commit_sdlc_yaml", "check_default_branches", "add_fleet_workflows", "add_test_workflow", "protect_default_branch", "check_repo_access"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertLess(len(text), 18_000, "the factory cuts a result at 20,000 characters without saying so")
@@ -789,6 +789,21 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(call("add_fleet_workflows", repo="acme/nowhere", registered=True)["error"], "repo_not_found")
         self.assertEqual(call("add_fleet_workflows", repo="nope")["error"], "input_invalid")
         self.assertTrue(call("add_fleet_workflows", repo=repo, dryRun=True)["dryRun"])
+
+    def test_a_repo_without_any_check_gets_one_pull_request_with_the_test_workflow(self):
+        repo = "acme/acme-widgets"
+        self.gh.add_repo(repo, default_branch="trunk")
+        first = call("add_test_workflow", repo=repo, registered=True)
+        self.assertEqual(first, {"ok": True, "state": "pull-request", "url": f"https://github.com/{repo}/pull/1"})
+        self.assertEqual((self.gh.pulls[repo][0]["base"], self.gh.pulls[repo][0]["head"]), ("trunk", onboard_product.TEST_BRANCH))
+        self.assertIn('branches: ["trunk"]', self.gh.workflows[repo]["test.yml"])
+        self.assertEqual(call("add_test_workflow", repo=repo, registered=True), first)
+        self.assertEqual(len(self.gh.pulls[repo]), 1)
+        self.gh.pulls[repo][0]["state"] = "closed"
+        again = call("add_test_workflow", repo=repo, registered=True)
+        self.assertEqual((again["state"], again["checks"], len(self.gh.pulls[repo])), ("closed", "person", 1))
+        self.assertEqual(call("add_test_workflow", repo=repo)["error"], "ownership_not_proven")
+        self.assertEqual(call("add_test_workflow", repo="acme/nowhere", registered=True)["error"], "repo_not_found")
 
     def test_looking_at_repos_says_whether_an_agent_could_merge_its_own_work_and_changes_nothing(self):
         rules = onboard_product._ruleset()

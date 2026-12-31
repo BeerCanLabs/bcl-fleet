@@ -131,6 +131,11 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/rules/branches/**
     hold: false
+  - id: github-patch-git-refs-heads-fleet
+    route: github
+    method: PATCH
+    path: /repos/{owner}/{repo}/git/refs/heads/fleet/**
+    hold: false
   - id: github-patch-issues-one
     route: github
     method: PATCH
@@ -146,10 +151,20 @@ actions:
     method: POST
     path: /graphql
     hold: false
+  - id: github-post-git-commits
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/git/commits
+    hold: false
   - id: github-post-git-refs
     route: github
     method: POST
     path: /repos/{owner}/{repo}/git/refs
+    hold: false
+  - id: github-post-git-trees
+    route: github
+    method: POST
+    path: /repos/{owner}/{repo}/git/trees
     hold: false
   - id: github-post-issues
     route: github

@@ -73,6 +73,7 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ISSUE_PAGES = 10
 WORKFLOW_DIR = ".github/workflows"
 WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
+TEST_BRANCH = "fleet/test-workflow"
 #: The pull request with the job files comes from a branch named after their text, so new files make a new pull request.
 JOBS_BRANCH = "fleet/agent-jobs-" + hashlib.sha256("".join(JOB_FILES.values()).encode("utf-8")).hexdigest()[:8]
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
@@ -625,8 +626,9 @@ jobs:
 """
 
 
-def _add_starter_workflow(repo: str, branch: str) -> dict:
-    """Add the starter workflow to a repo Flo made, unless it already has a workflow (from its template, or an earlier try)."""
+def _add_starter_workflow(repo: str, branch: str, default: str = "") -> dict:
+    """Add the starter workflow to a branch, unless it already has a workflow (from its template, or an earlier try). `default` is the default
+    branch when the workflow goes on another one first."""
     def answer(added: bool, reason: str = "") -> dict:
         return {"added": added, "path": WORKFLOW_PATH, **({"reason": _scrub(reason)} if reason else {})}
 
@@ -643,7 +645,7 @@ def _add_starter_workflow(repo: str, branch: str) -> dict:
             return answer(False, f"The starter workflow was not added: the repo's workflows could not be read (status {status}).")
         put, body = _request("PUT", where + WORKFLOW_PATH, {
             "message": f"Add a starter workflow that reports {REQUIRED_CHECK}", "branch": branch,
-            "content": base64.b64encode(_starter_workflow_text(branch).encode("utf-8")).decode("ascii")})
+            "content": base64.b64encode(_starter_workflow_text(default or branch).encode("utf-8")).decode("ascii")})
         if put in (200, 201):
             return answer(True)
         why = f"Flo's GitHub App may not add workflows: it needs Workflows (write) on the repo (status {put}). The person who manages the app adds that permission on GitHub, and an owner of the organization accepts it" if put in (401, 403, 404) \
@@ -682,6 +684,29 @@ def _job_file(repo: str, branch: str, name: str) -> tuple[str | None, str] | Non
     return text, str(body.get("sha") or "")
 
 
+def _one_pull(repo: str, branch: str, head: str, put, title: str, body: str) -> tuple[str, str]:
+    """(open or closed, address) of the one pull request from this branch of Flo's. It is made when there never was one."""
+    owner = repo.split("/")[0]
+    status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(owner + ':' + head, safe='')}")
+    if status != 200 or not isinstance(pulls, list):
+        raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
+    if pulls:
+        return "open" if pulls[0].get("state") == "open" else "closed", str(pulls[0].get("html_url") or "")
+    if _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(head, safe='')}")[0] == 404:
+        got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
+        sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
+        if not sha:
+            raise GitHubError("branch_not_found", got, f"GitHub did not show the branch {branch} (status {got})")
+        made, said = _request("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{head}", "sha": sha})
+        if made not in (200, 201):
+            raise GitHubError("app_cannot_write", made, f"GitHub did not make the branch {head} (status {made}{': ' + _message(said) if _message(said) else ''})")
+    put(repo, head)
+    opened, said = _request("POST", f"/repos/{repo}/pulls", {"title": title, "head": head, "base": branch, "body": body})
+    if opened not in (200, 201) or not isinstance(said, dict) or not said.get("html_url"):
+        raise GitHubError("pull_request_not_opened", opened, f"GitHub did not open the pull request (status {opened}{': ' + _message(said) if _message(said) else ''})")
+    return "open", str(said["html_url"])
+
+
 def _jobs(repo: str, branch: str, straight: bool) -> dict:
     """Put the job files on the default branch: straight in a repo Flo is setting up, elsewhere through a pull request."""
     def answer(state: str, **more) -> dict:
@@ -693,37 +718,46 @@ def _jobs(repo: str, branch: str, straight: bool) -> dict:
             return answer("ready")
         if all((_job_file(repo, branch, name) or ("",))[0] == text for name, text in JOB_FILES.items()):
             return answer("ready")
-        owner = repo.split("/")[0]
-        status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(f'{owner}:{JOBS_BRANCH}', safe='')}")
-        if status != 200 or not isinstance(pulls, list):
-            raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
-        if pulls:
-            pull = pulls[0]
-            url = str(pull.get("html_url") or "")
-            if pull.get("state") == "open":
-                return answer("pull-request", url=url)
+        state, url = _one_pull(repo, branch, JOBS_BRANCH, _put_job_files, "Let the fleet's Tessa and Thanos run their tools in GitHub Actions",
+                               "The Agent Factory gives agents no shell, browser or cloud tools. With these two files Tessa (tests) and Thanos (deploys) "
+                               "start a job here instead. Each file only calls the fleet's own workflow; none of this repository's code runs in it, and it "
+                               "runs only when it is started by hand or by the agent.\n\nWhat they do and which access they have: "
+                               "docs/agent-ci-jobs.md in BeerCanLabs/bcl-fleet.")
+        if state == "closed":
             return answer("closed", url=url, reason="A person closed the pull request with these files, or removed them after it was merged, so Flo opened no other. Reopen it, or add the files by hand.")
-        ref = urllib.parse.quote(JOBS_BRANCH, safe="")
-        if _request("GET", f"/repos/{repo}/branches/{ref}")[0] == 404:
-            got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
-            sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
-            if not sha:
-                raise GitHubError("branch_not_found", got, f"GitHub did not show the branch {branch} (status {got})")
-            made, body = _request("POST", f"/repos/{repo}/git/refs", {"ref": f"refs/heads/{JOBS_BRANCH}", "sha": sha})
-            if made not in (200, 201):
-                raise GitHubError("app_cannot_write", made, f"GitHub did not make the branch {JOBS_BRANCH} (status {made}{': ' + _message(body) if _message(body) else ''})")
-        _put_job_files(repo, JOBS_BRANCH)
-        opened, body = _request("POST", f"/repos/{repo}/pulls", {
-            "title": "Let the fleet's Tessa and Thanos run their tools in GitHub Actions", "head": JOBS_BRANCH, "base": branch,
-            "body": "The Agent Factory gives agents no shell, browser or cloud tools. With these two files Tessa (tests) and Thanos (deploys) "
-                    "start a job here instead. Each file only calls the fleet's own workflow; none of this repository's code runs in it, and it "
-                    "runs only when it is started by hand or by the agent.\n\nWhat they do and which access they have: "
-                    "docs/agent-ci-jobs.md in BeerCanLabs/bcl-fleet."})
-        if opened not in (200, 201) or not isinstance(body, dict) or not body.get("html_url"):
-            raise GitHubError("pull_request_not_opened", opened, f"GitHub did not open the pull request (status {opened}{': ' + _message(body) if _message(body) else ''})")
-        return answer("pull-request", url=str(body["html_url"]))
+        return answer("pull-request", url=url)
     except GitHubError as err:
         return answer("failed", reason=_scrub(f"The workflows for Tessa and Thanos were not added to {repo}: {err.reason}."))
+
+
+def _add_test_workflow(arguments: dict, context: dict) -> str:
+    """The starter workflow for a repo that has nothing to check a pull request with, through a pull request like any other: Rev reviews it, and
+    the merge gate lets it in once its own check is green."""
+    repo = str(arguments.get("repo") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    if arguments.get("registered") is not True:
+        return _fail("ownership_not_proven", f"Nothing says that {repo} is registered for the product, so nothing was offered there.")
+    status, info = _request("GET", f"/repos/{repo}")
+    branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+    if not branch:
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo} (status {status}).", status)
+
+    def put(to: str, head: str) -> None:
+        added = _add_starter_workflow(to, head, branch)
+        if not added["added"] and "already has it" not in added["reason"]:
+            raise GitHubError("app_cannot_write", 0, added["reason"])
+
+    try:
+        state, url = _one_pull(repo, branch, TEST_BRANCH, put, f"Add a workflow that reports the check {REQUIRED_CHECK}",
+                               f"No check runs on pull requests here, and the fleet merges nothing without one. This workflow runs the product's tests when there are any and reports `{REQUIRED_CHECK}`. It holds no secret and may only read the repository.")
+    except GitHubError as err:
+        return _ok(state="failed", checks="person", needs=_scrub(err.reason))
+    if state == "closed":
+        return _ok(state="closed", url=url, checks="person", needs=f"Someone who may write to the repo has to open {url} again, or add a workflow that checks pull requests.")
+    return _ok(state="pull-request", url=url)
 
 
 def _add_fleet_workflows(arguments: dict, context: dict) -> str:
@@ -1133,6 +1167,16 @@ def tools() -> list[dict]:
                 "required": ["repo"],
             },
             "handler": lambda a, c: _run(_add_fleet_workflows, a, c),
+        },
+        {
+            "name": "add_test_workflow",
+            "description": "Open one pull request that adds the starter test workflow to a repo of a product where no check runs on pull requests. Only when flow_ops_next_step answers do: call with it. It changes nothing on the default branch. state is pull-request (Rev reviews it and the merge gate decides, as for any other), closed or failed; the last two come with checks and needs for flow_ops_next_step.",
+            "parameters": {
+                "type": "object",
+                "properties": {"repo": {"type": "string", "description": "call.arguments.repo, exactly."}, "registered": {"type": "boolean", "description": "call.arguments.registered, exactly."}, "dryRun": {"type": "boolean"}},
+                "required": ["repo", "registered"],
+            },
+            "handler": lambda a, c: _run(_add_test_workflow, a, c),
         },
         {
             "name": "protect_default_branch",

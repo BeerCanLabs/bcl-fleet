@@ -27,7 +27,7 @@ export const REPO = 'example-org/widget-shop';
 export const MAP_ID = 'epic-104';
 const PRODUCT = 'widget-shop';
 const file = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
-const ENTRY: Record<string, string> = { 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules' };
+const ENTRY: Record<string, string> = { 'flow-ops': 'flow_ops', 'plan-ops': 'plan_ops', review: 'review', rules: 'rules', 'onboard-product': 'onboard_product' };
 /** What Rev's jurors want to see in the epic, and what they say when it is not there. */
 const MEASURED = 'counted each week';
 const HOW_OFTEN = 'The success measure does not say how often anybody looks at it.';
@@ -55,6 +55,8 @@ export class ChainWorld {
   mapFinding: Json | null = null;
   /** Ask flow_ops_next_step a second time in every run of Flo's, and keep that answer beside the first. */
   twice = false;
+  /** What Thanos and Cody do about checks that do not pass, and what they tell Flo. */
+  solve: (agent: string, data: Json) => Json = () => ({ checks: 'fixed' });
   /** How long flow_ops_next_step waits for checks. */
   waitSeconds = 60;
   cookie = '';
@@ -128,7 +130,7 @@ export class ChainWorld {
   private wake(agent: string, message: string): void {
     const wake = { agent, message };
     this.woken.push(wake);
-    if (agent !== 'cody' && !this.lose(wake)) this.queue.push(wake);
+    if (dataOf(message).task !== 'build-story' && !this.lose(wake)) this.queue.push(wake);
   }
 
   /** The steps Flo was given, in order. */
@@ -149,6 +151,7 @@ export class ChainWorld {
     if (wake.agent === 'flow') await this.flo(run, round, data);
     if (wake.agent === 'archie') await this.archie(run, round, data);
     if (wake.agent === 'rev') await this.rev(run, round, data);
+    if (wake.agent === 'thanos' || wake.agent === 'cody') await this.solver(run, round, data);
     run.rounds++; // the last one, in which the agent says what it did
     return run;
   }
@@ -156,12 +159,28 @@ export class ChainWorld {
   private async flo(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
     const [sheet] = await round(['rules', 'rules_sheet', { agent: 'flow', ...(data.event ? { event: data.event } : {}) }], ['flow-ops', 'flow_ops_instructions', {}]);
     if (data.event) assert.match(sheet!.text, /flow_ops_next_step/, 'the rules name the tool to call');
-    const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
+    const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr', 'checks', 'needs'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
     [run.answer] = await round(['flow-ops', 'flow_ops_next_step', ask]) as [Json];
+    while (run.answer.do === 'again' || run.answer.do === 'call') {
+      if (run.answer.do === 'call') {
+        const [said] = await round(['onboard-product', run.answer.call.tool, run.answer.call.arguments]);
+        assert.equal(said!.ok, true, JSON.stringify(said));
+        Object.assign(ask, { checks: said!.checks, needs: said!.needs });
+      }
+      [run.answer] = await round(['flow-ops', 'flow_ops_next_step', ask]) as [Json];
+    }
     assert.equal(run.answer.error, undefined, JSON.stringify(run.answer));
     if (this.twice) run.again = await this.tool('flow', 'flow-ops', 'flow_ops_next_step', ask);
     if (run.answer.do === 'wake') run.rounds++;
     for (const wake of run.answer.wakes ?? []) this.wake(wake.agent, wake.message);
+  }
+
+  private async solver(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {
+    const [sheet] = await round(['rules', 'rules_sheet', { agent: run.agent, event: data.type }]);
+    assert.match(sheet!.text, /Always wake Flo at the end/, 'the rules say what to do with the event');
+    run.answer = this.solve(run.agent, data);
+    run.rounds++;
+    this.wake('flow', `The checks: ${JSON.stringify({ repo: data.repo, epic: data.epic, product_id: data.product_id, map_id: data.map_id, pr: data.pr, ...run.answer })}`);
   }
 
   private async rev(run: Run, round: (...calls: Array<[string, string, Json]>) => Promise<Json[]>, data: Json): Promise<void> {

@@ -28,6 +28,7 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `demo-changed` | Flo | A demo of an approved map was signed off or found not right, its sign-off was taken back, an agent was asked to try it, or its own checks ran. The Product Portal sends it when a person did it; an agent asks for it at the end of its turn, with `payload.map`, `payload.demo` and, for checks, `payload.commit` and `payload.checks`. Flo reads the states and asks which stories may start ([docs/map-progress.md](../docs/map-progress.md)) |
 | `deploy-completed` | Flo | A deploy to the product's configured environment after a merge finishes (success or failure, with smoke-check result). Emitted only when `deploy.enabled` is true. |
 | `deploy-failed` | Thanos | A CI/CD deploy of the product failed. Sent once by the deploy job itself, with the commit, the environment and the reason ([thanos-environments.md](../docs/thanos-environments.md), section 4d). A deploy that works sends nothing |
+| `checks-failed` | Thanos, Cody | The checks of the pull request with an approved map do not pass. Flo sends it to the agent who can solve that, with each check's name, conclusion, summary and address. That agent wakes Flo when it is done ([process/portal-wakes.md](../process/portal-wakes.md)) |
 | `fleet-paused` / `fleet-resumed` | all | Kill switch toggled |
 | `recovery-scan` | Flo | Catch-up after un-pause. Names one product (or a resume `cursor`) and a `limit`. Touches only that bound, then emits the next cursor if work remains |
 
