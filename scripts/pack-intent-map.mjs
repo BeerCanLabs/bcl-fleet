@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { packFiles } from '../installer/src/skill-package.ts';
 import { packageRevision, packageVersion, skillLabel, vendoredCommit, vendoredCommitTime } from '../fleet/intent-map-source.ts';
 
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
@@ -58,20 +59,13 @@ export function packDir(outDir, root = ROOT, skillDir = join(root, 'skills', 'in
   return outDir;
 }
 
-const gnuTar = () => /GNU tar/.test(spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout ?? '');
-
 export function pack(outDir = join(ROOT, 'dist', 'packages'), root = ROOT, skillDir = join(root, 'skills', 'intent-map'), commit = vendoredCommit(skillDir), version = vendoredVersion(root, skillDir)) {
   const work = mkdtempSync(join(tmpdir(), 'pack-intent-map-'));
   try {
     const dir = packDir(join(work, 'intent-map'), root, skillDir, commit, version);
     mkdirSync(outDir, { recursive: true });
     const file = join(outDir, `intent-map-${version}.tar.gz`);
-    const r = spawnSync('tar', [
-      '-czf', file,
-      ...(gnuTar() ? ['--owner=0', '--group=0', '--sort=name', '--format=ustar'] : ['--uid', '0', '--gid', '0', '--format', 'ustar']),
-      '-C', dir, '.',
-    ], { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(`tar failed: ${r.stderr || r.error}`);
+    writeFileSync(file, packFiles(dir, true));
     return file;
   } finally {
     rmSync(work, { recursive: true, force: true });
