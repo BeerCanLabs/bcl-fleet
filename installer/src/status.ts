@@ -1,6 +1,6 @@
 import { actionGapText, FACTORY_CAME_FIRST, ACTIONS_NOTE, type ActionGap } from '../../access/action-grants.ts';
 import { readLive, type FactoryTransport } from './factory.ts';
-import { agentId, selectedRoles } from './plan.ts';
+import { agentId, helperDiffers, jurorId, selectedRoles } from './plan.ts';
 import type { Answers, FleetDefinition, InstallRecord, LiveState } from './types.ts';
 import { type AppPermissionCheck, checkAppPermissions } from './app-permissions.ts';
 
@@ -12,6 +12,8 @@ export interface StatusReport {
   apps: Array<{ id: string; installedRepos: string[] }>;
   secrets: Array<{ id: string; names: string[] }>;
   helpers: string[];
+  /** The fleet's helpers whose text on the factory is not this definition's. */
+  helpersOutdated: string[];
   healthy: boolean;
   /** What each agent's skills declare and nobody approved yet, on a factory that refuses it until then. */
   actions: Array<{ id: string; gaps: ActionGap[] | number }>;
@@ -28,7 +30,7 @@ export async function statusFleet(opts: {
   const answers: Answers = record.answers;
   const roles = selectedRoles(definition, answers);
   const ids = roles.map((r) => agentId(record.company, r.role));
-  const { live } = await readLive(transport, ids);
+  const { live } = await readLive(transport, ids, [jurorId(record.company)]);
   return { ...reportFromLive(record, definition, live), appPermissions: checkAppPermissions(definition, record.company, live) };
 }
 
@@ -59,6 +61,7 @@ export function reportFromLive(record: InstallRecord, definition: FleetDefinitio
     apps,
     secrets,
     helpers: live.helpers,
+    helpersOutdated: [jurorId(record.company)].filter((id) => helperDiffers(definition, live, id)),
     actions: agents.flatMap(({ id }) => { const gaps = live.agents[id]?.actionGaps; return gaps === undefined ? [] : [{ id, gaps }]; }),
     healthy: agents.every((a) => a.present),
   };
@@ -92,6 +95,10 @@ export function renderStatus(report: StatusReport): string {
   for (const a of report.apps) lines.push(`  ${a.id}  ${a.installedRepos.join(', ') || '(not installed)'}`);
   lines.push('', 'Keymaster references:');
   for (const s of report.secrets) lines.push(`  ${s.id}  ${s.names.join(', ') || '(none)'}`);
+  if (report.helpersOutdated.length) {
+    lines.push('', 'Juror helper:');
+    for (const id of report.helpersOutdated) lines.push(`  outdated  ${id}: its text is not the one of this definition; factory fleet upgrade brings it up to date`);
+  }
   lines.push('', report.healthy ? 'Healthy.' : 'Not healthy: a required agent is missing.');
   return `${lines.join('\n')}\n`;
 }

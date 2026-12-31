@@ -1,7 +1,7 @@
 // Factory REST client. Every call uses the signed-in person's session. No cloud credentials.
 
 import { actionGaps, actionGrantsPath } from '../../access/action-grants.ts';
-import type { CatalogModel, LiveAgent, LiveApp, LiveState } from './types.ts';
+import type { CatalogModel, FleetHelper, LiveAgent, LiveApp, LiveState } from './types.ts';
 import { factoryGithubAppSecretNames } from './cloud.ts';
 
 export type FactoryResponse = { status: number; body: unknown };
@@ -363,7 +363,16 @@ async function readCredentials(t: FactoryTransport, id: string): Promise<{ prese
   return { present, listed: { ok: true, entries } };
 }
 
-export async function readLive(t: FactoryTransport, agentIds: string[]): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
+/** A helper's record, or undefined when the factory did not give one with a prompt. */
+export async function readHelper(t: FactoryTransport, id: string): Promise<FleetHelper | undefined> {
+  const r = await t.request('GET', `/api/v1/registry/subagents/${encodeURIComponent(id)}`);
+  const h = rec(r.body);
+  if (r.status !== 200 || typeof h.prompt !== 'string') return undefined;
+  return { id, name: String(h.name ?? id), prompt: h.prompt, ...(typeof h.description === 'string' ? { description: h.description } : {}), ...(h.egress != null ? { egress: h.egress } : {}) };
+}
+
+/** `helperIds`: the fleet's own helpers, whose text is read too when the factory lists them. */
+export async function readLive(t: FactoryTransport, agentIds: string[], helperIds: string[] = []): Promise<{ live: LiveState; catalog: CatalogModel[] }> {
   const [catalog, reads, helpersR, systemsR] = await Promise.all([
     listModels(t),
     Promise.all(agentIds.map(async (id) => {
@@ -395,9 +404,14 @@ export async function readLive(t: FactoryTransport, agentIds: string[]): Promise
     }
   }
   const helpers = helpersR.status === 200 ? listOf(helpersR.body).map((h) => String(rec(h).id ?? h)).filter(Boolean) : [];
+  const helperRecords: Record<string, FleetHelper> = {};
+  for (const id of helperIds.filter((h) => helpers.includes(h))) {
+    const found = await readHelper(t, id);
+    if (found) helperRecords[id] = found;
+  }
   const listed = systemsR.status === 200 ? rec(systemsR.body).systems : undefined;
   const systems = Array.isArray(listed) ? listed.map(rec).filter((s) => s.status === 'approved' || s.approvedVersion != null).map((s) => String(s.id)) : undefined;
-  return { live: { agents, helpers, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
+  return { live: { agents, helpers, helperRecords, ...(systems ? { systems } : {}), apps, secrets, appReadsUnconfirmed, appReadsAgentAbsent, credentialsListed }, catalog };
 }
 
 export async function factoryRelease(t: FactoryTransport): Promise<string | undefined> {

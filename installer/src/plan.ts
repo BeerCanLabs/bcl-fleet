@@ -18,6 +18,15 @@ export function agentId(company: string, role: string): string {
   return `${company}-${role}`;
 }
 
+/** The juror helper of a company's fleet. */
+export const jurorId = (company: string): string => `${company}-juror`;
+
+/** Whether the factory holds another text for this helper than the definition. False when it was not read. */
+export function helperDiffers(definition: FleetDefinition, live: LiveState, id: string): boolean {
+  const have = live.helperRecords?.[id];
+  return have !== undefined && have.prompt !== definition.helpers[0]!.prompt;
+}
+
 /** The one install path installs every fleet agent in the definition: Flo, Archie, Cody, Rev, Tessa and Thanos. */
 export function selectedRoles(definition: FleetDefinition, _answers?: Answers) {
   return definition.roles;
@@ -255,11 +264,15 @@ export function planFleet(opts: {
   }
   if (!live.systems && wanted.size) checks.push({ id: 'systems', status: 'warn', detail: `could not confirm that the factory has the systems ${[...wanted.keys()].join(', ')}: it did not list its systems` });
 
-  const helperId = `${answers.company}-juror`;
+  const helperId = jurorId(answers.company);
   // Rev is given this helper by name, so another one on the factory, such as a plain "juror", does not stand in for it.
   if (!live.helpers.includes(helperId)) {
     items.push({ op: 'create', kind: 'helper', id: helperId, summary: `register juror helper ${helperId}` });
     writes.push({ kind: 'helper-create', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
+  } else if (helperDiffers(definition, live, helperId)) {
+    // The text is the fleet's: an earlier release's would have the juror answer a review with votes.
+    items.push({ op: 'update', kind: 'helper', id: helperId, summary: `bring the juror helper ${helperId} to the text of this definition` });
+    writes.push({ kind: 'helper-update', id: helperId, helper: { ...definition.helpers[0]!, id: helperId } });
   }
 
   const repoSets = definition.repoListRoles.filter((r) => definition.roles.some((d) => d.role === r)).map((r) => {
