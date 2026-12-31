@@ -34,8 +34,6 @@ from round_tally import WHY, late_hints
 DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
 #: The factory's runtime cuts a helper's prompt here without saying so (agent-runtime, MAX_USER_CHARS).
 MAX_PROMPT_CHARS = 20_000
-#: Kept free in a prompt for the line that tells a juror why its last answer could not be used.
-AGAIN_CHARS = 300
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
 #: A longer hunk, such as a new file, is cut between lines into hunks of about this size.
@@ -177,10 +175,10 @@ def _json_of(reply: str):
 
 def again(prompt: str, why: str) -> str:
     """The prompt of another try, saying why the last answer could not be used. Its last line still says what is asked."""
-    if not why:
-        return prompt
     head, _, last = prompt.rpartition("\n")
-    return f"{head}\nYour last answer could not be used: {why}. Answer again, in the form named below.\n{last}"
+    told = f"{head}\nYour last answer could not be used: {why}. Answer again, in the form named below.\n{last}"
+    # No room is kept for it: a change is not split into more parts, each paid for, for a sentence that is seldom needed.
+    return told if why and len(told) <= MAX_PROMPT_CHARS else prompt
 
 
 def why_unusable(error: str, reply) -> str:
@@ -745,7 +743,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     names = [f"{prefix}-{i + 1}" for i in range(config["juror_count"])]
 
     def fits(some: list[dict], share=(), room: int = 0) -> bool:
-        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99), "voter_list": share})) + room + AGAIN_CHARS <= MAX_PROMPT_CHARS
+        # One juror that reads all of it is told nothing about parts, so that sentence is not counted.
+        part = (99, 99) if voting or len(some) < len(pieces) else (1, 1)
+        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": part, "voter_list": share})) + room <= MAX_PROMPT_CHARS
 
     def refuse(why: str) -> dict:
         # Pass 1 was paid for, so a vote that cannot be held is a failed round for the tally to count, not a free refusal.

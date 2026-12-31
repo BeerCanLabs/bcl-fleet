@@ -14,7 +14,7 @@ from fleet_epic import _HEADING, changed_sections, hash_epic_text, sections
 from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict
-from jurors import (AGAIN_CHARS, THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
+from jurors import (THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
 RUBRIC = """Epic review questions:
@@ -201,7 +201,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
         return {**none, **failed, "outcome": "needs_split", "reason": f"{why} The factory gives a helper {MAX_PROMPT_CHARS} characters, and no juror reviews a cut epic."}
 
     def fits(some: list[dict], share=(), room: int = 0) -> bool:
-        return len(write(f"{prefix}-5", {**given, "pieces": some, "part": (99, 99), "voter_list": share})) + room + AGAIN_CHARS <= MAX_PROMPT_CHARS
+        # One juror that reads all of it is told nothing about parts, so that sentence is not counted.
+        part = (99, 99) if voting or len(some) < len(pieces) else (1, 1)
+        return len(write(f"{prefix}-5", {**given, "pieces": some, "part": part, "voter_list": share})) + room <= MAX_PROMPT_CHARS
 
     # The tally gets the last round's kept list and the section names with the answers, so they share one call.
     most = min(MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS - ROOM_FOR_BALLOTS - len(json.dumps([given.get("previous_kept", []), names_of], ensure_ascii=False)))
