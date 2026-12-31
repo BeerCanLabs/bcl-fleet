@@ -105,7 +105,7 @@ of this fleet, and says what is still missing.
 2. **Callback URL and client secret.** In the settings of Flo's app on GitHub, add the callback URL
    `<portal's public address>/ui/setup/github-repo/callback` and generate a client secret. In the factory's console, under **Systems**,
    choose **Set client** on this system and paste the client ID and the secret. The secret never goes through the portal.
-3. **Permissions of Flo's app.** Administration: read and write, and the organization permission `installation_repositories`
+3. **Permissions of Flo's app.** Administration: read and write, Contents: read or more (Flo has read and write from the start), and the organization permission `installation_repositories`
    (GitHub App installation repository access): read and write. An organization owner accepts them. The other five apps need neither.
 
 The portal cannot check the callback URL. When it is missing, GitHub says so after **Continue to GitHub**.
