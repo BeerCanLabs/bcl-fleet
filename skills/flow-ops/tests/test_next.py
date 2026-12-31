@@ -37,6 +37,16 @@ class NextTest(unittest.TestCase):
                     e.wake("map_review", "rev", 7, "abc", "it waits for a review.", "Review it.")
             self.assertEqual((got.exception.step["do"], len(wrote)), (want, 0 if want == "wait" else 1), (said, again))
 
+    def test_rev_is_asked_again_at_once_when_his_review_could_not_be_held_but_not_for_ever(self):
+        now, e = 1_000_000.0, flow_next._Epic(REPO, IDS, False, None, review_failed="the factory could not be reached")
+        for agent, said, want in (("rev", [now - 60], "wake"), ("rev", [now - 180, now - 120, now - 60], "tell_team"), ("archie", [now - 60], "wait")):
+            wrote = []
+            with mock.patch.object(e, "_said", side_effect=lambda on, step, key: [] if step.endswith("-stuck") else said), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a[-1])), mock.patch.object(flow_next, "_now", return_value=now):
+                with self.assertRaises(flow_next._Stop) as got:
+                    e.wake("map_review", agent, 7, "abc", "it waits for a review.", "Review it.")
+            self.assertEqual(got.exception.step["do"], want)
+            self.assertEqual(["could not be reached" in w for w in wrote], [True] if agent == "rev" else [])
+
     def test_a_corrected_epic_is_another_reason_to_ask_for_its_stories(self):
         e, asked = flow_next._Epic(REPO, IDS, False, None), []
         e.number = EPIC

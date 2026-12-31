@@ -149,8 +149,9 @@ def tools() -> list[dict]:
                 "epic": epic, "pr": {"type": "integer", "minimum": 1, "description": "The pull request a review-outcome names, when the wake gives neither the epic nor the map."},
                 "again": {"type": "boolean", "description": "true only when the factory refused the wake of the last answer, or that agent's run is known to have failed: then the wake is given again at once."},
                 "checks": {"type": "string", "enum": ["fixed", "cody", "thanos", "person"], "description": "Only when your wake gives it: what the agent you sent the checks to says. fixed: the cause is gone, so they run again. cody or thanos: that one can solve it. person: only a person can."},
-                "needs": {"type": "string", "description": "The needs your wake gives with checks, word for word."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
-            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops", "checks", "needs"),
+                "needs": {"type": "string", "description": "The needs your wake gives with checks, word for word."},
+                "review_failed": {"type": "string", "description": "Only when a review-outcome or epic-review-outcome says review_error with a reason: that reason. The review was not held, so Rev is woken again, a few times at most."}, "max_retry_loops": limit, **dry}, "required": ["repo"]},
+            "handler": _tool(_next_step, "repo", "product_id", "map_id", "epic", "pr", "again", "max_retry_loops", "checks", "needs", "review_failed"),
         },
         {
             "name": "flow_ops_merge",

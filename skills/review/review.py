@@ -98,9 +98,18 @@ def run_jurors(arguments: dict, context: dict) -> str:
     return answer(lambda: _one_pass(jurors.run(given.pop("repo", None), given.pop("pr", None), **given)), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
 
 
+def _say_so(answered: str) -> str:
+    """A round that could not be held is not on GitHub, so Flo knows it only when Rev says it. Without that the work waits for a review nobody does."""
+    got = json.loads(answered)
+    if got.get("ok") is False:
+        got["payload_for_flow"] = {"outcome": "review_error", "reason": got.get("reason") or got.get("error")}
+        got["next"] = "No review was held, and nobody knows it yet. When Flo woke you, wake her now with this payload beside the one she gave you. She asks again, or tells the team."
+    return json.dumps(got, ensure_ascii=False)
+
+
 def run_epic_round(arguments: dict, context: dict) -> str:
     given = {k: arguments[k] for k in ("repo", "epic", "config", "config_version", "product_id") if arguments.get(k) is not None}
-    return answer(lambda: epic_round.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")})
+    return _say_so(answer(lambda: epic_round.run(given.pop("repo", None), given.pop("epic", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "epic")}))
 
 
 def run_epic_jurors(arguments: dict, context: dict) -> str:
@@ -112,7 +121,7 @@ def run_epic_jurors(arguments: dict, context: dict) -> str:
 def run_round(arguments: dict, context: dict) -> str:
     keys = ("repo", "pr", "config", "config_version")
     given = {k: arguments[k] for k in keys if arguments.get(k) is not None}
-    return answer(lambda: review_round.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")})
+    return _say_so(answer(lambda: review_round.run(given.pop("repo", None), given.pop("pr", None), **given), dry=is_dry(arguments, context), plan={k: given.get(k) for k in ("repo", "pr")}))
 
 
 def tools() -> list[dict]:

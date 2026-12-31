@@ -64,10 +64,12 @@ class _Stop(Exception):
 class _Epic:
     """One epic on its way. `at` is what every answer says about it, `did` what this call did."""
 
-    def __init__(self, repo: str, ids: dict, again: bool, limit, checks: str = "", needs: str = ""):
+    def __init__(self, repo: str, ids: dict, again: bool, limit, checks: str = "", needs: str = "", review_failed: str = ""):
         self.repo, self.ids, self.again, self.limit = repo, ids, again, limit
         # What the agent who looked at the checks said: fixed, or who has to go on, and what they need.
         self.checks, self.needs = checks, needs
+        # Why the review Rev was woken for was not held. He answered, so there is nothing to wait for.
+        self.review_failed = review_failed
         self.number, self.did = 0, []
         self.at: dict = {"repo": repo, "product_id": ids["product"], "map_id": ids["map"]}
 
@@ -117,7 +119,10 @@ class _Epic:
 
     def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, **more):
         """Rev or Archie. `about` is the text or commit it is for; `on` 0: there is no issue yet to write it on, and the agent finds what is there."""
-        instead = self.ask(step, agent, on, about, why) if on else None
+        failed = self.review_failed if agent == "rev" else ""
+        if failed:
+            why = f"{why} The last review could not be held: {failed}"
+        instead = self.ask(step, agent, on, about, why, since=_now() if failed else 0) if on else None
         if instead and instead["do"] == "tell_team":
             self.tell(f"{step}-stuck", on, instead["key"], instead["why"], **more)
         if instead:
@@ -618,13 +623,15 @@ def _tell_portal(e: _Epic, found: dict) -> None:
         pass
 
 
-def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None) -> dict:
+def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None, review_failed=None) -> dict:
     """`merge`: flow_ops_merge's own function. The step, with what is to be done: wake, again, call, wait, tell_team or none."""
     if checks not in (None, "", "fixed", "cody", "thanos", "person") or not isinstance(needs or "", str):
         raise GateReadError("input_invalid", "checks is fixed, cody, thanos or person, and needs one sentence")
+    if not isinstance(review_failed or "", str):
+        raise GateReadError("input_invalid", "review_failed is the reason of the review-outcome")
     repo = checked(repo, 1 if epic is None else epic)[0]
     ids, epic = _ids(repo, product, map_id, epic, pr)
-    e = _Epic(repo, ids, again is True, limit, checks or "", one_line(plain_text(needs))[:500] if needs else "")
+    e = _Epic(repo, ids, again is True, limit, checks or "", one_line(plain_text(needs))[:500] if needs else "", one_line(plain_text(review_failed))[:300] if review_failed else "")
     try:
         _walk(e, epic, merge)
     except _Stop as found:

@@ -10,7 +10,8 @@ from tests.fake_jobs import REPO, FakeJobs
 ENV = {"product": "notes", "cloud": "aws", "account": "123456789012", "region": "us-east-1", "environment": "test", "credentialRef": "keymaster:acme-thanos/aws-role"}
 INFRA = {"product": "notes", "environment": "test", "cloud": "aws", "status": "ready", "resources": [], "appliedAt": "2026-12-28T12:00:00.000Z"}
 BASE = "/api/agent/products/notes"
-START, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
+START, FIX, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
+FLOW = {"repo": REPO, "epic": 1, "map_id": "epic-1", "pr": 2}
 
 
 class ThanosJobsTest(unittest.TestCase):
@@ -106,6 +107,57 @@ class ThanosJobsTest(unittest.TestCase):
         self.assertTrue(self.ask(START, action="cicd-create")["ok"])
         sent = json.loads(self.fake.sent("POST", "/dispatches")[0]["inputs"]["request"])
         self.assertEqual((sent["branch"], sent["records"]["released"]["pr"]), ("trunk", 7))
+
+    def fix(self, given=None, **left):
+        """The job ends while the tool waits for it, and the portal keeps what it left."""
+        ends, record = self.fake.add, {"job": 1, "createdAt": "now"}
+
+        def add(**over):
+            run = ends(**{**over, "status": "completed"})
+            self.fake.left[run] = {"ok": True, "product": "notes", "environment": "test", "action": "cicd-create", "output": {}, "account": ENV["account"], "before": {"cicdJob": self.kept.get("cicdJob")}, "records": {"cicdJob": record}, **left}
+            return run
+
+        def keeps(method, path, body):
+            got = usual(method, path, body)
+            if method == "PUT" and path.endswith("/cicd-job") and got[0] == 200:
+                self.kept["cicdJob"] = record
+            return got
+        usual = self.fake.answer
+        self.fake.portal.setdefault(("PUT", f"{BASE}/cicd-job"), (200, {"recorded": True}))
+        with mock.patch.object(self.fake, "add", add), mock.patch.object(self.fake, "answer", keeps):
+            return self.ask(FIX, **FLOW, **(given or {}))
+
+    def test_one_call_repairs_the_build_job_and_says_what_to_wake_flo_with(self):
+        out = self.fix()
+        self.assertEqual((out["succeeded"], out["recorded"]), (True, ["cicd job"]))
+        self.assertEqual(out["wake_flow"], {**FLOW, "product_id": "notes", "checks": "fixed"})
+        sent, = self.fake.sent("POST", "/dispatches")
+        self.assertEqual(json.loads(sent["inputs"]["request"])["action"], "cicd-create")
+        self.assertEqual(self.fake.sent("PUT", "/cicd-job"), [{"job": 1, "createdAt": "now"}])
+
+    def test_a_build_that_fails_in_a_job_that_was_right_already_is_codys(self):
+        self.kept["cicdJob"] = {"job": 1, "createdAt": "before"}
+        self.assertEqual(self.fix({"failed": True})["wake_flow"]["checks"], "cody")
+        self.assertEqual(self.fix()["wake_flow"]["checks"], "fixed", "it never ran, so nothing says that the repo is wrong")
+        self.kept["cicdJob"] = {"job": 0}
+        self.assertEqual(self.fix({"failed": True})["wake_flow"]["checks"], "fixed", "the job was old")
+
+    def test_whatever_goes_wrong_flo_is_told_that_a_person_has_to_act(self):
+        out = self.fix(ok=False, reason="no permission", records={})
+        self.assertEqual((out["succeeded"], out["wake_flow"]["checks"]), (False, "person"))
+        self.assertIn("no permission", out["wake_flow"]["needs"])
+        self.fake.portal[("PUT", f"{BASE}/cicd-job")] = (503, {"error": "x", "errors": ["busy"]})
+        self.assertIn("busy", self.fix()["wake_flow"]["needs"])
+        self.fake.runs.clear()
+        self.fake.jobs.clear()
+        out = self.ask(FIX, **FLOW)
+        self.assertEqual((out["error"], out["wake_flow"]["checks"]), ("ci_job_not_approved", "person"))
+        self.assertEqual(self.ask(FIX, **{**FLOW, "pr": True})["error"], "input_invalid")
+
+    def test_flo_goes_on_when_the_repair_still_runs_after_the_wait(self):
+        with mock.patch.object(thanos_jobs, "MAX_WAIT_SECONDS", 0):
+            out = self.ask(FIX, **FLOW)
+        self.assertEqual((out["finished"], out["wake_flow"]["checks"]), (False, "fixed"))
 
     def test_a_preview_job_takes_and_brings_back_the_records_of_the_previews(self):
         old, new = {**INFRA, "environment": "pr-3"}, {**INFRA, "environment": "pr-7"}

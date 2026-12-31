@@ -5,7 +5,7 @@ import re
 import urllib.parse
 
 import fleet_portal
-from fleet_jobs import JobError, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
+from fleet_jobs import MAX_WAIT_SECONDS, JobError, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
 
 WORKFLOW = "fleet-thanos.yml"
 OUTPUT = "fleet-thanos"
@@ -164,6 +164,40 @@ def _previews(arguments: dict) -> dict:
     return {"settings": settings, "note": "On Google Cloud, start cicd-create next: it makes or removes the job that builds pull requests."}
 
 
+def _fix_checks(arguments: dict) -> dict:
+    """The whole repair of a pull request's build job in one call: an agent has few steps, and a run that ends before it wakes Flo stops the work.
+    Every answer holds what to wake her with, also when nothing worked."""
+    known = {key: arguments.get(key) for key in ("repo", "epic", "product_id", "map_id", "pr")}
+    if not all(isinstance(known[k], int) and not isinstance(known[k], bool) and known[k] > 0 for k in ("epic", "pr")) or not isinstance(known["repo"], str) or not isinstance(known["map_id"], str):
+        raise JobError("input_invalid", "repo, epic, map_id and pr are those of Flo's data")
+    product, out = product_of(arguments), {}
+
+    def person(why: object) -> dict:
+        return {"checks": "person", "needs": f"A fleet admin has to get the build job of {product} working: {' '.join(str(why or 'the log of the job on GitHub says why').split())[:400]}"}
+
+    try:
+        name = read_product(product)["environment"].get("environment")
+        before = _kept(product, name)["cicdJob"]
+        job = _start({"product_id": product, "action": "cicd-create"})
+        out.update(run_id=job["run_id"], finished=False, url=job.get("url"))
+        if job["run_id"] is not None:
+            out.update(_finished(product, read_product(product), job["run_id"], MAX_WAIT_SECONDS))
+        if not out["finished"] or out["succeeded"]:
+            same = lambda record: {k: v for k, v in (record or {}).items() if k != "createdAt"}
+            if out["finished"] and arguments.get("failed") is True and before and same(before) == same(_kept(product, name)["cicdJob"]):
+                # Nothing was wrong with the job: what it builds does not build.
+                said = {"checks": "cody", "needs": "The build job is as it should be and the build failed, so the cause is in the repo: read the log of the check and repair what does not build."}
+            else:
+                said = {"checks": "fixed"}
+        else:
+            said = person(out.get("reason"))
+    except (JobError, fleet_portal.PortalError) as err:
+        out.update(succeeded=False, error=err.error, reason=err.reason)
+        said = person(err.reason)
+    return {**out, "wake_flow": {**known, **said}, "next": "Call wake_agent for Flo in your next step, with the values in wake_flow as the message. Flo starts the checks again; do not check them first."
+            + (" Only when you can solve it yourself in one step do that before, and call this tool again." if said["checks"] == "person" else "")}
+
+
 _TEXT, _YES = {"type": "string"}, {"type": "boolean"}
 
 
@@ -180,6 +214,11 @@ def tools() -> list[dict]:
              "wake": {"type": "object", "description": "For cicd-create: {url, agent, secret}, the secret by its name.", "properties": {"url": _TEXT, "agent": _TEXT, "secret": _TEXT}},
              "github_app": {"type": "object", "description": "For cicd-create: {appId, keySecret, installationId}, the key by the name of its secret.", "properties": {"appId": _TEXT, "keySecret": _TEXT, "installationId": _TEXT}},
              "dryRun": _YES}}},
+        {"name": "thanos_fix_checks", "handler": handler(_fix_checks),
+         "description": "For Flo's checks-failed: brings the product's CI/CD job, and the one that builds pull requests, up to date, waits for it, writes its records and returns what to wake Flo with. It does what cicd-status, cicd-create and reading the result do one by one.",
+         "parameters": {"type": "object", "required": ["repo", "epic", "product_id", "map_id", "pr"], "properties": {
+             "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "pr": {"type": "integer", "minimum": 1},
+             "failed": {**_YES, "description": "true when the conclusion of a check in Flo's data is failure: its build ran and did not work. Not for action_required, cancelled or stale."}, "dryRun": _YES}}},
         {"name": "thanos_previews", "handler": handler(_previews),
          "description": "Turns previews of pull requests on or off for a product. Only when a person asked: each preview costs money while it exists. On Google Cloud a pull request is built, and Tessa can test it before the merge, only while they are on.",
          "parameters": {"type": "object", "required": ["product_id", "enabled"], "properties": {

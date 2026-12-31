@@ -128,7 +128,7 @@ test('a factory without agent calls to add-ons: those skills and grants are left
   await withFleet({ addonCalls: false }, async (f, run) => {
     f.agents.set('acme-thanos', { id: 'acme-thanos', policy: {}, models: { models: [] }, skills: [{ id: 'aws-deploy', version: '0.0.1' }], credentials: [] });
     const r = await run(...INSTALL);
-    assert.match(r.text, /aws-deploy 0\.0\.11 was not put on acme-thanos: this fleet version needs a factory that supports agent calls to add-ons/);
+    assert.match(r.text, /aws-deploy 0\.0\.12 was not put on acme-thanos: this fleet version needs a factory that supports agent calls to add-ons/);
     assert.match(r.text, /open step {2}acme-tessa: .*needs a factory that supports agent calls to add-ons/);
     assert.equal(r.code, 4, 'parked on open steps, not failed');
     const rules = definition.roles.find((r) => r.role === 'thanos')!.skills.find((s) => s.id === 'rules')!;
