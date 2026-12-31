@@ -1,5 +1,6 @@
 """The parts of flow_ops_next_step. The whole way, with the portal and the other agents' tools, is portal/test/approved-map-chain.test.ts."""
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 import fleet_portal
@@ -115,10 +116,48 @@ class NextTest(unittest.TestCase):
     def test_the_portal_is_told_the_step_and_a_portal_that_cannot_be_told_changes_nothing(self):
         def walk(e, epic, merge, *_):
             e.stop("map_checks", do, "Because.")
-        for do, answer, posts in (("wait", (200, {}), 1), ("tell_team", (404, {}), 1), ("wake", fleet_portal.PortalError("addon_action_not_granted", "no"), 1), ("again", (200, {}), 0)):
-            with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", side_effect=[answer]) as call:
+        post = lambda step, do, why="": mock.call("POST", "/api/products/widget-shop/map-steps/epic-104", {"step": step, "do": do, "why": why})  # noqa: E731
+        for do, answer, told in (("wait", (200, {}), post("map_checks", "wait", "Because.")), ("tell_team", (404, {}), post("map_checks", "tell_team", "Because.")), ("wake", fleet_portal.PortalError("addon_action_not_granted", "no"), post("map_checks", "wake", "Because.")), ("again", (200, {}), post("turn", "end"))):
+            with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", side_effect=[answer, answer]) as call:
                 self.assertEqual(flow_next.next_step(None, REPO, IDS["product"], IDS["map"], EPIC)["do"], do)
-            self.assertEqual(call.call_args_list, [mock.call("POST", "/api/products/widget-shop/map-steps/epic-104", {"step": "map_checks", "do": do, "why": "Because."})] * posts)
+            self.assertEqual(call.call_args_list, [post("turn", "start"), told])
+
+    def test_one_run_at_a_time_looks_at_a_map(self):
+        clock, walked = [1_000_000.0], []
+
+        def walk(e, *_):
+            walked.append(e.last)
+            e.stop("map_checks", "wait", "Because.")
+
+        def go(answers, walks=walk):
+            walked.clear()
+            with mock.patch.object(flow_next, "_walk", side_effect=walks), mock.patch.object(flow_next, "_now", side_effect=lambda: clock[0]), mock.patch.object(flow_next, "_sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
+                    mock.patch.object(fleet_portal, "call", side_effect=lambda method, path, body: (200, next(answers) if body == {"step": "turn", "do": "start", "why": ""} else {"recorded": True}) if not calls.append((body["step"], body["do"])) else None) as _:
+                return flow_next.next_step(None, REPO, IDS["product"], IDS["map"], EPIC)
+
+        calls = []
+        last = {"step": "epic_missing", "at": "2026-12-31T10:00:00Z"}
+        self.assertEqual(go(iter([{"turn": False}, {"turn": False}, {"turn": True, "last": last}]))["do"], "wait")
+        self.assertEqual((walked, calls), ([last], [("turn", "start")] * 3 + [("map_checks", "wait")]))
+        calls.clear()
+        always = iter(lambda: {"turn": False}, None)
+        self.assertEqual((go(always)["do"], walked, set(calls)), ("again", [], {("turn", "start")}), "it does not look, and it does not end the turn of the other one")
+        calls.clear()
+
+        def fails(*_):
+            raise GateReadError("github_unavailable", "no")
+        with self.assertRaises(GateReadError):
+            go(iter([{"turn": True}]), fails)
+        self.assertEqual(calls, [("turn", "start"), ("turn", "end")], "a run that failed holds up nobody")
+
+    def test_before_there_is_an_epic_the_portal_knows_whom_flo_woke(self):
+        now, e = 1_000_000.0, flow_next._Epic(REPO, IDS, False, None)
+        at = lambda minutes: datetime.fromtimestamp(now - 60 * minutes, timezone.utc).isoformat()  # noqa: E731
+        for last, again, want in (({}, False, "wake"), ({"step": "epic_missing", "at": at(5)}, False, "wait"), ({"step": "epic_missing", "at": at(5)}, True, "wake"), ({"step": "epic_missing", "at": at(61)}, False, "wake"), ({"step": "map_review", "at": at(5)}, False, "wake")):
+            e.last, e.again = last, again
+            with mock.patch.object(flow_next, "_now", return_value=now), self.assertRaises(flow_next._Stop) as got:
+                e.wake("epic_missing", "archie", 0, "", "the epic is not on GitHub yet.", "Write it.")
+            self.assertEqual(got.exception.step["do"], want, (last, again))
 
     def test_who_solves_a_check(self):
         for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):

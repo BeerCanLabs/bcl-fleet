@@ -203,6 +203,8 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
 - **How often.** Three times without progress, after one hour, then two, then four. Then it stops. The map's page says what stands still, since when and
   what the person can do, and has the go button. Progress, or a person's go, starts the count anew. Progress is what changed the work: a call by
   an agent only shows that somebody is there. One map is woken for at each check, also when no answer comes. A map or a product that cannot be read is logged and left out, and the others have their turn.
+- **One of her runs at a time looks at a map.** Before she looks, her tool asks the portal for the turn at the same address (`step: turn`), and waits while another run has it
+  ([factory-teams.md](factory-teams.md), "Within one product").
 - **What Flo gets** is what a go sends, with `go.again: true`. `go.by` is who told her to go. She calls `flow_ops_next_step`, which finds the step. The tool also tells the portal
   the step it found (`POST /api/products/:id/map-steps/:map`), so that the portal knows when a person decides. With older flow-ops the portal knows only what the demos say.
 - **Restart and two portals.** Each wake is written to `lost-work.json` in the data folder, under a lock, before it is sent. When no answer comes, the same
@@ -219,7 +221,7 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
 
 **Who may.** Nobody is signed in then, so the portal calls Flo's webhook on the factory (`POST /api/v1/hooks/<flo>`), signed with a secret of its own
 (`FLOW_HOOK_SECRET`). The authority for the work is the approval and the go that are recorded; the call carries no person's rights, and the portal checks
-again that both are there. The factory runs her as its webhook, so her own policy and budget hold. The secret can start Flo and do nothing else. A call that is sent twice starts
+again that both are there. The factory runs her as its webhook, so her own policy and budget hold. The secret can start Flo, for the team of a product of this fleet, and do nothing else. A call that is sent twice starts
 one run. A forged one is refused, and an old one that got through would only make her look at an approved map again: her tool reads the map and its approval
 from the portal, not from the call.
 

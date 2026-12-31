@@ -30,6 +30,8 @@ MARK = "fleet-next-step"
 GONE_ON = "story_goes_on"
 #: How long this waits for the checks of the map's pull request. Nothing tells Flo on a factory that checks have finished.
 WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
+#: One run of Flo's at a time looks at a map (portal/src/stories/flow-turns.ts). Another one waits a little longer than that run can take.
+TURN_SECONDS, TURN_LOOK_SECONDS = 16 * 60, 10
 #: A repo whose checks have not begun by then has none for this pull request.
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
@@ -78,6 +80,7 @@ class _Epic:
         #: By agent, why what they were woken for came to nothing, for the step that is looked at now.
         self.failed = {"rev": review_failed} if review_failed else {}
         self.now = 0.0
+        self.last: dict = {}  # the last wake for this map, as the portal knows it
         self.go = 0.0  # when a person last told Flo to go
         self._deploys: bool | None = None
         self.number, self.did = 0, []
@@ -139,12 +142,20 @@ class _Epic:
         self._write(on, step, key, f"Flo wakes {name}: {why}")
         return None
 
+    def _lately(self, step: str, agent: str) -> dict | None:
+        """As `ask`, while there is no issue yet to write it on: the portal knows the last wake."""
+        at = _time_of(self.last.get("at"))
+        left = int(at + LONGER.get(agent, AGAIN_SECONDS) - _now())
+        if self.again or self.last.get("step") != step or left <= 0:
+            return None
+        return {"do": "wait", "why": f"{agent.capitalize()} was woken for this {max(int(_now() - at), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
+
     def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, **more):
         """Rev or Archie. `about` is the text or commit it is for; `on` 0: there is no issue yet to write it on, and the agent finds what is there."""
         failed = self.failed.get(agent, "")
         if failed:
             why = f"{why} {'The last review could not be held' if agent == 'rev' else 'The last try came to nothing'}: {failed}"
-        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0) if on else None
+        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0) if on else self._lately(step, agent)
         if instead and instead["do"] == "tell_team":
             self.tell(f"{step}-stuck", on, instead["key"], instead["why"], **more)
         if instead:
@@ -727,11 +738,30 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
 def _tell_portal(e: _Epic, found: dict) -> None:
     """The portal wakes Flo again when nothing moves, and has to know when a person decides. A portal that cannot be told changes no step."""
     if found["do"] == "again":
-        return
+        _say(e, "turn", "end")
+    else:
+        _say(e, found["step"], found["do"], found["why"][:600])
+
+
+def _say(e: _Epic, step: str, do: str, why: str = "") -> dict:
     try:
-        fleet_portal.call("POST", f"/api/products/{e.ids['product']}/map-steps/{e.ids['map']}", {"step": found["step"], "do": found["do"], "why": found["why"][:600]})
+        status, got = fleet_portal.call("POST", f"/api/products/{e.ids['product']}/map-steps/{e.ids['map']}", {"step": step, "do": do, "why": why})
     except fleet_portal.PortalError:
-        pass
+        return {}
+    return rec(got) if status == 200 else {}
+
+
+def _take_turn(e: _Epic) -> None:
+    """Two runs that look at once would each wake the same agent. A portal that does not know of turns, or does not answer, holds up nobody."""
+    until = _now() + TURN_SECONDS
+    while True:
+        got = _say(e, "turn", "start")
+        if got.get("turn") is not False:
+            e.last = rec(got.get("last"))
+            return
+        if _now() >= until:
+            raise _Stop({"step": "turn", "do": "again", "why": "Another run of yours is still looking at this map. Call this tool again with the same arguments.", **e.at, "did": []})
+        _sleep(TURN_LOOK_SECONDS)
 
 
 def _review_again(e: _Epic, pr: int) -> None:
@@ -773,10 +803,18 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
         ids = None
     e = _Epic(repo, ids or {"product": None, "map": None}, again is True, limit, checks or "", _needs(needs) if needs else "", failed)
     e.go = _time_of(go_at)
+    told = not ids
     try:
+        if ids:
+            _take_turn(e)
         _walk(e, epic, merge, sync, _heard(e, n, agent, outcome, sha, run)) if ids else _review_again(e, int(pr))
     except _Stop as found:
         if ids:
-            _tell_portal(e, found.step.pop("portal", None) or found.step)
+            told = True
+            if found.step["step"] != "turn":
+                _tell_portal(e, found.step.pop("portal", None) or found.step)
         return found.step
+    finally:
+        if not told:  # it failed: the next one need not wait for this one
+            _say(e, "turn", "end")
     raise GateReadError("no_step", "no step was found")
