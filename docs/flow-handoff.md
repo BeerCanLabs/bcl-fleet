@@ -112,6 +112,9 @@ method, such as a `GET` from a pasted or linked address, starts nothing and answ
   does not hold decision authority; `409` when the map is not locked (not approved yet).
 - When Flo was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
+- A run of Flo that ended well has not always started the work. While no epic was Ready with the map and no story of it is
+  known, the page says so and shows **Tell Flo to go again**. Each step is safe to repeat. On December 30, 2026 a first go
+  only looked at the branches, and the page had no way to go on.
 - Two goes for the same locked map that arrive together (a double click, or two tabs) start Flo once. The
   second waits for the first and then returns the run the first recorded.
 - Otherwise it asks the factory to start Flo (section 3) and records the result on the lock and on the

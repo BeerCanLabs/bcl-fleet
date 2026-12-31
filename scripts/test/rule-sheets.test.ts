@@ -63,7 +63,7 @@ test('a rule that names an agent is on its sheet, unless it only mentions the ag
     ...['cody', 'rev', 'archie', 'tessa', 'thanos'].map((a) => `ux-designer-optional.md|What stays the same when the role is off|${a}`),
     'ux-designer-optional.md|What the live fleet does when the role is on|rev', 'ux-designer-optional.md|Demo|rev', 'ux-designer-live.md|Demo|flow', 'ux-designer-live.md|Demo|ux-designer', 'ux-grooming.md|Demo|flow',
     'ux-verdict.md|UX verdict on UI pull requests|rev', 'ux-verdict.md|When it runs|rev', 'ux-verdict.md|Verdict|rev', 'ux-verdict.md|Required or advisory is still open|rev',
-    ...['cody', 'rev', 'tessa', 'thanos'].map((a) => `portal-wakes.md|phase-start|${a}`), 'portal-wakes.md|product-saved|tessa', 'portal-wakes.md|product-saved|thanos',
+    ...['archie', 'cody', 'rev', 'tessa', 'thanos'].map((a) => `portal-wakes.md|phase-start|${a}`), 'portal-wakes.md|product-saved|tessa', 'portal-wakes.md|product-saved|thanos',
     ...['cody', 'rev', 'tessa', 'ux-designer'].map((a) => `workflow.md|The loop|${a}`), 'workflow.md|Planning and readiness|rev',
   ]);
   const found = new Set(rules.flatMap((s) => Object.entries(NAMES).filter(([a, n]) => new RegExp(`\\b${n}\\b`).test(s.text) && !s.for.includes(a)).map(([a]) => `${s.file}|${s.path.at(-1)}|${a}`)));

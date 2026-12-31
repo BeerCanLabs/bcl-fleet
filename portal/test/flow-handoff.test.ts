@@ -202,7 +202,8 @@ test('Flo agent id follows the installer company rule', () => {
 
 test('approval locks the map without starting Flo; the owner go wakes Flo in the factory with product, map and repo, and records the run id', async () => {
   const ff = await fakeFactory();
-  const { app, base, registry } = await startPortal(ff.url);
+  const mapProgress = new MapProgressStore();
+  const { app, base, registry } = await startPortal(ff.url, undefined, false, undefined, { mapProgress });
   try {
     const cookie = await factorySignIn(base);
     const { regBody, approve } = await registerAndApprove(base, cookie, registry);
@@ -255,8 +256,24 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     assert.match(after, /Slice 1 demo ready/);
     const prod = await (await fetch(base + '/portal-api/products/widget-shop', { headers: { cookie } })).json() as { flowRun: { state: string } };
     assert.equal(prod.flowRun.state, 'succeeded');
+    // She ended, and no story of the map is known: the work may never have begun, so she can be told again.
+    const idle = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(idle, /No story of this map is known yet/);
+    assert.match(idle, /id="flow-go">Tell Flo to go again</);
+    const next = await (await go(base, cookie)).json() as { alreadyStarted: boolean; flow: { runId: string } };
+    assert.equal(next.alreadyStarted, false);
+    const wakes = ff.calls.filter((c) => c.method === 'POST');
+    assert.equal(wakes.length, 3);
+    assert.equal(wokenWith((wakes[2]!.body as { input: Record<string, any> }).input).event.type, 'phase-start');
+
+    // With a story the work has begun: nothing to press, and a go starts nobody.
+    ff.runs.set(next.flow.runId, { runId: next.flow.runId, state: 'DONE', result: 'Archie saves the epic.' });
+    mapProgress.link('widget-shop', [{ story: '7', map: MAP, demo: 'd1' }]);
     const locked = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
+    assert.match(locked, /Archie saves the epic/);
     assert.doesNotMatch(locked, /id="flow-go"/);
+    assert.equal(((await (await go(base, cookie)).json()) as { alreadyStarted: boolean }).alreadyStarted, true);
+    assert.equal(ff.calls.filter((c) => c.method === 'POST').length, 3);
     assert.ok(!JSON.stringify([...ff.runs.values()]).includes('tok-'));
   } finally { await closeAll(app, ff.server); }
 });

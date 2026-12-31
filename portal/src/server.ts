@@ -42,7 +42,7 @@ import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, type RaisedAlert, type ReconcilerSettings } from './fleet/run-reconciler.ts';
-import { isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { endedWithoutWork, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient } from './setup/factory-client.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
@@ -163,7 +163,7 @@ import { MapRevisionStore } from './maps/revisions.ts';
 import { reviseEpicMapFromComments } from './maps/revise.ts';
 import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEpicFor, revisionPending, type ArchieRevisionRecord } from './intake/archie-revisions.ts';
 import { revisionPanel } from './maps/revision-panel.ts';
-import { MapLockStore, LockError } from './maps/lock.ts';
+import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
 import { goPanel, withGoPanel } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
@@ -1275,6 +1275,12 @@ export function createPortal(deps: PortalDeps) {
     const records = currentRecords(demoRecords.get(productId), maps);
     return currentMaps(maps).map((m) => mapProgress(m, stories.list(productId), records));
   };
+  /** An epic was Ready with the map, or a story of it is known. */
+  const workBegun = (productId: string, mapId: string, lock: MapLock): boolean =>
+    lock.epicIssue !== undefined || demoRecords.get(productId).links.some((l) => l.map === mapId);
+  /** Flo may be told to go: she was not started, it failed, or she ended and no work of the map is known. */
+  const mayGo = (productId: string, mapId: string, lock: MapLock): boolean =>
+    mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId, lock));
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -2469,6 +2475,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             lock: shownLock,
             canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
             factoryRunner: isFactoryFlowRunner(flowRunner),
+            workBegun: workBegun(product.productId, mapId, shownLock),
           });
           return html(res, 200, withGoPanel(shownPage, panel));
         } catch (err) {
@@ -3237,7 +3244,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             productId: id,
             mapId,
             revision: lock.revision,
-            alreadyStarted: !mayStartAgain(lock.flow),
+            alreadyStarted: !mayGo(id, mapId, lock),
             flow: lock.flow,
             runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
             href: back,
@@ -3249,7 +3256,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const lock = locks.get(id, mapId);
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-        const already = !mayStartAgain(lock.flow);
+        const already = !mayGo(id, mapId, lock);
         if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
