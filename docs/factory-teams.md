@@ -17,8 +17,7 @@ setup under **Each product has its own team**. It approves:
 Nothing else: the factory refuses another agent, file, team or repo. Products that are there already get their team at once.
 
 **New products in 24 hours.** There is no limit on how many products a fleet has. The admin says how many new ones in 24 hours are normal (20 when
-nothing is changed). Products that are there when an admin approves for the first time do not count: when there are several, the portal lets the factory pause and go
-on once while it adds them, which its ledger shows, because it counts afresh only then. When more are added later, new ones pause until a fleet admin has looked and presses **Switch new products on again**. Products
+nothing is changed). Teams that a factory admin adds do not count, so the products that are there when an admin approves use up nothing. When more are added later, new ones pause until a fleet admin has looked and presses **Switch new products on again**. Products
 that are there are not affected. The portal tells every fleet
 admin at the top of every page, with the link to switch new products on again. It cannot send mail or chat messages, and neither can the factory; a factory
 with an event bus also puts the pause there (`ADDON_SETUP_PAUSED`).
@@ -26,7 +25,9 @@ with an event bus also puts the pause there (`ADDON_SETUP_PAUSED`).
 **Many products.** Giving each its team can take longer than the page waits. It goes on by itself, and the page shows how many are done.
 
 **Withdraw the approval.** Products keep their team, agents, jobs and memory, and the portal goes on waking Flo for them. People and repos can still be taken
-off. A new product waits, and so does another repo or another person for one that is there; the page says that a fleet admin has to approve again.
+off. A new product waits, also after a restart of the portal, and so does another repo or another person for one that is there; the page says that a fleet admin has to approve again.
+When everybody on a team was replaced meanwhile, the factory keeps the old people on it, because it leaves no team without people. The page names them: they have access
+until a fleet admin approves again or removes the team.
 
 ## What the portal does
 
@@ -55,7 +56,9 @@ jobs without a team share one memory:
 
 - every product has its team; and
 - no approved map is being worked on since before its product had a team. The agents in that work wake each other without one, so the memory stays off, and
-  fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, an admin presses **Approve** again.
+  fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, every
+  fleet admin sees at the top of each page that memory can be switched on, with the link to **Approve**. The portal cannot do it alone: the approval does not
+  cover the settings of an agent, so it takes an admin's sign-in.
 
 Cody, Rev, Tessa and Thanos start each job with nothing. The team keeps memories apart, and the factory enforces it. Each wake from the portal, also the
 one it signs itself, names the product too (`project_id`), and the factory gives both on when one agent wakes another. So all jobs for a product use one notebook.

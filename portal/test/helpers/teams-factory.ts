@@ -19,6 +19,8 @@ export class TeamsFactory {
   /** It has no image for a workspace. */
   noImage = false;
   down = false;
+  /** An agent of the approval is not on the factory. */
+  agentGone = false;
   /** Only a request for this team gets no answer. */
   mute = '';
   /** Each request takes this long. */
@@ -84,14 +86,18 @@ export class TeamsFactory {
     if (!team && this.used.has(id)) return [409, { error: 'team_id_used' }];
     if (team && !mine) return [403, { error: 'not_your_team' }];
     if (team?.members.length && !members.length && !this.admins.has(who)) return [409, { error: 'last_member' }];
+    if (this.agentGone && !removes) return [409, { error: 'agent_unavailable', agent: 'acme-rev' }];
     if (!team && this.pausedSince) return [409, { error: 'new_teams_paused', pausedSince: this.pausedSince }];
-    if (!team && this.added >= this.approval!.newTeamsPerDay) {
+    // What an admin adds is no new product of the day.
+    const counts = !team && !this.admins.has(who);
+    if (counts && this.added >= this.approval!.newTeamsPerDay) {
       this.pausedSince = '2026-12-31T12:00:00.000Z';
       return [409, { error: 'new_teams_paused', pausedSince: this.pausedSince }];
     }
     const far = this.approval && (body.repositories ?? []).find((r: string) => this.unreachable.has(r));
     if (far) return [422, { error: 'repository_not_reachable', repository: far, agent: 'acme-tessa' }];
-    if (!team) { this.added++; this.used.add(id); }
+    if (counts) this.added++;
+    if (!team) this.used.add(id);
     const createdBy = team?.createdBy ?? who;
     const open = (this.approval?.agents as Body[] | undefined)?.filter((a) => a.workspace).flatMap((a) => (body.repositories ?? []).map((repository: string) => ({ agent: a.agent as string, repository }))) ?? [];
     const workspaces = [...(team?.workspaces ?? []).filter((w) => repositories.includes(w.repository) && !open.some((o: Body) => o.repository === w.repository)), ...open];

@@ -134,7 +134,8 @@ test('products that are there when an admin approves do not use up what is norma
     for (let n = 0; n < products; n++) await w.add(`Old-${n}`);
     assert.match((await w.teams.approve(admin, perDay)).message, /^Approved\. Each product has its own team/);
     const view = await w.teams.view(admin);
-    assert.deepEqual([w.factory.teams.size, view.perDay, view.addedToday, view.pausedSince], [products, perDay, 1, undefined], String(products));
+    assert.deepEqual([w.factory.teams.size, view.perDay, view.addedToday, view.pausedSince], [products, perDay, 0, undefined], String(products));
+    assert.equal(w.factory.requests.filter((r) => r.startsWith('PUT setup-approval') || r.includes('resume')).length, 1, 'the number is only ever what the admin chose, and nothing is paused for it');
     await w.add('Fresh');
     assert.ok((await w.get('fresh')).factoryTeam!.id);
   }
@@ -174,8 +175,11 @@ test('while work that began without a team goes on, Flo and Archie keep no memor
   assert.match((await w.teams.approve(admin, 20)).message, /do not remember their products yet, because work began before its product had a team: Shop\. When it is finished.*press Approve again\.$/);
   assert.deepEqual([w.factory.teams.size, memory()], [2, ['purpose-built', 'purpose-built']]);
   assert.match((await w.teams.item(admin))!.detail, /Shop\. When it is finished/);
+  assert.equal(await w.teams.memoryDue(), false, 'not while that work goes on');
   old = [];
+  assert.equal(await w.teams.memoryDue(), true);
   await w.teams.approve(admin, 20);
+  assert.equal(await w.teams.memoryDue(), false);
   assert.deepEqual([memory(), (await w.teams.item(admin))!.state], [['team-member', 'team-member'], 'ready']);
 });
 
@@ -189,6 +193,47 @@ test('approved, and no answer for the first product: its first job waits, also a
     assert.match((await teams.forJob(as(PAT), 'shop')).wait!, /did not set up the product's team \(HTTP 503.*Try again/);
     w.factory.mute = '';
     assert.deepEqual(await teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
+  }
+});
+
+test('nothing new may be added and everybody was replaced: the page names who still has access and until when', async () => {
+  for (const stop of ['withdrawn', 'agent gone'] as const) {
+    const w = world();
+    await w.teams.approve(admin, 20);
+    await w.registry.register({ name: 'Shop', repos: ['acme/shop', 'acme/old'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] }, 5);
+    await w.teams.sync(as(PAT), 'shop');
+    if (stop === 'withdrawn') await w.teams.withdraw(admin); else w.factory.agentGone = true;
+    await w.registry.setTeam('shop', [{ id: SAM, role: 'product_owner' }]);
+    (w.registry as unknown as { products: Map<string, Product> }).products.get('shop')!.repos = ['acme/shop'];
+    for (const who of [PAT, SAM]) {
+      await w.teams.sync(as(who), 'shop');
+      assert.match((await w.get('shop')).factoryTeam!.problem!, /user:pat\.po still has access until a fleet admin approves again or removes the team\.$/, `${stop} ${who}`);
+    }
+    assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT], ['acme/shop']], 'the repo that left is off');
+    if (stop === 'withdrawn') await w.teams.approve(admin, 20); else { w.factory.agentGone = false; await w.teams.sync(as(ADMIN), 'shop', true); }
+    assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, (await w.get('shop')).factoryTeam!.problem], [[SAM], undefined], stop);
+  }
+  const w = world();
+  await w.teams.approve(admin, 20);
+  await w.add('Shop');
+  await w.registry.setTeam('shop', [{ id: 'agent:helper', role: 'product_owner' }]);
+  assert.match(await w.teams.sync(as(PAT), 'shop'), /^Nobody would be left on the product's team/);
+});
+
+test('that an admin approved once is kept: after a withdrawal and a restart the first product waits for its team', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'teams-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  for (const given of [false, true]) {
+    const w = world(undefined, { dataDir: dir });
+    if (given) {
+      await w.teams.approve(admin, 20);
+      await w.teams.withdraw(admin);
+    }
+    const teams = w.restarted();
+    await w.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    const job = await teams.forJob(as(PAT), 'shop');
+    if (given) assert.match(job.wait!, /A fleet admin has to approve product setup again/); else assert.deepEqual(job, {});
+    if (given) assert.match((await teams.item(admin))!.detail, /A new product waits/);
   }
 });
 
@@ -435,6 +480,20 @@ test('while new products are paused, a fleet admin sees it on every page with th
   assert.equal(said.status, 201);
   assert.match((await q.registry.get('shop'))!.factoryTeam!.problem!, /The portal shows this to the fleet admins on every page/);
   assert.doesNotMatch(await q.page('/ui/products'), /New products are paused since/);
+});
+
+test('when the work without a team has ended, a fleet admin sees on every page that Flo and Archie can remember now', async (t) => {
+  const teams = new TeamsFactory();
+  teams.admins.add(PAT);
+  teams.approval = approvalOf();
+  const p = await portal(t, teams, true);
+  await p.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] }, 5);
+  await p.registry.recordFactoryTeam('shop', { id: 'fleet-shop' });
+  assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
+  await p.call('GET', '/portal-api/setup-approval'); // the portal learns that they do not remember
+  for (const path of ['/ui/products', '/ui/setup', '/ui/products/shop']) assert.match(await p.page(path), /<div class="alert"[^>]*>Flo and Archie can remember each product from now on.*href="\/ui\/setup\?teams=1"/s, path);
+  assert.equal((await p.call('PUT', '/portal-api/setup-approval', { perDay: 20 })).status, 200);
+  assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
 });
 
 test('a team that was deleted on the factory: the start goes through with the new one; who is not on it is told so', async (t) => {

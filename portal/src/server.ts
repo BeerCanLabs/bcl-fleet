@@ -625,8 +625,10 @@ function portalScripts(): string[] {
   return ownScripts;
 }
 
-const pausedNoticeHtml = (since: string): string =>
-  `<div class="alert" role="alert" style="margin:0;padding:.7rem 1rem;background:#4a2a22;color:#fff;border-bottom:1px solid #b45f3c">New products are paused since ${escapeHtml(since.slice(0, 16).replace('T', ' '))} UTC, because more were added in 24 hours than is normal. Products that are there go on. <a href="/ui/setup?teams=1" style="color:#7ff0de">Look, and switch new products on again</a></div>`;
+const teamsNoticeHtml = (text: string, link: string): string =>
+  `<div class="alert" role="alert" style="margin:0;padding:.7rem 1rem;background:#4a2a22;color:#fff;border-bottom:1px solid #b45f3c">${escapeHtml(text)} <a href="/ui/setup?teams=1" style="color:#7ff0de">${link}</a></div>`;
+const pausedNoticeHtml = (since: string): string => teamsNoticeHtml(`New products are paused since ${since.slice(0, 16).replace('T', ' ')} UTC, because more were added in 24 hours than is normal. Products that are there go on.`, 'Look, and switch new products on again');
+const MEMORY_NOTICE = teamsNoticeHtml('Flo and Archie can remember each product from now on: the work that began without a team has ended.', 'Press Approve once more to switch it on');
 
 /** Puts a notice below a page's header. */
 function withNotice(page: string, notice: string): string {
@@ -1287,7 +1289,7 @@ export function createPortal(deps: PortalDeps) {
   const productTeams = teamsClient ? new ProductTeams({
     registry: deps.registry, addon: deps.addonName ?? process.env.ADDON_NAME?.trim(),
     send: async (sessionId, method, path, body) => { const grant = teamsClient.grant(sessionId); return grant ? teamsClient.send(sessionId, grant, method, path, body) : null; },
-    agents: (by) => appSetupFactory!.fleetAgents(by), underWay: () => withoutTeam(),
+    agents: (by) => appSetupFactory!.fleetAgents(by), underWay: () => withoutTeam(), dataDir: deps.lostWorkDir,
   }) : null;
   // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
@@ -1627,9 +1629,9 @@ export function createPortal(deps: PortalDeps) {
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(withNotice(page, pausedNotice), session.principal) : page), headers);
-      /** For a fleet admin: new products are paused (docs/factory-teams.md). */
-      let pausedNotice = '';
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(withNotice(page, teamsNotice), session.principal) : page), headers);
+      /** For a fleet admin: new products are paused, or Flo and Archie can remember now (docs/factory-teams.md). */
+      let teamsNotice = '';
       const notDrawn = (q: IncomingMessage, r: ServerResponse, err: MapDrawError, back: string) => {
         logError(q, err);
         const { status, page, headers } = mapNotDrawn(err, back);
@@ -1703,7 +1705,7 @@ export function createPortal(deps: PortalDeps) {
       const admin = Boolean(session) && asksAdmin && await isAdmin(req);
       if (productTeams && session?.factoryGrant && req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/ui/'))) {
         const since = await productTeams.pausedSince(admin ? session : null);
-        if (since && (admin || await isAdmin(req))) pausedNotice = pausedNoticeHtml(since);
+        if ((since || await productTeams.memoryDue()) && (admin || await isAdmin(req))) teamsNotice = since ? pausedNoticeHtml(since) : MEMORY_NOTICE;
       }
       /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
       const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
