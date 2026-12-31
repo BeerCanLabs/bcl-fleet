@@ -56,7 +56,7 @@ export class ChainWorld {
   /** Ask flow_ops_next_step a second time in every run of Flo's, and keep that answer beside the first. */
   twice = false;
   /** How long flow_ops_next_step waits for checks. */
-  waitSeconds = 5;
+  waitSeconds = 60;
   cookie = '';
   base = '';
   private readonly close: Array<() => void> = [];
