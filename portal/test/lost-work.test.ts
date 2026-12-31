@@ -170,12 +170,14 @@ test('the page shows when the work last moved, not when Flo found the same step 
 
 test('one check asks for one map when no answer comes, and a map that stays without one does not hold up the next', async () => {
   const sent: string[] = [];
+  let minutes = 61;
   const lost = new LostWork({
-    now: () => START + 61 * MINUTE, ready: () => true, maps: async () => ['a', 'b'].map((mapId) => facts({ mapId })),
+    now: () => START + minutes * MINUTE, ready: () => true, maps: async () => ['a', 'b'].map((mapId) => facts({ mapId })),
     wake: async (m) => { sent.push(m.mapId); return { kind: 'unknown' }; },
   });
   await lost.check();
   assert.deepEqual(sent, ['a']);
+  minutes += 5;
   await lost.check();
   assert.deepEqual(sent, ['a', 'a', 'b']);
 });
