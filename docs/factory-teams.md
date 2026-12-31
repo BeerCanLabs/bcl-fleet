@@ -26,7 +26,7 @@ admin has to approve again.
 
 | When | What |
 |---|---|
-| A product is added | It makes the team, as the person who adds it: the people of the product, and its repos |
+| A product is added | It makes the team, as the person who adds it: the people on the product team and who added it, and its repos |
 | People or repos change | It tells the factory, at once or at the next start |
 | Someone starts Flo or Archie | The job carries the product's team. A person on several teams is not asked: the job belongs to the product it was started for |
 | The portal wakes Flo by itself | The same, in the signed call |

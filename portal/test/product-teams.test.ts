@@ -64,11 +64,15 @@ test('the team follows the product, and nothing is sent when nothing changed', a
   const sent = w.factory.requests.length;
   await w.teams.sync(as(PAT), 'shop');
   assert.equal(w.factory.requests.length, sent);
-  await w.registry.setTeam('shop', [{ id: PAT, role: 'product_owner' }, { id: SAM, role: 'dev' }]);
+  await w.registry.setTeam('shop', [{ id: SAM, role: 'dev' }]);
   await w.registry.claimRepo('shop', 'acme/shop-two');
   await Promise.all([w.teams.sync(as(PAT), 'shop'), w.teams.sync(as(PAT), 'shop')]);
   assert.equal(w.factory.requests.length, sent + 1);
-  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop-two']]);
+  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop-two']], 'who added it stays');
+  await w.registry.register({ name: 'Led', repos: ['acme/led'], techLead: SAM, pm: SAM }, 5);
+  await w.registry.setTeam('led', [{ id: PAT, role: 'product_owner' }]);
+  await w.teams.sync(as(PAT), 'led');
+  assert.deepEqual(w.factory.teams.get('fleet-led')!.members, [PAT], 'who led it and left is not in it');
 });
 
 test('Flo and Archie remember only once every product has its team; the others never do', async () => {

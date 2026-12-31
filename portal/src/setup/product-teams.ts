@@ -258,8 +258,9 @@ export function teamId(productId: string): string {
   return id.length <= 64 ? id : `${id.slice(0, 55)}-${createHash('sha256').update(productId).digest('hex').slice(0, 8)}`;
 }
 
+/** The people on the product team, and who added the product: that person starts its first job, also when somebody else leads it. */
 function teamBody(p: Product): { name: string; members: string[]; repositories: string[] } {
-  const people = [...(p.team ?? []).map((m) => m.id), p.pm, p.techLead, p.owner].filter((id): id is string => typeof id === 'string' && /^(user|group):/.test(id));
+  const people = [...p.team.map((m) => m.id), p.owner].filter((id): id is string => typeof id === 'string' && /^(user|group):/.test(id));
   return { name: p.name, members: [...new Set(people)].sort(), repositories: [...p.repos].sort() };
 }
 
