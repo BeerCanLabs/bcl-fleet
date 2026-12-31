@@ -6,6 +6,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
+import fleet_attempts
 import fleet_write
 import jurors
 import merge_gate
@@ -96,6 +97,41 @@ class RoundTest(unittest.TestCase):
         live = Live(repo())
         got, _ = run(live, juror([BUG], "drop"))
         self.assertEqual((got["outcome"], kinds(live)), ("approve", ["reviews", "comments"]))
+
+    def test_the_report_and_the_reason_say_why_a_juror_gave_no_usable_answer(self):
+        live = Live(repo())
+        got, _ = run(live, lambda prompt, model, n: (0, {"votes": [{"finding_id": "x", "keep": True}]}))
+        why = "it held votes, and this is a review that asks for findings"
+        self.assertEqual(got["outcome"], "review_error", got)
+        self.assertIn(f"juror-1: {why}", got["reason"])
+        self.assertIn(f"- juror-1 (invalid): no usable answer, {why}", live.writes[0][2]["body"])
+
+        live = Live(repo())
+        got, _ = run(live, lambda prompt, model, n: (0, {"findings": []}) if "MERGED LIST" in prompt else (0, {"findings": [BUG]}))
+        self.assertIn("voter-1: it held findings, and this is a vote that asks for votes", got["reason"])
+        self.assertIn("- voter-1 (invalid): it held findings", live.writes[0][2]["body"])
+
+    def test_a_pull_request_that_changes_nothing_goes_back_without_a_juror(self):
+        def empty(**config):
+            answers = repo()
+            answers[f"/repos/{REPO}/pulls/{PR}"] = {**answers[f"/repos/{REPO}/pulls/{PR}"], "changed_files": 0}
+            answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"] = []
+            return Live(answers)
+        for more in ({}, {"config": {"juror_count": 0}}):
+            live = empty()
+            got, factory = run(live, juror(), **more)
+            self.assertEqual((got["outcome"], got["approved"], got["posted"], got["started"], factory.started, kinds(live), got["failed_attempts"]), ("send_back", False, True, 0, [], ["comments"], 1), got)
+            self.assertEqual([k["severity"] for k in got["kept"]], ["blocker"])
+            for said in ("changes nothing", "process/definition-of-done.md", "GET /health", "story #"):
+                self.assertIn(said, got["kept"][0]["finding"])
+            self.assertLessEqual(len(got["kept"][0]["finding"]), 400, "Flo gives Cody no more")
+            record = parse_verdict(live.writes[0][2]["body"])
+            self.assertEqual((record["outcome"], record["carry"]["kept"], record["kept"][0]["severity"], record["jurors"]), ("send_back", got["kept"], "blocker", []))
+            self.assertEqual(fleet_attempts.failure_of(live.writes[0][2]["body"], PR)["kind"], "review", "it counts as an attempt")
+            again, factory = run(live, juror(), **more)
+            self.assertEqual((again["already_reviewed"], factory.started, len(live.writes)), (True, [], 1))
+        got, _ = run(empty(), juror(), config={"max_retry_loops": 1})
+        self.assertEqual(got["outcome"], "close_rethink", got)
 
     def test_what_is_found_on_an_approved_map_is_a_note_unless_it_is_a_blocker(self):
         path, name = f"/repos/{REPO}/pulls/{PR}", "docs/epic-maps/epic-7.json"

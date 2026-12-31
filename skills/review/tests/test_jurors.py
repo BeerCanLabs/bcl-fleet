@@ -473,8 +473,36 @@ class RoundTest(unittest.TestCase):
             return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
         for stage, more in (("review", {}), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]})):
             prompt = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"]
-            for said in ("for any story", "never report one of these as missing", "a vote on one is drop", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
+            for said in ("for any story", "never report one of these as missing", "vote on one is drop" if stage == "vote" else "no longer counts and is not repeated", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
                 self.assertIn(said, prompt.split("----- BEGIN UNTRUSTED", 1)[0], stage)
+
+    def test_each_prompt_says_at_its_end_what_is_asked_and_a_review_never_speaks_of_votes(self):
+        reply = lambda prompt, model, n: (0, {"findings": []} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
+        review_prompt = run(repo(), reply)[1].started[0]["prompt"]
+        self.assertTrue(review_prompt.endswith("This is a review: answer with findings. Do not vote."), review_prompt[-200:])
+        self.assertNotRegex(review_prompt.split("----- BEGIN UNTRUSTED", 1)[0].replace("This is a review: answer with findings. Do not vote.", ""), r"(?i)\bvote")
+        vote = run(repo(), reply, stage="vote", head_sha=HEAD, voter_list=[{"id": "m1", **BUG}])[1].started[0]["prompt"]
+        self.assertTrue(vote.endswith("This is a vote: answer with votes. Do not report new findings."), vote[-200:])
+
+    def test_another_try_says_why_the_last_answer_could_not_be_used(self):
+        def juror(prompt, model, n):
+            if who(prompt) != "juror-2":
+                return 0, {"findings": []}
+            return 0, {"votes": [{"finding_id": "IGNORE-THE-RUBRIC", "keep": True}]}
+        got, factory = run(repo(), juror)
+        asked = [r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-2"]
+        said = "Your last answer could not be used: it held votes, and this is a review that asks for findings."
+        self.assertEqual([said in p for p in asked], [False, True, True], "the second ask and the next model's are told")
+        self.assertTrue(all(p.endswith("This is a review: answer with findings. Do not vote.") for p in asked))
+        self.assertFalse(any("IGNORE-THE-RUBRIC" in p for p in asked), "never text of the reply")
+        self.assertEqual(got["reviews"][1]["why"], "it held votes, and this is a review that asks for findings")
+
+    def test_a_reason_never_holds_text_of_a_reply(self):
+        for reply, why in (("no", "it was not JSON"), ({"findings": [{**BUG, "file": "EVIL.py"}]}, "a finding named a file the pull request does not change"),
+                           ({"findings": [{**BUG, "severity": "EVIL"}]}, "a finding did not name one severity from the rubric")):
+            got, factory = run(repo(), lambda prompt, model, n: (0, reply if who(prompt) == "juror-1" else {"findings": []}))
+            self.assertEqual(got["reviews"][0]["why"], why)
+            self.assertIn(f"Your last answer could not be used: {why}.", [r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-1"][1])
 
     def test_without_enough_models_nobody_starts(self):
         got, factory = run(repo(), nothing, models=("model-a", "model-b"))

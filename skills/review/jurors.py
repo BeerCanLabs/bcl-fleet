@@ -28,12 +28,14 @@ from fleet_findings import FindingError, parse_ballot, parse_findings, scope_lat
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_verdict
 from fleet_retry import read_again
-from round_tally import late_hints
+from round_tally import WHY, late_hints
 
 #: Code defaults of process/tunables.md; the agent passes the product's resolved values.
 DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
 #: The factory's runtime cuts a helper's prompt here without saying so (agent-runtime, MAX_USER_CHARS).
 MAX_PROMPT_CHARS = 20_000
+#: Kept free in a prompt for the line that tells a juror why its last answer could not be used.
+AGAIN_CHARS = 300
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
 #: A longer hunk, such as a new file, is cut between lines into hunks of about this size.
@@ -62,8 +64,14 @@ DEPLOYS = """What a product that the fleet deploys needs (process/definition-of-
 - a server that listens on port 8080 on every address (0.0.0.0)
 - GET /health: 200 with JSON where status is "ok", sha is the value of BUILD_SHA and database is "reachable" when the database answers; 503 when it does not
 - the database connection from DB_HOST (also a folder with a socket file), DB_PORT (5432 when not set), DB_NAME, DB_USER and DB_PASSWORD, with the driver it needs, and code that creates the tables the product needs
-Never ask to remove these or to move them to another story. A previous finding that asks for that no longer counts, and a vote on one is drop. How they are made is reviewed like any other code.
+Never ask to remove these or to move them to another story. How they are made is reviewed like any other code.
 You see only what this pull request changes, and not every product deploys. So never report one of these as missing: the deploy checks that."""
+#: Each prompt says it for its own kind only: a review that reads about votes is answered with votes.
+DEPLOYS_REVIEW = "A previous finding that asks for removing these, or for moving them to another story, no longer counts and is not repeated."
+DEPLOYS_VOTE = "A finding that asks for removing these, or for moving them to another story, no longer counts, and a vote on one is drop."
+#: The last words of each prompt.
+THIS_IS_A_REVIEW = "This is a review: answer with findings. Do not vote."
+THIS_IS_A_VOTE = "This is a vote: answer with votes. Do not report new findings."
 
 
 # --- the factory's helper runs --------------------------------------------------------------------------------------
@@ -167,6 +175,32 @@ def _json_of(reply: str):
     raise FindingError("the reply is not JSON")
 
 
+def again(prompt: str, why: str) -> str:
+    """The prompt of another try, saying why the last answer could not be used. Its last line still says what is asked."""
+    if not why:
+        return prompt
+    head, _, last = prompt.rpartition("\n")
+    return f"{head}\nYour last answer could not be used: {why}. Answer again, in the form named below.\n{last}"
+
+
+def why_unusable(error: str, reply) -> str:
+    """The fleet's own sentence for what fleet_findings refused. The error can hold text of the reply, so it is never passed on."""
+    held = reply if isinstance(reply, dict) else {}
+    if error == "reply is not a findings list":
+        return WHY["votes_in_review" if "votes" in held else "no_findings_list"]
+    if error == "vote reply is not a list":
+        return WHY["findings_in_vote" if "findings" in held else "no_votes_list"]
+    for start, key in (("finding_out_of_scope", "scope"), ("vote says", "vote_shape"), ("vote missing", "vote_shape"), ("vote names unknown", "vote_unknown"),
+                       ("ballot ", "vote_count"), ("the reply is not JSON", "not_json")):
+        if error.startswith(start):
+            return WHY[key]
+    for end, key in (("is not an object", "entry"), ("has no single severity", "severity"), ("missing section", "section"), ("the ticket does not have", "section"),
+                     ("missing file", "place"), ("missing line", "place"), ("missing text", "text"), ("is not on a changed file", "file")):
+        if error.endswith(end):
+            return WHY[key]
+    return WHY["other"]
+
+
 def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read_reply, join) -> list[dict]:
     """`count` answers, asked for at the same time. Each slot: ask, ask once more, then the next model.
 
@@ -186,18 +220,23 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
 
     def slot(i: int) -> dict:
         name, model = f"{prefix}-{i + 1}", models[i % len(models)]
-        status, reason = "failed", ""
+        status, reason, why = "failed", "", ""
         done: dict[int, object] = {}
+        #: By part, why the last answer of that part could not be used.
+        refused: dict[int, str] = {}
 
         def one(part: int):
+            reply = None
             try:
-                done[part] = read_reply(name, part, _json_of(ask(name, part, model)))
+                reply = _json_of(ask(name, part, model, refused.pop(part, "")))
+                done[part] = read_reply(name, part, reply)
             except _TimedOut:
-                return "timeout", "no answer in time"
+                return "timeout", "no answer in time", WHY["timeout"]
             except FindingError as err:
-                return "invalid", str(err)
+                refused[part] = why_unusable(str(err), reply)
+                return "invalid", str(err), refused[part]
             except RuntimeError as err:
-                return "failed", str(err)
+                return "failed", str(err), WHY["failed"]
             return None
 
         for attempt in range(3):
@@ -208,8 +247,8 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
                 bad = [b for b in each.map(one, [p for p in range(parts) if p not in done]) if b]
             if not bad:
                 return {"name": name, "status": "replaced" if attempt == 2 else "ok", "value": join([done[p] for p in range(parts)])}
-            status, reason = bad[0]
-        return {"name": name, "status": status, "value": None, "reason": reason[:200]}
+            status, reason, why = bad[0]
+        return {"name": name, "status": status, "value": None, "reason": reason[:200], "why": why}
 
     with ThreadPoolExecutor(max_workers=count) as pool:
         return list(pool.map(slot, range(count)))
@@ -571,16 +610,16 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
-    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, *_part_note(given, fence), *later,
+    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
-                      'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing.'])
+                      'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
 
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, *_part_note(given, fence),
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, *_part_note(given, fence),
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
-                      'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id.'])
+                      'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
 
 # --- one pass -------------------------------------------------------------------------------------------------------
@@ -635,7 +674,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, "outcome": waits, "reason": "Cody's self-check has not passed for this commit (process/self-check.md)."}
     if voting and head_sha != pull["head"]:
         raise GateReadError("head_moved", "the head is not the one the jurors reviewed; start a new round")
-    if config["juror_count"] == 0:
+    if config["juror_count"] == 0 and pull["changed_files"]:
         return {**none, "outcome": "no_jurors", "reason": "review.juror_count is 0: Rev reviews alone."}
     if voting and all(m.get("severity") == "nit" for m in ballot):
         return {**none, "outcome": "no_vote_needed", "reason": "Nothing to vote on: only nits remain, and a nit never blocks."}
@@ -646,6 +685,13 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     attempts = fleet_attempts.run(repo, pr, config["max_retry_loops"])
     if attempts["stopped"]:
         return {**none, "outcome": "story_stopped", "why": attempts["why"], "comment": attempts["comment"]}
+    if not voting and not pull["changed_files"]:
+        # There is nothing to read, so nobody is paid to read it. review_round.py sends it back.
+        reviewer = reviewer_login(settings)
+        last = _last_reviewed(pull, reviewer) if reviewer else None
+        round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
+        return {**none, "outcome": "no_changes", "reason": "The pull request changes nothing against its base, so no juror was asked.",
+                "base": pull["base"], "round": round_no, "prior_send_backs": attempts["failed_attempts"], "story": attempts["story"]}
 
     listed = read_all(f"/repos/{pull['repo']}/pulls/{pull['number']}/files")
     if len(listed) != pull["changed_files"]:
@@ -681,7 +727,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     names = [f"{prefix}-{i + 1}" for i in range(config["juror_count"])]
 
     def fits(some: list[dict], share=(), room: int = 0) -> bool:
-        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99), "voter_list": share})) + room <= MAX_PROMPT_CHARS
+        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": (99, 99), "voter_list": share})) + room + AGAIN_CHARS <= MAX_PROMPT_CHARS
 
     def refuse(why: str) -> dict:
         # Pass 1 was paid for, so a vote that cannot be held is a failed round for the tally to count, not a free refusal.
@@ -734,8 +780,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     started = []
 
-    def ask(name: str, part: int, model: str) -> str:
-        return _ask(helper, model, prompts[name][part], config["juror_timeout_seconds"], lambda: started.append(name))
+    def ask(name: str, part: int, model: str, why: str) -> str:
+        return _ask(helper, model, again(prompts[name][part], why), config["juror_timeout_seconds"], lambda: started.append(name))
 
     began = time.monotonic()
     panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join)
@@ -746,7 +792,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**about, "outcome": "head_moved", "reason": "The head changed while the jurors ran, so their answers are void. Start a new round."}
 
     def entry(m: dict) -> dict:
-        base = {prefix: m["name"], "status": m["status"], "head_sha": pull["head"], **({"reason": m["reason"]} if m.get("reason") else {})}
+        base = {prefix: m["name"], "status": m["status"], "head_sha": pull["head"], **({"reason": m["reason"], "why": m["why"]} if m.get("reason") else {})}
         if voting:
             return {**base, "votes": m["value"] or []}
         found, late = m["value"] or ([], [])
@@ -758,7 +804,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         """The round as the tally can count it: jurors were paid and gave nothing it can use."""
         empty = {"votes": []} if voting else {"findings": [], "late_blockers": []}
         kept = {k: v for k, v in about.items() if k not in ("changed_files", "changed_lines")}
-        return {**kept, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **empty} for e in entries]}
+        return {**kept, "outcome": outcome, "reason": reason, **uncounted(seen, []), key: [{prefix: e[prefix], "status": "invalid", "head_sha": e["head_sha"], **({"why": e["why"]} if "why" in e else {}), **empty} for e in entries]}
 
     if now is None:
         return void("head_unknown", "GitHub could not say whether the head is still the one the jurors read.")

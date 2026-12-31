@@ -13,6 +13,29 @@ from fleet_findings import SEVERITY_RANK
 from fleet_markers import format_marker, one_line, redact, with_marker
 
 
+#: Why a juror's answer could not be used, in the fleet's own words: nothing of a reply is ever in them.
+WHY = {
+    "timeout": "it did not answer in time",
+    "failed": "its run failed",
+    "not_json": "it was not JSON",
+    "votes_in_review": "it held votes, and this is a review that asks for findings",
+    "findings_in_vote": "it held findings, and this is a vote that asks for votes",
+    "no_findings_list": "it held no list of findings",
+    "no_votes_list": "it held no list of votes",
+    "entry": "an entry in its list was not an object",
+    "severity": "a finding did not name one severity from the rubric",
+    "section": "a finding did not name one of the section names",
+    "place": "a finding did not name a file and a line",
+    "text": "a finding had no text",
+    "file": "a finding named a file the pull request does not change",
+    "scope": "a finding below a blocker was about something this round does not review",
+    "vote_shape": "a vote did not hold a finding_id and keep or drop",
+    "vote_unknown": "a vote named a finding that is not in the list",
+    "vote_count": "it did not hold exactly one vote for every finding id",
+    "other": "it could not be read",
+}
+
+
 class MergeInvalid(ValueError):
     pass
 
@@ -288,10 +311,14 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
     if head["outcome"] in ("close_rethink", "review_error") and head["send_backs"] >= head["max_retry_loops"]:
         lines.append(stops or STORY_STOPS)
     lines += ["", "### Pass 1 reviews", ""]
+    if not reviews and merged:
+        lines.append("No juror was asked.")
     for r in reviews:
-        lines.append(f"- {r['juror']} ({r['status']}): {len(r['findings'])} finding(s)")
+        lines.append(f"- {r['juror']} ({r['status']}): " + (f"no usable answer, {r['why']}" if r.get("why") else f"{len(r['findings'])} finding(s)"))
         # Too long for one result: the words are in the merged list below, so here only the place.
         lines += [f"  - {f['severity']} {one_line(_place(f)) if head.get('short') else _line(f)}" for f in r["findings"]]
+    if silent := [b for b in ballots if b.get("why")]:
+        lines += ["", "### Pass 2 voters without a usable ballot", "", *(f"- {b['voter']} ({b['status']}): {b['why']}" for b in silent)]
     if head["kind"] == "no_findings":
         lines += ["", "All juror reviews found nothing. No vote ran."]
     elif listed := [m for m in merged if not m.get("late") or "open_question" in m or (late_all is None and any(v["finding_id"] == m["id"] for b in ballots for v in b["votes"]))]:
