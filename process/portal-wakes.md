@@ -2,7 +2,7 @@
 <!-- rule-for: none -->
 # What the fleet's own programs start an agent with
 
-The Product Portal, a product's CI/CD job and Flo's own tool start an agent with one plain sentence and the data. What to do with it is here,
+The Product Portal, a product's CI/CD job and the fleet's tools start an agent with one plain sentence and the data. What to do with it is here,
 one section for each `event.type`. `rules_sheet` gives an agent its section in the first answer when it names the event.
 A run has only a few steps, so tools that do not wait for each other are called together, in one step.
 
