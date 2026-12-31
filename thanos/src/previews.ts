@@ -131,7 +131,7 @@ async function pullBuildImage(env: EnvironmentRecord, region: string, pr: number
     const digest = said.startsWith(image + '@') ? said.slice(image.length + 1) : x.results?.images?.find((i) => i.name === `${image}:${sha}`)?.digest;
     if (digest && /^sha256:[0-9a-f]{64}$/.test(digest)) return `${image}@${digest}`;
   }
-  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet; one from a fork gets none`);
+  throw new NotNow(`there is no finished build of ${sha.slice(0, 12)} for pull request #${pr} yet. One from a fork gets none, and one last pushed before ${name} was made needs a new commit`);
 }
 
 /** The version gets no preview now, and nothing is wrong: it is not built yet, every place is taken, or it is not wanted any more. */

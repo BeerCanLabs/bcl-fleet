@@ -460,7 +460,8 @@ the first story. Every check has to be green before the fleet merges, so on both
   request under `waiting`. On AWS both say that the image store has no build of it.
 
 A job made by an earlier version fails on such a version until `cicd --create` runs again. A check that failed before stays red: the
-build has to be run again, or the pull request needs a new commit.
+build has to be run again, or the pull request needs a new commit. On Google Cloud so does every pull request that was last pushed
+before `cicd --create` made the branch trigger, when it still needs a check or a preview: only builds of that trigger count.
 
 To renew a pinned image or program, change its digest or checksum in `thanos/src/cicd.ts` (the registry's
 `Docker-Content-Digest` for a tag; the publisher's checksum file for a download), then run `cicd --create` for each

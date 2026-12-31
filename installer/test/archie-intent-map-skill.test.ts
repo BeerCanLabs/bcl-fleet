@@ -181,6 +181,13 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
     'assert intent_map.render({"map": epic}, {}).startswith("<!DOCTYPE html>")',
     'assert intent_map.render({"map": init}, {}).startswith("<!DOCTYPE html>")',
     'assert "Intent Map" in intent_map.instructions({}, {})',
+    // A map approved before the rule for titles: refused as a new map, only warned of as the approved one.
+    'old = {**json.load(open("examples/complete-handoff.json")), "handoff": "v1"}',
+    'old["epic"]["title"] = "Send every order event to the merchant within a minute of the order"',
+    'state = lambda s: json.loads(intent_map.validate({"map": {**old, "approval": {**(old.get("approval") or {}), "state": s}}}, {}))',
+    'assert [e[:10] for e in state("proposed")["errors"]] == ["epic.title"] * 2, state("proposed")',
+    'assert not any("epic.title" in e for e in state("approved")["errors"]), state("approved")',
+    'assert sum("leave the title as it is" in w for w in state("approved")["warnings"]) == 2, state("approved")',
     'print("ok")',
   ].join('\n')], { cwd: x, encoding: 'utf8' });
   assert.equal(check.trim(), 'ok');

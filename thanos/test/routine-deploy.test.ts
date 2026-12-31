@@ -75,8 +75,8 @@ after(() => { factory.close(); app.close(); });
 
 const sh = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-/** `none`: never had a Dockerfile; `deleted`: had one; `unread`: has none, and its history cannot be read. */
-type Repo = 'dockerfile' | 'none' | 'deleted' | 'unread';
+/** `none`: never had a Dockerfile; `deleted`: had one; `merged-away`: a branch added one and its merge left it out; `unread`: has none, and its history cannot be read. */
+type Repo = 'dockerfile' | 'none' | 'deleted' | 'merged-away' | 'unread';
 function checkout(dir: string, repo: Repo): void {
   if (repo === 'dockerfile') return writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n');
   if (repo === 'unread') return;
@@ -84,6 +84,9 @@ function checkout(dir: string, repo: Repo): void {
   git('init', '-q');
   if (repo === 'deleted') { writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n'); git('add', 'Dockerfile'); git('commit', '-qm', 'one'); git('rm', '-q', 'Dockerfile'); }
   git('commit', '-q', '--allow-empty', '-m', 'the map');
+  if (repo !== 'merged-away') return;
+  git('checkout', '-qb', 'story'); writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n'); git('add', 'Dockerfile'); git('commit', '-qm', 'one');
+  git('checkout', '-q', '-'); git('merge', '-q', '--no-ff', '--no-commit', 'story'); git('rm', '-qf', 'Dockerfile'); git('commit', '-qm', 'merge');
 }
 
 /** A machine for one job: stand-in programs, the packed deploy tool, and what the state bucket holds. */
@@ -294,9 +297,11 @@ for (const cloud of ['aws', 'gcp'] as const) {
       assert.deepEqual([r.ran, r.output], [[], cloud === 'aws' ? '' : 'no-dockerfile\n']);
     }
     for (const fail of ['"docker build"*', cloud === 'aws' ? '"docker save"*' : '"docker push"*']) assert.notEqual((await pullBuild(cloud, 'dockerfile', fail)).code, 0, fail);
-    const deleted = await pullBuild(cloud, 'deleted');
-    assert.notEqual(deleted.code, 0);
-    assert.match(deleted.out, /The Dockerfile was deleted/);
+    for (const repo of ['deleted', 'merged-away'] as const) {
+      const gone = await pullBuild(cloud, repo);
+      assert.notEqual(gone.code, 0, repo);
+      assert.match(gone.out, /The Dockerfile was deleted/);
+    }
   });
 }
 

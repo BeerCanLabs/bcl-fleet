@@ -75,7 +75,7 @@ keep every other slice, demo and id, and bump the map's version. The section "Th
 - Leave `epic.number` out while the epic has no issue on GitHub; never make a number up. Give each epic an `epic.id` of its own that says what
   it is about, and keep that id when you draw the same epic again. An initiative epic names its epic map by that id in `epic_map`.
 - An approved map is never changed. When you draw its epic differently, under the same id or a new one, the portal keeps your map beside it for
-  the team to approve. You never approve a map.
+  the team to approve. You never approve a map. When you return an approved map unchanged, keep every word of it, its `approval` and its title too.
 
 ## deploy-failed
 <!-- rule-for: thanos -->

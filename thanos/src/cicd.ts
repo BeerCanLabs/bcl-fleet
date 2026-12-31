@@ -40,7 +40,8 @@ const buildOrNothing = (build: string, none: string) => `if ${HAS_DOCKERFILE}; t
   ${build} || exit 1
 else
   if { GIT_TERMINAL_PROMPT=0 git fetch -q --unshallow || test "$(git rev-parse --is-shallow-repository)" = false; } 2> /dev/null; then
-    test -z "$(git log -1 --format=%h -- Dockerfile dockerfile)" || { echo "The Dockerfile was deleted, so this version cannot be built."; exit 1; }
+    had="$(git log -1 --full-history -m --format=%h -- Dockerfile dockerfile)" || { echo "The history could not be searched for a Dockerfile."; exit 1; }
+    test -z "$had" || { echo "The Dockerfile was deleted, so this version cannot be built."; exit 1; }
   else
     echo "The history could not be read, so it is not known whether an earlier version had a Dockerfile."
   fi
