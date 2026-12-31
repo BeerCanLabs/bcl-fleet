@@ -38,6 +38,19 @@ test('a brand-new product keeps its claimed repo across a restart', async () => 
   assert.deepEqual(await b.productForRepo('example-org/new-site'), { productId: 'new-site' });
 });
 
+test('a repo is registered for an admin only when the product asked for it and no other product has it, and it is kept', async () => {
+  const d = dir();
+  const a = new FileProductRegistry(d);
+  await a.register(ok);
+  await a.register({ ...ok, name: 'Other', repos: ['example-org/other'] });
+  await assert.rejects(a.claimAdminRepo('pantry-list', 'example-org/api'), /did not ask/);
+  await a.recordRepo('pantry-list', { reposToProve: ['example-org/api', 'example-org/other'] });
+  await a.claimAdminRepo('pantry-list', 'example-org/api');
+  await assert.rejects(a.claimAdminRepo('pantry-list', 'example-org/other'), /already claimed/);
+  const p = await new FileProductRegistry(d).get('pantry-list');
+  assert.deepEqual([p?.repos, p?.reposToProve], [['example-org/pantry-list', 'example-org/api'], ['example-org/other']]);
+});
+
 test('no file yet means no registered products', async () => {
   const r = new FileProductRegistry(dir());
   assert.deepEqual(await r.list(), []);

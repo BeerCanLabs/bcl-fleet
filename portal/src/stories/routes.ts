@@ -49,6 +49,16 @@ export function storyKey(raw: unknown, repos: string[]): string | null {
   return repos.length === 1 ? m[2]! : `${repo}#${m[2]}`;
 }
 
+/**
+ * The name a story is kept under. One in the product's main repo keeps its bare number when the product gets another repo,
+ * so what is kept about it is still found, and an agent may name it as it was told.
+ */
+export function keptStory(raw: unknown, repos: string[]): string | null {
+  const key = storyKey(raw, repos) ?? storyKey(raw, repos.slice(0, 1));
+  const main = `${repos[0]}#`;
+  return key?.startsWith(main) ? key.slice(main.length) : key;
+}
+
 interface Place { story: string; map: string; demo: string; ready: boolean }
 
 function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; finished: string[]; places: Place[] } | string {
@@ -60,14 +70,14 @@ function readStories(raw: unknown, repos: string[]): { stories: PlannedStory[]; 
   for (const [i, item] of raw.entries()) {
     const at = `stories[${i}]`;
     if (!isObject(item)) return `${at} must be an object`;
-    const story = storyKey(item.story, repos);
+    const story = keptStory(item.story, repos);
     if (!story) return `${at}.story must be the number of a story issue in this product${repos.length > 1 ? ', written owner/name#number' : ''}`;
     if (seen.has(story)) return `${at}: ${storyName(story)} is listed twice`;
     seen.add(story);
     if (item.done !== undefined && typeof item.done !== 'boolean') return `${at}.done must be true or false`;
     const needs = item.depends_on ?? [];
     if (!Array.isArray(needs) || needs.length > MAX_STORIES) return `${at}.depends_on must be a list of stories`;
-    const dependsOn = needs.map((d) => storyKey(d, repos));
+    const dependsOn = needs.map((d) => keptStory(d, repos));
     if (dependsOn.some((d) => d === null)) return `${at}.depends_on names something that is not a story of this product`;
     if (dependsOn.includes(story)) return `${at}: ${storyName(story)} cannot depend on itself`;
     if ((item.map === undefined) !== (item.demo === undefined)) return `${at} must name both map and demo, or neither`;
@@ -138,7 +148,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     let ended: { story: string; run: string } | undefined;
     if (input.ended !== undefined) {
       const e = isObject(input.ended) ? input.ended : {};
-      const story = storyKey(e.story, repos);
+      const story = keptStory(e.story, repos);
       if (!story || typeof e.run !== 'string' || !RUN_ID.test(e.run)) return invalid('ended must have the story and the run of Cody that ended');
       ended = { story, run: e.run };
       await req.ranFor?.(e.run, story);
@@ -179,7 +189,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   if (req.method === 'POST' && action === 'next-round') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
-    const story = storyKey(input.story, repos);
+    const story = keptStory(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     if (typeof input.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(input.head_sha)) return invalid('head_sha must be the full commit id of the pull request head that was sent back');
     let budget: PhaseBudget | undefined;
@@ -206,7 +216,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
 
   if (req.method === 'POST' && action === 'release') {
     const input = await req.body();
-    const story = storyKey(isObject(input) ? input.story : null, repos);
+    const story = keptStory(isObject(input) ? input.story : null, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     if (!(await board.release(productId, story))) return { status: 409, body: { error: 'story_done', errors: [`${storyName(story)} is done, so it has no place to give back`] } };
     keepNote(() => store.wait(productId, story, null));
@@ -225,7 +235,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   if (req.method === 'POST' && action === 'finish') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
-    const story = storyKey(input.story, repos);
+    const story = keptStory(input.story, repos);
     if (!story) return invalid('story must be the number of a story issue in this product');
     const { outcome } = input;
     if (outcome === 'lost') {
@@ -259,7 +269,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
 
   if (req.method === 'POST' && action === 'waiting') {
     const input = await req.body();
-    const story = storyKey(isObject(input) ? input.story : null, repos);
+    const story = keptStory(isObject(input) ? input.story : null, repos);
     if (!isObject(input) || !story) return invalid('story must be the number of a story issue in this product');
     if (input.on === null) store.wait(productId, story, null);
     else {
@@ -306,7 +316,7 @@ export function runPlace(product: { repos: string[] }, input: FinishedRunInput):
   const errors: string[] = [];
   if (typeof input.runId !== 'string' || !RUN_ID.test(input.runId)) errors.push('runId is required');
   if (input.agent !== undefined && !(COST_AGENTS as readonly unknown[]).includes(input.agent)) errors.push(`agent must be one of ${COST_AGENTS.join(', ')}`);
-  const story = input.story === undefined ? undefined : storyKey(input.story, product.repos);
+  const story = input.story === undefined ? undefined : keptStory(input.story, product.repos);
   if (story === null) errors.push('story must be the number of a story issue in this product');
   for (const field of ['phase', 'round'] as const) {
     if (input[field] !== undefined && (!Number.isSafeInteger(input[field]) || (input[field] as number) < 1)) errors.push(`${field} must be a whole number of at least 1`);

@@ -15,7 +15,7 @@ import { KeptFileError } from '../src/kept-file.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FileStoryBoard, StoryBoard } from '../src/stories/board.ts';
 import { planStories } from '../src/stories/plan.ts';
-import { storyKey } from '../src/stories/routes.ts';
+import { keptStory, storyKey } from '../src/stories/routes.ts';
 import { StandInFactory } from './helpers/stand-in-factory.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
 
@@ -302,6 +302,12 @@ test('one story has one name; with several repos the repo is part of it', () => 
   for (const raw of [12, '12', '#12', 'acme/shop#12', 'Acme/Shop#12']) assert.equal(storyKey(raw, ['acme/shop']), '12', String(raw));
   assert.equal(storyKey('acme/api#12', ['acme/shop', 'acme/api']), 'acme/api#12');
   for (const raw of [12, 'acme/web#12', 0, -1, 1.5, '012', null, {}]) assert.equal(storyKey(raw, ['acme/shop', 'acme/api']), null, String(raw));
+});
+
+test('a story of the main repo keeps its name when the product gets another repo', () => {
+  for (const repos of [['acme/shop'], ['acme/shop', 'acme/api']]) for (const raw of [12, '#12', 'Acme/Shop#12']) assert.equal(keptStory(raw, repos), '12', String(raw));
+  assert.equal(keptStory('acme/api#12', ['acme/shop', 'acme/api']), 'acme/api#12');
+  for (const raw of ['acme/web#12', 0, null]) assert.equal(keptStory(raw, ['acme/shop', 'acme/api']), null, String(raw));
 });
 
 test('the plan keeps the order it was given and names every open dependency', () => {

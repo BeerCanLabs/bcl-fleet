@@ -452,7 +452,8 @@ export class FactoryFlowRunner implements FlowRunner {
       return run;
     }
     // An existing product's repo is shown to be the team's before anything else happens with it.
-    const asked = onboarding ? undefined : p.reposToProve?.[0];
+    // One that is still open does not hold up the repos the product has.
+    const asked = onboarding || (p.repos.length && !input.proveOwnership) ? undefined : p.reposToProve?.[0];
     const repo = onboarding ? onboarding.repo : asked ?? p.branchProtectionYes?.repo ?? '';
     // A new code comes before an earlier proof, which may no longer hold on GitHub.
     const code = input.proveOwnership ? this.ownership.open(p.productId, repo, by) : undefined;

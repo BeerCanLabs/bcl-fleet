@@ -448,6 +448,23 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return structuredClone(next);
   }
 
+  /** Registers a repo the team asked for, because GitHub said that the person who signed in is an admin of it (docs/github-repo-setup.md). */
+  async claimAdminRepo(productId: string, repo: string): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const same = (r: string) => r.toLowerCase() === repo.toLowerCase();
+    if (!current.reposToProve?.some(same)) throw new RegistrationError([`product ${productId} did not ask for the repo ${repo}`]);
+    const owner = await this.productForRepo(repo);
+    if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by another product`]);
+    const left = current.reposToProve.filter((r) => !same(r));
+    const next: Product = { ...current, repos: [...current.repos.filter((r) => !same(r)), repo] };
+    if (left.length) next.reposToProve = left;
+    else delete next.reposToProve;
+    this.products.set(productId, next);
+    this.byRepo.set(repo.toLowerCase(), productId);
+    return structuredClone(next);
+  }
+
   /** Claims the repo Flo created for a saved brand-new product. */
   async claimRepo(productId: string, repo: string): Promise<Product> {
     assertNoSecrets({ repo });
@@ -456,6 +473,8 @@ export class InMemoryProductRegistry implements ProductRegistry {
     if (!REPO_RE.test(repo)) throw new RegistrationError([`repo "${repo}" must be owner/name`]);
     const owner = await this.productForRepo(repo);
     if (owner && owner.productId !== productId) throw new RegistrationError([`repo ${repo} is already claimed by ${owner.productId}`]);
+    // Flo is started again on a product that has more repos meanwhile: they stay.
+    if (current.repos.some((r) => r.toLowerCase() === repo.toLowerCase())) return structuredClone(current);
     const next: Product = { ...current, repos: [repo] };
     this.products.set(productId, next);
     for (const r of current.repos) if (this.byRepo.get(r.toLowerCase()) === productId) this.byRepo.delete(r.toLowerCase());
@@ -640,6 +659,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async claimProvenRepo(productId: string, repo: string, proof: RepoOwnershipRecord): Promise<Product> {
     return this.change(() => super.claimProvenRepo(productId, repo, proof));
+  }
+
+  override async claimAdminRepo(productId: string, repo: string): Promise<Product> {
+    return this.change(() => super.claimAdminRepo(productId, repo));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {
