@@ -12,7 +12,7 @@ scope:
   in: ["<item>"]
   out: ["<item>"]
 stories: []                 # issue refs, each meeting the story DoR on its own; same list as the epic map
-epic_map: "docs/epic-maps/epic-<number>.yaml"   # data file Archie writes; see epic-map.md
+epic_map: "docs/epic-maps/epic-<number>.json"   # the map the team approved in the portal; .yaml for an older one (epic-map.md)
 # draft_architecture_check: "<DRAFT check and gaps; required only when the DRAFT add-on is on>"
 lenses:
   product: "<why this epic, why now>"

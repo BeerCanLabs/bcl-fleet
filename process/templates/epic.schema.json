@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/BeerCanLabs/bcl-fleet/process/templates/epic.schema.json",
+  "$id": "bcl-fleet/process/templates/epic",
   "title": "Epic (Definition of Ready header)",
   "type": "object",
   "required": [
@@ -64,7 +64,7 @@
     "epic_map": {
       "type": "string",
       "minLength": 5,
-      "description": "Path of the epic map data file, e.g. docs/epic-maps/epic-<number>.yaml"
+      "description": "Path of the epic map data file, docs/epic-maps/epic-<number>.json, or .yaml for a map in the old format"
     },
     "draft_architecture_check": {
       "type": "string",

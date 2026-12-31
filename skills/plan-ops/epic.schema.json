@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bcl-fleet/process/templates/epic",
+  "title": "Epic (Definition of Ready header)",
+  "type": "object",
+  "required": [
+    "kind",
+    "template",
+    "version",
+    "number",
+    "product",
+    "title",
+    "outcome",
+    "success_measure",
+    "scope",
+    "stories",
+    "epic_map",
+    "lenses"
+  ],
+  "properties": {
+    "kind": {
+      "const": "epic"
+    },
+    "template": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "product": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3
+    },
+    "outcome": {
+      "type": "string",
+      "minLength": 10
+    },
+    "success_measure": {
+      "type": "string",
+      "minLength": 5
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "in",
+        "out"
+      ]
+    },
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "epic_map": {
+      "type": "string",
+      "minLength": 5,
+      "description": "Path of the epic map data file, docs/epic-maps/epic-<number>.json, or .yaml for a map in the old format"
+    },
+    "draft_architecture_check": {
+      "type": "string",
+      "minLength": 5,
+      "description": "Required only when the DRAFT add-on is on: the architecture check against DRAFT, with gaps listed."
+    },
+    "lenses": {
+      "type": "object",
+      "required": [
+        "product"
+      ],
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 3
+        }
+      }
+    },
+    "signatures": {
+      "type": "array"
+    }
+  },
+  "description": "YAML front matter of an epic. The epic is Ready only with an approved epic map (process/epic-map.md)."
+}
