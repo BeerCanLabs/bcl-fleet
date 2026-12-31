@@ -419,6 +419,7 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
 
 - `schemas/epic-map-v3.schema.json`: `intervention` is any text and `observable` has no fixed length, because the skill's own validator
   accepts both.
+- `render/html.py`: no backslash inside an f-string's braces, which Python before 3.12 does not take.
 - `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
   length limit is enforced.
 - `render/html.py`: in the map data in the page every `<` is escaped, so no text in a map can end the script it stands in. (The skill itself

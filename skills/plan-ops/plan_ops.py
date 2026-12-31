@@ -314,7 +314,8 @@ def _checked_stories(stories: list[dict], demos: dict, old: dict, place: dict) -
                 continue
             others = [k for k in by_demo.get(own, []) if not _demo_for(k, demos)]
             if others and key == own:
-                wrong.append(f"{at}: the demo has a story already, {', '.join(f'{k} (#{int(old[k]["number"])})' for k in others)}. Use that key for it, or {own}-2 for a further story")
+                there = ", ".join(f"{k} (#{int(old[k]['number'])})" for k in others)
+                wrong.append(f"{at}: the demo has a story already, {there}. Use that key for it, or {own}-2 for a further story")
         if demo not in demos or (key not in old and demo != own):
             wrong.append(f"{at}.demo: {demo if demo not in demos else 'the key names another demo'}; the demos are {', '.join(demos)}")
             continue
