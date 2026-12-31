@@ -468,6 +468,14 @@ class RoundTest(unittest.TestCase):
         added[f"/repos/{REPO}/contents/src/a.py?ref={HEAD}"] = {"encoding": "none", "content": ""}
         self.assertEqual(run(added, nothing)[0]["outcome"], "needs_split")
 
+    def test_what_a_deploy_needs_is_in_scope_of_every_story(self):
+        def finds(prompt, model, n):
+            return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
+        for stage, more in (("review", {}), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]})):
+            prompt = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"]
+            for said in ("for any story", "never report one of these as missing", "a vote on one is drop", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
+                self.assertIn(said, prompt.split("----- BEGIN UNTRUSTED", 1)[0], stage)
+
     def test_without_enough_models_nobody_starts(self):
         got, factory = run(repo(), nothing, models=("model-a", "model-b"))
         self.assertEqual((got["error"], factory.started), ("juror_models_missing", []))

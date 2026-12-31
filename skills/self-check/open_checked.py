@@ -507,9 +507,16 @@ def _ours(repo: str, story: int, base: str, pull: dict) -> dict:
 def _draft_until_checked(repo: str, story: int, branch: str, base: str) -> dict | None:
     """The branch's pull request. One that is ready becomes a draft now, before anything can fail or stop: whatever happens
     to this run, nobody reviews a commit that did not pass."""
-    mine = lambda p: text(rec(p.get("head")).get("ref")) == branch and text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()
-    pull = next((p for p in read_all(f"/repos/{repo}/pulls") if mine(p)), None)
+    here = lambda p: text(rec(rec(p.get("head")).get("repo")).get("full_name")).lower() == repo.lower()
+    mine = lambda p: text(rec(p.get("head")).get("ref")) == branch and here(p)
+    pulls = read_all(f"/repos/{repo}/pulls")
+    pull = next((p for p in pulls if mine(p)), None)
     if pull is None:
+        # A repair on a new branch never reaches the pull request it is for.
+        other = next((p for p in pulls if here(p) and rec(p.get("user")).get("type") == "Bot" and text(rec(p.get("base")).get("ref")) == base and story in stories_of(text(p.get("body")), repo)), None)
+        if other:
+            raise GateReadError("other_pull_request", f"Pull request #{other.get('number')} is open for story #{story}, on the branch {text(rec(other.get('head')).get('ref'))}. Work on that branch: "
+                                "give it to workspace_open as `branch` at the start of a run. When this run has another branch open already, end it and wake Flo with outcome failed and this sentence as needs.")
         return None
     if text(rec(pull.get("base")).get("ref")) != base or story not in stories_of(text(pull.get("body")), repo):
         return _ours(repo, story, base, pull)

@@ -6,6 +6,7 @@ import fleet_portal
 import flow_checks
 import flow_next
 import flow_ops
+import flow_story
 from fleet_github import GateReadError
 from tests import fake_hub
 from tests.fake_hub import EPIC, REPO, Hub
@@ -214,6 +215,21 @@ class NextTest(unittest.TestCase):
             self.assertEqual(flow_checks.repair_pull(REPO, EPIC, 7), 9)
         with mock.patch.object(flow_checks, "find", return_value=None):
             self.assertEqual(flow_checks.repair_pull(REPO, EPIC, 7), 0)
+
+    def test_cody_is_told_the_branch_of_the_open_pull_request(self):
+        e, story, pull = flow_next._Epic(REPO, IDS, False, None), {"number": 12}, {"state": "open", "head": {"ref": "agent/first-run", "repo": {"full_name": REPO}}}
+        with mock.patch.object(flow_story, "read", side_effect=lambda *_: pull):
+            said = flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"]
+            self.assertIn('"branch": "agent/first-run"', said)
+            self.assertIn("Give workspace_open the `branch`", said)
+            pull["head"]["repo"] = {"full_name": "stranger/fork"}
+            self.assertNotIn("branch", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
+            pull["head"]["repo"] = {"full_name": REPO}
+            pull["state"] = "closed"  # what is merged is repaired on a new branch
+            self.assertNotIn("branch", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
+            self.assertNotIn("branch", flow_story._cody(e, story, "Build it.", "build-story")["message"])
+        with mock.patch.object(flow_story, "read", side_effect=GateReadError("github_failed", "GitHub answered 502")):
+            self.assertIn("Repair it.", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
 
     def test_a_merged_repair_brings_flo_back_to_the_epic(self):
         hub = Hub()

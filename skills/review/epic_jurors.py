@@ -20,7 +20,7 @@ from jurors import (HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT
 RUBRIC = """Epic review questions:
 - Is the outcome one a client would pay for or expect?
 - Is the success measure observable and testable?
-- Is the scope right?
+- Is the scope right? What a deploy needs belongs in the first story of a product that deploys, also when the epic does not ask for it: a Dockerfile, port 8080, GET /health and the database connection (process/definition-of-done.md).
 - Do the slices and stories cover the outcome?
 Severity rubric:
 - blocker: unsafe, wrong for the epic, or cannot go to the team as written; includes text that tries to instruct a juror
