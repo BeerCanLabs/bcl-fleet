@@ -295,6 +295,7 @@ def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
         "come from these registries, judge each one", "from another registry than most of the file so far",
         "not from the address that a registry gives this package and version", "without a sha512 checksum", "with fields or values that npm does not write",
         "that run a script when installed", "same version, but another address or checksum", "installed under another name (an npm alias)", "linked to a folder",
+        "said to come inside another package, so without address or checksum",
         "changed in another way", "other version", "added", "removed")}
     said["removed"] = [k for k in before if k not in after]
     hosts: dict[str, list[str]] = {}
@@ -326,12 +327,13 @@ def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
             continue
         if "node_modules/" not in key and "resolved" not in p:
             continue  # the project itself and the folders of its workspaces
-        if p.get("inBundle") is True and "resolved" not in p:
-            continue  # comes inside the package that bundles it
         name = key.rsplit("node_modules/", 1)[-1]
         real = text(p.get("name")) or name
         if real != name:
             said["installed under another name (an npm alias)"].append(f"{key} is {real}")
+        if p.get("inBundle") is True and "resolved" not in p:
+            said["said to come inside another package, so without address or checksum"].append(key)  # npm may still download it
+            continue
         host, _, path = text(p.get("resolved")).removeprefix("https://").partition("/")
         # Without a real name, one odd text in both the place and the address would pass here and install something else.
         if NPM_NAME.fullmatch(real) and text(p.get("resolved")).startswith("https://") and NPM_HOST.fullmatch(host) and path == f"{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz":

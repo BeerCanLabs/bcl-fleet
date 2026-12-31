@@ -363,15 +363,17 @@ class RoundTest(unittest.TestCase):
 
     def test_nothing_unusual_in_a_lock_file_is_left_unsaid(self):
         own, checksum, odd = "not from the address that a registry gives this package and version (1", "without a sha512 checksum (1", "with fields or values that npm does not write (1"
+        inside = "said to come inside another package, so without address or checksum (1"
         cases = (
             (self.package("a", resolved="https://evil.example/a.tgz", inBundle=True), {own}), (self.package("a", resolved="https://[x/y.tgz"), {own}),
             (self.package("a", resolved="local.tgz"), {own}), (self.package("a", resolved=f"{self.NPM}/b/-/b-1.0.0.tgz"), {own}), ({"version": "1.0.0", "integrity": self.SUM}, {own}),
             (self.package("a", resolved=f"{self.NPM}/a/-/../../evil/-/evil-1.0.0.tgz"), {own}), (self.package("a", resolved=f"{self.NPM}/a/-/a-0.0.1.tgz"), {own}),
-            ({**self.package("a", link=False), "resolved": "https://evil.example/a.tgz"}, {own, odd}), ({"version": "https://evil.example/a.tgz", "inBundle": True}, {odd}),
+            ({**self.package("a", link=False), "resolved": "https://evil.example/a.tgz"}, {own, odd}), ({"version": "https://evil.example/a.tgz", "inBundle": True}, {odd, inside}),
             (self.package("a", "1.0.0-rc.1"), set()),
             (self.package("a", integrity="zz"), {checksum}), (self.package("a", integrity="sha1-abc="), {checksum}), (self.package("a", scripts={"postinstall": "x"}), {odd}),
             (self.package("a", hasInstallScript=True), {"that run a script when installed (1"}), ({"resolved": "vendor/a", "link": True}, {"linked to a folder (1"}),
-            ({**self.package("b"), "name": "b"}, {"installed under another name (an npm alias) (1"}), ({"version": "1.0.0", "inBundle": True}, set()), (self.package("a"), set()))
+            ({**self.package("b"), "name": "b"}, {"installed under another name (an npm alias) (1"}), ({"version": "1.0.0", "inBundle": True}, {inside}),
+            ({"version": "1.0.0", "name": "evil", "inBundle": True}, {inside, "installed under another name (an npm alias) (1"}), (self.package("a"), set()))
         for entry, expected in cases:
             self.assertEqual(set(self.usual({}, {"node_modules/a": entry})) - {"added (1"}, expected, entry)
 
