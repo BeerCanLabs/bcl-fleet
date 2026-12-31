@@ -35,6 +35,12 @@ export interface SessionStore {
   delete(id: string): void;
   /** Records that the person used the session, which starts its idle time again. */
   touch?(id: string): void;
+  /** As `get`, for the person's browser: a session that only their AI still uses has ended there. */
+  forBrowser?(id: string): PortalSession | null;
+  /** Keeps a session past its idle time until then, for the person's AI (ai-access.ts); 0 lets go. Never past its longest time. */
+  hold?(id: string, until: number): void;
+  /** When the session ends whatever anyone does. */
+  endsAt?(id: string): number;
 }
 
 export interface SessionLimits {
@@ -72,7 +78,7 @@ export function sessionLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): Sess
 }
 
 export class MemorySessionStore implements SessionStore {
-  private sessions = new Map<string, { session: PortalSession; startedAt: number; usedAt: number }>();
+  private sessions = new Map<string, { session: PortalSession; startedAt: number; usedAt: number; heldUntil?: number }>();
   private readonly limits: SessionLimits;
   private readonly now: () => number;
   private sweptAt = 0;
@@ -87,9 +93,11 @@ export class MemorySessionStore implements SessionStore {
 
   get size(): number { return this.sessions.size; }
 
-  private ended(entry: { startedAt: number; usedAt: number }): boolean {
+  private idle(entry: { usedAt: number }): boolean { return this.now() - entry.usedAt >= this.limits.idleMs; }
+
+  private ended(entry: { startedAt: number; usedAt: number; heldUntil?: number }): boolean {
     const now = this.now();
-    return now - entry.usedAt >= this.limits.idleMs || now - entry.startedAt >= this.limits.absoluteMs;
+    return (this.idle(entry) && now >= (entry.heldUntil ?? 0)) || now - entry.startedAt >= this.limits.absoluteMs;
   }
 
   private end(id: string): void {
@@ -128,9 +136,24 @@ export class MemorySessionStore implements SessionStore {
     return entry.session;
   }
 
+  forBrowser(id: string): PortalSession | null {
+    const session = this.get(id);
+    return session && !this.idle(this.sessions.get(id)!) ? session : null;
+  }
+
   touch(id: string): void {
     const entry = this.sessions.get(id);
-    if (entry && !this.ended(entry)) entry.usedAt = this.now();
+    if (entry && !this.ended(entry) && !this.idle(entry)) entry.usedAt = this.now();
+  }
+
+  hold(id: string, until: number): void {
+    const entry = this.sessions.get(id);
+    if (entry) entry.heldUntil = until;
+  }
+
+  endsAt(id: string): number {
+    const entry = this.sessions.get(id);
+    return entry ? entry.startedAt + this.limits.absoluteMs : 0;
   }
 
   delete(id: string): void {
@@ -156,10 +179,18 @@ export function cookieValue(req: IncomingMessage, name: string): string | null {
   return null;
 }
 
+/** Requests of a person's AI, with the session it acts under. */
+const aiSessions = new WeakMap<IncomingMessage, string>();
+
+/** This request is the AI's of the person with this session. A cookie on it does not count. */
+export function actUnder(req: IncomingMessage, sessionId: string): void { aiSessions.set(req, sessionId); }
+
 export function sessionFromRequest(store: SessionStore, req: IncomingMessage): PortalSession | null {
+  const under = aiSessions.get(req);
+  if (under !== undefined) return store.get(under);
   const id = cookieValue(req, SESSION_COOKIE);
   if (!id) return null;
-  return store.get(id);
+  return store.forBrowser ? store.forBrowser(id) : store.get(id);
 }
 
 export function sessionCookie(id: string, secure = false): string {

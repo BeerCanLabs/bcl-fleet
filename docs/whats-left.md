@@ -1,0 +1,95 @@
+# What is left
+
+One list says what still has to be done before the fleet works, and one says it for a product. Each step has its state, who
+does it, and the exact call, or the link with what to click there. The portal's own pages and a person's AI read the same
+list, so they cannot say different things. It is worked out each time it is asked; nothing is ticked off by hand.
+
+- `GET /api/setup/status`: fleet setup, for a fleet admin. The same steps are at the top of guided setup (`/ui/setup`).
+- `GET /api/products/<id>/enablement`: a product, for its team. The same steps are on the product's page.
+
+Both answer `{"steps": [...]}`, in the order to do them:
+
+```
+{ "id": "connect-github", "title": "Connect GitHub",
+  "state": "done | next | later | blocked",
+  "who": "product team | repo admin | fleet admin | GitHub owner | cloud admin",
+  "call": { "method": "POST", "path": "/api/...", "body": {} },
+  "link": "https://...", "click": "what to click there",
+  "ai": "may | when told | person only",
+  "why": "only when blocked: what has to change, and who changes it" }
+```
+
+- **state.** One step is `next`. A step is `later` when an earlier one that it needs is open. It is `blocked` when something
+  outside the list has to change first, or when the portal can't see how it is; `why` says which. The portal never guesses:
+  what it can't see is neither done nor missing. A blocked step does not hold up a later one that does not need it.
+- **call.** `path` is below the portal's address, so with the portal at `https://factory.example/fleet` the path `/api/x` is
+  `https://factory.example/fleet/api/x`. A value such as `<GitHub organization>` is for the caller to fill in. An AI that sends one back as it is gets
+  400 `placeholder_left`, and nothing is changed.
+- **ai.** What a person's own AI may do with it ([portal-sign-in.md](portal-sign-in.md), "Your AI signs in as you").
+
+## Fleet setup
+
+| Step | Done when |
+|---|---|
+| `install-fleet` | The factory lists all six agents, what they may do is approved, and they can run. |
+| `create-github-apps` | Each agent has its GitHub App. A person clicks. |
+| `install-github-apps` | Each app is installed on the organization with the permissions it needs. A GitHub owner clicks. |
+| `choose-models` | The fleet has a budget and each agent has a model. The call is for the budget first, when an agent waits for one. |
+| `connect-cloud` | Thanos can use the cloud account, tried with the fleet's test product. |
+| `choose-defaults` | The fleet configuration misses nothing: company, GitHub organization, cloud and region. |
+| `approve-setup` | A fleet admin approved once that each product gets its own team ([factory-teams.md](factory-teams.md)), and it is not paused. |
+
+The GitHub organization is one of the defaults, and the apps are created on it. So on a new fleet `choose-defaults` can be
+next before `create-github-apps`.
+
+### Approve what the agents may do
+
+After an install or an upgrade the agents' new skills, and what they may do with them, wait for a factory admin who may set policy
+(`policy.set`) and decide on skills. `install-fleet` is then next, with the call for it:
+
+- `GET /portal-api/fleet-approvals` answers the list: `id`, `fleetVersion`, `catalog` (versions approved in the factory's skill
+  catalog first), `agents`, and `waits`. Each agent has `skills` (`id`, `version`, `replaces`, `package`, `permissions`,
+  and `notIncluded`: the systems its rules do not let it use, with how many of the skill's actions are left out there),
+  `permissions` for the skills it has already, `portal` (its calls to this portal), and what its rules allow now: `systems`,
+  `helpers`, `wakes`. A permission is `system`, `method`, `path` and `hold` (a person approves it each time). `waits` says what is
+  not on the list and why: `upgrade`, `later`, `look`, or `other` for what is not this fleet's.
+- `POST` with `{"list": "<id>"}` approves exactly that list, with the person's own rights on the factory. An AI needs
+  `toldByPerson` too. 200: all of it. 207: part of it, or the factory did not answer, or it approved another version that
+  somebody asked for at the same moment. `results` has each as `approved`, `refused`, `not tried`, `not known` or
+  `other version`; after the last two, check that agent on the factory. 403: the factory lets this person approve none of it.
+  409: the list changed, or this portal has not shown it since it started, so nothing was approved; `list` is the one there is now.
+
+A person reads the same list at `/ui/setup/approvals` and presses Approve. Each approval is in `fleet-approvals.jsonl` in the data
+folder: the list that was asked for (`asked`), the person, and `results`, which say what became of it. When an AI sent it,
+`throughAi` has its name and `told` what it says the person said; else `how` is `pressed` or `sent`. The factory gets the same as the reason. A skill is on the list only when the factory
+holds the very package this portal's fleet version ships. Before there is a portal, `fleet approve` does the same
+([it/install.md](it/install.md), "Approve what the agents may do").
+
+### Choose the agents' models
+
+`GET /portal-api/fleet-models` shows each agent's model and what the factory offers, with prices where the factory has them.
+`POST` with `{"models": {"all": "<name>"}}`, or with a name for `flow`, `archie`, `cody`, `rev`, `tessa` or `thanos`, sets
+them with the fleet admin's own rights on the factory. An agent that is not named keeps its model. When the factory refuses
+one agent, the answer is 207 and names it. Guided setup asks the same questions.
+
+## A product
+
+| Step | Done when |
+|---|---|
+| `register-product` | The product is there. |
+| `connect-github` | Each repo is connected to the product. |
+| `add-agents` | All six agents are on each repo. It names each repo where one is missing. |
+| `send-prd` | A PRD or a chat reached Archie, or a map is there. |
+| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is blocked, with "Ask again in a few minutes". |
+| `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |
+
+For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds
+the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
+([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
+is why an open `add-agents` is for a person only.
+
+Only the product's team can do these. A fleet admin who is not on the team sees the list too; what would be next is then
+`blocked`, and `why` names who is on the team.
+
+Code: `portal/src/setup/steps.ts` judges, `stepsOfFleet` and `stepsOfProduct` in `portal/src/server.ts` read. Tests:
+`portal/test/steps.test.ts`, `portal/test/whats-left.test.ts` and `portal/test/github-repo-setup.test.ts`.

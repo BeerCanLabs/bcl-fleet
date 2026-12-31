@@ -152,6 +152,9 @@ async function recordPins(commit7, version) {
   const built = buildDefinition({ version: published.version ?? DEFINITION_VERSION, commit: published.bclFleetCommit });
   const text = `${JSON.stringify(built, null, 2)}\n`;
   if (text !== readFileSync(PUBLISHED, 'utf8')) writeFileSync(PUBLISHED, text);
+  // The hash of the new package, so that an approval of it can be tied to this fleet (docs/it/install-path.md).
+  const { currentContent, recordContent } = await import(pathToFileURL(join(ROOT, 'installer', 'src', 'content-lock.ts')).href);
+  recordContent(currentContent(ROOT, built));
 }
 
 async function main() {

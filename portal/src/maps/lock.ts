@@ -15,6 +15,8 @@ export interface MapLock {
   /** Fingerprint of the map that was approved. Missing on locks from before it was recorded. */
   contentHash?: string;
   approvedBy: string;
+  /** The person's own AI that sent it, by the name it gave itself, because they told it to. */
+  throughAi?: string;
   role: string;
   lockedAt: string;
   /** The epic issue whose work this approval is for: the first one that was Ready with it. Not used once an approved map names its epic. */

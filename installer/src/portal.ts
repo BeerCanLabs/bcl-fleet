@@ -18,9 +18,11 @@ export function portalImageIssue(image: string): string | undefined {
 }
 
 /** The plain settings the Portal needs from the install. Everything else the factory sets (ADDON_*, FACTORY_*). */
-export function portalSettings(company: string): Record<string, string> {
-  return { PORTAL_FLEET_COMPANY: company };
+export function portalSettings(company: string, trustedProxies?: string): Record<string, string> {
+  return { PORTAL_FLEET_COMPANY: company, ...(trustedProxies === undefined ? {} : { [TRUSTED_PROXIES]: trustedProxies }) };
 }
+/** How many proxies are in front (docs/portal-sign-in.md). The factory does not tell its own number, so a person gives it. */
+const TRUSTED_PROXIES = 'PORTAL_TRUSTED_PROXY_COUNT';
 
 export function portalUrl(factory: string): string {
   return `${factory.replace(/\/+$/, '')}/${PORTAL_ADDON}`;
@@ -80,6 +82,8 @@ export interface InstallPortalOptions {
   company: string;
   /** The image given with --portal-image or portalImage in fleet.json; undefined when none was given. */
   image?: string;
+  /** How many proxies are in front of the factory. Without it, what the Portal has now is kept. */
+  trustedProxies?: string;
   /** How long to wait for the Portal to run. Default about 3 minutes. */
   timeoutMs?: number;
   pollMs?: number;
@@ -100,8 +104,8 @@ function scrub(text: string, tokens: Array<string | undefined> = []): string {
  */
 export async function installPortal(opts: InstallPortalOptions): Promise<PortalResult> {
   const url = portalUrl(opts.factory);
-  const settings = portalSettings(opts.company);
   const current = await readPortal(opts.transport);
+  const settings = portalSettings(opts.company, opts.trustedProxies ?? current.record?.settings?.[TRUSTED_PROXIES]);
   if (current.status !== 200 && current.status !== 404) {
     return { status: 'failed', url, image: opts.image, reason: scrub(`the factory did not report the Portal add-on (${reasonsOf(current.status, current.body)})`, opts.tokens) };
   }

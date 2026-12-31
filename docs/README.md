@@ -16,14 +16,16 @@
 - [ga.md](ga.md): GA intent, the GA acceptance test, working rules for reaching GA, and the remaining GA gaps.
 - [thanos-environments.md](thanos-environments.md): how Thanos gets cloud credentials and an environment per product, what he creates, CI/CD deploys, and how Tessa tests the deployed test environment (#108, #111).
 - [github-repo-setup.md](github-repo-setup.md): a product's repo is created, and the fleet's GitHub Apps are added to it, with the person's own GitHub authorization; what the factory has to offer for it.
+- [whats-left.md](whats-left.md): the one list of what is still to be done for the fleet and for a product, for the pages and for a person's AI.
+- [calls.md](calls.md): every call of the portal, as an OpenAPI document and as MCP tools. [../AGENTS.md](../AGENTS.md) tells an AI how to use them.
 - [guided-setup.md](guided-setup.md): the guided setup and configuration flow in the Product Portal chat: each question, its structured answers, and what it saves.
 - [it/install-path.md](it/install-path.md): the one install path that puts the six fleet agents on a factory.
-- [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | status`, which runs the same install.
+- [../installer/README.md](../installer/README.md): `factory fleet install | upgrade | approve | status`, which runs the same install.
 - Cost charges: with the optional `cost` module listed, a finished run's cost is charged to the product's `costCenter`. See `modules/cost/charges.ts`. What a run cost is recorded with or without the module, for the budgets: `portal/src/stories/`. Billing approval, activation and team cost approval are in `process/cost.md`.
 - [scale.md](scale.md): GitHub-call budget for one story start and one review round at 1 repo and at 300 repos.
 - Work happens online: [`process/work-online.md`](../process/work-online.md).
 - [../process/frontend.md](../process/frontend.md): Cody's front-end conventions, layer tags, and front-end Done checks.
 - [fleet-installer.md](fleet-installer.md): fleet setup, including the DRAFT question and the optional DRAFT add-on.
-- [it/install.md](it/install.md): install the fleet with one command.
+- [it/install.md](it/install.md): install the fleet, and approve what its agents may do.
 - Billing approval: with the module on, a product activates and starts work only with approved billing on that same cost center, and the team approves the landed costs. See `process/cost.md` and `portal/src/cost/billing.ts`. Estimates are a later slice.
 - Cost charges, billing approval and Finley estimates live in [`modules/cost/`](../modules/cost/). With the module off, a product run shows none of those steps. See [`process/cost.md`](../process/cost.md).

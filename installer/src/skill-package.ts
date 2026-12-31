@@ -9,7 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { crc32, gunzipSync, gzipSync } from 'node:zlib';
 import { REPO_ROOT } from './definition.ts';
 import type { AddonAction } from './types.ts';
 
@@ -164,10 +164,55 @@ function tarHeader(name: string, size: number, type: '0' | '5', mode: number): B
   return h;
 }
 
+/**
+ * A gzip file that holds `data` as it is. A compressor's output depends on its version, and the factory names a package by
+ * the hash of its bytes, so an approval could not be tied to this fleet's own package if the bytes were not always the same.
+ */
+export function plainGzip(data: Buffer): Buffer {
+  const parts: Buffer[] = [Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff])];
+  for (let at = 0; at === 0 || at < data.length; at += 65_535) {
+    const block = data.subarray(at, at + 65_535);
+    const head = Buffer.alloc(5);
+    head[0] = at + 65_535 >= data.length ? 1 : 0;
+    head.writeUInt16LE(block.length, 1);
+    head.writeUInt16LE(block.length ^ 0xffff, 3);
+    parts.push(head, block);
+  }
+  const end = Buffer.alloc(8);
+  end.writeUInt32LE(crc32(data), 0);
+  end.writeUInt32LE(data.length % 2 ** 32, 4);
+  return Buffer.concat([...parts, end]);
+}
+
+/** What the factory calls a package's hash: SHA-256 of its bytes, in hex. */
+export const packageSha256 = (pkg: Buffer): string => createHash('sha256').update(pkg).digest('hex');
+
+/** The hash of the same package as this fleet packed it before, with a compressor. */
+export const packageSha256Before = (pkg: Buffer): string => packageSha256(gzipSync(gunzipSync(pkg)));
+
+type PackageLock = { packages: Record<string, string>; packagesBefore: Record<string, string> };
+let locked: PackageLock | undefined;
+
+/**
+ * The hashes a package of the fleet can have on a factory, for `fleet approve` and for the portal alike: what
+ * artifacts/content-lock.json holds for it. The portal image does not have all files of a package, so it can't pack one.
+ * `pkg`: the package as it is here, for a version the lock does not know, and for a compressor that is not the lock's.
+ */
+export function packageHashes(skill: { id: string; version: string }, pkg?: Buffer): string[] {
+  locked ??= { packages: {}, packagesBefore: {}, ...JSON.parse(readFileSync(join(REPO_ROOT, 'installer', 'artifacts', 'content-lock.json'), 'utf8')) as Partial<PackageLock> };
+  const key = `${skill.id}@${skill.version}`;
+  return [...new Set([locked.packages[key], locked.packagesBefore[key], ...(pkg ? [packageSha256(pkg), packageSha256Before(pkg)] : [])].filter((h) => h !== undefined))];
+}
+
 /** Packs a skill folder as a factory skill package: a POSIX ustar archive, gzipped, the same bytes every time. */
 export function packSkillDir(dir: string): Buffer {
   const issues = skillPackageIssues(dir);
   if (issues.length) throw new Error(`${dir} is not a factory skill package: ${issues.join('; ')}`);
+  return packFiles(dir);
+}
+
+/** The same for a folder that was put together for it. `modes`: a program stays one. */
+export function packFiles(dir: string, modes = false): Buffer {
   const blocks: Buffer[] = [];
   const dirs = new Set<string>();
   for (const rel of files(dir)) {
@@ -177,11 +222,11 @@ export function packSkillDir(dir: string): Buffer {
       if (!dirs.has(d)) { dirs.add(d); blocks.push(tarHeader(d, 0, '5', 0o755)); }
     }
     const content = readFileSync(join(dir, rel));
-    blocks.push(tarHeader(rel, content.length, '0', 0o644), content);
+    blocks.push(tarHeader(rel, content.length, '0', modes && statSync(join(dir, rel)).mode & 0o100 ? 0o755 : 0o644), content);
     if (content.length % 512) blocks.push(Buffer.alloc(512 - (content.length % 512), 0));
   }
   blocks.push(Buffer.alloc(1024, 0));
-  return gzipSync(Buffer.concat(blocks));
+  return plainGzip(Buffer.concat(blocks));
 }
 
 /**

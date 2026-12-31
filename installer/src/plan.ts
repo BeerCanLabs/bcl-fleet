@@ -188,7 +188,7 @@ export function planFleet(opts: {
         items.push({ op: 'needs', kind: 'addon-calls', id, summary: `${s.id} ${s.version} was not put on ${id}: ${problem}`, approver: 'factory admin' });
         continue;
       }
-      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: 'person holding skills.adopt.decide; one who may also set policy (policy.set) approves its actions with it' });
+      items.push({ op: 'needs', kind: 'skill-adoption', id, summary: `adopt ${s.id} ${s.version} on ${id}`, approver: WHO_APPROVES_ACTIONS });
       // A skill must be in the factory's skill catalog before an agent can adopt it, so the install registers the
       // fleet's package for it first (once per skill version), then asks for the adoption.
       if (!writes.some((w) => w.kind === 'skill-register' && w.skill?.id === s.id && w.skill.version === s.version)) {

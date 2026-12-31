@@ -9,6 +9,8 @@ factory along.
 **GA intent:** what "GA" means for the fleet, the GA acceptance test, and where the fleet stands today are in
 [`docs/ga.md`](docs/ga.md).
 
+**Are you an AI?** [`AGENTS.md`](AGENTS.md) says how to sign in for your person, see what is left, and do it.
+
 ## What the fleet is for
 
 The aim of the fleet is to make sure that what gets built matches the intent. The fleet doesn't hold work back
@@ -61,7 +63,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 | [`skills/`](skills/) | Skill definitions: DRAFT, AWS deploy, review, UX verdict, tally, board ops, work online, front-end conventions, QA, UX Designer | Credentials, harness API calls, adopter config |
 | [`access/`](access/) | `token_for(identity, repos, permissions)`, secret-store interface, factory and standalone adapters | Private keys, tokens, real app ids |
 | [`harness/`](harness/) | Event schema, agent message/status schema, loop contract, module loader | Copied factory code (link to it instead) |
-| [`installer/`](installer/) | `factory fleet install`, `upgrade` and `status` against an existing factory; runs the one install path ([`docs/it/install-path.md`](docs/it/install-path.md)) | Cloud credentials, Terraform, secret values |
+| [`installer/`](installer/) | `factory fleet install`, `upgrade`, `approve` and `status` against an existing factory; runs the one install path ([`docs/it/install-path.md`](docs/it/install-path.md)) | Cloud credentials, Terraform, secret values |
 | [`qa/`](qa/) | Reference runner for Tessa's browser checks | Secrets, production targets, merge or deploy actions |
 | [`modules/cost/`](modules/cost/) | Optional cost module, including FinOps (engine, skill, registration and name setting) | Secrets, spending money |
 

@@ -2,8 +2,10 @@
 // against this table before any handler runs. An address that is not in the table is answered 404, so a new route does
 // nothing until someone decides here who may use it.
 
+import { AI_PAGE_PATH } from './ai-access.ts';
 import type { FleetAgent } from './agent-assertion.ts';
 import { SIGNING_AGENTS } from './maps/progress-routes.ts';
+import { FLEET_APPROVALS_PAGE } from './ui/fleet-approvals.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
 import { GITHUB_REPO_CALLBACK_PATH } from './setup/github-repo-setup.ts';
 
@@ -54,6 +56,24 @@ export interface RouteRule {
   adminOnly?: string;
   /** The factory is asked again who the person is before this decision is taken. */
   confirm?: true;
+  /**
+   * What a person's own AI may do here (docs/portal-sign-in.md, "What your AI may do"). Not said: see `aiMay`.
+   */
+  ai?: AiMay;
+}
+
+/** May; only when the person told it to, said in the call and recorded; or only the person themselves. */
+export type AiMay = 'may' | 'when told' | 'person only';
+
+/**
+ * What a person's own AI may do at an address, on top of what the person may. Without a word in the table it may read
+ * and do ordinary work, and may take a decision (`confirm`) only when told to. Pages are for people in a browser: every
+ * action on one has a call of its own.
+ */
+export function aiMay(rule: RouteRule, method: string): AiMay {
+  if (rule.ai) return rule.ai;
+  if (rule.access === 'page') return 'person only';
+  return rule.confirm && method !== 'GET' && method !== 'HEAD' ? 'when told' : 'may';
 }
 
 const repair = 'list or repair products with typed team names';
@@ -66,6 +86,9 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/auth/factory/start', access: 'public' },
   { methods: 'GET', path: '/auth/callback', access: 'public' },
   { methods: 'POST', path: '/auth/logout', access: 'public' },
+  // A person's AI asks for a code, and then for its token. Neither says anything about the portal or its people.
+  { methods: 'POST', path: '/api/ai/sign-in', access: 'public' },
+  { methods: 'POST', path: '/api/ai/token', access: 'public' },
   { methods: 'GET', path: '/ui/flow-client.js', access: 'public' },
   { methods: 'GET', path: '/ui/flow-mascot.webp', access: 'public' },
 
@@ -74,6 +97,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/settings', access: 'page' },
   { methods: 'GET', path: '/ui/setup', access: 'page' },
   { methods: 'GET', path: '/ui/setup/product', access: 'page' },
+  { methods: 'GET POST', path: FLEET_APPROVALS_PAGE, access: 'page', confirm: true },
   { methods: 'GET', path: '/ui/register', access: 'page' },
   { methods: '*', path: GITHUB_APP_START_PATH, access: 'page', confirm: true },
   { methods: '*', path: GITHUB_APP_CALLBACK_PATH, access: 'page' },
@@ -84,9 +108,22 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/ui/products/:id/team', access: 'page', confirm: true },
   { methods: 'GET POST', path: '/ui/products/:id/**', access: 'page' },
 
+  // A person's own AI: approved, seen and ended by the person in their browser.
+  { methods: 'GET POST', path: AI_PAGE_PATH, access: 'page' },
+  { methods: 'POST', path: `${AI_PAGE_PATH}/decide`, access: 'page', confirm: true },
+  { methods: 'POST', path: `${AI_PAGE_PATH}/end`, access: 'page' },
+  { methods: 'GET', path: '/api/ai/access', access: 'session' },
+  { methods: 'POST', path: '/api/ai/end', access: 'session' },
+  { methods: 'GET', path: '/api/ai/approvals', access: 'session' },
+
+  // Every call below as one document, and as MCP tools (docs/calls.md). A tool's own call is checked here again.
+  { methods: 'GET', path: '/api/openapi.json', access: 'session' },
+  { methods: '*', path: '/api/mcp', access: 'session', ai: 'may' },
+
   // Fleet.
   { methods: 'GET', path: '/api/fleet', access: 'session' },
   { methods: 'GET', path: '/api/setup-context', access: 'session' },
+  { methods: 'GET', path: '/api/setup/status', access: 'admin', adminOnly: 'see what is left of fleet setup' },
   { methods: 'GET', path: '/api/new-product/plan', access: 'session' },
   { methods: 'GET', path: '/api/setup/new-product/plan', access: 'session' },
   { methods: 'POST', path: '/api/setup/new-product/confirm', access: 'session' },
@@ -100,9 +137,9 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/small-work', access: 'handler', agents: ['flow'], handler: 'the product that claims the repo' },
   { methods: 'GET', path: '/api/small-work/:request', access: 'handler', agents: ['flow', 'archie'], handler: 'the request\'s product' },
   { methods: 'POST', path: '/api/small-work/:request/size-check', access: 'handler', agents: ['archie'], handler: 'the request\'s product' },
-  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product' },
+  { methods: 'POST', path: '/api/small-work/:request/start', access: 'handler', agents: ['flow'], handler: 'the request\'s product', ai: 'when told' },
   { methods: 'GET', path: '/api/start-state/:product', access: 'product', agents: ['flow'], unregistered: true },
-  { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true },
+  { methods: 'PUT', path: '/api/start-state/:product', access: 'product', unregistered: true, ai: 'when told' },
   { methods: 'GET', path: '/api/repos/:owner/:repo', access: 'handler', agents: ['flow', 'archie'], handler: 'the product that claims the repo' },
   { methods: 'POST', path: '/api/runs/start', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
   { methods: 'POST', path: '/api/runs/finish', access: 'handler', agents: ['flow'], handler: 'the product in the body' },
@@ -113,7 +150,8 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/api/products', access: 'handler', handler: 'lists only products the person may see' },
   { methods: 'POST', path: '/api/products', access: 'session' },
   { methods: 'GET', path: '/api/products/:product', access: 'product' },
-  { methods: 'POST', path: '/api/products/:product/activate', access: 'product' },
+  { methods: 'GET', path: '/api/products/:product/enablement', access: 'product' },
+  { methods: 'POST', path: '/api/products/:product/activate', access: 'product', ai: 'when told' },
   { methods: 'GET', path: '/api/products/:product/billing', access: 'product', costOwner: true },
   { methods: 'POST', path: '/api/products/:product/billing/approve', access: 'product', costOwner: true, confirm: true },
   { methods: 'POST', path: '/api/products/:product/billing/withdraw', access: 'product', costOwner: true, confirm: true },
@@ -183,6 +221,9 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/github-org-access', access: 'admin', adminOnly: 'check the fleet\'s GitHub organization' },
   { methods: 'GET', path: '/portal-api/github-apps', access: 'admin', adminOnly: 'create the fleet agents\' GitHub Apps' },
   { methods: 'GET', path: '/portal-api/fleet-budget', access: 'admin', adminOnly: 'see or set the fleet budget' },
+  { methods: '*', path: '/portal-api/fleet-approvals', access: 'admin', adminOnly: 'see or approve what the fleet\'s agents may do', confirm: true },
+  { methods: 'GET', path: '/portal-api/fleet-models', access: 'admin', adminOnly: 'see or choose the fleet agents\' models' },
+  { methods: 'POST', path: '/portal-api/fleet-models', access: 'admin', adminOnly: 'see or choose the fleet agents\' models', confirm: true },
   { methods: 'POST', path: '/portal-api/github-sign-in', access: 'admin', adminOnly: 'allow the GitHub sign-in of product teams', confirm: true },
   { methods: 'POST', path: '/portal-api/agent-jobs', access: 'admin', adminOnly: 'let Tessa and Thanos start their CI jobs', confirm: true },
   { methods: 'GET', path: '/portal-api/setup-approval', access: 'admin', adminOnly: 'approve that each product gets its own team' },
@@ -199,7 +240,8 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/portal-api/products', access: 'session' },
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/github', access: 'member' },
-  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true },
+  { methods: 'POST', path: '/portal-api/products/:product/github', access: 'member', confirm: true, ai: 'may' },
+  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true, ai: 'may' },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
   { methods: 'GET POST', path: '/portal-api/products/:product/chat', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },

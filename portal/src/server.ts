@@ -86,9 +86,20 @@ import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, repoClaimedText, repoNameProblem, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
-  MemorySessionStore, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
+  MemorySessionStore, actUnder, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
   sessionLimitsFromEnv,
 } from './session.ts';
+import { AI_ACCESS_MS, AI_PAGE_PATH, AiAccessDesk, aiTokenOf, cleanCode, type AiAccess } from './ai-access.ts';
+import { MCP_PATH, answerMcp } from './mcp.ts';
+import { callAt, missingFields, OPENAPI_PATH, openApi } from './openapi.ts';
+import { AiRecords } from './ai-records.ts';
+import { WHAT } from './ai-what.ts';
+import { clientAddress, trustedProxyCount } from './client-address.ts';
+import { fleetSteps, productSteps, type Step } from './setup/steps.ts';
+import { FleetModels } from './setup/fleet-models.ts';
+import { FleetApprovals, type FleetApprovalsView } from './setup/fleet-approvals.ts';
+import { FLEET_APPROVALS_PAGE, fleetApprovalsPage } from './ui/fleet-approvals.ts';
+import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
 import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
@@ -102,7 +113,7 @@ import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsS
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
 import { ThanosSwitches, ThanosSwitchNotWrittenError } from './setup/thanos-switch.ts';
 import { fillSettings, repoCreationRefusal, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
-import { configuredAppsText, fleetReadiness, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
+import { configuredAppsText, fleetReadiness, missingFleetSettings, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
 import type { FactoryRead } from './setup/factory-prices.ts';
 import { keptText } from './secrets/kept.ts';
 import { FactoryReadiness } from './setup/factory-readiness.ts';
@@ -156,7 +167,7 @@ import type { RepoVisibility } from '../../access/interface.ts';
 import { type FleetAdminSettings } from './admin/schema.ts';
 import { checkReady } from './quality/ready.ts';
 import { EpicReviewStore } from './quality/epic-reviews.ts';
-import { matchRoute } from './access-policy.ts';
+import { aiMay, matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, installedFleetAgents, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
@@ -223,6 +234,10 @@ export interface PortalDeps {
   /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
   sessions?: SessionStore;
+  /** Codes and tokens of people's own AIs. Default: a new one. */
+  aiAccess?: AiAccessDesk;
+  /** What people told their AI to approve. Default: in memory. */
+  aiRecords?: AiRecords;
   settings?: FleetSettingsStore;
   fetch?: typeof fetch;
   /** Fleet admin settings store (#64). Default: in memory. */
@@ -370,7 +385,12 @@ const GITHUB_ORG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 /** The largest request body the portal reads. */
 const MAX_BODY_BYTES = 512_000;
 
+/** A body that was read before its handler, for a call of a person's AI. */
+const readBodies = new WeakMap<IncomingMessage, string>();
+
 async function rawBody(req: IncomingMessage): Promise<string> {
+  const read = readBodies.get(req);
+  if (read !== undefined) return read;
   const chunks: Buffer[] = [];
   let size = 0;
   let tooLarge = false;
@@ -574,6 +594,24 @@ function safeReturnTo(value: string | null): string {
     return '/ui/setup';
   }
 }
+/** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
+const AI_CHECK_MS = 5 * 60_000;
+const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
+const AI_TOKEN_ANSWERS: Record<string, string> = {
+  authorization_pending: 'The person has not decided yet. Ask again after the interval.',
+  slow_down: 'You ask too often. Wait for the interval, then ask again.',
+  access_denied: 'The person refused, or ended this. Do not ask again unless they tell you to.',
+  expired_token: 'This code ran out, was used, or is not known. Start again with POST /api/ai/sign-in.',
+};
+/** The first `<...>` that nobody filled in, in a body as the list of what is left gives it. */
+function leftOpen(v: unknown): string | undefined {
+  if (typeof v === 'string') return /^<[^<>]+>$/.test(v.trim()) ? v.trim() : undefined;
+  if (!v || typeof v !== 'object') return undefined;
+  for (const x of Object.values(v)) { const found = leftOpen(x); if (found) return found; }
+  return undefined;
+}
+/** What an AI and its person see of an access. Never a token. */
+const aiView = (a: AiAccess) => ({ id: a.id, person: a.person, name: a.name, started_at: new Date(a.startedAt).toISOString(), ends_at: new Date(a.endsAt).toISOString() });
 /** How long a setup page waits for everything it asks. */
 const SETUP_LIMIT_MS = 8_000;
 /** How long any other page waits for the factory to say how a run is going. */
@@ -627,7 +665,7 @@ function portalScripts(): string[] {
   // Every page the intent map skill draws carries the same two scripts, the skill's and the portal's. A map drawn in the
   // earlier design carries another, which any map shows. They are read once.
   const map = listCatalogMaps()[0];
-  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(MAP_PAGE_SCRIPT, TALK_SCRIPT);
+  ownScripts = [FORM, SETTINGS, SETUP, LOGIN, manifestPostPage({ action: '', manifest: {}, name: '' }), progressPage({ productId: '', productName: '', mapId: '', title: '', onTeam: false }), ...(map ? [renderMapHtml(map.data)] : [])].flatMap(inlineScripts).concat(MAP_PAGE_SCRIPT, TALK_SCRIPT, LOCAL_TIME_SCRIPT);
   return ownScripts;
 }
 
@@ -1311,7 +1349,17 @@ export function createPortal(deps: PortalDeps) {
     if (!s.factoryGrant || !factorySignIn) return;
     await Promise.race([factorySignIn.revoke(s.factoryGrant), new Promise((resolve) => { setTimeout(resolve, 2_000).unref(); })]);
   };
-  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { void revokeGrant(s); };
+  // A person's own AI acts under their session: it ends with it, and keeps it while the person is not in the browser.
+  const aiAccess = deps.aiAccess ?? new AiAccessDesk();
+  const aiRecords = deps.aiRecords ?? new AiRecords();
+  const proxies = trustedProxyCount();
+  aiAccess.onHold = (id, until) => sessions.hold?.(id, until);
+  const endSession = (s: PortalSession): Promise<void> => {
+    aiAccess.endSession(s.id);
+    sessions.delete(s.id);
+    return revokeGrant(s);
+  };
+  if (sessions instanceof MemorySessionStore) sessions.onEnd = (s) => { aiAccess.endSession(s.id); void revokeGrant(s); };
   // GitHub App checks (docs/guided-setup.md, "The repo check reads each fleet agent's GitHub App from the factory").
   // On a portal pointed at a factory whose inspector is the unconfigured one, read each fleet agent's GitHub App from
   // the factory with the signed-in person's own factory authorization. An inspector passed in is kept.
@@ -1585,6 +1633,7 @@ export function createPortal(deps: PortalDeps) {
   /** Whose rights were used for what a product needs in the agents' policies, so that looking at a product does not ask the factory each time. */
   const jobsTried = new Map<string, number>();
   const appSetupFactory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, known: knownFleet, reads: setupReads, ...factoryFetchOpt }) : null;
+  const fleetApprovals = appSetupFactory ? new FleetApprovals({ factory: appSetupFactory, factoryUrl, forget: (sessionId) => setupReads.forget(sessionId + ' '), dataDir: deps.lostWorkDir }) : null;
   const publicBase = (deps.publicUrl ?? factorySignIn?.publicBase ?? process.env.PORTAL_PUBLIC_URL ?? '').trim().replace(/\/+$/, '');
   const githubAppSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubAppSetup({ readiness: appSetupFactory, publicBase }) : null;
   const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase, busyPauseMs: deps.busyPauseMs }) : null;
@@ -1592,6 +1641,16 @@ export function createPortal(deps: PortalDeps) {
   const productLock = new ProductLock();
   const REPO_BUSY = 'The product\'s repo is being set up on GitHub now, so nothing was changed. Try again in a few minutes.';
   const publicOrigin = originOrNone(publicBase);
+  /** The portal's address as people open it. Without a set one (development) it is the one that was asked. */
+  const portalAddress = (req: IncomingMessage): string => publicBase || `http://${/^[\w.:[\]-]+$/.test(req.headers.host ?? '') ? req.headers.host : 'localhost'}${normalizeBasePath(deps.basePath)}`;
+  /** Where the person does what an AI may not do for them. */
+  const personLink = (req: IncomingMessage, url: URL): string => {
+    const p = url.pathname;
+    const product = /^\/ui\/products\/[^/]+(?:\/github)?/.exec(p)?.[0];
+    const path = p === GITHUB_APP_START_PATH || p === GITHUB_APP_CALLBACK_PATH ? '/ui/setup?apps=1' : p === GITHUB_REPO_CALLBACK_PATH ? '/ui/products'
+      : req.method === 'GET' ? p + url.search : p.startsWith(`${AI_PAGE_PATH}/`) ? AI_PAGE_PATH : product ?? p;
+    return portalAddress(req) + path;
+  };
   const basePath = normalizeBasePath(deps.basePath);
   const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
   const flowClientGzip = gzipSync(flowClient);
@@ -1604,6 +1663,7 @@ export function createPortal(deps: PortalDeps) {
   });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;
+  const fleetModels = appSetupFactory ? new FleetModels(appSetupFactory) : null;
   const logError = (req: IncomingMessage, err: unknown) =>
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const fairUse = deps.fairUse === undefined ? new FairUse() : deps.fairUse;
@@ -1687,12 +1747,16 @@ export function createPortal(deps: PortalDeps) {
       // On a factory the factory says which agent is calling. Such a request is that agent's and nobody else's: a person's
       // sign-in on the same request is not looked at, so an agent never passes for a person or a fleet admin.
       const caller = await agentAssertions?.callerOf(req) ?? null;
-      const session = caller ? null : sessionFromRequest(sessions, req);
+      // A person's own AI: the request is judged as that person's, whatever cookie is on it.
+      const aiToken = caller ? null : aiTokenOf(req);
+      const ai = aiToken ? aiAccess.find(aiToken) : null;
+      if (ai) actUnder(req, ai.sessionId);
+      const session = caller || (aiToken && !ai) ? null : sessionFromRequest(sessions, req);
       // On a portal pointed at a factory, links to the old registration form at `/` lead to guided setup instead
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(withNotice(page, teamsNotice), session.principal) : page), headers);
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withActsForYou(withSignOut(withNotice(page, teamsNotice), session.principal), actsForYouLine(aiAccess.list(session.principal), req.method === 'GET' ? url.pathname + url.search : '/ui/setup')) : page), headers);
       /** For a fleet admin: new products are paused, or Flo and Archie can remember now (docs/factory-teams.md). */
       let teamsNotice = '';
       const notDrawn = (q: IncomingMessage, r: ServerResponse, err: MapDrawError, back: string) => {
@@ -1716,6 +1780,16 @@ export function createPortal(deps: PortalDeps) {
       routes.set(req, rule.path);
       if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOriginWrite(req, publicOrigin)) {
         return send(res, 403, { error: 'cross_site_request', errors: ['a change must come from the portal\'s own pages'] });
+      }
+      // Signing in and out is the person's own, although these addresses are open to everybody.
+      if (aiToken && parts[0] === 'auth') {
+        return send(res, 403, { error: 'person_only', errors: ['Signing in and out of the portal is for the person, in their own browser. An AI ends its own access with POST /api/ai/end.'], url: portalAddress(req) + AI_PAGE_PATH });
+      }
+      if (aiToken && rule.access !== 'public') {
+        if (!session) return send(res, 401, AI_ENDED);
+        if (aiMay(rule, req.method ?? '') === 'person only') {
+          return send(res, 403, { error: 'person_only', errors: ['Only the person can do this, in their own browser. Give them the link.'], url: personLink(req, url) });
+        }
       }
       if (caller?.kind === 'invalid') return send(res, 401, { error: 'agent_assertion_invalid' });
       if (caller?.kind === 'other') return send(res, 403, { error: 'agent_not_in_fleet', errors: ['this agent is not one of the fleet\'s'] });
@@ -1742,18 +1816,22 @@ export function createPortal(deps: PortalDeps) {
         }
       }
       if (session && rule.access !== 'public') {
-        sessions.touch?.(session.id);
+        // An AI's requests do not keep the person signed in in their browser.
+        if (!ai) sessions.touch?.(session.id);
+        const askAgain = Boolean(ai && aiAccess.checkDue(ai.id, AI_CHECK_MS));
         // Decisions and admin changes are taken only for someone the factory still knows as this person.
-        const person = rule.confirm && req.method !== 'GET' ? await confirmPerson(session) : 'same';
+        const decision = rule.confirm && req.method !== 'GET';
+        const person = decision || askAgain ? await confirmPerson(session) : 'same';
+        if (person === 'same' && ai) aiAccess.checked(ai.id);
         if (person === 'ended') {
-          sessions.delete(session.id);
-          void revokeGrant(session);
+          void endSession(session);
+          if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
           const cookie = clearSessionCookie();
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
           return send(res, 401, { error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
         }
-        if (person === 'unknown') {
+        if (person === 'unknown' && decision) {
           return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
         }
       }
@@ -1789,6 +1867,46 @@ export function createPortal(deps: PortalDeps) {
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
       if (agent && params.product) await heard(params.product, { map: params.map, epics: [Number(params.epic)] });
       if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
+      /** What an AI says its person told it, for a decision the factory keeps with a reason. */
+      let saidByPerson = '';
+      if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public' && rule.path !== MCP_PATH) {
+        // Read here, so that the handler sees the same call without the AI's word that it was told to.
+        const text = await rawBody(req);
+        // The person may have ended it while the rest of the call was on its way.
+        if (!aiAccess.find(aiToken!)) return send(res, 401, AI_ENDED);
+        const { toldByPerson, ...rest } = (text ? parseJsonBody(text) : {}) as Record<string, unknown>;
+        // The list of what is left marks what the AI has to fill in like this.
+        const left = [toldByPerson, rest].map(leftOpen).find(Boolean);
+        if (left) return send(res, 400, { error: 'placeholder_left', errors: [`Fill in ${left} first. Nothing was changed.`] });
+        readBodies.set(req, Object.keys(rest).length ? JSON.stringify(rest) : '');
+        const at = callAt(req.method ?? '', parts);
+        // Whether a repo's main branch gets protected is a decision wherever it is said.
+        const isDecision = aiMay(rule, req.method ?? '') === 'when told' || Boolean(rest.protectBranch === true && at && WHAT[at.call.key]);
+        const lacking = missingFields(at?.call.words.body, rest);
+        const incomplete = { error: 'field_missing', errors: [`${lacking.join(' and ')} ${lacking.length === 1 ? 'is' : 'are'} needed, so nothing was changed. GET ${OPENAPI_PATH} says what each call takes.`] };
+        if (!isDecision && lacking.length) return send(res, 400, incomplete);
+        if (isDecision) {
+          const told = typeof toldByPerson === 'string' ? toldByPerson.replace(/[\p{C}\s]+/gu, ' ').trim() : '';
+          if (told.length < 10 || told.length > 500) {
+            return send(res, 403, { error: 'person_must_tell', errors: ['This is the person\'s decision. Show them what would be approved and ask. When they tell you to in their own words, send the same call again with "toldByPerson" in the JSON body: what they told you to approve, in 10 to 500 characters.'] });
+          }
+          if (lacking.length) return send(res, 400, incomplete);
+          if (findSecrets(told).length) return send(res, 400, { error: 'secret_rejected', errors: ['toldByPerson looks like it holds a secret, so nothing was changed. Leave it out.'] });
+          // What is approved is described from the call itself. Without words for it, or without a record, nothing is
+          // approved: an error here ends the request.
+          const describe = at && WHAT[at.call.key];
+          if (!describe) throw new Error(`no words for what ${req.method} ${rule.path} approves`);
+          const saved = url.pathname === '/portal-api/fleet-settings' || url.pathname === '/api/admin/settings' ? withoutFleetDefaults(settings)
+            : url.pathname === '/portal-api/fleet-approvals' ? { words: fleetApprovals?.words(rest.list) ?? '' }
+            : parts[1] === 'products' && parts[3] === 'config' ? (await deps.configs.latest(params.product ?? ''))?.overrides ?? {} : undefined;
+          const body = saved && parts[3] !== 'config' && parts[1] !== 'fleet-approvals' ? withoutFleetDefaults(rest) : rest;
+          const what = describe({ path: at.path, body: body as Record<string, unknown>, ...(saved ? { saved: saved as Record<string, unknown> } : {}) });
+          saidByPerson = told;
+          const product = params.product ?? params.id;
+          const record = aiRecords.begin({ person: session.principal, ai: ai.name, what, told, call: `${req.method} ${url.pathname}`, ...(product ? { product } : {}) });
+          res.once('finish', () => { try { aiRecords.finish(record, res.statusCode); } catch (err) { logError(req, err); } });
+        }
+      }
       // The grooming command-line tool may be changing the approvals. A change waits for it here, and other requests are
       // answered meanwhile.
       // Who is on the team and what the approval rule says are read again after the wait, just before the change.
@@ -1977,6 +2095,112 @@ export function createPortal(deps: PortalDeps) {
         return saved;
       };
 
+      const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
+      const isToCreate = (p: Product) => p.kind === 'new' && !p.repos.length;
+      /** The repos this step is about as things stand, or why there is none for this person. */
+      const planFor = async (p: Product): Promise<{ all: string[]; repos: string[]; taken: string[]; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
+        const plan = isToCreate(p) ? onboardingInput(p, await defaults()) : null;
+        if (plan && !plan.ready) return { status: 409, problem: 'Fleet configuration is not complete, so no repo can be created yet. A fleet admin completes it.' };
+        const all = plan?.ready ? [plan.repo] : [...(p.mainRepo ? [p.mainRepo] : []), ...p.repos, ...(p.reposToProve ?? []).filter((r) => !sameRepo(r, p.mainRepo))];
+        if (!all.length) return { status: 409, problem: 'This product has no repo yet.' };
+        // `admin` is false for a product's own member on a call (asksAdmin), so a fleet admin on the team is asked about here.
+        const refusal = plan ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
+        if (refusal) return { status: 403, problem: refusal };
+        const taken: string[] = [];
+        for (const repo of all) {
+          const holder = await deps.registry.productForRepo(repo);
+          if (holder && holder.productId !== p.productId) taken.push(repo);
+        }
+        const repos = all.filter((r) => !taken.includes(r));
+        if (!repos.length) return { status: 409, problem: taken.map(repoClaimedText).join(' ') };
+        return { all, repos, taken, ...(plan?.ready ? { create: { visibility: plan.visibility, description: plan.description, template: plan.template } } : {}) };
+      };
+      /** A repo is connected that Flo does not know, and the main repo is there. */
+      const floIsDue = (p: Product) => Boolean(p.floToTell?.length) && !mainRepoWaited(p);
+      /**
+       * How a product's repos stand on GitHub for this person, and what can be done now. The product's GitHub page, its JSON
+       * and the list of what is left are all made from it.
+       */
+      const repoStep = async (signedIn: PortalSession, saved: Product) => {
+        const productId = saved.productId;
+        const going = isGoing(saved);
+        const plan = await planFor(saved);
+        if (!('repos' in plan)) return plan;
+        const { create } = plan;
+        const last = githubRepoSetup?.outcome(signedIn, productId);
+        const outcome = last?.repos.some((r) => plan.repos.some((x) => sameRepo(x, r))) ? last : undefined;
+        const working = githubRepoSetup?.holds(productId);
+        const createdBy = (repo: string) => saved.repoSetups?.findLast((x) => x.createdNow && sameRepo(x.repo, repo));
+        // Read in this request, after whatever the authorization did, with this page's own time limit.
+        const readRepos = async (): Promise<RepoOnPage[]> => {
+          const inspector = inspectorFor(req, setupDeadline);
+          const links = (await knownFleet.get().catch(() => null))?.links ?? {};
+          return Promise.all([...(create && !createdBy(plan.repos[0]!) && outcome?.finish.kind !== 'done' ? plan.taken : plan.all)].map(async (repo) => {
+            const by = createdBy(repo)?.githubLogin;
+            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo, { links: links[repo.split('/')[0]!.toLowerCase()], results: saved.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, repo))?.apps }) }) };
+          }));
+        };
+        const maxRepos = resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).repos.max_per_product;
+        const count = saved.repos.length + (saved.reposToProve?.length ?? 0);
+        const offeredFor = (repo: string): Promise<boolean> => (create && (saved.fleetTest || (create.template && create.visibility === 'internal')) ? Promise.resolve(false) : onPage(repoSetupOffered(signedIn, repo.split('/')[0]!), false));
+        const waited = saved.repos.length ? mainRepoWaited(saved) : undefined;
+        const floCanStart = !create && !going && floIsDue(saved) && !outcome?.goOn;
+        const view = async (): Promise<Omit<RepoSetupState, 'product'>> => {
+          const repos = await readRepos();
+          const next = create ? plan.repos : connectable(repos, true).signIn?.repos ?? plan.repos;
+          const offered = await offeredFor(next[0]!);
+          const look = saved.branchLook;
+          const setUp: NonNullable<RepoSetupState['setUp']> = {
+            ...(saved.boardUrl ? { board: saved.boardUrl } : {}), ...(saved.sdlcCommit ? { sdlcCommit: saved.sdlcCommit } : {}),
+            ...(look || saved.branchProtected !== undefined ? { protected: look ? look.protected : saved.branchProtected! } : {}),
+            ...(saved.agentJobs ? { jobs: { state: saved.agentJobs.state, ...(saved.agentJobs.url ? { url: saved.agentJobs.url } : {}) } } : {}),
+          };
+          return {
+            repos, floWorking: going, ...(floCanStart ? { floCanStart } : {}), ...(waited ? { floWaitsFor: waited } : {}), mayAddRepo: !create && offered && count < maxRepos,
+            ...(create ? { create: { repo: plan.repos[0]!, visibility: create.visibility }, ...(offered ? { signIn: { repos: plan.repos } } : {}) } : connectable(repos, offered)),
+            ...(working ? { working } : {}), ...(Object.keys(setUp).length ? { setUp } : {}), ...(outcome ? { result: outcome } : {}),
+          };
+        };
+        return { going, plan, create, readRepos, maxRepos, offeredFor, floCanStart, view };
+      };
+      /** What is left of fleet setup, as this fleet admin can see it (setup/steps.ts). */
+      const stepsOfFleet = async (signedIn: PortalSession, readiness: ReadinessItem[]): Promise<Step[]> => {
+        const base = portalAddress(req);
+        const org = GITHUB_ORG_RE.test(settings.new_product.github_org) ? settings.new_product.github_org : '';
+        const test = await fleetTestProduct();
+        const [agents, apps, approval, environment, toApprove] = await Promise.all([
+          factoryReadiness ? factoryReadiness.fleetAgents(signedIn) : null,
+          factoryReadiness && org ? factoryReadiness.fleetAppRows(signedIn, org) : null,
+          productTeams && signedIn.factoryGrant ? setupDeadline.within(productTeams.view(signedIn), null) : null,
+          test ? productEnvironmentView(stateDir, test.productId) : null,
+          fleetApprovals && signedIn.factoryGrant ? setupReads.get<FleetApprovalsView>(`${signedIn.id} what is to approve`, () => fleetApprovals.view(signedIn), (v) => !('problem' in v), setupDeadline)
+            .then((v) => v ?? { problem: 'The factory took too long to say what is to approve. Ask again in a moment.' }) : null,
+        ]);
+        const draft = readiness.find((i) => i.id === 'draft')?.state === 'missing' ? [{ key: 'draft.drafting_table', label: 'Drafting table, a repo as owner/name' }, { key: 'draft.answer', label: 'already-adopted or want-to-adopt' }] : [];
+        return fleetSteps({
+          base, org, readiness, approval, prefill: cloudPrefill(settings.cloud), settings: withoutFleetDefaults(settings) as unknown as Record<string, unknown>,
+          ...(agents ? {} : { noFactory: 'This portal is not pointed at a factory, so there is no fleet to set up here.' }),
+          agents: agents && 'problem' in agents ? agents : 'there', toApprove, apps, canCreateApps: Boolean(githubAppSetup),
+          missing: [...missingFleetSettings(settings), ...draft],
+          testProduct: test ? { environment: environment!.recorded } : null,
+        });
+      };
+      /** What is left before a product's work goes on by itself. */
+      const stepsOfProduct = async (signedIn: PortalSession, saved: Product): Promise<Step[]> => {
+        const step = appSetupFactory ? await repoStep(signedIn, saved) : { problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' };
+        const github = 'problem' in step ? { repos: [], mayAddRepo: false, floWorking: isGoing(saved), problem: step.problem } : await step.view();
+        const run = archieRuns.latestForProduct(saved.productId);
+        const maps = await Promise.all(listProductMaps(saved.productId, drafts).filter((m) => m.map.kind === 'epic-map').map(async ({ mapId, data, map }) => {
+          const lock = locks.get(saved.productId, mapId);
+          return { mapId, title: map.title, revision: lock?.revision ?? revisions.current(saved.productId, mapId, data).revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)) };
+        }));
+        return productSteps({
+          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps,
+          ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
+          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || run.state === 'unknown' ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
+        });
+      };
+
       if (req.method === 'GET' && url.pathname === '/') {
         // On a portal pointed at a factory, the old registration form gives way to guided setup
         // (docs/guided-setup.md, "The old registration form at `/` gives way to guided setup").
@@ -1992,6 +2216,22 @@ export function createPortal(deps: PortalDeps) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const f = await fleetFor();
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
+      }
+      if (url.pathname === OPENAPI_PATH) return send(res, 200, openApi(portalAddress(req)));
+      if (url.pathname === MCP_PATH) {
+        if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed', errors: ['Send each MCP message with POST.'] }, { allow: 'POST' });
+        // Only with an AI's own token: a tool's call is recorded as that AI's.
+        if (!ai || !aiToken) return send(res, 403, { error: 'ai_sign_in_needed', errors: ['These tools are for an AI that signed in for a person. Start with POST /api/ai/sign-in.'] });
+        const answer = await answerMcp(req, aiToken, basePath, await jsonBody(req) as Record<string, unknown>);
+        if (answer.body) return send(res, answer.status, answer.body);
+        res.writeHead(answer.status);
+        return res.end();
+      }
+      // What is left, for the person and for their AI (docs/whats-left.md). The portal's pages show the same steps.
+      if (url.pathname === '/api/setup/status' && session) return send(res, 200, { steps: await stepsOfFleet(session, await readinessFor(settings, session)) });
+      if (parts[0] === 'api' && parts[1] === 'products' && parts[3] === 'enablement' && parts.length === 4 && session && ruleProduct) {
+        await onPage(refreshProductArchieRuns(ruleProduct.productId, session, ruleProduct.name), undefined);
+        return send(res, 200, { steps: await stepsOfProduct(session, await onPage(withFreshFlowRun(ruleProduct, session), ruleProduct)) });
       }
       if (parts[0] === 'api' && parts[1] === 'small-work') {
         const maySee = async (r: SmallWorkRequest): Promise<boolean> =>
@@ -2066,6 +2306,60 @@ export function createPortal(deps: PortalDeps) {
           resolved: resolveConfig(latest?.overrides ?? {}),
         });
       }
+      if (url.pathname === '/api/ai/sign-in') {
+        const asked = aiAccess.start((await jsonBody(req) as { name?: unknown }).name, clientAddress(req, proxies));
+        if (!asked) return send(res, 429, { error: 'too_many_requests', errors: ['Too many sign-ins were started from your network address just now. Try again in a minute.'], retryAfterSeconds: 60 }, { 'retry-after': '60', 'cache-control': 'no-store' });
+        // The link has no code in it: the person types the one their own AI shows them, so a link that somebody sent does nothing.
+        return send(res, 200, {
+          device_code: asked.deviceCode, user_code: asked.userCode, verification_uri: portalAddress(req) + AI_PAGE_PATH, expires_in: asked.expiresIn, interval: asked.interval,
+        }, { 'cache-control': 'no-store' });
+      }
+      if (url.pathname === '/api/ai/token') {
+        const got = aiAccess.collect((await jsonBody(req) as { device_code?: unknown }).device_code);
+        if ('error' in got) return send(res, 400, { error: got.error, errors: [AI_TOKEN_ANSWERS[got.error]] }, { 'cache-control': 'no-store' });
+        return send(res, 200, { access_token: got.token, token_type: 'Bearer', expires_in: Math.floor((got.access.endsAt - Date.now()) / 1000), ...aiView(got.access) }, { 'cache-control': 'no-store' });
+      }
+      if (url.pathname === '/api/ai/access' && session) return send(res, 200, { person: session.principal, ...(ai ? { you: aiView(ai) } : {}), acting: aiAccess.list(session.principal).map(aiView) });
+      if (url.pathname === '/api/ai/approvals' && session) return send(res, 200, { approvals: aiRecords.list((e) => e.person === session.principal) });
+      if (url.pathname === '/api/ai/end' && session) {
+        // An AI ends only itself; the person ends one, or all of them.
+        const { id } = await jsonBody(req) as { id?: unknown };
+        return send(res, 200, { ended: aiAccess.end(session.principal, ai ? ai.id : typeof id === 'string' ? id : undefined) });
+      }
+      if ((url.pathname === AI_PAGE_PATH || url.pathname.startsWith(`${AI_PAGE_PATH}/`)) && session) {
+        const person = { company: settings.company_name, principal: session.principal, isAdmin: admin };
+        const sessionEndsAt = sessions.endsAt?.(session.id) ?? Date.now() + AI_ACCESS_MS;
+        const yours = (status: number, ok?: boolean, text = '') => html(res, status, yourAiPage({ ...person, list: aiAccess.list(session.principal), approvals: aiRecords.list((e) => e.person === session.principal).slice(0, 20), ...(text ? { said: { ok: ok!, text } } : {}) }));
+        const notThere = (why: 'unknown' | 'decided' | 'too-many') => (why === 'decided' ? yours(200, true, 'You have decided about this code already. Below is who acts for you now.') : why === 'too-many'
+          ? yours(429, false, 'Too many wrong codes. Wait ten minutes, then ask your AI for a new one.')
+          : yours(404, false, 'This code does not work. It was used already, it ran out after ten minutes, somebody else opened it first, or it was mistyped. Ask your AI for a new one.'));
+        if (req.method === 'GET') return yours(200);
+        const form = new URLSearchParams(await rawBody(req));
+        if (url.pathname === AI_PAGE_PATH) {
+          const code = cleanCode(form.get('code'));
+          if (!code) return yours(400, false, 'A code has eight letters or digits, such as ABCD-2345.');
+          const asked = aiAccess.look(code, { id: session.id, principal: session.principal });
+          return typeof asked === 'string' ? notThere(asked) : html(res, 200, askPage({ ...person, asked, endsAt: Math.min(Date.now() + AI_ACCESS_MS, sessionEndsAt) }));
+        }
+        if (url.pathname === `${AI_PAGE_PATH}/end`) {
+          aiAccess.end(session.principal, form.get('id') || undefined);
+          return redirect(res, safeReturnTo(form.get('back')));
+        }
+        const decision = form.get('decision');
+        if (decision !== 'approve' && decision !== 'refuse') return yours(400, false, 'Press Approve or Refuse.');
+        const done = aiAccess.decide({ code: cleanCode(form.get('code')), proof: form.get('proof') ?? '', approve: decision === 'approve', by: { id: session.id, principal: session.principal }, sessionEndsAt });
+        if (done === 'unknown' || done === 'decided' || done === 'too-many') return notThere(done);
+        return done === 'refused' ? yours(200, true, 'Refused. The AI got nothing.') : yours(200, true, `Approved. Go back to your AI: “${done.name}” acts for you now.`);
+      }
+      if (url.pathname === FLEET_APPROVALS_PAGE && session) {
+        const page = { company: settings.company_name, principal: session.principal };
+        if (!admin) return html(res, 403, fleetApprovalsPage({ ...page, view: { problem: 'Only a fleet admin can see this.' } }));
+        if (!fleetApprovals) return html(res, 409, fleetApprovalsPage({ ...page, view: { problem: 'This portal is not pointed at a factory, so there is nothing to approve.' } }));
+        if (req.method === 'GET') return html(res, 200, fleetApprovalsPage({ ...page, view: await fleetApprovals.view(session, true) }));
+        const done = await fleetApprovals.approve(session, new URLSearchParams(await rawBody(req)).get('list'), { how: 'pressed' });
+        const view = done.body.list ? { list: done.body.list } : await fleetApprovals.view(session, true);
+        return html(res, done.status, fleetApprovalsPage({ ...page, view, said: { ok: done.status === 200, text: done.body.message, ...(done.body.results && done.status !== 200 ? { results: done.body.results } : {}) } }));
+      }
       if (req.method === 'GET' && url.pathname === '/auth/login') {
         const error = url.searchParams.get('error') === 'signin_failed'
           ? 'Sign-in did not complete. Try again.' : undefined;
@@ -2119,8 +2413,9 @@ export function createPortal(deps: PortalDeps) {
       }
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
         if (session) {
-          sessions.delete(session.id);
-          await revokeGrant(session);
+          // Every AI of this person, also one they let in from another browser.
+          aiAccess.end(session.principal);
+          await endSession(session);
         }
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
@@ -2246,6 +2541,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const products = await teamProducts();
           const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
           const testProduct = admin ? await fleetTestProduct() : null;
+          const readiness = admin ? await readinessFor(settings, session) : [];
           return send(res, 200, {
             principal: session.principal,
             isAdmin: admin,
@@ -2257,7 +2553,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             githubOrigin: githubWebOrigin(),
             maxRepos: resolveConfig().repos.max_per_product,
             ...(admin ? {
-              productCount: products.length, settings, readiness: await readinessFor(settings, session),
+              productCount: products.length, settings, readiness, steps: await stepsOfFleet(session, readiness),
               fleetTestProduct: testProduct ? { productId: testProduct.productId, name: testProduct.name, ready: testProduct.repos.length > 0 } : null,
             } : {}),
           });
@@ -2323,6 +2619,29 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
           }
           return send(res, 405, { error: 'method_not_allowed' });
+        }
+        // What the agents of this fleet version may do, approved as the signed-in person (docs/whats-left.md).
+        if (url.pathname === '/portal-api/fleet-approvals') {
+          if (!fleetApprovals) return send(res, 409, { message: 'This portal is not pointed at a factory, so there is nothing to approve.' });
+          if (req.method === 'GET') {
+            const view = await fleetApprovals.view(session, true);
+            return 'problem' in view ? send(res, 502, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
+          }
+          if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+          if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
+          const done = await fleetApprovals.approve(session, recordOf(await jsonBody(req)).list, ai ? { how: 'ai', ai: ai.name, words: saidByPerson } : { how: 'sent' });
+          return send(res, done.status, done.body);
+        }
+        // The model of each fleet agent. Fleet admin only, with their own rights on the factory.
+        if (url.pathname === '/portal-api/fleet-models') {
+          if (!fleetModels) return send(res, req.method === 'GET' ? 200 : 409, { agents: [], choices: [], message: 'This portal is not pointed at a factory. The agents\' models are chosen on the factory.' });
+          if (req.method === 'GET') {
+            const view = await fleetModels.view(session);
+            return send(res, 200, 'problem' in view ? { agents: [], choices: [], message: view.problem } : view);
+          }
+          const done = await fleetModels.set(session, recordOf(await jsonBody(req)).models);
+          setupReads.forget(session.id + ' ');
+          return send(res, done.status, { message: done.message, ...(done.results ? { results: done.results } : {}) });
         }
         // Tessa's and Thanos's CI jobs, for every product at once: for products added before, or by someone who may not set policy.
         if (url.pathname === '/portal-api/agent-jobs' && req.method === 'POST') {
@@ -2868,7 +3187,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }));
       }
       // A product's repos with the person's own GitHub authorization (docs/github-repo-setup.md).
-      if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (isRepoStep && (parts[0] === 'ui' || (parts[0] === 'portal-api' && req.method === 'GET')))) {
+      if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (isRepoStep && (parts[0] === 'ui' || parts[0] === 'portal-api'))) {
         const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
         const asJson = parts[0] === 'portal-api';
         if (!session) return asJson ? send(res, 401, { error: 'unauthorized', message: 'sign in required' }) : html(res, 401, signInPage('/ui/products'), noStore);
@@ -2876,7 +3195,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
         const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
           const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...view };
-          return asJson ? send(res, status, state, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p } : {}) }), noStore);
+          return asJson ? send(res, status, req.method === 'GET' ? state : { ...(state.problem ? { error: 'github_step_refused', errors: [state.problem] } : {}), ...state }, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p } : {}) }), noStore);
         };
         const state = isReturn ? url.searchParams.get('state') ?? '' : '';
         const waiting = isReturn ? githubRepoSetup?.waiting(session, state) ?? null : null;
@@ -2891,33 +3210,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (isReturn && !waiting) return page(400, { problem: 'This step was not started from your portal page, was used already, or took longer than ten minutes. The product\'s page shows how it stands.' });
         const productId = waiting?.productId ?? parts[2]!;
         const found = await deps.registry.get(productId);
-        const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
-        const isToCreate = (p: Product) => p.kind === 'new' && !p.repos.length;
-        /** The repos this step is about as things stand, or why there is none for this person. */
-        const planFor = async (p: Product): Promise<{ all: string[]; repos: string[]; taken: string[]; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
-          const plan = isToCreate(p) ? onboardingInput(p, await defaults()) : null;
-          if (plan && !plan.ready) return { status: 409, problem: 'Fleet configuration is not complete, so no repo can be created yet. A fleet admin completes it.' };
-          const all = plan?.ready ? [plan.repo] : [...(p.mainRepo ? [p.mainRepo] : []), ...p.repos, ...(p.reposToProve ?? []).filter((r) => !sameRepo(r, p.mainRepo))];
-          if (!all.length) return { status: 409, problem: 'This product has no repo yet.' };
-          const refusal = plan ? repoCreationRefusal(settings, admin) : '';
-          if (refusal) return { status: 403, problem: refusal };
-          const taken: string[] = [];
-          for (const repo of all) {
-            const holder = await deps.registry.productForRepo(repo);
-            if (holder && holder.productId !== p.productId) taken.push(repo);
-          }
-          const repos = all.filter((r) => !taken.includes(r));
-          if (!repos.length) return { status: 409, problem: taken.map(repoClaimedText).join(' ') };
-          return { all, repos, taken, ...(plan?.ready ? { create: { visibility: plan.visibility, description: plan.description, template: plan.template } } : {}) };
-        };
         /** Starts Flo on the product as it is now, unless someone else did or `still` says that it is not the time. Null: not started. */
         const startFlo = (still: (p: Product) => boolean | Promise<boolean>, mine = false) => productLock.run(productId, async () => {
           const now = await deps.registry.get(productId);
           if (!now || isGoing(now) || !isProductMember(now, session.principal) || (!mine && githubRepoSetup?.busy(productId)) || !await still(now)) return null;
           return flowRunner.start({ product: now, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults() });
         });
-        /** A repo is connected that Flo does not know, and the main repo is there. */
-        const floIsDue = (p: Product) => Boolean(p.floToTell?.length) && !mainRepoWaited(p);
         const stillCreates = (repo: string) => async (p: Product) => {
           const plan = isToCreate(p) ? await planFor(p) : null;
           return Boolean(plan && 'repos' in plan && sameRepo(plan.repos[0], repo));
@@ -3025,37 +3323,28 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!isProductMember(found, session.principal)) return asJson ? send(res, 404, { error: 'product_not_found' }) : html(res, 404, intakeForbiddenPage(who));
         if (!appSetupFactory) return page(409, { product: found, problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' });
         const saved = await onPage(withFreshFlowRun(found, session), found);
-        const going = isGoing(saved);
-        const plan = await planFor(saved);
-        if (!('repos' in plan)) return page(plan.status, { product: saved, problem: plan.problem });
-        const { create } = plan;
-        const last = githubRepoSetup?.outcome(session, productId);
-        const outcome = last?.repos.some((r) => plan.repos.some((x) => sameRepo(x, r))) ? last : undefined;
-        const working = githubRepoSetup?.holds(productId);
-        const createdBy = (repo: string) => saved.repoSetups?.findLast((x) => x.createdNow && sameRepo(x.repo, repo));
-        // Read in this request, after whatever the authorization did, with this page's own time limit.
-        const readRepos = async (): Promise<RepoOnPage[]> => {
-          const inspector = inspectorFor(req, setupDeadline);
-          const links = (await knownFleet.get().catch(() => null))?.links ?? {};
-          return Promise.all([...(create && !createdBy(plan.repos[0]!) && outcome?.finish.kind !== 'done' ? plan.taken : plan.all)].map(async (repo) => {
-            const by = createdBy(repo)?.githubLogin;
-            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo, { links: links[repo.split('/')[0]!.toLowerCase()], results: saved.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, repo))?.apps }) }) };
-          }));
-        };
-        const maxRepos = resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).repos.max_per_product;
-        const count = saved.repos.length + (saved.reposToProve?.length ?? 0);
-        const offeredFor = (repo: string): Promise<boolean> => (create && (saved.fleetTest || (create.template && create.visibility === 'internal')) ? Promise.resolve(false) : onPage(repoSetupOffered(session, repo.split('/')[0]!), false));
-        const waited = saved.repos.length ? mainRepoWaited(saved) : undefined;
-        const floCanStart = !create && !going && floIsDue(saved) && !outcome?.goOn;
+        const step = await repoStep(session, saved);
+        if ('problem' in step) return page(step.status, { product: saved, problem: step.problem });
+        const { going, plan, create, readRepos, maxRepos, offeredFor, floCanStart } = step;
         if (req.method === 'POST') {
           if (going || githubRepoSetup?.busy(productId)) return page(409, { product: saved, problem: 'Flo is still working on this product, or its repo is being created now. Try again when that is done.' });
-          const form = isForm(req) ? new URLSearchParams(await rawBody(req)) : null;
+          const given = asJson ? recordOf(await jsonBody(req)) : null;
+          const form = given ? new URLSearchParams(Object.entries(given).filter((e): e is [string, string] => typeof e[1] === 'string')) : isForm(req) ? new URLSearchParams(await rawBody(req)) : null;
           const action = form?.get('action');
           const no = (status: number, text: string) => page(status, { product: saved, problem: text });
+          if (asJson && action === 'github') return send(res, 403, { error: 'person_only', errors: ['Only the person can sign in to GitHub, in their own browser. Give them the link.'], url: portalAddress(req) + repoSetupPath(productId) }, noStore);
+          if (asJson && !['flo', 'add-repo', 'leave-out'].includes(action ?? '')) return no(400, 'action must be flo, add-repo or leave-out.');
+          /** The page is shown again, or the product's; a call gets how things stand now. */
+          const did = async (to: string) => {
+            if (!asJson) return redirect(res, to, noStore);
+            const now = await deps.registry.get(productId) ?? saved;
+            const after = await repoStep(session, now);
+            return 'problem' in after ? page(200, { product: now }) : page(200, { product: now, ...await after.view() });
+          };
           if (action === 'flo' && (create || floCanStart)) {
             githubRepoSetup?.clear(session, productId);
             await startFlo(create ? stillCreates(plan.repos[0]!) : floIsDue);
-            return redirect(res, `/ui/products/${encodeURIComponent(productId)}`, noStore);
+            return did(`/ui/products/${encodeURIComponent(productId)}`);
           }
           if ((action === 'add-repo' || action === 'leave-out') && !create) {
             const repo = (form!.get('repo') ?? '').trim();
@@ -3082,7 +3371,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               await deps.registry.recordRepo(productId, { reposToProve: open.filter((r) => !sameRepo(r, repo)), ...(sameRepo(now.branchProtectionYes?.repo ?? '', repo) ? { branchProtectionYes: null } : {}) });
               return '';
             });
-            return why ? no(409, why) : redirect(res, repoSetupPath(productId), noStore);
+            return why ? no(409, why) : did(repoSetupPath(productId));
           }
           const can = action === 'github' && !create ? connectable(await readRepos(), true) : null;
           if (can?.addFlo && !can.signIn && await offeredFor(can.addFlo[0]!.repos[0]!)) return no(409, `Flo is not on ${listOf(can.addFlo.flatMap((x) => x.repos))} yet. Add her first, then sign in.`);
@@ -3093,20 +3382,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           githubRepoSetup!.clear(session, productId);
           return redirect(res, started.url, noStore);
         }
-        const repos = await readRepos();
-        const next = create ? plan.repos : connectable(repos, true).signIn?.repos ?? plan.repos;
-        const offered = await offeredFor(next[0]!);
-        const look = saved.branchLook;
-        const setUp: NonNullable<RepoSetupState['setUp']> = {
-          ...(saved.boardUrl ? { board: saved.boardUrl } : {}), ...(saved.sdlcCommit ? { sdlcCommit: saved.sdlcCommit } : {}),
-          ...(look || saved.branchProtected !== undefined ? { protected: look ? look.protected : saved.branchProtected! } : {}),
-          ...(saved.agentJobs ? { jobs: { state: saved.agentJobs.state, ...(saved.agentJobs.url ? { url: saved.agentJobs.url } : {}) } } : {}),
-        };
-        return page(200, {
-          product: saved, repos, floWorking: going, ...(floCanStart ? { floCanStart } : {}), ...(waited ? { floWaitsFor: waited } : {}), mayAddRepo: !create && offered && count < maxRepos,
-          ...(create ? { create: { repo: plan.repos[0]!, visibility: create.visibility }, ...(offered ? { signIn: { repos: plan.repos } } : {}) } : connectable(repos, offered)),
-          ...(working ? { working } : {}), ...(Object.keys(setUp).length ? { setUp } : {}), ...(outcome ? { result: outcome } : {}),
-        });
+        return page(200, { product: saved, ...await step.view() });
       }
       if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
         if (!session) return html(res, 401, signInPage(url.pathname));
@@ -3119,19 +3395,23 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             isAdmin: admin,
           }));
         }
-        const productView = async (error?: string) => productPage({
-          company: settings.company_name,
-          principal: session.principal,
-          isAdmin: admin,
-          product: await onPage(withFreshFlowRun(product, session), product),
-          draft: drafts.current(product.productId),
-          archieRun: archieRuns.latestForProduct(product.productId),
-          factoryArchie: Boolean(archieRunner),
-          ideaChat: Boolean(ideas),
-          repoSetup: Boolean(appSetupFactory),
-          connectUrl: await onPage(connectUrl(session, product), ''),
-          ...(error ? { error } : {}),
-        });
+        const productView = async (error?: string) => {
+          const fresh = await onPage(withFreshFlowRun(product, session), product);
+          return productPage({
+            company: settings.company_name,
+            principal: session.principal,
+            isAdmin: admin,
+            product: fresh,
+            steps: await onPage<Step[] | null>(stepsOfProduct(session, fresh), null),
+            draft: drafts.current(product.productId),
+            archieRun: archieRuns.latestForProduct(product.productId),
+            factoryArchie: Boolean(archieRunner),
+            ideaChat: Boolean(ideas),
+            repoSetup: Boolean(appSetupFactory),
+            connectUrl: await onPage(connectUrl(session, product), ''),
+            ...(error ? { error } : {}),
+          });
+        };
         // One person more or one less, by anyone on the team.
         if (req.method === 'POST' && parts[3] === 'team' && parts.length === 4) {
           const form = isForm(req) ? new URLSearchParams(await rawBody(req)) : new URLSearchParams();
@@ -3563,6 +3843,23 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, approval);
       }
 
+      // The maps as an AI has to show them to its person before they decide: what counts now, and all of it.
+      if (parts[3] === 'maps' && parts.length <= 5 && req.method === 'GET' && session) {
+        await onPage(Promise.all([
+          refreshProductArchieRuns(id, session, product.name), ...(parts[4] ? [refreshMapArchieRevisions(id, parts[4], session, true)] : []),
+        ]).then(() => {}), undefined);
+        const shown = (m: NonNullable<ReturnType<typeof resolveProductMap>>) => {
+          const lock = locks.get(id, m.mapId);
+          // The initiative has no revisions and is not approved.
+          const revision = m.map.kind === 'epic-map' ? lock?.revision ?? revisions.current(id, m.mapId, m.data).revision : null;
+          return { id: m.mapId, title: m.map.title, kind: m.map.kind, revision, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy, ...(lock.throughAi ? { throughAi: lock.throughAi } : {}) } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
+        };
+        if (!parts[4]) return send(res, 200, { productId: id, maps: listProductMaps(id, drafts).map(shown) });
+        const found = resolveProductMap({ productId: id, mapId: parts[4], drafts });
+        if (!found) return send(res, 404, { error: 'map_not_found' });
+        const view = shown(found);
+        return send(res, 200, { productId: id, ...view, map: view.revision === null ? found.data : revisions.get(id, found.mapId, view.revision, found.data).data });
+      }
       if (parts[3] === 'maps' && parts[5] === 'comments' && parts.length === 6) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const actor = session.principal;
@@ -3685,6 +3982,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           revision,
           contentHash: hashContent(current.data),
           approvedBy: actor,
+          ...(ai ? { throughAi: ai.name } : {}),
           role: authority.role ?? '',
           lockedAt: new Date().toISOString(),
           flow,
@@ -4506,6 +4804,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     settings: new MemoryFleetSettingsStore(),
     adminSettings: new FileAdminSettingsStore(dataDir),
     knownPeople: new FileKnownPeopleStore(dataDir),
+    aiRecords: new AiRecords({ dataDir }),
     knownFleet: new KnownFleetStore(dataDir),
     // Local development (no factory): every signed-in person is a fleet admin. Pointed at a factory: a fleet admin
     // is a factory admin, or a person named in PORTAL_FLEET_ADMINS (docs/guided-setup.md, "Fleet admin check").

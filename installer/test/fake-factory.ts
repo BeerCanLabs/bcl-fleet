@@ -60,6 +60,12 @@ export interface FakeFactoryOptions {
    * and an admin approved it). Default true. False: it stays pending, as on a real factory until an admin approves it.
    */
   approveOnRegister?: boolean;
+  /**
+   * As a factory with approved actions (TSK-722) and its adoption queue: an adoption waits until it is approved, and an
+   * action is refused until it is granted. `mayApprove: false`: this person may ask, but not decide.
+   * `maySetPolicy: false`: this person may decide on adoptions, but their actions wait for somebody else.
+   */
+  approvals?: { mayApprove?: boolean; maySetPolicy?: boolean };
   /** Answers that replace the fake's own for a request (method and path), e.g. a 500 from one route. */
   answer?: (method: string, path: string) => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   /** Offer only device-code sign-in: no factory login page and no authorization endpoint. */
@@ -183,6 +189,16 @@ export class FakeFactory {
   readonly runs = new Map<string, Record<string, unknown>>();
   /** The factory's skill catalog: `id@version` -> status. */
   readonly catalogSkills = new Map<string, 'approved' | 'pending'>();
+  /** What the catalog says of a registered package, by `id@version`. A test may change it. */
+  readonly packages = new Map<string, { packageHash: string; tests: string; retired?: boolean; actions: Array<{ id: string; route: string; method: string; path: string; hold: boolean }> }>();
+  /** Adoptions asked for and not decided, by `agent/skill`. */
+  readonly requested = new Map<string, { version: string; reason?: string }>();
+  /** The approved actions of an agent: `system METHOD path` -> an admin's own hold. */
+  readonly granted = new Map<string, Map<string, boolean>>();
+  /** Each approval, with the body it came with. */
+  readonly approvals: Array<{ path: string; body: Record<string, unknown> }> = [];
+  /** Agents started again after an adoption. */
+  readonly deployed: string[] = [];
   /** Every skill package registered, with the files it held. */
   readonly skillUploads: Array<{ id: string; version: string; files: string[] }> = [];
   readonly writes: Array<{ method: string; path: string }> = [];
@@ -366,6 +382,7 @@ export class FakeFactory {
     const status = this.opts.approveOnRegister === false ? 'pending' : 'approved';
     this.catalogSkills.set(`${id}@${version}`, status);
     this.declared.set(`${id}@${version}`, actions.filter((x) => x.route.startsWith('addon:')).map((x) => ({ addon: x.route.slice(6), call: `${x.method} ${x.path}` })));
+    this.packages.set(`${id}@${version}`, { packageHash: createHash('sha256').update(buf).digest('hex'), tests: status === 'approved' ? 'passed' : 'pending-build', actions });
     this.skillUploads.push({ id, version, files: [...files.keys()] });
     return this.json(res, 201, { id, version, status: status === 'approved' ? 'approved' : 'pending', tests: 'pending-build' });
   }
@@ -526,7 +543,42 @@ export class FakeFactory {
     if (m && method === 'GET') {
       const key = `${decodeURIComponent(m[1]!)}@${decodeURIComponent(m[2]!)}`;
       const status = this.catalogSkills.get(key);
-      return status ? this.json(res, 200, { id: decodeURIComponent(m[1]!), version: decodeURIComponent(m[2]!), status }) : this.json(res, 404, { error: 'not_found' });
+      const { actions, ...pkg } = this.packages.get(key) ?? {};
+      return status ? this.json(res, 200, { id: decodeURIComponent(m[1]!), version: decodeURIComponent(m[2]!), status, ...pkg, ...(actions ? { manifest: { actions } } : {}) }) : this.json(res, 404, { error: 'not_found' });
+    }
+    m = /^\/api\/v1\/registry\/skills\/([^/]+)\/versions\/([^/]+)\/approve$/.exec(path);
+    if (m && method === 'POST' && this.opts.approvals) {
+      const key = `${decodeURIComponent(m[1]!)}@${decodeURIComponent(m[2]!)}`;
+      if (this.opts.approvals.mayApprove === false) return this.json(res, 403, { error: 'forbidden', requiredRole: 'admin' });
+      if (!this.catalogSkills.has(key)) return this.json(res, 404, { error: 'not_found' });
+      if (this.catalogSkills.get(key) === 'approved') return this.json(res, 409, { error: 'already_approved' });
+      if (this.packages.get(key)?.tests !== 'passed') return this.json(res, 409, { error: this.packages.get(key)?.tests === 'failed' ? 'checks_failed' : 'checks_pending' });
+      this.writes.push({ method, path });
+      this.approvals.push({ path, body });
+      this.catalogSkills.set(key, 'approved');
+      return this.json(res, 200, { status: 'approved' });
+    }
+    m = /^\/api\/v1\/agents\/([^/]+)\/skills\/([^/]+)\/adoption\/approve$/.exec(path);
+    if (m && method === 'POST' && this.opts.approvals) {
+      const [id, skill] = [decodeURIComponent(m[1]!), decodeURIComponent(m[2]!)];
+      const a = this.agents.get(id);
+      if (this.opts.approvals.mayApprove === false) return this.json(res, 403, { error: 'forbidden', requiredRole: 'admin' });
+      const asked = this.requested.get(`${id}/${skill}`);
+      if (!a || !asked) return this.json(res, 409, { error: 'no_request' });
+      this.writes.push({ method, path });
+      this.approvals.push({ path, body });
+      this.requested.delete(`${id}/${skill}`);
+      a.skills = [...a.skills.filter((k) => k.id !== skill), { id: skill, version: asked.version }];
+      if (this.opts.approvals.maySetPolicy !== false) {
+        const grants = this.granted.get(id) ?? new Map<string, boolean>();
+        for (const x of this.packages.get(`${skill}@${asked.version}`)?.actions ?? []) {
+          const k = `${x.route} ${x.method} ${x.path}`;
+          if (((a.policy.routes ?? []) as string[]).includes(x.route) && !grants.has(k)) grants.set(k, false);
+        }
+        this.granted.set(id, grants);
+      }
+      if (body.redeploy !== false) this.deployed.push(id);
+      return this.json(res, 200, { agentId: id, skillId: skill, version: asked.version, apply: { status: body.redeploy === false ? 'skipped' : 'started' } });
     }
     m = /^\/api\/v1\/registry\/agents\/([^/]+)$/.exec(path);
     if (m) {
@@ -576,6 +628,30 @@ export class FakeFactory {
       return this.json(res, 201, { team: { ...body, agents: [] } });
     }
     m = /^\/api\/v1\/agents\/([^/]+)\/action-grants$/.exec(path);
+    if (m && this.opts.approvals && !this.actionGrants.has(m[1]!)) {
+      const id = decodeURIComponent(m[1]!);
+      const a = this.agents.get(id);
+      if (!a) return this.json(res, 404, { error: 'not_found' });
+      const grants = this.granted.get(id) ?? new Map<string, boolean>();
+      const declared = a.skills.flatMap((s) => (this.packages.get(`${s.id}@${s.version}`)?.actions ?? []).map((x) => ({ ...x, skillId: s.id })));
+      if (method === 'PUT') {
+        if (this.opts.approvals.maySetPolicy === false) return this.json(res, 403, { error: 'forbidden', requiredRole: 'policy owner' });
+        const actions = body.actions as Array<{ method: string; path: string; hold?: boolean }>;
+        const odd = actions.find((x) => !declared.some((d) => d.route === body.system && d.method === x.method && d.path === x.path));
+        if (odd) return this.json(res, 422, { error: 'action_not_declared' });
+        this.writes.push({ method, path });
+        this.approvals.push({ path, body });
+        for (const k of [...grants.keys()]) if (k.startsWith(`${String(body.system)} `)) grants.delete(k);
+        for (const x of actions) grants.set(`${String(body.system)} ${x.method} ${x.path}`, x.hold === true);
+        this.granted.set(id, grants);
+      }
+      const routes = (a.policy.routes ?? []) as string[];
+      const systems = [...new Set([...routes, ...declared.map((d) => d.route)])].filter((x) => x !== 'models' && !x.startsWith('addon:'));
+      return this.json(res, 200, { agentId: id, applies: true, systems: systems.map((system) => ({ system, allowed: routes.includes(system), actions: declared.filter((d) => d.route === system).map((d) => {
+        const k = `${system} ${d.method} ${d.path}`;
+        return { id: d.id, skillId: d.skillId, method: d.method, path: d.path, approved: grants.has(k), hold: d.hold || grants.get(k) === true, declaredHold: d.hold };
+      }) })) });
+    }
     if (m && method === 'GET') return this.actionGrants.has(m[1]!) ? this.json(res, 200, this.actionGrants.get(m[1]!)) : this.json(res, 404, { error: 'not_found' });
     m = /^\/api\/v1\/agents\/([^/]+)\/policy$/.exec(path);
     if (m) {
@@ -613,7 +689,7 @@ export class FakeFactory {
       const a = this.agents.get(decodeURIComponent(m[1]!));
       if (!a) return this.json(res, 404, { error: 'not_found' });
       if (method === 'GET') {
-        if (this.opts.realSkillShapes) return this.json(res, 200, { agentId: a.id, adopted: a.skills, requests: [], revoked: [], available: [] });
+        if (this.opts.realSkillShapes || this.opts.approvals) return this.json(res, 200, { agentId: a.id, adopted: a.skills, requests: [...this.requested].filter(([k]) => k.startsWith(`${a.id}/`)).map(([k, r]) => ({ agentId: a.id, skillId: k.slice(a.id.length + 1), state: 'requested', ...r })), revoked: [], available: [] });
         return this.json(res, 200, { items: a.skills });
       }
       this.writes.push({ method, path });
@@ -624,6 +700,11 @@ export class FakeFactory {
       const inCatalog = this.catalogSkills.get(skillId + '@' + version);
       if (!inCatalog) return this.json(res, 404, { error: 'not_found', skillId, version, message: 'skill ' + skillId + '@' + version + ' is not registered' });
       if (inCatalog !== 'approved') return this.json(res, 409, { error: 'skill_not_approved', skillId, version });
+      if (this.opts.approvals) {
+        if (a.skills.some((k) => k.id === skillId && k.version === version)) return this.json(res, 409, { error: 'already_adopted', skillId, version });
+        this.requested.set(`${a.id}/${skillId}`, { version, ...(typeof body.reason === 'string' ? { reason: body.reason } : {}) });
+        return this.json(res, 201, { agentId: a.id, skillId, version, state: 'requested' });
+      }
       if (this.opts.realSkillShapes) {
         if (a.skills.some((k) => k.id === skillId && k.version === version)) {
           return this.json(res, 409, { error: 'already_adopted', skillId, version, message: a.id + ' already runs ' + skillId + '@' + version });

@@ -115,6 +115,8 @@ function problemText(error: string, repo: string): string | undefined {
     github_unavailable: 'GitHub is not answering or asks to wait. What is done already is kept. Try again in a few minutes.',
     state_invalid: 'This step took too long or was used already, so nothing was done. Start again.',
     not_ready: 'The factory is not ready for this step, so nothing was done. A fleet admin looks at the factory.',
+    state_file_damaged: 'The factory can\'t read its own notes about this step, so nothing was done. A factory admin looks at the factory.',
+    repo_record_not_written: 'The factory could not write down that this repo is being set up, so nothing was done. Try again in a few minutes. If it stays like this, a factory admin looks at the factory.',
     unauthorized: 'Your factory sign-in has ended, so nothing was done. Sign in to this portal again, then start this step again.',
     forbidden: 'The factory does not let you do this step, so nothing was done. Ask a fleet admin.',
     bad_input: 'The factory did not accept this step, so nothing was done. Tell a fleet admin.',
@@ -125,7 +127,7 @@ function problemText(error: string, repo: string): string | undefined {
 }
 
 /** Refusals that come before anything is done with the person's authorization. */
-const NOT_USED = new Set(['busy', 'state_invalid', 'unauthorized', 'forbidden', 'bad_input', 'code_refused', 'client_secret_refused', 'not_ready']);
+const NOT_USED = new Set(['busy', 'state_invalid', 'unauthorized', 'forbidden', 'bad_input', 'code_refused', 'client_secret_refused', 'not_ready', 'state_file_damaged', 'repo_record_not_written']);
 /** What a refusal without a code of the contract means. */
 const BY_STATUS: Record<number, string> = { 400: 'bad_input', 401: 'unauthorized', 403: 'forbidden', 409: 'busy' };
 

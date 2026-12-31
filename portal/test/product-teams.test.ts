@@ -641,3 +641,16 @@ test('a run that works keeps its turn past 20 minutes, and a restart of the port
   writeFileSync(join(dir, 'flow-turns.json'), '{');
   assert.equal(new FlowTurns({ dataDir: dir }).take('shop::epic-1', 'run-4', 47 * minute).turn, true, 'a file that cannot be read stops nobody');
 });
+
+test('a repo of another product keeps this one from its jobs there, not from its team, and the reason says who can allow it', async () => {
+  const w = world();
+  await w.teams.approve(admin, 20);
+  w.factory.teams.set('fleet-other', { name: 'Other', members: ['somebody@acme.test'], repositories: ['Acme/Shop'], createdBy: 'somebody@acme.test', workspaces: [] });
+  const shop = await w.add('Shop');
+  assert.equal(shop.factoryTeam!.id, 'fleet-shop');
+  assert.match(shop.factoryTeam!.problem!, /already belongs to another product.*can allow both \(acme\/shop\)/);
+  assert.ok(!w.factory.teams.get('fleet-shop')!.repositories.length);
+  w.factory.teams.delete('fleet-other');
+  await w.teams.forJob(as(PAT), 'shop');
+  assert.equal((await w.get('shop')).factoryTeam!.problem, undefined);
+});

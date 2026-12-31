@@ -8,23 +8,26 @@ Finley is available from the factory house staff. It chooses no model: guided se
 Finley as a fleet agent. With `--portal-image <repository>@sha256:<digest>` it runs the Product Portal on the factory
 as the add-on service `fleet`, at `<factory>/fleet`; without one it reports building the image as an open step. It needs the factory URL and an admin sign-in. It needs no cloud credentials and no Terraform.
 
-This is the `fleet` command for the factory command-line tool (`factory fleet install | upgrade | status`). The factory CLI loads it as a command module (`run(argv, io, ctx)`). It can also run on its own:
+This is the `fleet` command for the factory command-line tool (`factory fleet install | upgrade | approve | status`). The factory CLI loads it as a command module (`run(argv, io, ctx)`). It can also run on its own:
 
 ```bash
-node installer/src/cli.ts fleet install --url https://factory.example
+node installer/src/cli.ts fleet install --url https://factory.example --answers answers.json --plan-only
 ```
 
 ## Commands
 
 ```
-factory fleet install  --url <factory> [--answers <file>] [--auth pkce|device] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
-factory fleet upgrade  [--url <factory>] [--to <version>] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
+factory fleet install  --url <factory> [--answers <file>] [--company <slug>] [--portal-image <repo>@sha256:<digest>] [--trusted-proxies <0-8>] [--auth pkce|device] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
+factory fleet upgrade  [--url <factory>] [--to <version>] [--portal-image <repo>@sha256:<digest>] [--trusted-proxies <0-8>] [--reviewer-login <login>] [--plan-only] [--yes] [--json]
 factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
+factory fleet approve  [--url <factory>] [--list <id> --told-by-person "<what the person said>"] [--json]
 ```
+
+`factory fleet approve` lists what a factory admin still has to approve and writes nothing; with the id of that list and the person's words it approves exactly that list, as the person who signed in ([`docs/it/install.md`](../docs/it/install.md), "Approve what the agents may do").
 
 `factory fleet status` without `--verify` reports each of the six fleet agents' state as the factory's agent list reports it and whether each has an approved model, and wakes no agent. If the agent list cannot be read, or answers in a shape that is not an agent list, each of the six is reported as unknown rather than missing. With `--verify`, the new check does not change the exit code. `--verify` wakes every agent (see [`docs/it/install-path.md`](../docs/it/install-path.md), "Fleet status").
 
-`--plan-only` prints the plan and writes nothing. `--yes` applies without a terminal prompt. `--answers` supplies the choices for a script.
+`--plan-only` prints the plan and writes nothing. `--yes` applies without a terminal prompt. `--answers` supplies the choices: use the same file for the plan and the install, because answers typed on a terminal count for that run only.
 
 ## What a run does
 
@@ -36,7 +39,7 @@ factory fleet status   [--url <factory>] [--verify] [--yes] [--json]
 6. Prints a plan: agents to create or update, secret **references** (Keymaster names, never values), and approvals needed. Nothing is written until the plan is confirmed.
 7. Applies the plan through the factory REST API only.
 8. Registers each skill version the agents adopt, unless the factory catalog has it, then asks for each adoption.
-9. Parks when a setup step is still open (a model to choose in guided setup, GitHub App setup, Keymaster paste, a skill version to approve). Re-running is safe: completed steps plan as no change.
+9. Parks when a setup step is still open (a model to choose in guided setup, GitHub App setup, Keymaster paste, skill versions to approve with `fleet approve`). Re-running is safe: completed steps plan as no change.
 10. Verifies the result: each agent wakes, Flo can reach Rev, Cody, Tessa and Thanos, and a smoke-test pull request completes review.
 
 ## Versioned fleet definitions

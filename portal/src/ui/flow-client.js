@@ -168,6 +168,7 @@
     if (!card) return;
     if (!ctx || !ctx.isAdmin || !ctx.readiness) { card.hidden = true; return; }
     card.hidden = false;
+    paintFleetSteps();
     ctx.readiness.forEach(function (r) {
       var li = card.querySelector('[data-fleet="' + r.id + '"]');
       if (!li) return;
@@ -189,6 +190,46 @@
       b.setAttribute('title', (STATE_TEXT[r.state] || r.state) + ': open this step');
       b.setAttribute('aria-label', b.textContent + ', ' + (STATE_TEXT[r.state] || r.state));
     });
+  }
+  // The same list a fleet admin's AI reads (GET /api/setup/status).
+  function paintFleetSteps() {
+    var ul = $('fleet-steps');
+    var steps = ctx.steps || [];
+    if (!ul || !steps.length) return;
+    ul.hidden = false;
+    ul.textContent = '';
+    var done = steps.filter(function (s) { return s.state === 'done'; }).length;
+    if ($('fleet-heading')) $('fleet-heading').textContent = 'Fleet setup: ' + done + ' of ' + steps.length + ' done';
+    steps.forEach(function (s) {
+      var li = el('li', s.state);
+      li.setAttribute('data-step', s.id);
+      var b = el('button', 'step-link', s.title);
+      b.type = 'button';
+      b.setAttribute('title', s.state + (s.why ? ': ' + s.why : ''));
+      b.setAttribute('aria-label', s.title + ', ' + s.state);
+      b.addEventListener('click', function () {
+        if (busy) return;
+        me(s.title);
+        Promise.resolve(openFleetStep(s.id)).catch(function () { say('Something went wrong on my side. Pick that again.'); busy = false; });
+      });
+      li.appendChild(b);
+      ul.appendChild(li);
+    });
+  }
+  var STEP_WHO = { 'GitHub owner': 'an owner of the GitHub organization', 'fleet admin': 'a fleet admin', 'cloud admin': 'whoever runs the cloud account' };
+  async function openFleetStep(id) {
+    clearAnswers();
+    await refreshContext();
+    var s = (ctx.steps || []).filter(function (x) { return x.id === id; })[0];
+    if (!s) return showReadiness();
+    var now = s.state === 'blocked' ? s.why : s.state === 'later' ? 'An earlier step comes first.' : s.state === 'done' ? 'Done.' : (s.click || '');
+    say(s.title + ': ' + s.state + '.\n' + now + (s.state === 'done' ? '' : '\nWho does it: ' + (STEP_WHO[s.who] || s.who) + (s.ai === 'when told' ? ', or their AI when told to.' : '.')),
+      { cls: s.state === 'blocked' ? 'warn' : '', links: s.state === 'next' && /^https?:/.test(s.link || '') && s.link.indexOf(location.origin + '/') !== 0 ? [{ label: 'Open', url: s.link, away: true }] : [] });
+    var key = stepKey(s);
+    var list = [];
+    if (key && NEXT_STEPS[key].go && s.state !== 'later' && s.state !== 'blocked') list.push({ label: (s.state === 'done' ? 'Look at it or change it' : 'Do it now'), cls: 'primary', go: NEXT_STEPS[key].go });
+    list.push(backToReadiness());
+    stepChips(list);
   }
   function isDone(r) { return r.state === 'done' || r.state === 'answered' || r.state === 'ready'; }
   function readinessItem(id) { return (ctx.readiness || []).filter(function (x) { return x.id === id; })[0]; }
@@ -854,7 +895,7 @@
   }
 
   // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
-  // (map demos d8, d9, d10). The GitHub Apps and budget steps are in the portal; the models step says what is coming.
+  // (map demos d8, d9, d10). Each is done in this chat.
   var NEXT_STEPS = {
     'github-apps': {
       label: 'Next: create each agent\'s GitHub App',
@@ -874,10 +915,36 @@
     },
     model: {
       label: 'Next: choose each agent\'s model',
-      text: 'Next, each fleet agent needs an approved model. Picking the models from this chat is coming soon. It isn\'t in the portal yet.',
+      go: function () { return showFleetModels(); },
     },
+    config: {
+      label: 'Next: finish fleet configuration',
+      go: function () { return startFleetConfig(ctx.newProductConfigured ? 'missing' : undefined); },
+    },
+    cloud: {
+      label: 'Next: connect the cloud account for Thanos',
+      go: function () { goTo(TEST_PRODUCT_ENV_PAGE); },
+    },
+    approve: {
+      label: 'Next: approve setup for later products',
+      go: function () { return showSetupApproval(); },
+    },
+    install: { label: 'Next: install the fleet', text: '' },
   };
+  // What a step of the list opens in this chat.
+  function stepKey(s) {
+    var path = (s.call && s.call.path) || '';
+    if (s.id === 'create-github-apps' || s.id === 'install-github-apps') return 'github-apps';
+    if (s.id === 'choose-models') return path === '/portal-api/fleet-budget' ? 'budget' : 'model';
+    if (s.id === 'connect-cloud') return path === '/portal-api/fleet-test-product' ? 'testproduct' : 'cloud';
+    return { 'install-fleet': 'install', 'choose-defaults': 'config', 'approve-setup': 'approve' }[s.id] || '';
+  }
   function nextSetupStep() {
+    var next = (ctx.steps || []).filter(function (s) { return s.state === 'next'; })[0];
+    if (next && stepKey(next)) {
+      NEXT_STEPS.install.text = next.click || '';
+      return stepKey(next);
+    }
     var by = {};
     (ctx.readiness || []).forEach(function (r) { by[r.id] = r; });
     if (by['github-apps'] && by['github-apps'].state !== 'ready') return 'github-apps';
@@ -1166,6 +1233,50 @@
   // admin picks one monthly amount; the portal splits it by each agent's expected use on the factory and starts the
   // deploy of each agent that waited for its budget.
   function usd(n) { return '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)); }
+  function modelPrice(c) {
+    return typeof c.inputPerMTok === 'number' && typeof c.outputPerMTok === 'number' ? usd(c.inputPerMTok) + ' in, ' + usd(c.outputPerMTok) + ' out for a million tokens' : 'price not known';
+  }
+  // Each fleet agent's model, from the factory's own list (GET and POST /portal-api/fleet-models).
+  async function showFleetModels() {
+    step = 'readiness';
+    var r = await api('GET', '/portal-api/fleet-models', undefined, true);
+    var b = r.body;
+    if (r.status !== 200 || !b || !(b.agents || []).length) {
+      say((b && b.message) || 'I couldn\'t read the agents\' models just now. Try again in a moment.', { cls: 'warn' });
+      readinessChips();
+      return markAsk();
+    }
+    var card = el('div', 'msg flow recap');
+    card.appendChild(el('div', '', 'Each agent works with one model. A better one costs more. You can change this later.'));
+    var ul = el('ul', 'status');
+    b.agents.forEach(function (a) {
+      var li = el('li');
+      li.appendChild(el('strong', '', a.name));
+      li.appendChild(el('small', '', a.problem || a.model || 'No model yet'));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+    log.appendChild(card);
+    if (b.message) say(b.message, { cls: 'warn' });
+    if (!b.choices.length) { readinessChips(); return markAsk(); }
+    say('For which agent do you want to choose?');
+    chips([{ label: 'All six the same', cls: 'primary', go: function () { return pickModel('all', 'all six agents', b.choices); } }].concat(
+      b.agents.map(function (a) { return { label: a.name, go: function () { return pickModel(a.role, a.name, b.choices); } }; }), [backToReadiness()]));
+    return markAsk();
+  }
+  function pickModel(role, name, choices) {
+    say('Which model for ' + name + '?');
+    chips(choices.map(function (c) {
+      return { label: c.name + ' (' + modelPrice(c) + ')', go: async function () {
+        var models = {}; models[role] = c.name;
+        clearAnswers();
+        var r = await api('POST', '/portal-api/fleet-models', { models: models });
+        say((r.body && (r.body.message || (r.body.errors || [])[0])) || 'That did not work just now. Try again in a moment.', { cls: r.status === 200 ? '' : 'warn' });
+        return showFleetModels();
+      } };
+    }).concat([backToReadiness()]));
+    return markAsk();
+  }
   async function showFleetBudget() {
     step = 'readiness';
     var r = await api('GET', '/portal-api/fleet-budget', undefined, true);
@@ -1483,7 +1594,7 @@
     if (id === 'github-sign-in' && hasSignInAction()) own(ALLOW_SIGN_IN, allowSignIn);
     if (id === 'agents') {
       if (needs.indexOf('budget') >= 0) own('Set the fleet budget', function () { return showFleetBudget(); });
-      if (needs.indexOf('model') >= 0) own('About the agents\' models', function () { say(NEXT_STEPS.model.text); stepChips([backToReadiness()]); });
+      if (needs.indexOf('model') >= 0) own('Choose the agents\' models', function () { return showFleetModels(); });
       if (!list.length && done) own('See the fleet budget', function () { return showFleetBudget(); });
     }
     if (id === 'thanos' || id === 'tessa') {

@@ -1,6 +1,6 @@
 // Local install record and sign-in. Files are 0600. Secrets never go in the install record.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assertNoSecrets } from './secrets.ts';
@@ -72,4 +72,12 @@ export function loadSavedDefinition(factoryUrl: string, version: string, env?: N
 export function saveSnapshot(factoryUrl: string, snapshot: unknown, env?: NodeJS.ProcessEnv): void {
   const id = (snapshot as { id?: string }).id ?? 'snapshot';
   writeJson(join(fleetDir(factoryUrl, env), 'snapshots', `${id}.json`), snapshot);
+}
+
+/** What was approved from this machine, in whose words: one line before the first call, one with how it ended. */
+export function recordApproval(factoryUrl: string, entry: Record<string, unknown>, env?: NodeJS.ProcessEnv): void {
+  assertNoSecrets(entry);
+  const file = join(fleetDir(factoryUrl, env), 'approvals.jsonl');
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 });
 }

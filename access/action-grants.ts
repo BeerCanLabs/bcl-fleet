@@ -46,7 +46,8 @@ export const FACTORY_CAME_FIRST = 'This factory refuses what no skill declares a
 /** Said where the factory has no such rule yet and skill adoptions are open. */
 export const FLEET_FIRST = 'Approve the skill adoptions of this fleet release before the factory is upgraded. A newer factory refuses what no skill declares, reading GitHub included; on its first start it approves what the skills declare by then';
 
-export const WHO_APPROVES_ACTIONS = "a factory admin who may set policy (policy.set), in the agent's rules in the factory";
+/** The one statement on who approves the agents' skills and what they may do; every page, plan and guide says this. */
+export const WHO_APPROVES_ACTIONS = 'a factory admin who may set policy (policy.set) and decide on skills';
 
 /** Said with open approvals: who can close them, and when a waiting action is not refused. */
-export const ACTIONS_NOTE = `Who can approve actions: ${WHO_APPROVES_ACTIONS}; when that person approves a skill adoption, its actions are approved with it. A factory with FACTORY_ENFORCE_DECLARED_ACTIONS=false only records and refuses nothing`;
+export const ACTIONS_NOTE = `Who can approve actions: ${WHO_APPROVES_ACTIONS}. fleet approve lists exactly what waits, and approves that list when that person says yes to it. A factory with FACTORY_ENFORCE_DECLARED_ACTIONS=false only records and refuses nothing`;

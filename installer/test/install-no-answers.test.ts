@@ -80,7 +80,7 @@ test('d7: on a factory where a new skill version waits for approval, the install
     const first = await oneCommand(f.url, home);
     assert.equal(first.status, 4, first.out);
     assert.ok([...f.catalogSkills.values()].every((s) => s === 'pending'));
-    assert.match(first.out, /Open step: the factory refused the board-ops skill adoption on acme-flow \(HTTP 409, skill_not_approved\)\. Once a factory admin approves it/);
+    assert.match(first.out, /Open step: the factory refused the board-ops skill adoption on acme-flow \(HTTP 409, skill_not_approved\)\. Once the factory has checked it, fleet approve lists it for a factory admin to say yes to/);
     for (const id of ids) assert.deepEqual(f.agents.get(id)!.skills, []);
     const uploads = f.skillUploads.length;
     const again = await oneCommand(f.url, home);

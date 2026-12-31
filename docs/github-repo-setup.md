@@ -25,6 +25,10 @@ repo as before, and the same page shows one link for each app that is not on the
   page names each repo that is left, and signing in again does the rest. After five repos the page stops with **Go on**, because
   a browser gives up after some twenty redirects in a row. A product can have ten repos (`repos.max_per_product`), and one is added later on the same page.
 - **The same state as JSON** is at `GET /portal-api/products/<id>/github`, for the product's team. The page is drawn from it.
+  `POST` to the same address does what the page's buttons do, and answers with the new state: `{"action": "flo"}` starts Flo,
+  `{"action": "add-repo", "repo": "owner/name"}` adds a repo, and `"leave-out"` leaves one out. Only the GitHub sign-in needs a
+  person in a browser: it answers 403 `person_only` with the page's link in `url`. A step that can't be done now answers with
+  `error` `github_step_refused` and says why.
 - **What is left** is read from GitHub, through the factory, each time the page is opened. Where the factory does not show it to a member, the page says what the last sign-in did. An app that is on the repo has no
   link any more. An app that is not installed on the organization at all needs an organization owner once.
 - **After GitHub** the person lands on the same page, without GitHub's code in its address. For five minutes, and only for the
@@ -148,7 +152,7 @@ repo from an earlier try is taken up again.
 | `client_secret_refused` | GitHub does not take the client secret the factory has. Do step 2 of the one-time setup again. |
 
 With another status nothing was done, the authorization does not count as used, and the body is `{ "error": "<code>" }`: `400 bad_input`, `400 state_invalid`, `401 unauthorized`,
-`403 forbidden`, `409 busy`, `503 not_ready`, and only from `start` `503 github_unavailable`. `busy` means that another finish
+`403 forbidden`, `409 busy`, `503 not_ready`, `503 state_file_damaged` and `503 repo_record_not_written` (the factory could not read or write its own notes, so it began nothing), and only from `start` `503 github_unavailable`. `busy` means that another finish
 for the same repo is running. It does not use the state up, so the portal sends the same code and state again, up to six times with three
 seconds between. It waits up to 60 seconds for each answer. It says each code in its own words and never shows the factory's text. After
 `unauthorized` the person signs in to the portal again and starts the step anew.

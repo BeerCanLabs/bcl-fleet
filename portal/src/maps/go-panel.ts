@@ -15,7 +15,7 @@ export const PANELS_HERE = '<!--portal-panels-->';
 function approvedLine(lock: MapLock): string {
   const at = new Date(lock.lockedAt);
   const when = Number.isNaN(at.getTime()) ? '' : ` on <time datetime="${at.toISOString()}">${at.toISOString().slice(0, 16).replace('T', ' ')} UTC</time>`;
-  return `<p id="flow-go-approved"><strong>This map is approved.</strong>${lock.approvedBy ? ` ${escapeHtml(lock.approvedBy)} approved revision ${lock.revision}${when}.` : ''} Nobody has to approve it again.</p>`;
+  return `<p id="flow-go-approved"><strong>This map is approved.</strong>${lock.approvedBy ? ` ${escapeHtml(lock.approvedBy)} approved revision ${lock.revision}${lock.throughAi ? ` through their AI, &ldquo;${escapeHtml(lock.throughAi)}&rdquo;,` : ''}${when}.` : ''} Nobody has to approve it again.</p>`;
 }
 
 /** Nothing goes on by itself, or not surely: a person may tell Flo to go. */

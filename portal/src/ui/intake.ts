@@ -11,6 +11,7 @@ import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
 import { readablePrdHtml } from './prd.ts';
 import { repoQuestion, sameRepo } from '../setup/repo-ownership.ts';
+import { whoText, type Step } from '../setup/steps.ts';
 import { listOf, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
 
 const PAGE_CSS = `
@@ -63,9 +64,13 @@ const PAGE_CSS = `
   .epics{margin:0;padding-left:1.2rem}
   .epics li{margin:0 0 8px}
   .history{margin:0;padding-left:1.2rem;color:#c5dde6}
+  .step-state{display:inline-block;min-width:64px;margin-right:8px;padding:1px 8px;border-radius:8px;font-size:13px;text-align:center;border:1px solid rgba(56,189,248,.35);color:#b7d0dc}
+  [data-state="done"] .step-state{background:#0f3d38;color:#8fe8d8;border-color:transparent}
+  [data-state="next"] .step-state{background:#14b8a6;color:#04131c;font-weight:700;border-color:transparent}
+  [data-state="blocked"] .step-state{background:#4a2a22;color:#ffd9c7;border-color:transparent}
 `;
 
-function shell(opts: { title: string; company: string; principal: string; isAdmin: boolean; body: string }): string {
+export function shell(opts: { title: string; company: string; principal: string; isAdmin: boolean; body: string }): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -284,6 +289,21 @@ function teamCard(p: Product, principal: string): string {
   return `<div class="card" id="team"><h2>Team</h2><ul>${p.team.map((m) => `<li>${escapeHtml(m.id)}: ${escapeHtml(m.role.replaceAll('_', ' '))}${remove(m)}</li>`).join('')}</ul>${mayChange ? add : '<p class="sub">People on the team add and remove others.</p>'}</div>`;
 }
 
+/** The steps of the list of what is left (setup/steps.ts), with what to do now. */
+function stepsPart(p: Product, steps: Step[] | null): string {
+  if (!steps) return '<div class="card" id="steps"><h2>What is left</h2><p>The factory has not answered yet, so this can\'t be shown now. Reload the page in a moment.</p></div>';
+  if (!steps.length) return '';
+  const done = steps.filter((s) => s.state === 'done').length;
+  const here = `/ui/products/${encodeURIComponent(p.productId)}`;
+  const row = (s: Step): string => {
+    const target = s.link ?? (s.id === 'send-prd' ? `${here}#prd` : '');
+    const now = s.state === 'next' ? `<br>${escapeHtml(s.click ?? '')}${target ? ` <a href="${escapeHtml(target)}">${s.id === 'send-prd' ? 'Paste it below' : 'Open'}</a>` : ''}` : '';
+    const why = s.state === 'blocked' ? `<br>${escapeHtml(s.why ?? '')}` : '';
+    return `<li data-step="${s.id}" data-state="${s.state}"><span class="step-state">${s.state}</span> <strong>${escapeHtml(s.title)}</strong>${s.state === 'done' ? '' : ` <span class="who">${escapeHtml(whoText(s))}</span>`}${now}${why}</li>`;
+  };
+  return `<div class="card" id="steps"><h2>${done === steps.length ? 'Set up' : `What is left: ${done} of ${steps.length} done`}</h2><ul class="products steps">${steps.map(row).join('')}</ul></div>`;
+}
+
 export function productPage(opts: {
   company: string;
   principal: string;
@@ -300,6 +320,8 @@ export function productPage(opts: {
   ideaChat?: boolean;
   /** Where one GitHub sign-in connects the repos that the product still waits for. */
   connectUrl?: string;
+  /** What is left before the work goes on by itself. */
+  steps?: Step[] | null;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -319,6 +341,7 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD to open a session with Archie. Planning starts here, with Archie.'}</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
+      ${stepsPart(opts.product, opts.steps === undefined ? [] : opts.steps)}
       ${repoNotice(opts.product, opts.repoSetup, opts.connectUrl)}
       ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo${opts.product.repos.length + (opts.product.reposToProve?.length ?? 0) > 1 ? 's' : ''}</a></p>` : ''}
       ${teamNotice(opts.product)}

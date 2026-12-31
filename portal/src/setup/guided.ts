@@ -66,6 +66,8 @@ export interface ReadinessItem {
   gap?: string;
   /** For the agents item: what the agents still wait for, in setup order (the readiness chips lead to it). */
   needs?: Array<'budget' | 'model' | 'repos'>;
+  /** For the agents item: an agent has actions that nobody approved. */
+  actions?: true;
   /** The chat can set up what is missing: the CI jobs (POST /portal-api/agent-jobs), waking Flo (POST /portal-api/flow-hook), the products' teams (/portal-api/setup-approval), or the GitHub sign-in (POST /portal-api/github-sign-in). */
   canAllow?: true;
   /** For the GitHub Apps item: each app's missing permissions, with links to GitHub. */
@@ -136,11 +138,17 @@ export function configuredAppsText(apps: IdentityApp[]): string {
     : 'No per-agent GitHub App is configured in the portal.';
 }
 
-export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]): ReadinessItem[] {
-  const missing = missingNewProductSettings(settings);
+/** Every setting the fleet configuration still misses. */
+export function missingFleetSettings(settings: FleetAdminSettings): Array<{ key: string; label: string }> {
+  const missing: Array<{ key: string; label: string }> = [...missingNewProductSettings(settings)];
   // Not needed by a fleet admin to create a product, but the company has to say it before any product team can.
   if (!settings.repo_creation?.who) missing.push({ key: 'repo_creation.who', label: 'Who may create product repos (until it is answered, only fleet admins may)' });
   if (!settings.thanos?.deploys) missing.push({ key: 'thanos.deploys', label: 'Let Thanos create and deploy (until it is answered, Thanos creates and deploys nothing)' });
+  return missing;
+}
+
+export function fleetReadiness(settings: FleetAdminSettings, apps: IdentityApp[]): ReadinessItem[] {
+  const missing = missingFleetSettings(settings);
   const configured = new Set(apps.map((a) => String(a.identity)));
   const withApp = FLEET_AGENTS.filter((a) => configured.has(a));
   const withoutApp = FLEET_AGENTS.filter((a) => !configured.has(a));

@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dockerfilesIn, imagesOf, isPinned } from '../ci/base-images.mjs';
 import { IMAGES } from '../../thanos/src/cicd.ts';
@@ -124,6 +124,22 @@ test('the secret scan passes a clean repository and fails on a value in the hist
 test('the portal image is built from an allow list', () => {
   const rules = read('portal/Dockerfile.dockerignore').split('\n').filter((l) => l && !l.startsWith('#'));
   assert.equal(rules[0], '*');
+});
+
+test('every file the portal is made of is in its image', () => {
+  const rules = read('portal/Dockerfile.dockerignore').split('\n').filter((l) => l && !l.startsWith('#'));
+  const allowed = new Set(rules.filter((r) => r.startsWith('!')).map((r) => r.slice(1).split('/')[0]!));
+  const left = rules.filter((r) => r !== '*' && !r.startsWith('!')).map((r) => new RegExp(`^${r.split('**/').map((p) => p.replace(/[.]/g, '\\$&').replace(/\*/g, '[^/]*')).join('(?:.*/)?')}(?:/|$)`));
+  const seen = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    assert.ok(allowed.has(file.split('/')[0]!) && !left.some((r) => r.test(file)), `${file} is not in the portal's image: portal/Dockerfile.dockerignore`);
+    for (const m of read(file).matchAll(/^(?:import|export)\b(?! type)[^;]*?from '(\.[^']+)'|^import '(\.[^']+)'/gm)) visit(posix.join(posix.dirname(file), m[1] ?? m[2]!));
+  };
+  visit('portal/src/server.ts');
+  assert.ok(seen.has('installer/src/approvals.ts') && seen.size > 100);
+  assert.ok(allowed.has('installer') && !left.some((r) => r.test('installer/artifacts/content-lock.json')), 'the hashes of the fleet\'s packages');
 });
 
 test('the end of a build log names each failed test with the first line of its error', async () => {

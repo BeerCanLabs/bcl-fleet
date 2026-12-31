@@ -163,7 +163,8 @@ export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSetti
 export function withoutFleetDefaults(input: unknown): unknown {
   if (!isPlainObject(input)) return input;
   const d = FLEET_SETTING_DEFAULTS;
-  const out: Record<string, unknown> = { ...input };
+  // Who saved last is the portal's to say, so settings that were read can be sent back as they are.
+  const { updated: _updated, ...out }: Record<string, unknown> = input;
   if (isPlainObject(input.cloud)) {
     const c = { ...input.cloud };
     if (str(c.environment) === d.environment) c.environment = '';
