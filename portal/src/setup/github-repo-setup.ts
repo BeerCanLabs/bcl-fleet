@@ -1,6 +1,8 @@
 // A product's repo is created, and the fleet's GitHub Apps are added to it, with the authorization of the person who asks
-// for it (docs/github-repo-setup.md). GitHub decides whether that person may. The factory keeps the app's client secret,
-// so it does the whole exchange: it uses the person's token at once for this one repo and these apps, and drops it. The
+// for it (docs/github-repo-setup.md). The factory does one repo for each authorization. For several repos the portal goes
+// from one to the next by itself: GitHub asks the person only the first time, and sends them straight back after that. GitHub
+// decides whether that person may. The factory keeps the app's client secret, so it does the whole exchange: it uses the
+// person's token at once for these repos and these apps, and drops it. The
 // portal never sees the token. It sends the person to GitHub, hands GitHub's one-time code to the factory, and keeps only a
 // hash of the state, to match the return to the session that started it. A factory that does not offer this answers 404;
 // then nothing here is used, and the page shows one link per app.
@@ -40,8 +42,18 @@ export interface RepoToCreate { visibility: string; description: string; templat
 export interface AppResult { name: string; result: 'added' | 'already' | 'not-installed' | 'refused' | 'unknown' }
 
 export type RepoSetupStart = { kind: 'go'; url: string } | { kind: 'problem'; status: number; message: string };
+/** What was done for one repo. */
+export interface RepoResult {
+  repo: string; createdNow: boolean; madeEarlier: boolean;
+  /** GitHub said that the person is an admin of the repo. */
+  admin: boolean;
+  apps: AppResult[];
+  /** Why nothing, or not all, was done for this one: what is said, and the code that is kept. */
+  problem?: string; refused?: string;
+}
+
 export type RepoSetupFinish =
-  | { kind: 'done'; repo: string; createdNow: boolean; madeEarlier: boolean; admin: boolean; login?: string; apps: AppResult[] }
+  | { kind: 'done'; login?: string; repos: RepoResult[] }
   | {
     kind: 'problem'; message: string; repoExists?: true; ssoUrl?: string; login?: string; createdNow?: boolean;
     /** The authorization was used, and this is what came of it. Left out when nothing was done with it. */
@@ -52,8 +64,8 @@ export type RepoSetupFinish =
 
 /** What came of it, for the page the person lands on. */
 export interface RepoSetupOutcome {
-  /** The repo it is about. It says nothing about another one. */
-  repo: string;
+  /** The repos it is about. It says nothing about another one. */
+  repos: string[];
   finish: RepoSetupFinish;
   /** Flo was started after it: empty, or why she did not start. */
   flo?: string;
@@ -64,7 +76,12 @@ export interface RepoSetupOutcome {
 }
 
 export interface Pending {
-  sessionId: string; productId: string; repo: string; create: boolean; apps: Array<{ id: string; name: string }>; at: number;
+  sessionId: string; productId: string;
+  /** The repo this authorization is for, and then those that follow. */
+  repos: string[];
+  /** What came of the repos before it, and whether the product got one of them. */
+  before: RepoResult[]; connected: boolean;
+  create: boolean; apps: Array<{ id: string; name: string }>; at: number;
   /** Why it cannot be finished any more: its code is used already, or the product's repo was changed. */
   over?: 'taken' | RepoChanged;
 }
@@ -75,7 +92,7 @@ function problemText(error: string, repo: string): string | undefined {
   const org = repo.split('/')[0]!;
   const texts: Record<string, string> = {
     may_not_create: `GitHub does not let you create a repo in ${org}, so nothing was created. Ask someone who may, or let Flo create it.`,
-    not_repo_admin: `You are not an admin of ${repo} on GitHub, so no app was added. Ask an admin of the repo to do this step.`,
+    not_repo_admin: `You are not an admin of ${repo} on GitHub, so it was not added. Ask one of its admins to open this same page.`,
     sso_required: `${org} asks for single sign-on. Authorize it for ${org} on GitHub, then try again.`,
     repo_exists: `A repo named ${repo} already exists and was not made for this product, so nothing in it was changed.`,
     repo_not_marked: `${repo} was created, but it could not be marked as this product's yet. Do this step again: it goes on with the same repo.`,
@@ -118,30 +135,31 @@ export class GitHubRepoSetup {
 
   /** Whether the factory can do this for the organization now. Anything but a clear yes is a no. */
   async offered(session: PortalSession, org: string): Promise<boolean> {
-    const flo = await this.factory.agentIdFor(session, 'flow');
+    const given = this.factory.givenAgentId('flow');
+    const flo = given ? { id: given } : await this.factory.agentIdFor(session, 'flow');
     if ('problem' in flo) return false;
     const res = await this.factory.request(session, 'GET', `/api/v1/keymaster/agents/${encodeURIComponent(flo.id)}/github-app/repo-setup?org=${encodeURIComponent(org)}`);
     return res?.status === 200 && rec(res.body).ready === true;
   }
 
-  async start(session: PortalSession, ask: { productId: string; repo: string; create?: RepoToCreate }): Promise<RepoSetupStart> {
+  async start(session: PortalSession, ask: { productId: string; repos: string[]; create?: RepoToCreate; before?: RepoResult[]; connected?: boolean }): Promise<RepoSetupStart> {
     const fleet = await this.factory.fleetAgents(session);
     if ('problem' in fleet) return { kind: 'problem', status: 409, message: fleet.problem };
     const apps = fleet.agents.map(({ id, name }) => ({ id, name }));
     const flo = fleet.agents.find((a) => a.role === 'flow')!;
     const res = await this.factory.post(session, `/api/v1/keymaster/agents/${encodeURIComponent(flo.id)}/github-app/repo-setup/start`, {
-      repo: ask.repo, ...(ask.create ? { create: ask.create } : {}), apps: apps.map((a) => a.id), redirectUri: this.redirectUri,
+      repo: ask.repos[0], ...(ask.create ? { create: ask.create } : {}), apps: apps.map((a) => a.id), redirectUri: this.redirectUri,
     });
     const b = rec(res?.body);
     if (res?.status !== 200) {
-      return { kind: 'problem', status: 502, message: problemText(String(b.error ?? ''), ask.repo) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
+      return { kind: 'problem', status: 502, message: problemText(String(b.error ?? ''), ask.repos[0]!) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
     }
     const state = typeof b.state === 'string' ? b.state : '';
     const url = githubAuthorizeUrl(b.authorizeUrl, this.github, { state, redirectUri: this.redirectUri });
     if (!url) return { kind: 'problem', status: 502, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
     this.sweep();
     while (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
-    this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repo: ask.repo, create: Boolean(ask.create), apps, at: this.now() });
+    this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repos: ask.repos, before: ask.before ?? [], connected: ask.connected === true, create: Boolean(ask.create), apps, at: this.now() });
     return { kind: 'go', url };
   }
 
@@ -207,31 +225,32 @@ export class GitHubRepoSetup {
     const res = await this.factory.post(session, '/api/v1/keymaster/github-app/repo-setup/finish', { code: back.code, state: back.state }, this.finishTimeoutMs).catch(() => null);
     const b = rec(res?.body);
     const said = typeof b.code === 'string' ? b.code : typeof b.error === 'string' ? b.error : '';
-    const known = problemText(said, p.repo) !== undefined;
+    const repo = p.repos[0]!;
+    const known = problemText(said, repo) !== undefined;
     // An answer of something in between, such as a gateway that gave up, says nothing about the factory's work.
     if (!res || (res.status >= 500 && !said)) {
-      return { kind: 'problem', used: 'no_answer', unanswered: true, message: `The factory's answer did not arrive, so it is not known what was done for ${p.repo}. The factory may still be working on it.` };
+      return { kind: 'problem', used: 'no_answer', unanswered: true, message: `The factory's answer did not arrive, so it is not known what was done for ${repo}. The factory may still be working on it.` };
     }
     const login = typeof b.login === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(b.login) ? b.login : undefined;
     const who = login ? { login } : {};
     if (res.status !== 200 || said) {
       const code = known ? said : said ? 'unknown' : BY_STATUS[res.status] ?? 'unknown';
-      const ssoUrl = code === 'sso_required' ? githubSsoUrl(b.ssoUrl, this.github, p.repo.split('/')[0]!) : '';
+      const ssoUrl = code === 'sso_required' ? githubSsoUrl(b.ssoUrl, this.github, repo.split('/')[0]!) : '';
       return {
-        kind: 'problem', message: problemText(code, p.repo) ?? `The factory could not finish this step for ${p.repo}. Try again: what is done already is kept.`, ...who,
+        kind: 'problem', message: problemText(code, repo) ?? `The factory could not finish this step for ${repo}. Try again: what is done already is kept.`, ...who,
         ...(NOT_USED.has(code) ? {} : { used: code, createdNow: b.createdNow === true }),
         ...(code === 'repo_exists' && p.create ? { repoExists: true as const } : {}), ...(ssoUrl ? { ssoUrl } : {}),
       };
     }
-    if (!sameRepo(typeof b.repo === 'string' ? b.repo : '', p.repo)) {
-      return { kind: 'problem', used: 'answer_unclear', message: `The factory answered about another repo, so it is not known what was done for ${p.repo}. Try again: what is done already is kept.` };
+    if (!sameRepo(typeof b.repo === 'string' ? b.repo : '', repo)) {
+      return { kind: 'problem', used: 'answer_unclear', message: `The factory answered about another repo, so it is not known what was done for ${repo}. Try again: what is done already is kept.` };
     }
     const rows = (Array.isArray(b.apps) ? b.apps : []).map(rec);
     const apps = p.apps.map(({ id, name }): AppResult => {
       const result = rows.find((r) => r.agentId === id)?.result;
       return { name, result: (['added', 'already', 'not-installed', 'refused'] as const).find((r) => r === result) ?? 'unknown' };
     });
-    return { kind: 'done', repo: p.repo, createdNow: b.createdNow === true, madeEarlier: b.createdNow !== true && b.madeEarlier === true, admin: b.admin === true, ...who, apps };
+    return { kind: 'done', ...who, repos: [{ repo, createdNow: b.createdNow === true, madeEarlier: b.createdNow !== true && b.madeEarlier === true, admin: b.admin === true, apps }] };
   }
 
   /** Kept for the session that did it, so that the address with GitHub's code in it is left at once. */
@@ -257,6 +276,64 @@ export class GitHubRepoSetup {
 }
 
 export interface AppOnRepo { name: string; state: 'on' | 'missing' | 'not-installed' | 'unknown'; url?: string }
+
+/** One repo of the product as it stands on GitHub now. */
+export interface RepoOnPage {
+  repo: string;
+  /** The product has it. Otherwise nobody has shown yet that it is the team's. */
+  registered: boolean;
+  /** The GitHub account that created it through the portal. */
+  createdBy?: string;
+  agents: AppOnRepo[];
+  /** Why it cannot be connected. */
+  problem?: string;
+}
+
+/** Everything the product's GitHub page says. The page is drawn from it, and it is what the JSON address answers. */
+export interface RepoSetupState {
+  product?: { id: string; name: string; kind: 'new' | 'existing' };
+  /** The repo that is still to be created. */
+  create?: { repo: string; visibility: string };
+  /** The first one is the main repo. */
+  repos: RepoOnPage[];
+  /** The repos one GitHub sign-in connects now. Left out when the factory does not offer it. */
+  signIn?: { repos: string[] };
+  /** Flo's app is added by hand to repos that were there before. */
+  addFlo?: { repos: string[]; link?: string; click: string };
+  /** Another repo can be added to the product here. */
+  mayAddRepo: boolean;
+  /** Flo is working on the product. */
+  floWorking: boolean;
+  /** A repo is connected, and Flo did not start on it yet. */
+  floCanStart?: boolean;
+  /** Someone's authorization is being used for the product now, or its answer never came. Nothing can be started meanwhile. */
+  working?: { unanswered: boolean; msLeft: number };
+  /** What Flo set up on the main repo, as she last reported it. */
+  setUp?: { board?: string; sdlcCommit?: string; protected?: boolean | null; jobs?: { state: string; url?: string } };
+  /** What came of the authorization this person gave a moment ago. */
+  result?: RepoSetupOutcome;
+  problem?: string;
+}
+
+/** What one GitHub sign-in can do, and what a person adds by hand first. A repo is left out when it is complete or cannot be connected. */
+export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSetupState, 'signIn' | 'addFlo'> {
+  const open = repos.filter((r) => !r.problem);
+  const flo = (r: RepoOnPage) => r.agents.find((a) => a.name === 'Flo');
+  // GitHub adds other apps with Flo's sign-in only to a repo that her own app is on.
+  const without = open.filter((r) => flo(r)?.state === 'missing');
+  const ready = open.filter((r) => flo(r)?.state !== 'missing' && flo(r)?.state !== 'not-installed' && (!r.registered || r.agents.some((a) => a.state === 'missing')));
+  // One sign-in is for one organization. The next one shows up when this one is done.
+  const org = (r: string) => r.split('/')[0]!.toLowerCase();
+  const signIn = ready.filter((r) => org(r.repo) === org(ready[0]!.repo)).map((r) => r.repo);
+  const names = without.map((r) => r.repo);
+  const link = without.map((r) => flo(r)?.url).find(Boolean);
+  return {
+    ...(offered && signIn.length ? { signIn: { repos: signIn } } : {}),
+    ...(offered && names.length ? { addFlo: { repos: names, ...(link ? { link } : {}), click: `Choose "Only select repositories", pick ${listOf(names)}, and press Save.` } } : {}),
+  };
+}
+
+export const listOf = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
 /** Each fleet app on the repo as the factory reads it from GitHub now, with the page where a missing one is added. */
 export async function appsOnRepo(inspector: InstallationInspector, repo: string, github = githubWebOrigin()): Promise<AppOnRepo[]> {

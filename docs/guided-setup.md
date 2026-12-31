@@ -543,6 +543,9 @@ it, and the fleet recommends no answer and marks none.
 
 ### A repo is registered only by someone who can write to it (December 28, 2026)
 
+When the factory offers the GitHub sign-in, an admin of the repo shows it there instead, and nobody posts a code
+([github-repo-setup.md](github-repo-setup.md)). What follows is for a factory that does not.
+
 Naming a repo is not enough to have it. On a portal pointed at a factory, an existing product is saved without its repo, and
 the repo is registered once it is shown to be the team's. Until then the product asks for it (`reposToProve`), agents are
 not told of it, Flo is not woken to onboard it, telling Flo to go on a map is refused (409 `repo_not_registered`), and another

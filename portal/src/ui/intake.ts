@@ -7,8 +7,8 @@ import type { ArchieSession } from '../intake/store.ts';
 import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
 import { readablePrdHtml } from './prd.ts';
-import { repoQuestion } from '../setup/repo-ownership.ts';
-import { REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoSetupOutcome } from '../setup/github-repo-setup.ts';
+import { repoQuestion, sameRepo } from '../setup/repo-ownership.ts';
+import { listOf, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
 
 const PAGE_CSS = `
   *{box-sizing:border-box}
@@ -34,6 +34,8 @@ const PAGE_CSS = `
   textarea{width:100%;min-height:280px;margin-top:.4rem;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:10px;padding:12px 14px;color:#fff;font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
   textarea:focus{outline:2px solid #14b8a6;border-color:transparent}
   button{margin-top:1.25rem;background:#14b8a6;color:#04131c;border:0;border-radius:12px;padding:12px 22px;font:inherit;font-weight:700;cursor:pointer}
+  button.secondary{background:transparent;color:#7fe3d6;border:1px solid rgba(56,189,248,.35);padding:8px 16px;margin:0 0 16px}
+  label input{display:block;width:100%;max-width:420px;margin:.4rem 0 1rem;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:10px;padding:10px 14px;color:#fff;font:inherit}
   .alert{background:rgba(176,0,32,.18);color:#ffb4c0;padding:.7rem .9rem;border-radius:10px;margin:0 0 16px}
   .chat{display:flex;flex-direction:column;min-height:520px;background:rgba(7, 20, 36, 0.86);border:1px solid rgba(56, 189, 248, 0.22);border-radius:20px;overflow:hidden}
   .chat-head{display:flex;align-items:center;gap:12px;padding:14px 18px;background:rgba(8,28,44,.72);border-bottom:1px solid rgba(56,189,248,.18)}
@@ -124,10 +126,11 @@ export function archieRunCard(productId: string, run: ArchieRunRecord | null | u
 }
 
 /** What the product team still has to say about the product's repo, or that Flo can be started again, with the way there. */
-function repoNotice(product: Product, repoSetup = false): string {
+function repoNotice(product: Product, repoSetup = false, connectUrl = ''): string {
   if (repoSetup && product.kind === 'new' && !product.repos.length && (!product.flowRun || product.flowRun.progress === REPO_RENAMED)) {
     return `<div class="alert" role="alert">This product has no repo yet. <a href="${escapeHtml(repoSetupPath(product.productId))}">Create its repo on GitHub</a></div>`;
   }
+  if (connectUrl) return `<div class="alert" role="alert">${escapeHtml(listOf(product.reposToProve ?? []))} ${(product.reposToProve?.length ?? 0) > 1 ? 'are' : 'is'} not connected to this product yet. <a href="${escapeHtml(connectUrl)}">Connect on GitHub</a></div>`;
   const q = repoQuestion(product);
   const stopped = product.kind === 'new' && ['failed', 'unknown', 'lost'].includes(product.flowRun?.state ?? '');
   if (!q && !stopped) return '';
@@ -154,70 +157,92 @@ function protectionNotice(p: Product): string {
   return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval that new commits dismiss, and the test check. Flo looks again each time an approved map is started.</div>`;
 }
 
-/** Creating the product's repo and adding the fleet's apps to it: how it went, what can be done now, and one link per app where that is needed. */
-export function repoSetupPage(opts: {
-  company: string; principal: string; isAdmin: boolean; product?: Product; repo?: string;
-  /** The person can do it all with one GitHub authorization. */
-  offered?: boolean;
-  /** Flo is working on the product. */
-  going?: boolean;
-  create?: { visibility: string };
-  apps?: AppOnRepo[];
-  /** What came of the authorization this person gave a moment ago. */
-  outcome?: RepoSetupOutcome;
-  problem?: string;
-  /** Someone's authorization is being used for the repo now, or its answer never came. Nothing can be started meanwhile. */
-  working?: { unanswered: boolean; msLeft: number };
-}): string {
-  const p = opts.product;
+/** The product's repos on GitHub: how the last step went, each repo with its agents, and what can be done now. Drawn from the state that the JSON address answers. */
+export function repoSetupPage(opts: { company: string; principal: string; isAdmin: boolean; product?: Product; state: RepoSetupState }): string {
+  const { product: p, state: s } = opts;
   const here = p ? escapeHtml(repoSetupPath(p.productId)) : '';
-  const repo = escapeHtml(opts.repo ?? '');
-  const button = (action: string, label: string) => `<form method="post" action="${here}"><input type="hidden" name="action" value="${action}"><button type="submit">${label}</button></form>`;
-  const list = (items: string[]) => `<ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  const form = (action: string, inner: string) => `<form method="post" action="${here}"><input type="hidden" name="action" value="${action}">${inner}</form>`;
+  const button = (action: string, label: string) => form(action, `<button type="submit">${label}</button>`);
+  const list = (items: string[], tag = 'ul') => `<${tag}>${items.map((x) => `<li>${x}</li>`).join('')}</${tag}>`;
   const warningBox = (text: string, more = '') => `<div class="alert" role="alert">${escapeHtml(text)}${more}</div>`;
   const link = (x: AppOnRepo, label: string) => (x.url ? `<a href="${escapeHtml(x.url)}">${label}</a>` : label);
-  const row = (x: AppOnRepo) => `${escapeHtml(x.name)}: ${x.state === 'on' ? 'on the repo' : x.state === 'missing' ? link(x, 'add the repo on GitHub')
-    : x.state === 'not-installed' ? `not installed on the organization yet; an organization owner ${link(x, 'installs it once')}` : 'could not be checked now'}`;
-  const byHand = '<p class="sub">An admin of the repo can do this. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>';
   const carryOn = p ? ` <a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Carry on with Flo</a>` : '';
   const parts: string[] = [];
-  const went = opts.outcome?.finish;
-  const missing = (opts.apps ?? []).filter((x) => x.state === 'missing');
+  const cards: string[] = [];
+  const outcome = s.result;
+  const went = outcome?.finish;
   if (went?.kind === 'problem') {
-    parts.push(warningBox(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', opts.outcome!.flo ? warningBox(opts.outcome!.flo) : '');
+    parts.push(warningBox(went.message), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', outcome!.flo ? warningBox(outcome!.flo) : '');
     if (went.ssoUrl) parts.push(`<p><a href="${escapeHtml(went.ssoUrl)}">Authorize single sign-on on GitHub</a></p>`);
     if (p && went.repoExists) parts.push(`<p><a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Decide about the repo</a></p>`);
   } else if (went) {
     const said = { added: 'added', already: 'was there already', 'not-installed': 'is not installed on the organization yet', refused: 'GitHub refused', unknown: 'not known' };
-    const full = escapeHtml(went.repo);
-    parts.push(`<p>${went.createdNow ? `${full} is created.` : went.madeEarlier ? `${full} was created for this product in an earlier try.` : `This is what happened on ${full}.`}${went.admin ? ' You are its admin.' : ''}`
-      + `${went.login ? ` GitHub account: ${escapeHtml(went.login)}.` : ' The factory did not say which GitHub account was used.'}${opts.outcome!.flo === '' ? ' Flo now sets up the rest.' : ''}</p>`,
-      opts.outcome!.flo ? warningBox(opts.outcome!.flo, carryOn) : '', list(went.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)),
-      opts.outcome!.floWaits && !opts.going ? '<p>Flo starts once her app is on the repo. Do this step again then.</p>' : '');
+    for (const r of went.repos) {
+      const full = escapeHtml(r.repo);
+      if (r.problem) parts.push(warningBox(r.problem));
+      if (r.problem && !r.apps.length) continue;
+      parts.push(`<p>${r.createdNow ? `${full} is created.` : r.madeEarlier ? `${full} was created for this product in an earlier try.` : `This is what happened on ${full}.`}${r.admin ? ' You are its admin.' : ''}`
+        + `${went.login ? ` GitHub account: ${escapeHtml(went.login)}.` : ' The factory did not say which GitHub account was used.'}${outcome!.flo === '' && r === went.repos.findLast((x) => x.apps.length) ? ' Flo now sets up the rest.' : ''}</p>`,
+        list(r.apps.map((x) => `${escapeHtml(x.name)}: ${said[x.result]}`)));
+    }
+    parts.push(outcome!.flo ? warningBox(outcome!.flo, carryOn) : '', outcome!.floWaits && !s.floWorking ? '<p>Flo starts once her app is on the repo. Do this step again then.</p>' : '');
   }
-  if (opts.outcome?.notKept) parts.push(warningBox('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
-  if (opts.working) {
-    const minutes = Math.max(1, Math.ceil(opts.working.msLeft / 60_000));
-    parts.push(opts.working.unanswered ? `<p>The factory did not say whether it is done with the product's repo, so nothing else is started for it now. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.</p>`
+  if (outcome?.notKept) parts.push(warningBox('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
+  const ready = p && !s.working && !s.problem && s.repos.some((r) => r.registered || r.createdBy);
+  const back = `${ready ? `<p><a href="/ui/products/${encodeURIComponent(p.productId)}">Upload a PRD</a> or <a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">chat with Flo</a>.</p>` : ''}<p><a href="${p ? `/ui/products/${encodeURIComponent(p.productId)}` : '/ui/products'}">${p ? 'Back to the product' : 'Your products'}</a></p>`;
+  if (s.working) {
+    const minutes = Math.max(1, Math.ceil(s.working.msLeft / 60_000));
+    parts.push(s.working.unanswered ? `<p>The factory did not say whether it is done with the product's repo, so nothing else is started for it now. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.</p>`
       : `<p>The product's repo is being set up on GitHub now. This can take a minute. The result is on <a href="${here}">this step's page</a> when it is done.</p>`);
-  } else if (opts.problem) {
-    parts.push(warningBox(opts.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
+  } else if (s.problem) {
+    parts.push(warningBox(s.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
   } else {
-    if (opts.apps && (!opts.create || missing.length || opts.apps.some((x) => x.state === 'not-installed'))) {
-      parts.push(opts.apps.every((x) => x.state === 'on') ? `<p>All six GitHub Apps are on ${repo}.</p>` : went?.kind === 'done' ? `<p>What is left on ${repo}:</p>${list(opts.apps.filter((x) => x.state !== 'on').map(row))}` : `<p>The fleet's GitHub Apps on ${repo}:</p>${list(opts.apps.map(row))}`);
-      if (missing.length) parts.push(byHand);
-    }
-    if (opts.going) parts.push('<p>Flo is working on this product now.</p>');
-    else if (opts.create && !(went?.kind === 'problem' && went.repoExists) && !(went?.kind === 'done' && !opts.outcome!.floWaits)) {
-      parts.push(opts.offered ? `<p>You authorize this once on GitHub. Then, as you and only for this repo:</p>${list([`${repo} is created (${escapeHtml(opts.create.visibility)})`, 'the GitHub Apps of Flo, Archie, Cody, Rev, Tessa and Thanos are added to it'])}
+    const oneStep = Boolean(s.signIn || s.addFlo);
+    const many = s.repos.length > 1;
+    // With the sign-in the other apps need no link of their own, unless the sign-in was tried and left them out.
+    const linksOn = (r: RepoOnPage) => !oneStep || (went?.kind === 'done' && went.repos.some((x) => x.apps.length > 0 && sameRepo(x.repo, r.repo)));
+    const row = (links: boolean) => (x: AppOnRepo) => `${escapeHtml(x.name)}: ${x.state === 'on' ? 'on the repo' : x.state === 'missing' ? (links ? link(x, 'add the repo on GitHub') : 'not added yet')
+      : x.state === 'not-installed' ? `not installed on the organization yet; an organization owner ${link(x, 'installs it once')}` : 'could not be checked now'}`;
+    const repoPart = (r: RepoOnPage, i: number): string => {
+      const full = escapeHtml(r.repo);
+      const drop = !r.registered && !s.create && many && !s.floWorking ? form('leave-out', `<input type="hidden" name="repo" value="${full}"><button type="submit" class="secondary">Leave ${full} out</button>`) : '';
+      if (r.problem) return warningBox(r.problem) + drop;
+      const off = r.agents.filter((x) => x.state === 'not-installed').map((x) => x.name);
+      const missing = r.agents.some((x) => x.state === 'missing');
+      const links = linksOn(r);
+      return [many ? `<h3>${full}${i ? '' : ' (main repo)'}</h3>` : '',
+        r.createdBy && !(went?.kind === 'done' && went.repos.some((x) => x.createdNow)) ? `<p>${full} was created by ${escapeHtml(r.createdBy)}.</p>` : '',
+        !r.registered && !s.create ? `<p>${full} is not connected to this product yet.</p>` : '',
+        r.agents.every((x) => x.state === 'on') ? `<p>All six GitHub Apps are on ${full}.</p>`
+          : links && went?.kind === 'done' ? `<p>What is left on ${full}:</p>${list(r.agents.filter((x) => x.state !== 'on').map(row(links)))}` : `<p>The fleet's GitHub Apps on ${full}:</p>${list(r.agents.map(row(links)))}`,
+        off.length ? `<p>Fleet setup is not finished: ${escapeHtml(listOf(off))} ${off.length === 1 ? 'is' : 'are'} not installed on ${escapeHtml(r.repo.split('/')[0]!)}. The others are not held up by it.</p>` : '',
+        missing && links ? '<p class="sub">An admin of the repo can do this. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>' : '', drop].join('');
+    };
+    parts.push(...s.repos.map(repoPart));
+    if (many) parts.push('<p class="sub">The board, the stories and the test and deploy jobs are on the main repo. The agents can work in all of them.</p>');
+    if (s.floWorking) parts.push('<p>Flo is working on this product now.</p>');
+    else if (s.create && !(went?.kind === 'problem' && went.repoExists) && !(went?.kind === 'done' && !outcome!.floWaits)) {
+      const repo = escapeHtml(s.create.repo);
+      parts.push(s.signIn ? `<p>You authorize this once on GitHub. Then, as you and only for this repo:</p>${list([`${repo} is created (${escapeHtml(s.create.visibility)})`, 'the GitHub Apps of Flo, Archie, Cody, Rev, Tessa and Thanos are added to it'])}
         <p>Your authorization is used at once and not kept. No agent sees it.</p>${button('github', 'Continue to GitHub')}<p class="sub">You may not create repos on GitHub?</p>`
-        : `<p>Flo creates ${repo} (${escapeHtml(opts.create.visibility)}).</p>`, button('flo', 'Let Flo create it'));
-    } else if (!opts.create && missing.length && opts.offered) {
-      parts.push(`<p>You authorize this once on GitHub. ${missing.length === 1 ? 'The app is' : 'The apps are'} then added to ${repo} as you, and to no other repo. Your authorization is used at once and not kept.</p>${button('github', 'Add with GitHub')}`);
+        : `<p>Flo creates ${repo} (${escapeHtml(s.create.visibility)}).</p>`, button('flo', 'Let Flo create it'));
+    } else if (!s.create && oneStep) {
+      const flo = s.addFlo ? `<strong>Add Flo to ${s.addFlo.repos.length > 1 ? 'your repos' : 'your repo'}.</strong> ${s.addFlo.link ? `<a href="${escapeHtml(s.addFlo.link)}" target="_blank" rel="noopener noreferrer">Open Flo's page on GitHub</a>. ` : 'Open Flo\'s GitHub App on GitHub. '}${escapeHtml(s.addFlo.click)} Then come back here.` : '';
+      const all = [...new Set([...(s.signIn?.repos ?? []), ...(s.addFlo?.repos ?? [])])];
+      const sign = `<strong>Sign in with GitHub once.</strong> GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.${button('github', 'Sign in with GitHub')}`;
+      cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2>${flo ? list([flo, sign], 'ol') : `<p>${sign}</p>`}</div>`);
+    }
+    if (s.floCanStart && !s.floWorking) parts.push(`<p>Flo has not started on ${escapeHtml(s.repos[0]!.repo)} yet.</p>${button('flo', 'Start Flo')}`);
+    if (p && !s.create && p.repos.length) {
+      const jobs = s.setUp?.jobs;
+      cards.push(`<div class="card"><h2>Repo protection</h2>${protectionNotice(p)}${jobs ? `<p>Test and deploy jobs: ${jobs.url ? `<a href="${escapeHtml(jobs.url)}">${escapeHtml(jobs.state)}</a>` : escapeHtml(jobs.state)}.</p>` : ''}</div>`);
+    }
+    if (s.mayAddRepo && !s.floWorking) {
+      cards.push(`<div class="card"><h2>Add another repo</h2>${form('add-repo', '<label for="repo">Repo<input id="repo" name="repo" required placeholder="owner/name" autocomplete="off"></label><button type="submit" class="secondary">Add this repo</button>')}</div>`);
     }
   }
-  parts.push(`<p><a href="${p ? `/ui/products/${encodeURIComponent(p.productId)}` : '/ui/products'}">${p ? 'Back to the product' : 'Your products'}</a></p>`);
-  return shell({ title: 'Repo on GitHub', company: opts.company, principal: opts.principal, isAdmin: opts.isAdmin, body: `<h1>${p ? escapeHtml(p.name) : 'Repo on GitHub'}</h1><div class="card">${parts.filter(Boolean).join('\n')}</div>` });
+  return shell({ title: 'Repo on GitHub', company: opts.company, principal: opts.principal, isAdmin: opts.isAdmin,
+    body: `<h1>${p ? escapeHtml(p.name) : 'Repo on GitHub'}</h1><div class="card">${parts.filter(Boolean).join('\n')}</div>${cards.join('\n')}${back}` });
 }
 
 export function productPage(opts: {
@@ -232,6 +257,8 @@ export function productPage(opts: {
   factoryArchie?: boolean;
   /** The portal is pointed at a factory, which knows the fleet's GitHub Apps. */
   repoSetup?: boolean;
+  /** Where one GitHub sign-in connects the repos that the product still waits for. */
+  connectUrl?: string;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -251,8 +278,8 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">Paste a PRD to open a session with Archie. Planning starts here, with Archie.</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
-      ${repoNotice(opts.product, opts.repoSetup)}
-      ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo</a></p>` : ''}
+      ${repoNotice(opts.product, opts.repoSetup, opts.connectUrl)}
+      ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo${opts.product.repos.length + (opts.product.reposToProve?.length ?? 0) > 1 ? 's' : ''}</a></p>` : ''}
       ${protectionNotice(opts.product)}
       ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
       ${draft}

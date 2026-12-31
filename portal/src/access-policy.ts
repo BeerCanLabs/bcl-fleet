@@ -192,6 +192,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/products', access: 'handler', handler: 'lists only products the person is a member of' },
   { methods: 'POST', path: '/portal-api/products', access: 'session' },
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
+  { methods: 'GET', path: '/portal-api/products/:product/github', access: 'member' },
   { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },

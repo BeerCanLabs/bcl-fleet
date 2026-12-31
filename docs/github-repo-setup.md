@@ -2,7 +2,8 @@
 
 When someone saves a product, they authorize once on GitHub. With their authorization the repo is created, and the fleet's
 six GitHub Apps are added to that one repo. They become its admin, and GitHub decides whether they may. Flo then makes the
-board, `sdlc.yaml` and the branch rules as before. For a repo that is there already, only the apps are added.
+board, `sdlc.yaml` and the branch rules as before. For repos that are there already, the apps are added and the repos are
+connected to the product. Everything after that is done by each agent's own app, never with the person's sign-in.
 
 **Status.** The portal side is built. It stays off until the factory offers the routes below, which no factory does yet. Until
 then Flo creates the repo as before, and the same page shows one link for each app that is not on the repo.
@@ -12,9 +13,14 @@ then Flo creates the repo as before, and the same page shows one link for each a
 - **New product.** After **Save** the chat leads to `/ui/products/<id>/github`. The page names the repo, who can see it and
   the apps, and offers **Continue to GitHub** and **Let Flo create it** for someone who may not create repos. Flo is started
   when the person is back and her app is on the repo.
-- **Existing repo.** The same page, linked from the chat and the product page, shows for each app whether it is on the repo,
-  and offers **Add with GitHub**. It does not register the repo: that still takes the one-time code
-  ([guided-setup.md](guided-setup.md)).
+- **Existing repos.** The same page, linked from the chat and the product page, shows each repo with its six agents. First the
+  person adds Flo's app to the repos by hand: the page has the link and says what to click. Then **Sign in with GitHub** adds the
+  other apps. When the factory says that GitHub calls the person an admin of a repo, that repo is connected to the product, with
+  no one-time code. A repo they are no admin of is named and left out, and the others go on. Flo starts once, after the last one.
+- **Several repos.** The factory does one repo for each authorization. The portal goes from one to the next by itself; GitHub
+  asks the person the first time and sends them straight back after that. When it stops halfway, what is done stays, and
+  signing in again does the rest. A product can have ten repos (`repos.max_per_product`), and one is added later on the same page.
+- **The same state as JSON** is at `GET /portal-api/products/<id>/github`, for the product's team. The page is drawn from it.
 - **What is left** is read from GitHub, through the factory, each time the page is opened. An app that is on the repo has no
   link any more. An app that is not installed on the organization at all needs an organization owner once.
 - **After GitHub** the person lands on the same page, without GitHub's code in its address. For five minutes, and only for the
@@ -24,6 +30,19 @@ then Flo creates the repo as before, and the same page shows one link for each a
   organization's single sign-on. When the organization turned off adding repos for repo admins, an owner does it.
 - The company's answer to who may create product repos holds here as well, and only the product's team can use the page.
 - The fleet's test product, and products saved through `POST /api/products`, still have their repo created by Flo.
+
+## The main repo
+
+The first repo that is connected is the product's main repo. `sdlc.yaml`, the board, the epics and stories, and the test and deploy jobs of Tessa
+and Thanos are there. The agents can work in every repo of the product, and the page and the product page say whether the
+default branch is protected. A repo that was there keeps its own branch rules.
+
+## What still needs Flo's run
+
+The board, `sdlc.yaml`, the test and deploy job files and the branch rules are plain code in Flo's tools; no AI decides what is in
+them. They still run inside Flo's run, because the factory gives the key of her app only to a run of hers, and the person's
+sign-in is used for nothing but the repo and the apps. To run them without an agent, the factory would have to do them itself
+in `finish`, with Flo's installation token, in this order: board, `sdlc.yaml`, job files, branch rules.
 
 ## Who holds what
 
@@ -36,7 +55,7 @@ only from the session that started it, and sends the person only to GitHub's aut
 address and PKCE, and without a scope.
 
 **Before the code is used** the portal looks at everything again, because the person may have been at GitHub for minutes: they are
-still on the product's team, the company still lets them create repos, the repo is still the product's planned one and no other
+still on the product's team, the company still lets them create repos, the repo is still the product's and no other
 product's, and Flo is not working. If not, the code is thrown away and nothing is done. Choosing another repo or name ends
 every authorization that was started for the old one, and what came of the old one is not shown any more. While a code is being
 used, nothing wakes Flo for the product, its repo and name stay, and the page says that it is working. The fleet's test product

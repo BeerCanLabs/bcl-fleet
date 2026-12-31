@@ -23,7 +23,7 @@ import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-
 import { KeptFileError } from './kept-file.ts';
 import { FileStoryBoard, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
-import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, storyKey } from './stories/routes.ts';
+import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, keptStory } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
 import { costAgentsFrom, FactoryCosts, runCostsItem } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
@@ -107,7 +107,7 @@ import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
 import { ProductLock } from './setup/product-lock.ts';
-import { appsOnRepo, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, REPO_RENAMED, repoSetupPath, type RepoSetupOutcome, type RepoToCreate } from './setup/github-repo-setup.ts';
+import { appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, REPO_RENAMED, repoSetupPath, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
 import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
@@ -1390,7 +1390,7 @@ export function createPortal(deps: PortalDeps) {
       if (about.epics?.length) for (const l of locks.list(productId)) if (l.epicIssue && about.epics.includes(l.epicIssue)) maps.add(l.mapId);
       if (about.stories?.length) {
         const repos = (await deps.registry.get(productId))?.repos ?? [];
-        const keys = new Set(about.stories.map((s) => storyKey(s, repos)));
+        const keys = new Set(about.stories.map((s) => keptStory(s, repos)));
         for (const l of currentRecords(demoRecords.get(productId), approvedMaps(productId)).links) if (keys.has(l.story)) maps.add(l.map);
       }
       for (const mapId of maps) if (locks.get(productId, mapId)) lostWork.hear({ productId, mapId });
@@ -1725,8 +1725,11 @@ export function createPortal(deps: PortalDeps) {
        * (docs/guided-setup.md, "A repo is registered only by someone who can write to it"). Until then the product has no
        * repo. A portal with no factory has nobody to ask, and its typed names prove nothing either.
        */
-      const repoSetupOffered = async (by: PortalSession): Promise<boolean> =>
-        Boolean(githubRepoSetup && isFactoryFlowRunner(flowRunner) && await githubRepoSetup.offered(by, settings.new_product.github_org));
+      const repoSetupOffered = async (by: PortalSession, org = settings.new_product.github_org): Promise<boolean> =>
+        Boolean(githubRepoSetup && isFactoryFlowRunner(flowRunner) && await githubRepoSetup.offered(by, org));
+      /** Where one GitHub sign-in shows that the repos a product still waits for are the team's. Empty when the factory does not offer it: then Flo looks for a one-time code. */
+      const connectUrl = async (by: PortalSession, p: Product): Promise<string> =>
+        (p.reposToProve?.length && await repoSetupOffered(by, p.reposToProve[0]!.split('/')[0]!) ? repoSetupPath(p.productId) : '');
       const askForRepos = (registration: RegistrationInput): RegistrationInput =>
         (isFactoryFlowRunner(flowRunner) && registration.kind !== 'new' && registration.repos.length
           ? { ...registration, kind: 'existing', repos: [], reposToProve: registration.repos } : registration);
@@ -1753,7 +1756,8 @@ export function createPortal(deps: PortalDeps) {
         const product = await deps.registry.register(askForRepos(registration), maxRepos);
         // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
         if (product.reposToProve?.length) {
-          return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
+          const connect = await connectUrl(signedIn, product);
+          return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product), ...(connect ? { connectUrl: connect } : {}), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
         }
         // The person creates the repo with their own GitHub authorization, where the factory can do that. Flo starts after it.
         if (product.kind === 'new' && !product.fleetTest && await repoSetupOffered(signedIn)) {
@@ -2053,7 +2057,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
-      if (parts[0] === 'portal-api') {
+      const isRepoStep = parts[1] === 'products' && Boolean(parts[2]) && parts[3] === 'github' && parts.length === 4;
+      if (parts[0] === 'portal-api' && !isRepoStep) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
           const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
@@ -2203,8 +2208,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 200, { id, available: (await deps.registry.get(id)) === null });
         }
         if (req.method === 'POST' && url.pathname === '/portal-api/repo-check') {
-          const repo = String(((await jsonBody(req)) as { repo?: string }).repo ?? '').trim();
+          const input = (await jsonBody(req)) as { repo?: string; connect?: unknown };
+          const repo = String(input.repo ?? '').trim();
           if (!isRepoName(repo)) return send(res, 400, { error: 'validation_failed', message: 'repo must be owner/name' });
+          // The chat leads to the product's GitHub page after Save, which does it all, so there is nothing to check here.
+          if (input.connect === true && await repoSetupOffered(session!, repo.split('/')[0]!)) return send(res, 200, { repo, signIn: true });
           const config = resolveConfig();
           return send(res, 200, await checkRepo({
             repo, inspector: inspectorFor(req, setupDeadline), apps: deps.apps, optionalAgents: config.agents.optional, fetch: fetchFn, deadline: setupDeadline,
@@ -2331,7 +2339,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           const shown = await onPage(withFreshFlowRun(saved, session), saved);
-          return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null, repoQuestion: repoQuestion(shown) });
+          const connect = await onPage(connectUrl(session, shown), '');
+          return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null, repoQuestion: repoQuestion(shown), ...(connect ? { connectUrl: connect } : {}) });
         }
         // What the product team says about the product's repo when Flo cannot go on by herself (docs/guided-setup.md,
         // "When a new product's repo already exists"). Every answer that starts Flo is under the company's rule.
@@ -2433,7 +2442,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               return answer((await deps.registry.get(saved.productId))!);
             }
             if (input.action === 'retry') {
-              if (question?.kind === 'prove') return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
+              if (question?.kind === 'prove' && !saved.repos.length) return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
               const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
               if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
               return start(saved, false);
@@ -2647,13 +2656,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           products,
         }));
       }
-      // A product's repo with the person's own GitHub authorization (docs/github-repo-setup.md).
-      if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (parts[0] === 'ui' && parts[1] === 'products' && parts[2] && parts[3] === 'github' && parts.length === 4)) {
+      // A product's repos with the person's own GitHub authorization (docs/github-repo-setup.md).
+      if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (isRepoStep && (parts[0] === 'ui' || (parts[0] === 'portal-api' && req.method === 'GET')))) {
         const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
-        if (!session) return html(res, 401, signInPage('/ui/products'), noStore);
+        const asJson = parts[0] === 'portal-api';
+        if (!session) return asJson ? send(res, 401, { error: 'unauthorized', message: 'sign in required' }) : html(res, 401, signInPage('/ui/products'), noStore);
         const who = { company: settings.company_name, principal: session.principal, isAdmin: admin };
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
-        const page = (status: number, view: Omit<Parameters<typeof repoSetupPage>[0], keyof typeof who>) => html(res, status, repoSetupPage({ ...who, ...view }), noStore);
+        const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
+          const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...view };
+          return asJson ? send(res, status, state, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p } : {}) }), noStore);
+        };
         const state = isReturn ? url.searchParams.get('state') ?? '' : '';
         const waiting = isReturn ? githubRepoSetup?.waiting(session, state) ?? null : null;
         const over = isReturn && !waiting ? githubRepoSetup?.over(session, state) : null;
@@ -2669,26 +2682,33 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const found = await deps.registry.get(productId);
         const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
         const isToCreate = (p: Product) => p.kind === 'new' && !p.repos.length;
-        /** The repo this step is about as things stand, or why there is none for this person. */
-        const planFor = async (p: Product): Promise<{ repo: string; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
+        /** The repos this step is about as things stand, or why there is none for this person. */
+        const planFor = async (p: Product): Promise<{ repos: string[]; taken: string[]; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
           const plan = isToCreate(p) ? onboardingInput(p, await defaults()) : null;
           if (plan && !plan.ready) return { status: 409, problem: 'Fleet configuration is not complete, so no repo can be created yet. A fleet admin completes it.' };
-          const repo = plan?.ready ? plan.repo : p.repos[0] ?? p.reposToProve?.[0];
-          if (!repo) return { status: 409, problem: 'This product has no repo yet.' };
+          const all = plan?.ready ? [plan.repo] : [...p.repos, ...(p.reposToProve ?? [])];
+          if (!all.length) return { status: 409, problem: 'This product has no repo yet.' };
           const refusal = plan ? repoCreationRefusal(settings, admin) : '';
           if (refusal) return { status: 403, problem: refusal };
-          const holder = await deps.registry.productForRepo(repo);
-          if (holder && holder.productId !== p.productId) return { status: 409, problem: repoClaimedText(repo) };
-          return { repo, ...(plan?.ready ? { create: { visibility: plan.visibility, description: plan.description, template: plan.template } } : {}) };
+          const taken: string[] = [];
+          for (const repo of all) {
+            const holder = await deps.registry.productForRepo(repo);
+            if (holder && holder.productId !== p.productId) taken.push(repo);
+          }
+          const repos = all.filter((r) => !taken.includes(r));
+          if (!repos.length) return { status: 409, problem: taken.map(repoClaimedText).join(' ') };
+          return { repos, taken, ...(plan?.ready ? { create: { visibility: plan.visibility, description: plan.description, template: plan.template } } : {}) };
         };
-        /** Starts Flo on the product as it is now, unless someone else did or this repo is no longer the one. Null: not started. */
-        const startFlo = (repo: string, mine = false) => productLock.run(productId, async () => {
+        /** Starts Flo on the product as it is now, unless someone else did or `still` says that it is not the time. Null: not started. */
+        const startFlo = (still: (p: Product) => boolean | Promise<boolean>, mine = false) => productLock.run(productId, async () => {
           const now = await deps.registry.get(productId);
-          if (!now || !isToCreate(now) || isGoing(now) || !isProductMember(now, session.principal) || (!mine && githubRepoSetup?.busy(productId))) return null;
-          const plan = await planFor(now);
-          if (!('repo' in plan) || !sameRepo(plan.repo, repo)) return null;
+          if (!now || isGoing(now) || !isProductMember(now, session.principal) || (!mine && githubRepoSetup?.busy(productId)) || !await still(now)) return null;
           return flowRunner.start({ product: now, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults() });
         });
+        const stillCreates = (repo: string) => async (p: Product) => {
+          const plan = isToCreate(p) ? await planFor(p) : null;
+          return Boolean(plan && 'repos' in plan && sameRepo(plan.repos[0], repo));
+        };
         if (waiting && githubRepoSetup) {
           const setup = githubRepoSetup;
           const code = url.searchParams.get('code') ?? '';
@@ -2696,7 +2716,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (outcome) setup.keep(session, productId, outcome);
             return redirect(res, repoSetupPath(productId), noStore);
           };
-          const problem = (message: string, repo = waiting.repo) => leave({ repo, finish: { kind: 'problem', message } });
+          const problem = (message: string, repos = waiting.repos) => leave({ repos, finish: { kind: 'problem', message } });
           if (!found || !isProductMember(found, session.principal)) { setup.drop(state); return leave(); }
           if (!code) { setup.drop(state); return problem('GitHub was not given your authorization, so nothing was changed.'); }
           await onPage(withFreshFlowRun(found, session), found);
@@ -2704,78 +2724,163 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const taken = await productLock.run(productId, async () => {
             const now = await deps.registry.get(productId);
             const plan = now && isProductMember(now, session.principal) ? await planFor(now) : null;
+            const claimed = plan && 'repos' in plan ? plan.taken.filter((r) => sameRepo(r, waiting.repos[0])) : [];
             const why = !now || !plan ? 'You are no longer on this product\'s team, so nothing was changed.'
-              : !('repo' in plan) ? plan.problem
-                : !sameRepo(plan.repo, waiting.repo) || Boolean(plan.create) !== waiting.create ? 'The product\'s repo was changed while you were at GitHub, so nothing was done there. Start again.'
-                  : isGoing(now) ? 'Flo is working on this product now, so nothing was changed. Try again when she is done.' : '';
-            if (why) { setup.drop(state); return { why, repo: plan && 'repo' in plan ? plan.repo : waiting.repo }; }
+              : !('repos' in plan) ? plan.problem
+                : claimed.length ? claimed.map(repoClaimedText).join(' ')
+                  : Boolean(plan.create) !== waiting.create || !plan.repos.some((r) => sameRepo(r, waiting.repos[0])) ? 'The product\'s repo was changed while you were at GitHub, so nothing was done there. Start again.'
+                    : isGoing(now) ? 'Flo is working on this product now, so nothing was changed. Try again when she is done.' : '';
+            if (why) { setup.drop(state); return { why, repos: plan && 'repos' in plan ? plan.repos : waiting.repos }; }
             const mine = setup.take(session, state);
             // Loaded twice: the other request says what came of it. Someone else's: this one is not used.
-            if (!mine && setup.waiting(session, state)) { setup.drop(state); return { why: REPO_BUSY, repo: waiting.repo }; }
+            if (!mine && setup.waiting(session, state)) { setup.drop(state); return { why: REPO_BUSY, repos: waiting.repos }; }
             return mine;
           });
           if (!taken) return leave();
-          if ('why' in taken) return problem(taken.why, taken.repo);
+          if ('why' in taken) return problem(taken.why, taken.repos);
           let answered = true;
+          let next = '';
+          let outcome: RepoSetupOutcome;
           try {
             const finish = await setup.finish(session, taken, { code, state });
             answered = !(finish.kind === 'problem' && finish.unanswered);
-            const outcome: RepoSetupOutcome = { repo: taken.repo, finish };
+            const repo = taken.repos[0]!;
+            const rest = taken.repos.slice(1);
+            const result = finish.kind === 'done' ? finish.repos[0]! : null;
+            outcome = { repos: [...taken.before.map((r) => r.repo), repo], finish };
             // GitHub's side is done. What fails from here on is said next to it, and does not hide it.
-            if (finish.kind === 'done' || finish.used) {
+            if (result || (finish.kind === 'problem' && finish.used)) {
+              const createdNow = result?.createdNow ?? (finish.kind === 'problem' ? finish.createdNow : undefined);
               try {
                 await deps.registry.recordRepo(productId, { repoSetup: {
-                  repo: taken.repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(),
-                  ...(finish.createdNow === undefined ? {} : { createdNow: finish.createdNow }), ...(finish.kind === 'done' ? { apps: finish.apps } : { refused: finish.used!, apps: [] }),
+                  repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(),
+                  ...(createdNow === undefined ? {} : { createdNow }), ...(finish.kind === 'problem' ? { refused: finish.used } : {}), apps: result?.apps ?? [],
                 } });
               } catch (err) { logError(req, err); outcome.notKept = true; }
             }
-            if (taken.create && (finish.kind === 'done' || finish.repoExists)) {
-              // Flo knows the repo by its mark and goes on with it, once her app is on it. Before that she would take it for someone else's.
-              const flo = finish.kind === 'done' ? finish.apps.find((a) => a.name === 'Flo')?.result : 'already';
+            // A repo that was there before is registered now: GitHub said that this person is an admin of it.
+            let { connected } = taken;
+            if (!taken.create && result?.admin && (await deps.registry.get(productId))?.reposToProve?.some((r) => sameRepo(r, repo))) {
+              try { await deps.registry.claimAdminRepo(productId, repo); connected = true; } catch (err) {
+                if (!(err instanceof RegistrationError)) logError(req, err);
+                result.problem = err instanceof RegistrationError ? repoClaimedText(repo) : `What was done on GitHub for ${repo} is done, but the portal could not register the repo. Do this step again.`;
+              }
+            }
+            if (rest.length || taken.before.length) {
+              // A repo this person may not add does not hold up the others. Anything else that went wrong would go wrong for them too.
+              const stops = finish.kind === 'problem' && !['not_repo_admin', 'repo_missing'].includes(finish.used ?? '');
+              const none = { createdNow: false, madeEarlier: false, admin: false, apps: [] };
+              const rows = [...taken.before, result ?? { ...none, repo, problem: finish.kind === 'problem' ? finish.message : '' }];
+              if (rest.length && !stops) {
+                const started = await setup.start(session, { productId, repos: rest, before: rows, connected });
+                if (started.kind === 'go') next = started.url;
+                else rows.push({ ...none, repo: rest[0]!, problem: started.message });
+              }
+              if (!stops || taken.before.length) outcome = { ...outcome, repos: rows.map((r) => r.repo), finish: { kind: 'done', ...(finish.login ? { login: finish.login } : {}), repos: rows } };
+            }
+            if (!next && (connected || (taken.create && (result || (finish.kind === 'problem' && finish.repoExists))))) {
+              // Flo knows a repo that was created for the product by its mark and goes on with it, once her app is on it. Before that she would take it for someone else's.
+              const flo = taken.create && result ? result.apps.find((a) => a.name === 'Flo')?.result : 'already';
               if (flo !== 'added' && flo !== 'already') outcome.floWaits = true;
               else {
                 try {
                   // At a repo that is someone else's she stops, and the team is asked whose it is, as when she meets it herself.
-                  const run = await startFlo(taken.repo, true);
-                  if (run && finish.kind === 'done') outcome.flo = run.state === 'failed' ? run.failure ?? run.progress : '';
+                  const run = await startFlo(taken.create ? stillCreates(repo) : () => true, true);
+                  if (run && (result || connected)) outcome.flo = run.state === 'failed' ? run.failure ?? run.progress : '';
                 } catch (err) { logError(req, err); outcome.flo = 'Something went wrong while Flo was started, so it is not known whether she did. The product\'s page shows it.'; }
               }
             }
-            return leave(outcome);
           } finally {
             if (answered) setup.release(productId); else setup.leaveHeld(productId);
           }
+          // GitHub knows the person now, so it sends them straight back for the next repo.
+          return next ? redirect(res, next, noStore) : leave(outcome);
         }
         if (!found) return send(res, 404, { error: 'product_not_found' });
-        if (!isProductMember(found, session.principal)) return html(res, 404, intakeForbiddenPage(who));
+        if (!isProductMember(found, session.principal)) return asJson ? send(res, 404, { error: 'product_not_found' }) : html(res, 404, intakeForbiddenPage(who));
         if (!appSetupFactory) return page(409, { product: found, problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' });
         const saved = await onPage(withFreshFlowRun(found, session), found);
         const going = isGoing(saved);
         const plan = await planFor(saved);
-        if (!('repo' in plan)) return page(plan.status, { product: saved, problem: plan.problem });
-        const { repo, create } = plan;
+        if (!('repos' in plan)) return page(plan.status, { product: saved, problem: plan.problem });
+        const { create } = plan;
         const last = githubRepoSetup?.outcome(session, productId);
-        const outcome = last && sameRepo(last.repo, repo) ? last : undefined;
+        const outcome = last?.repos.some((r) => plan.repos.some((x) => sameRepo(x, r))) ? last : undefined;
         const working = githubRepoSetup?.holds(productId);
-        const offered = Boolean(githubRepoSetup && !(create && saved.fleetTest) && isFactoryFlowRunner(flowRunner) && await onPage(githubRepoSetup.offered(session, repo.split('/')[0]!), false));
+        const createdBy = (repo: string) => saved.repoSetups?.findLast((x) => x.createdNow && sameRepo(x.repo, repo));
+        // Read in this request, after whatever the authorization did, with this page's own time limit.
+        const readRepos = (): Promise<RepoOnPage[]> => {
+          const inspector = inspectorFor(req, setupDeadline);
+          return Promise.all([...(create && !createdBy(plan.repos[0]!) && outcome?.finish.kind !== 'done' ? [] : plan.repos), ...plan.taken].map(async (repo) => {
+            const by = createdBy(repo)?.githubLogin;
+            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo) }) };
+          }));
+        };
+        const maxRepos = resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).repos.max_per_product;
+        const count = saved.repos.length + (saved.reposToProve?.length ?? 0);
+        const offeredFor = (repo: string): Promise<boolean> => (create && saved.fleetTest ? Promise.resolve(false) : onPage(repoSetupOffered(session, repo.split('/')[0]!), false));
+        // The sign-in connected a repo and stopped before the last one, so Flo was not started.
+        const floCanStart = !create && saved.repos.length > 0 && !saved.flowRun && Boolean(saved.repoSetups?.length);
         if (req.method === 'POST') {
           if (going || githubRepoSetup?.busy(productId)) return page(409, { product: saved, problem: 'Flo is still working on this product, or its repo is being created now. Try again when that is done.' });
-          const action = isForm(req) ? new URLSearchParams(await rawBody(req)).get('action') : null;
-          if (action === 'flo' && create) {
+          const form = isForm(req) ? new URLSearchParams(await rawBody(req)) : null;
+          const action = form?.get('action');
+          const no = (status: number, text: string) => page(status, { product: saved, problem: text });
+          if (action === 'flo' && (create || floCanStart)) {
             githubRepoSetup?.clear(session, productId);
-            await startFlo(repo);
+            await startFlo(create ? stillCreates(plan.repos[0]!) : (p) => !p.flowRun);
             return redirect(res, `/ui/products/${encodeURIComponent(productId)}`, noStore);
           }
-          if (action !== 'github' || !offered) return page(409, { product: saved, problem: 'This step is not possible now. Nothing was changed.' });
-          const started = await githubRepoSetup!.start(session, { productId, repo, ...(create ? { create: { ...create, topics: ['fleet-created', `fleet-made-${repoOwnership.mark(productId)}`] } } : {}) });
-          if (started.kind !== 'go') return page(started.status, { product: saved, problem: started.message });
+          if ((action === 'add-repo' || action === 'leave-out') && !create) {
+            const repo = (form!.get('repo') ?? '').trim();
+            if (action === 'add-repo') {
+              if (!isRepoName(repo)) return no(400, 'Write the repo as owner/name, like acme/widget-shop.');
+              if (!await offeredFor(repo)) return no(409, 'This step is not possible now. Nothing was changed.');
+              const holder = await deps.registry.productForRepo(repo);
+              if (holder && holder.productId !== productId) return no(409, repoClaimedText(repo));
+            }
+            const why = await productLock.run(productId, async () => {
+              const now = await deps.registry.get(productId);
+              if (!now || isGoing(now) || githubRepoSetup?.busy(productId)) return REPO_BUSY;
+              const open = now.reposToProve ?? [];
+              const known = [...now.repos, ...open];
+              if (action === 'add-repo') {
+                if (known.some((r) => sameRepo(r, repo))) return '';
+                if (known.length >= maxRepos) return `A product can have at most ${maxRepos} repos.`;
+                await deps.registry.recordRepo(productId, { reposToProve: [...open, repo] });
+                return '';
+              }
+              if (!open.some((r) => sameRepo(r, repo))) return '';
+              if (known.length < 2) return 'This is the product\'s only repo, so it stays.';
+              githubRepoSetup?.forget(productId, 'other-repo');
+              await deps.registry.recordRepo(productId, { reposToProve: open.filter((r) => !sameRepo(r, repo)), ...(sameRepo(now.branchProtectionYes?.repo ?? '', repo) ? { branchProtectionYes: null } : {}) });
+              return '';
+            });
+            return why ? no(409, why) : redirect(res, repoSetupPath(productId), noStore);
+          }
+          const can = action === 'github' && !create ? connectable(await readRepos(), true) : null;
+          if (can?.addFlo && !can.signIn && await offeredFor(can.addFlo.repos[0]!)) return no(409, `Flo is not on ${listOf(can.addFlo.repos)} yet. Add her first, then sign in.`);
+          const repos = action !== 'github' ? [] : create ? plan.repos : can?.signIn?.repos ?? [];
+          if (!repos.length || !await offeredFor(repos[0]!)) return no(409, 'This step is not possible now. Nothing was changed.');
+          const started = await githubRepoSetup!.start(session, { productId, repos, ...(create ? { create: { ...create, topics: ['fleet-created', `fleet-made-${repoOwnership.mark(productId)}`] } } : {}) });
+          if (started.kind !== 'go') return no(started.status, started.message);
           githubRepoSetup!.clear(session, productId);
           return redirect(res, started.url, noStore);
         }
-        // Read in this request, after whatever the authorization did, with this page's own time limit.
-        const apps = !create || outcome?.finish.kind === 'done' ? await appsOnRepo(inspectorFor(req, setupDeadline), repo) : undefined;
-        return page(200, { product: saved, repo, offered, going, ...(working ? { working } : {}), ...(create ? { create: { visibility: create.visibility } } : {}), ...(apps ? { apps } : {}), ...(outcome ? { outcome } : {}) });
+        const repos = await readRepos();
+        const next = create ? plan.repos : connectable(repos, true).signIn?.repos ?? plan.repos;
+        const offered = await offeredFor(next[0]!);
+        const look = saved.branchLook;
+        const setUp: NonNullable<RepoSetupState['setUp']> = {
+          ...(saved.boardUrl ? { board: saved.boardUrl } : {}), ...(saved.sdlcCommit ? { sdlcCommit: saved.sdlcCommit } : {}),
+          ...(look || saved.branchProtected !== undefined ? { protected: look ? look.protected : saved.branchProtected! } : {}),
+          ...(saved.agentJobs ? { jobs: { state: saved.agentJobs.state, ...(saved.agentJobs.url ? { url: saved.agentJobs.url } : {}) } } : {}),
+        };
+        return page(200, {
+          product: saved, repos, floWorking: going, ...(floCanStart ? { floCanStart } : {}), mayAddRepo: !create && offered && count < maxRepos,
+          ...(create ? { create: { repo: plan.repos[0]!, visibility: create.visibility }, ...(offered ? { signIn: { repos: plan.repos } } : {}) } : connectable(repos, offered)),
+          ...(working ? { working } : {}), ...(Object.keys(setUp).length ? { setUp } : {}), ...(outcome ? { result: outcome } : {}),
+        });
       }
       if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
         if (!session) return html(res, 401, signInPage(url.pathname));
@@ -2799,6 +2904,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             archieRun: archieRuns.latestForProduct(product.productId),
             factoryArchie: Boolean(archieRunner),
             repoSetup: Boolean(appSetupFactory),
+            connectUrl: await onPage(connectUrl(session, product), ''),
           }));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {

@@ -92,7 +92,7 @@ function page(mode: 'fleet' | 'product' = 'fleet') {
 // ---------------------------------------------------------------- the portal and the chat
 
 type OrgItem = { id: string; label: string; state: string; detail: string };
-async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown>; intercept?: (path: string, init: RequestInit, response: Response) => Promise<Response> | Response } = {}) {
+async function startChat(opts: { products?: boolean; saved?: Record<string, unknown>; stored?: (settings: unknown) => unknown; orgAccess?: (org: string) => OrgItem; repoCheck?: object; githubApps?: () => unknown; fleetBudget?: (method: string, body: unknown) => { status: number; body: unknown }; mode?: 'fleet' | 'product'; admin?: boolean; search?: string; storedRaw?: Record<string, string>; flowRunner?: FlowRunner; flowRun?: () => Omit<FlowRunRecord, 'startedBy'>; registry?: InMemoryProductRegistry; testProduct?: (body: Record<string, unknown>) => Record<string, unknown>; timers?: Array<() => unknown>; intercept?: (path: string, init: RequestInit, response: Response) => Promise<Response> | Response } = {}) {
   const registry = opts.registry ?? new InMemoryProductRegistry();
   const settings = new InMemoryAdminSettingsStore();
   if (opts.saved) await settings.put(opts.saved as never, 'user:admin');
@@ -122,7 +122,7 @@ async function startChat(opts: { products?: boolean; saved?: Record<string, unkn
     if (init.body) bodies.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
     if (path === '/portal-api/repo-check') {
       pending -= 1; // no real GitHub
-      return new Response(JSON.stringify({ verdict: 'ok', summary: 'All apps can work in it.', apps: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify(opts.repoCheck ?? { verdict: 'ok', summary: 'All apps can work in it.', apps: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     calls.push(`${init.method ?? 'GET'} ${path}`);
     const org = /^\/portal-api\/github-org-access\?org=(.*)$/.exec(path);
@@ -1116,6 +1116,28 @@ test('where the person creates the repo on GitHub, the chat leads there after sa
     await c.settle();
     assert.match(c.lastSaid(), /^Saved! Pantry is registered\. One thing is left: create its repo on GitHub as yourself/);
     assert.deepEqual(c.chipLabels(), ['Continue']);
+    await c.click('Continue');
+    assert.equal(c.location.href, '/ui/products/pantry/github');
+  } finally { c.close(); }
+});
+
+test('several repos in one answer: no question about their rules and no code, and the chat leads to the page that connects them', async () => {
+  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
+  Object.assign(kept.a, { kind: 'existing', repos: [] });
+  kept.step = 'code';
+  const c = await startChat({
+    mode: 'product', admin: false, saved: complete, repoCheck: { repo: 'x', signIn: true }, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
+    intercept: async (path, init, response) => (path === '/portal-api/products' && init.method === 'POST'
+      ? Response.json({ product: { productId: 'pantry', name: 'Pantry', kind: 'existing' }, flowRun: null, repoQuestion: { kind: 'prove', repo: 'acme/web' }, connectUrl: '/ui/products/pantry/github', githubStepUrl: '/ui/products/pantry/github' }, { status: 201 }) : response),
+  });
+  try {
+    assert.match(await c.fill('acme/web, nonsense'), /A repo is owner\/name/);
+    assert.equal(await c.fill('https://github.com/acme/web, acme/api'), '');
+    assert.ok(c.messages().some((m) => /you connect acme\/web, acme\/api on GitHub with one sign-in\. Their branch rules stay as they are/.test(m)), c.messages().join('\n'));
+    assert.ok(!c.messages().some((m) => /Should Flo protect/.test(m)));
+    await pickPeopleAndSave(c);
+    assert.deepEqual([savedProduct(c).repos, savedProduct(c).protectBranch], [['acme/web', 'acme/api'], false]);
+    assert.match(c.lastSaid(), /^Saved! Pantry is registered\. One thing is left: connect acme\/web, acme\/api on GitHub/);
     await c.click('Continue');
     assert.equal(c.location.href, '/ui/products/pantry/github');
   } finally { c.close(); }

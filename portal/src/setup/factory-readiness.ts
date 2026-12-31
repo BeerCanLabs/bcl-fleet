@@ -365,6 +365,11 @@ export class FactoryReadiness {
     return { rows: reads.map((r) => appRow(r, org, github)) };
   }
 
+  /** The agent id for a role where the portal is told the fleet's company, so that no list has to be read. */
+  givenAgentId(role: string): string | undefined {
+    return COMPANY_SLUG.test(this.env.PORTAL_FLEET_COMPANY?.trim() ?? '') ? this.pick(role, []).id : undefined;
+  }
+
   /** The factory agent id for one fleet role, found the way readiness finds it. */
   async agentIdFor(session: PortalSession, role: string): Promise<{ id: string; name: string } | { problem: string }> {
     const grant = session.factoryGrant;
