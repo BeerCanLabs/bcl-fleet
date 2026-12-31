@@ -145,9 +145,10 @@ repo from an earlier try is taken up again.
 | `repo_not_marked` | The repo is there and its topics are not. Apps may have been added all the same. Doing the step again finishes it. |
 | `sso_required` | The organization asks for single sign-on. `ssoUrl` is GitHub's page for it. |
 | `code_refused`, `github_unavailable` | GitHub did not accept the code, or does not answer. |
+| `client_secret_refused` | GitHub does not take the client secret the factory has. Do step 2 of the one-time setup again. |
 
 With another status nothing was done, the authorization does not count as used, and the body is `{ "error": "<code>" }`: `400 bad_input`, `400 state_invalid`, `401 unauthorized`,
-`403 forbidden`, `409 busy`, and only from `start` `503 not_ready` or `503 github_unavailable`. `busy` means that another finish
+`403 forbidden`, `409 busy`, `503 not_ready`, and only from `start` `503 github_unavailable`. `busy` means that another finish
 for the same repo is running. It does not use the state up, so the portal sends the same code and state again, up to six times with three
 seconds between. It waits up to 60 seconds for each answer. It says each code in its own words and never shows the factory's text. After
 `unauthorized` the person signs in to the portal again and starts the step anew.

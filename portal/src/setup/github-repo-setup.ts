@@ -119,12 +119,13 @@ function problemText(error: string, repo: string): string | undefined {
     forbidden: 'The factory does not let you do this step, so nothing was done. Ask a fleet admin.',
     bad_input: 'The factory did not accept this step, so nothing was done. Tell a fleet admin.',
     code_refused: 'GitHub did not accept the authorization, or it took too long. Start again.',
+    client_secret_refused: 'GitHub does not accept the client secret of Flo\'s app that the factory has, so nothing was done. A fleet admin sets the current one in the factory.',
   };
   return Object.hasOwn(texts, error) ? texts[error] : undefined;
 }
 
 /** Refusals that come before anything is done with the person's authorization. */
-const NOT_USED = new Set(['busy', 'state_invalid', 'unauthorized', 'forbidden', 'bad_input', 'code_refused']);
+const NOT_USED = new Set(['busy', 'state_invalid', 'unauthorized', 'forbidden', 'bad_input', 'code_refused', 'client_secret_refused', 'not_ready']);
 /** What a refusal without a code of the contract means. */
 const BY_STATUS: Record<number, string> = { 400: 'bad_input', 401: 'unauthorized', 403: 'forbidden', 409: 'busy' };
 
