@@ -89,7 +89,7 @@ export class ChainWorld {
   private check?: () => void;
 
   /** `watch`: the portal checks runs, and wakes Flo when work stands still. `hook`: it can wake her. `token`: it can read runs. */
-  static async start({ watch = false, hook = watch, token = true, deploys = true, teams }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; teams?: TeamsFactory } = {}): Promise<ChainWorld> {
+  static async start({ watch = false, hook = watch, token = true, deploys = true, teams, admin = false }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; teams?: TeamsFactory; admin?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
     w.factory = await fakeFactory({ flowHook: hook, ...(teams ? { teams } : {}) });
@@ -108,7 +108,7 @@ export class ChainWorld {
     const configs = new InMemoryConfigStore();
     if (!deploys) await configs.put(PRODUCT, { deploy: { enabled: false } } as never, 'user:pat.po');
     const app = createPortal({
-      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => false,
+      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
       ...(teams ? { addonName: 'fleet' } : {}),
       ...(watch ? { runChecks: {

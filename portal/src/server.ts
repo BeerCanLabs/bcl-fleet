@@ -1261,7 +1261,7 @@ export function createPortal(deps: PortalDeps) {
   const productTeams = teamsClient ? new ProductTeams({
     registry: deps.registry, addon: deps.addonName ?? process.env.ADDON_NAME?.trim(),
     send: async (sessionId, method, path, body) => { const grant = teamsClient.grant(sessionId); return grant ? teamsClient.send(sessionId, grant, method, path, body) : null; },
-    agents: (by) => appSetupFactory!.fleetAgents(by),
+    agents: (by) => appSetupFactory!.fleetAgents(by), underWay: () => withoutTeam(),
   }) : null;
   // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
@@ -1319,6 +1319,11 @@ export function createPortal(deps: PortalDeps) {
     const begun = new Set(stories.list(productId).filter((s) => s.state !== 'released').map((s) => s.story));
     return demoRecords.get(productId).links.some((l) => l.map === mapId && begun.has(l.story));
   };
+  /** The products with an approved map that agents work on since before the product had its team. */
+  const withoutTeam = async (): Promise<string[]> => (await deps.registry.listIds()).filter((id) => progressNow(id).some((m) => {
+    const flow = locks.get(id, m.map)?.flow;
+    return m.done < m.total && flow && !flow.teamId && (flow.state === 'unknown' || (!mayStartAgain(flow) && !endedWithoutWork(flow, workBegun(id, m.map))));
+  }));
   /** What a story can say it waits for when that is an agent: its name, its role or its id. */
   const agentNames = new Set([
     ...['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].flatMap((role) => [role, isFactoryFlowRunner(flowRunner) ? flowRunner.flowAgentId.replace(/flow$/, role) : role]),
@@ -1387,10 +1392,12 @@ export function createPortal(deps: PortalDeps) {
         data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at,
       });
     } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
-    const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, product.factoryTeam?.id);
+    const team = await productTeams?.known(productId) ?? {};
+    if (team.wait) return { kind: 'refused' as const, why: team.wait[0]!.toLowerCase() + team.wait.slice(1).replace(/\.$/, '') };
+    const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, team.teamId);
     if (answer.kind !== 'started' || !answer.runId) return answer;
     const started: FlowRunRecord = applyRunState({
-      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true,
+      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(team.teamId ? { teamId: team.teamId } : {}),
     }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow());
     locks.setFlow(productId, mapId, started);
     // The go is recorded on the product too, unless Flo was started for something else since.

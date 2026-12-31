@@ -2,7 +2,7 @@
 // job it starts carries, and what people read when it does not work. The factory is a stand-in with the rules of its documents.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryConfigStore } from '../src/config/store.ts';
@@ -10,14 +10,14 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { FileProductRegistry, InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, type PortalSession } from '../src/session.ts';
-import { ProductTeams, teamId } from '../src/setup/product-teams.ts';
+import { ProductTeams, type ProductTeamsOptions, teamId } from '../src/setup/product-teams.ts';
 import type { ReadinessItem } from '../src/setup/guided.ts';
 import { PACKAGE_SITES } from '../../access/workspace-policy.ts';
 import { FlowTurns } from '../src/stories/flow-turns.ts';
 import { ChainWorld } from './helpers/chain-world.ts';
 import { factorySignIn, fakeFactory, type Call } from './helpers/fake-factory.ts';
 import { freePort } from './helpers/free-port.ts';
-import { TeamsFactory } from './helpers/teams-factory.ts';
+import { approvalOf, TeamsFactory } from './helpers/teams-factory.ts';
 import '../../fleet/test/no-lookup.ts';
 
 const ADMIN = 'user:ada.admin', PAT = 'user:pat.po', SAM = 'user:sam.dev';
@@ -25,18 +25,20 @@ const as = (who: string) => ({ principal: who, sessionId: who });
 const admin = { id: ADMIN, principal: ADMIN } as PortalSession;
 const AGENTS = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((role) => ({ role, id: `acme-${role}` }));
 
-function world(registry = new InMemoryProductRegistry()) {
+function world(registry = new InMemoryProductRegistry(), more: Partial<ProductTeamsOptions> = {}) {
   const factory = new TeamsFactory();
-  const teams = new ProductTeams({
-    registry, addon: 'fleet', agents: async () => ({ agents: AGENTS }),
-    send: async (who, method, path, body) => { const [status, said] = factory.handle(method, path, structuredClone((body ?? {}) as Record<string, unknown>), who)!; return { status, body: said }; },
-  });
+  const options: ProductTeamsOptions = {
+    registry, addon: 'fleet', agents: async () => ({ agents: AGENTS }), ...more,
+    send: async (who, method, path, body) => { if (factory.slowMs) await new Promise((r) => setTimeout(r, factory.slowMs)); const [status, said] = factory.handle(method, path, structuredClone((body ?? {}) as Record<string, unknown>), who)!; return { status, body: said }; },
+  };
+  const teams = new ProductTeams(options);
   const add = async (name: string, who = PAT) => {
     const p = await registry.register({ name, repos: [`acme/${name.toLowerCase()}`], techLead: who, pm: who, owner: who }, 5);
     await teams.sync(as(who), p.productId);
     return (await registry.get(p.productId))!;
   };
-  return { factory, registry, teams, add, get: async (id: string) => (await registry.get(id)) as Product };
+  const restarted = () => new ProductTeams(options);
+  return { factory, registry, teams, restarted, add, get: async (id: string) => (await registry.get(id)) as Product };
 }
 
 test('one approval: a second product gets its team, agents and jobs from its own team, and only what was approved', async () => {
@@ -53,7 +55,7 @@ test('one approval: a second product gets its team, agents and jobs from its own
   await w.add('Shop');
   await w.add('Billing', SAM);
   assert.ok(w.factory.requests.every((r) => !r.endsWith(ADMIN)), 'no admin did anything');
-  assert.deepEqual(w.factory.teams.get('fleet-billing'), { name: 'Billing', members: [SAM], repositories: ['acme/billing'], createdBy: SAM });
+  assert.deepEqual(w.factory.teams.get('fleet-billing'), { name: 'Billing', members: [SAM], repositories: ['acme/billing'], createdBy: SAM, creatorJoined: true, workspaces: [{ agent: 'acme-cody', repository: 'acme/billing' }] });
   assert.deepEqual(w.factory.jobs('acme-thanos'), ['acme/shop fleet-thanos.yml', 'acme/billing fleet-thanos.yml']);
   assert.deepEqual([w.factory.worksIn('acme-cody'), w.factory.worksIn('acme-rev'), await w.teams.codyRepos()], [['acme/shop', 'acme/billing'], [], ['acme/shop', 'acme/billing']]);
   assert.deepEqual(await w.teams.forJob(as(SAM), 'billing'), { teamId: 'fleet-billing' });
@@ -92,11 +94,124 @@ test('the team follows the product, and nothing is sent when nothing changed', a
   await w.registry.claimRepo('shop', 'acme/shop-two');
   await Promise.all([w.teams.sync(as(PAT), 'shop'), w.teams.sync(as(PAT), 'shop')]);
   assert.equal(w.factory.requests.length, sent + 1);
-  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop-two']], 'who added it stays');
+  assert.deepEqual([w.factory.teams.get('fleet-shop')!.members, w.factory.teams.get('fleet-shop')!.repositories], [[PAT, SAM], ['acme/shop-two']], 'who added it is on it while nobody is the product owner, as in the portal');
+  await w.registry.setTeam('shop', [{ id: SAM, role: 'product_owner' }]);
+  await w.teams.sync(as(PAT), 'shop');
+  assert.deepEqual(w.factory.teams.get('fleet-shop')!.members, [SAM], 'whoever is off the product may start no job for it');
+  w.factory.teams.get('fleet-shop')!.name = 'Changed';
+  assert.match(await w.teams.sync(as(PAT), 'shop', true), /Only someone on this product's team/, 'also not because they added it');
   await w.registry.register({ name: 'Led', repos: ['acme/led'], techLead: SAM, pm: SAM }, 5);
   await w.registry.setTeam('led', [{ id: PAT, role: 'product_owner' }]);
   await w.teams.sync(as(PAT), 'led');
   assert.deepEqual(w.factory.teams.get('fleet-led')!.members, [PAT], 'who led it and left is not in it');
+});
+
+test('who left a product is off its team, and a repo that left is off it, also when a new repo cannot be added now', async () => {
+  for (const [why, stop] of [
+    ['withdrawn', (w: ReturnType<typeof world>) => w.teams.withdraw(admin)],
+    ['no app on the new repo', async (w: ReturnType<typeof world>) => { w.factory.unreachable.add('acme/new'); }],
+    ['no app on any repo', async (w: ReturnType<typeof world>) => { for (const r of ['new', 'shop', 'old']) w.factory.unreachable.add(`acme/${r}`); }],
+  ] as const) {
+    const w = world();
+    await w.teams.approve(admin, 20);
+    await w.registry.register({ name: 'Shop', repos: ['acme/shop', 'acme/old'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }, { id: SAM, role: 'dev' }] }, 5);
+    await w.teams.sync(as(PAT), 'shop');
+    await stop(w);
+    await w.registry.setTeam('shop', [{ id: PAT, role: 'product_owner' }]);
+    await w.registry.claimRepo('shop', 'acme/new');
+    (w.registry as unknown as { products: Map<string, Product> }).products.get('shop')!.repos = ['acme/shop', 'acme/new'];
+    assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' }, why);
+    const team = w.factory.teams.get('fleet-shop')!;
+    assert.deepEqual([team.members, team.repositories], [[PAT], why === 'no app on any repo' ? ['acme/old', 'acme/shop'] : ['acme/shop']], why);
+    assert.match((await w.get('shop')).factoryTeam!.problem!, why === 'withdrawn' ? /another repo or another person/ : /cannot reach acme/, why);
+    assert.deepEqual(await w.teams.codyRepos(), ['acme/shop'], why);
+  }
+});
+
+test('products that are there when an admin approves do not use up what is normal for a day', async () => {
+  for (const [products, perDay] of [[1, 20], [3, 20], [20, 20], [7, 2]] as const) {
+    const w = world();
+    for (let n = 0; n < products; n++) await w.add(`Old-${n}`);
+    assert.match((await w.teams.approve(admin, perDay)).message, /^Approved\. Each product has its own team/);
+    const view = await w.teams.view(admin);
+    assert.deepEqual([w.factory.teams.size, view.perDay, view.addedToday, view.pausedSince], [products, perDay, 1, undefined], String(products));
+    await w.add('Fresh');
+    assert.ok((await w.get('fresh')).factoryTeam!.id);
+  }
+});
+
+test('with many products the request does not wait for the last one: the page shows how far it is, and a withdrawal stops it', async () => {
+  const w = world(undefined, { waitMs: 20 });
+  for (let n = 0; n < 12; n++) await w.registry.register({ name: `Old ${n}`, repos: [`acme/old-${n}`], techLead: PAT, pm: PAT, owner: PAT }, 5);
+  w.factory.slowMs = 5;
+  const said = await w.teams.approve(admin, 20);
+  assert.equal(said.status, 200);
+  assert.match(said.message, /giving each product its team now: \d+ of 12 are done\. It goes on when you leave/);
+  const view = await w.teams.view(admin);
+  assert.ok(view.going!.done < 12 && view.going!.total === 12, JSON.stringify(view.going));
+  assert.match((await w.teams.item(admin))!.detail, /giving each product its team now/);
+  assert.match((await w.teams.approve(admin, 5)).message, /giving each product its team now/, 'a second press starts nothing');
+  while ((await w.teams.view(admin)).going) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(w.factory.teams.size, 12);
+  assert.deepEqual([(await w.teams.item(admin))!.state, w.factory.approval!.newTeamsPerDay], ['ready', 20]);
+
+  const other = world(undefined, { waitMs: 20 });
+  for (let n = 0; n < 12; n++) await other.registry.register({ name: `Old ${n}`, repos: [`acme/old-${n}`], techLead: PAT, pm: PAT, owner: PAT }, 5);
+  other.factory.slowMs = 5;
+  await other.teams.approve(admin, 20);
+  assert.match((await other.teams.withdraw(admin)).message, /^Withdrawn/);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(other.factory.approval, undefined, 'nothing approves again behind it');
+  assert.ok(other.factory.teams.size < 12);
+});
+
+test('while work that began without a team goes on, Flo and Archie keep no memory, and the admin reads for which product', async () => {
+  let old = ['shop'];
+  const w = world(undefined, { underWay: async () => old });
+  await w.add('Shop');
+  await w.add('Billing');
+  const memory = () => ['flow', 'archie'].map((r) => w.factory.settings.get(`acme-${r}`)!.memory.archetype);
+  assert.match((await w.teams.approve(admin, 20)).message, /do not remember their products yet, because work began before its product had a team: Shop\. When it is finished.*press Approve again\.$/);
+  assert.deepEqual([w.factory.teams.size, memory()], [2, ['purpose-built', 'purpose-built']]);
+  assert.match((await w.teams.item(admin))!.detail, /Shop\. When it is finished/);
+  old = [];
+  await w.teams.approve(admin, 20);
+  assert.deepEqual([memory(), (await w.teams.item(admin))!.state], [['team-member', 'team-member'], 'ready']);
+});
+
+test('approved, and no answer for the first product: its first job waits, also after a restart of the portal', async () => {
+  for (const restart of [false, true]) {
+    const w = world();
+    await w.teams.approve(admin, 20);
+    w.factory.mute = 'fleet-shop';
+    await w.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    const teams = restart ? w.restarted() : w.teams;
+    assert.match((await teams.forJob(as(PAT), 'shop')).wait!, /did not set up the product's team \(HTTP 503.*Try again/);
+    w.factory.mute = '';
+    assert.deepEqual(await teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
+  }
+});
+
+test('a product whose team is gone waits for the next one, also when it is under way', async () => {
+  const w = world();
+  await w.teams.approve(admin, 1);
+  await w.add('Shop');
+  await w.registry.recordFlowRun('shop', { runId: 'run-1', state: 'succeeded', progress: '', startedBy: PAT });
+  w.factory.teams.delete('fleet-shop');
+  assert.match((await w.teams.tellAgain(as(PAT), 'shop')).wait!, /^New products are paused/);
+  assert.match((await w.teams.forJob(as(PAT), 'shop')).wait!, /^New products are paused/);
+  assert.match((await w.teams.known('shop')).wait!, /The next time someone on the product team starts Flo or Archie/);
+  await w.teams.resume(admin);
+  assert.deepEqual([await w.teams.known('shop'), await w.teams.forJob(as(PAT), 'shop')], [{ teamId: 'fleet-shop-2' }, { teamId: 'fleet-shop-2' }]);
+});
+
+test('the repos Cody may work in are those the factory names, also after a restart of the portal', async () => {
+  const w = world();
+  await w.teams.approve(admin, 20);
+  const teams = w.restarted();
+  await w.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+  await teams.sync(as(PAT), 'shop');
+  assert.deepEqual([w.factory.worksIn('acme-cody'), await teams.codyRepos()], [['acme/shop'], ['acme/shop']]);
 });
 
 test('Flo and Archie remember only once every product has its team; the others never do', async () => {
@@ -104,12 +219,12 @@ test('Flo and Archie remember only once every product has its team; the others n
   const memory = () => Object.fromEntries([...w.factory.settings].map(([id, s]) => [id.replace('acme-', ''), s.memory.archetype]));
   await w.add('Shop');
   await w.add('Billing');
-  w.factory.added = 0;
-  const part = await w.teams.approve(admin, 1);
-  assert.match(part.message, /One product has no team yet: Billing \(New products are paused/);
+  w.factory.mute = 'fleet-billing';
+  const part = await w.teams.approve(admin, 20);
+  assert.match(part.message, /One product has no team yet: Billing \(The factory did not set up/);
+  w.factory.mute = '';
   assert.equal(memory().flow, 'purpose-built', 'products without a team would share what she remembers');
-  const done = await w.teams.resume(admin);
-  assert.match(done.message, /^New products are switched on again\. Each product has its own team/);
+  assert.match((await w.teams.approve(admin, 20)).message, /^Approved\. Each product has its own team/);
   assert.deepEqual(memory(), { flow: 'team-member', archie: 'team-member', cody: 'purpose-built', rev: 'purpose-built', tessa: 'purpose-built', thanos: 'purpose-built' });
 });
 
@@ -117,7 +232,10 @@ test('an approval that is withdrawn: products keep their team, a new one and ano
   const w = world();
   await w.teams.approve(admin, 20);
   await w.add('Shop');
-  assert.match((await w.teams.withdraw(admin)).message, /keep it, with their agents and jobs/);
+  assert.match((await w.teams.withdraw(admin)).message, /keep it, with their agents, jobs and memory.*so does another repo or another person/);
+  assert.doesNotMatch((await w.teams.item(admin))!.detail, /without its own team/, 'products have theirs');
+  assert.match((await w.teams.item(admin))!.detail, /^Not ready: there is no approval now\. Products that have their team keep it/);
+  assert.equal((await w.teams.view(admin)).message.startsWith('There is no approval now.'), true);
   assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
   await w.registry.claimRepo('shop', 'acme/other');
   assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' }, 'its work goes on');
@@ -139,18 +257,21 @@ test('more new products in a day than normal: new ones wait, the others go on, a
   assert.match(item!.detail, /^Paused: more new products .*\(2\).*since 2026-12-31 12:00 UTC/);
   const view = await w.teams.view(admin);
   assert.deepEqual([view.perDay, view.addedToday, view.pausedSince], [2, 2, '2026-12-31T12:00:00.000Z']);
-  await w.teams.resume(admin);
+  assert.match((await w.teams.resume(admin)).message, /^New products are switched on again\. Each product has its own team/);
   assert.deepEqual(await w.teams.forJob(as(PAT), 'three'), { teamId: 'fleet-three' });
   assert.equal((await w.teams.item(admin))!.state, 'ready');
 });
 
-test('without an approval, on an older factory, or without an answer, products work as before', async () => {
+test('without an approval or on an older factory products work as before; without an answer the first job waits', async () => {
   for (const how of ['no approval', 'old', 'down'] as const) {
     const w = world();
     if (how === 'old') w.factory.old = true;
     if (how === 'down') w.factory.down = true;
     const p = await w.add('Shop');
-    assert.deepEqual([p.factoryTeam, await w.teams.forJob(as(PAT), 'shop')], [undefined, {}], how);
+    const job = await w.teams.forJob(as(PAT), 'shop');
+    assert.equal(p.factoryTeam, undefined, how);
+    // Without an answer nobody knows whether it was approved; the factory would not take the job now either.
+    if (how === 'down') assert.match(job.wait!, /Try again in a moment/); else assert.deepEqual(job, {}, how);
     if (how === 'old') assert.match((await w.teams.item(admin))!.detail, /A factory admin updates the factory first/);
     if (how === 'no approval') assert.match((await w.teams.item(admin))!.detail, /a fleet admin approves once/);
   }
@@ -249,7 +370,7 @@ test('fleet setup: a fleet admin approves with one number, sees it, and nobody e
 
 test('every job the portal starts for a product is for that product\'s team, and keeps its memory by product', async (t) => {
   const teams = new TeamsFactory();
-  teams.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 20, agents: [] };
+  teams.approval = approvalOf();
   const p = await portal(t, teams, false);
   for (const name of ['Shop', 'Billing']) assert.equal((await p.call('POST', '/portal-api/products', { name, repos: [], kind: 'existing', techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] })).status, 400, 'an existing product names a repo');
   for (const name of ['Shop', 'Billing']) {
@@ -295,7 +416,7 @@ test('a second product gets Cody\'s repo without a request that takes an admin; 
 test('while new products are paused, a fleet admin sees it on every page with the link to switch them on, and nobody else does', async (t) => {
   const teams = new TeamsFactory();
   teams.admins.add(PAT);
-  teams.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 1, agents: [] };
+  teams.approval = approvalOf(1);
   teams.pausedSince = '2026-12-31T12:00:00.000Z';
   const p = await portal(t, teams, true);
   // Pat is on this product, and is an admin too.
@@ -307,7 +428,7 @@ test('while new products are paused, a fleet admin sees it on every page with th
   for (const path of pages) assert.doesNotMatch(await p.page(path), /New products are paused/, path);
 
   const other = new TeamsFactory();
-  other.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 1, agents: [] };
+  other.approval = approvalOf(1);
   other.pausedSince = '2026-12-31T12:00:00.000Z';
   const q = await portal(t, other, false);
   const said = await q.call('POST', '/portal-api/products', { name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] });
@@ -316,24 +437,36 @@ test('while new products are paused, a fleet admin sees it on every page with th
   assert.doesNotMatch(await q.page('/ui/products'), /New products are paused since/);
 });
 
-test('a person who is not on the team is told so; a team the factory has wrong is told again and the start goes through', async (t) => {
+test('a team that was deleted on the factory: the start goes through with the new one; who is not on it is told so', async (t) => {
   const teams = new TeamsFactory();
-  teams.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 20, agents: [] };
+  teams.approval = approvalOf();
   const p = await portal(t, teams, false);
   await p.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT }, 5);
   const prd = () => p.call('POST', '/portal-api/products/shop/prd', { prd: '# Orders\n\nPeople want to see their orders.' });
   await prd();
-  teams.teams.get('fleet-shop')!.members = [];
-  const starts = () => p.factory.calls.filter((c: Call) => c.path.endsWith('/wake')).length;
-  const before = starts();
+  teams.teams.delete('fleet-shop');
+  const starts = () => p.factory.calls.filter((c: Call) => c.path.endsWith('/wake')).map((c: Call) => (c.body as { teamId?: string }).teamId);
+  const before = starts().length;
   assert.equal((await p.call('POST', '/portal-api/products/shop/prd', { prd: '# Refunds\n\nPeople want their money back.' })).status < 300, true);
-  assert.equal(starts(), before + 2, 'refused once, and sent again');
-  assert.deepEqual(teams.teams.get('fleet-shop')!.members, [PAT]);
+  assert.deepEqual(starts().slice(before), ['fleet-shop', 'fleet-shop-2'], 'refused once, and sent again for the new team');
+  assert.deepEqual(teams.teams.get('fleet-shop-2')!.members, [PAT]);
+
+  // An admin took her off on the factory: she cannot put herself back.
+  teams.teams.get('fleet-shop-2')!.members = [SAM];
+  const refused = JSON.stringify((await p.call('POST', '/portal-api/products/shop/prd', { prd: '# Returns\n\nPeople want to send things back.' })).body);
+  assert.match(refused, /You are not on this product's team/);
+
+  // The team is gone and no new one may be made now: that is what the page says.
+  teams.teams.delete('fleet-shop-2');
+  teams.approval = undefined;
+  const waits = JSON.stringify((await p.call('POST', '/portal-api/products/shop/prd', { prd: '# Sizes\n\nPeople want to see sizes.' })).body);
+  assert.match(waits, /A fleet admin has to approve product setup again/);
+  assert.doesNotMatch(waits, /You are not on this product/);
 });
 
 test('when the portal wakes Flo by itself, the job is for the product\'s team too', async (t) => {
   const teams = new TeamsFactory();
-  teams.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 20, agents: [] };
+  teams.approval = approvalOf();
   const w = await ChainWorld.start({ watch: true, teams });
   t.after(() => w.stop());
   w.lose = (wake) => wake.agent !== 'flow';
@@ -342,7 +475,48 @@ test('when the portal wakes Flo by itself, the job is for the product\'s team to
   await w.minutes(61);
   assert.equal(await w.minutes(61) || w.hook.calls.length > 0, true);
   assert.deepEqual([...new Set(w.started.map((b) => b.teamId))], ['fleet-widget-shop']);
-  assert.deepEqual([...new Set(w.hook.teams)], ['fleet-widget-shop']);
+  assert.deepEqual([[...new Set(w.hook.teams)], [...new Set(w.hook.projects)]], [['fleet-widget-shop'], ['widget-shop']], 'and names the product, so that the agents she wakes keep to its notebook');
+});
+
+test('the portal wakes Flo for a product with a team after a withdrawal too; for a team the factory does not accept nothing starts, and the map\'s page says why', async (t) => {
+  const teams = new TeamsFactory();
+  teams.approval = approvalOf();
+  const w = await ChainWorld.start({ watch: true, teams });
+  t.after(() => w.stop());
+  w.lose = (wake) => wake.agent !== 'flow';
+  await w.go();
+  await w.settle();
+  const withdraw = () => teams.handle('DELETE', '/api/v1/addons/fleet/setup-approval', {}, ADMIN);
+  withdraw();
+  await w.minutes(61);
+  assert.equal(await w.minutes(61) || w.hook.calls.some((c) => c.status === 202), true, 'the team was there when it was withdrawn');
+  await w.settle();
+  delete teams.teams.get('fleet-widget-shop')!.hook;
+  const started = w.hook.runs.size;
+  await w.minutes(61);
+  await w.minutes(61);
+  assert.equal(w.hook.calls.at(-1)!.status, 403);
+  assert.equal(w.hook.runs.size, started, 'it is not started without the team either');
+  assert.match(await w.page(), /could not wake Flo by itself at <time[^>]*>[^<]*<\/time>: the factory does not let the portal wake Flo for this product&#39;s team\. Someone on the team can still tell her to go/);
+});
+
+test('work that began before the product had a team keeps the memory off until Flo is told to go again', async (t) => {
+  const teams = new TeamsFactory();
+  teams.admins.add(PAT);
+  const w = await ChainWorld.start({ watch: true, teams, admin: true });
+  t.after(() => w.stop());
+  await w.go();
+  assert.ok(w.started.length && w.started.every((b) => b.teamId === undefined));
+  const approve = async () => (await (await fetch(`${w.base}/portal-api/setup-approval`, { method: 'PUT', headers: { cookie: w.cookie, 'content-type': 'application/json' }, body: '{"perDay":20}' })).json() as { message: string }).message;
+  assert.match(await approve(), /work began before its product had a team: Widget Shop/);
+  assert.equal(teams.settings.get('acme-flow')!.memory.archetype, 'purpose-built');
+  w.lose = () => true;
+  await w.settle();
+  await w.minutes(61);
+  await w.minutes(61);
+  assert.equal(w.hook.teams.at(-1), 'fleet-widget-shop');
+  assert.match(await approve(), /^Approved\. Each product has its own team, and new products get theirs without an admin\.$/);
+  assert.equal(teams.settings.get('acme-flow')!.memory.archetype, 'team-member');
 });
 
 test('one run of Flo\'s has the turn at a map; another map or product does not wait, and a run that ended without a word gives it back', () => {
@@ -351,9 +525,24 @@ test('one run of Flo\'s has the turn at a map; another map or product does not w
   assert.deepEqual(turns.take('shop::epic-1', 'run-1', 0), { turn: true });
   assert.deepEqual(turns.take('shop::epic-1', 'run-2', minute), { turn: false });
   assert.deepEqual([turns.take('billing::epic-1', 'run-2', minute), turns.take('shop::epic-2', 'run-3', minute), turns.take('shop::epic-1', 'run-1', minute)], Array(3).fill({ turn: true }));
-  turns.end('shop::epic-1', 'run-2');
+  turns.end('shop::epic-1', 'run-2', minute);
   assert.deepEqual(turns.take('shop::epic-1', 'run-2', 2 * minute), { turn: false }, 'nobody ends the turn of another run');
   turns.found('shop::epic-1', 'run-1', { step: 'epic_missing', do: 'wake' }, 2 * minute);
   assert.deepEqual(turns.take('shop::epic-1', 'run-2', 3 * minute), { turn: true, last: { step: 'epic_missing', at: new Date(2 * minute).toISOString() } });
   assert.equal(turns.take('shop::epic-1', 'run-4', 24 * minute).turn, true);
+});
+
+test('a run that works keeps its turn past 20 minutes, and a restart of the portal does not give it away', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'turns-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const minute = 60_000;
+  const turns = new FlowTurns({ dataDir: dir });
+  for (const at of [0, 5, 10, 15, 20, 25]) assert.equal(turns.take('shop::epic-1', 'run-1', at * minute).turn, true);
+  turns.found('shop::epic-2', 'run-3', { step: 'epic_missing', do: 'wake' }, 25 * minute);
+  const again = new FlowTurns({ dataDir: dir });
+  assert.deepEqual(again.take('shop::epic-1', 'run-2', 30 * minute), { turn: false });
+  assert.equal(again.take('shop::epic-2', 'run-2', 30 * minute).last?.step, 'epic_missing');
+  assert.equal(again.take('shop::epic-1', 'run-2', 46 * minute).turn, true, 'nothing was heard of it for 20 minutes');
+  writeFileSync(join(dir, 'flow-turns.json'), '{');
+  assert.equal(new FlowTurns({ dataDir: dir }).take('shop::epic-1', 'run-4', 47 * minute).turn, true, 'a file that cannot be read stops nobody');
 });

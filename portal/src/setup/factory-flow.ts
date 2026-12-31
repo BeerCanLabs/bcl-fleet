@@ -18,7 +18,7 @@ import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { ambiguousMessage, pickInstalledAgent } from './installed-agent.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
-import { sendForTeam, teamRefusal, type TeamSource } from './product-teams.ts';
+import { TeamStart, type TeamSource } from './product-teams.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
 import { wakeFits, wakeInput } from './wake-message.ts';
 import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
@@ -388,14 +388,15 @@ export class FactoryFlowRunner implements FlowRunner {
     if (old) return this.failure(by, 'Flo was not started.', old);
     if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
     const product = String(rec(input.event).product ?? '');
-    const team = await this.o.teams?.forJob(auth, product) ?? {};
+    const team = await TeamStart.of(this.o.teams, auth, product);
     if (team.wait) return this.failure(by, 'Flo was not started.', team.wait);
     const outcome = await this.attempts.start({
       scope, agentId: flow, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
-      send: (key) => sendForTeam(() => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
-        { input: wakeInput({ ...input, startKey: key }), ...(team.teamId ? { teamId: team.teamId } : {}) }, { 'idempotency-key': key }), () => this.o.teams?.tellAgain(auth, product)),
+      send: (key) => team.send((for_) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(flow)}/wake`,
+        { input: wakeInput({ ...input, startKey: key }), ...for_ }, { 'idempotency-key': key })),
     });
+    if (team.teamId) extra = { ...extra, teamId: team.teamId };
     if (outcome.kind === 'unknown') {
       return { runId: '', state: 'unknown', progress: unknownStart('Flo', again, outcome.again), startedBy: by, ...extra,
         watch: { since: new Date(this.attempts.get(scope)?.at ?? this.now()).toISOString(), scope } };
@@ -425,7 +426,7 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     const reasons: Record<number, string> = {
       401: `Your factory sign-in has expired. Sign in again, then ${again}.`,
-      403: teamRefusal(res.body, 'Flo', again) ?? `The factory refused: you are not allowed to start Flo (${flow}).`,
+      403: team.refusal(res.body, 'Flo', again) ?? `The factory refused: you are not allowed to start Flo (${flow}).`,
       404: `Flo (${flow}) is not installed on the factory.`,
       409: `Flo (${flow}) is paused or isolated on the factory.`,
       402: "The factory refused: Flo's budget is exceeded.",

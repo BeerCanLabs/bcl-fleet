@@ -1273,3 +1273,32 @@ test('a new product whose pre-check stops Flo shows that failure once', async ()
     assert.ok(c.chipLabels().includes('Start Flo again'), c.chipLabels().join(' | '));
   } finally { c.close(); }
 });
+
+test('giving many products their team: the page shows how far it is until it has ended, and an approval that was withdrawn says what still works', async () => {
+  const timers: Array<() => unknown> = [];
+  let going: { done: number; total: number } | undefined;
+  let view: Record<string, unknown> = { state: 'approved', message: '', perDay: 20, approvedBy: 'user:admin', approvedAt: '2026-12-31T10:00:00Z', missing: [], cody: true, agents: [] };
+  const c = await startChat({ saved: complete, search: '?teams=1', timers, intercept: (path, init, res) => {
+    if (path !== '/portal-api/setup-approval') return res;
+    if (init.method === 'PUT') going = { done: 3, total: 40 };
+    return Response.json(init.method === 'PUT' ? { message: 'Approved.' } : { ...view, ...(going ? { going } : {}) });
+  } });
+  try {
+    await c.fill('30');
+    assert.equal(c.lastSaid(), 'Giving each product its team: 3 of 40 done. It goes on when you leave this page.');
+    assert.deepEqual(c.chipLabels(), ['Back to fleet readiness']);
+    going = { done: 25, total: 40 };
+    await timers.shift()!();
+    assert.match(c.lastSaid(), /25 of 40 done/);
+    going = undefined;
+    await timers.shift()!();
+    await c.settle();
+    assert.equal(timers.length, 0, 'it has ended, so nothing is asked again');
+    assert.ok(c.chipLabels().includes('Withdraw the approval'), c.chipLabels().join());
+    view = { ...view, state: 'none', approvedBy: undefined, message: 'There is no approval now. Products that have their team keep it.' };
+    await c.click('Withdraw the approval');
+    assert.match(c.lastSaid(), /so does another repo or another person/);
+    await c.click('Withdraw');
+    assert.ok(c.messages().includes('There is no approval now. Products that have their team keep it.'));
+  } finally { c.close(); }
+});

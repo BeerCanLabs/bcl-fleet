@@ -955,6 +955,24 @@
     await refreshContext();
     await showSetupApproval();
   }
+  // Teams for many products take longer than one request: it shows how far it is until it has ended.
+  function followTeams(going) {
+    var line = say('');
+    var tell = function (g) { line.textContent = 'Giving each product its team: ' + g.done + ' of ' + g.total + ' done. It goes on when you leave this page.'; };
+    tell(going);
+    chips([backToReadiness()]);
+    markAsk();
+    var run = ++following;
+    var look = async function () {
+      if (run !== following || step !== 'readiness') return;
+      var r = await api('GET', '/portal-api/setup-approval', undefined, true);
+      if (run !== following || step !== 'readiness') return;
+      if (r.status === 200 && r.body && !r.body.going) return showSetupApproval();
+      if (r.status === 200 && r.body) tell(r.body.going);
+      window.setTimeout(look, 3000);
+    };
+    window.setTimeout(look, 3000);
+  }
   async function showSetupApproval() {
     step = 'readiness';
     var r = await api('GET', '/portal-api/setup-approval', undefined, true);
@@ -977,14 +995,15 @@
     card.appendChild(ul);
     log.appendChild(card);
     if (v.approvedBy) say('Approved by ' + v.approvedBy + (v.approvedAt ? ' on ' + v.approvedAt.slice(0, 10) : '') + '. Normal is up to ' + v.perDay + ' new products in 24 hours; ' + (v.addedToday || 0) + ' were added in the last 24 hours.');
-    if (approved && v.message) say(v.message);
+    if (v.message) say(v.message);
+    if (v.going) return followTeams(v.going);
     if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
     if (v.missing.length) say('Not finished: ' + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: 'warn' });
     var list = [];
     if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
     if (!approved || v.missing.length || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
     if (v.approvedBy) list.push({ label: 'Withdraw the approval', go: function () {
-      say('Products that have their team keep working. A new product, or another repo, then waits until a fleet admin approves again. Withdraw?');
+      say('Products that have their team keep it, and their work goes on. A new product then waits until a fleet admin approves again, and so does another repo or another person for one that is there. Withdraw?');
       chips([{ label: 'Withdraw', go: function () { return sendApproval('DELETE', ''); } }, { label: 'Keep it', cls: 'primary', go: showSetupApproval }]);
       markAsk();
     } });

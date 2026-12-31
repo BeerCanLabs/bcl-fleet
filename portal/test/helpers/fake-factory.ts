@@ -39,7 +39,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const agents = { down: false };
   /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
    * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
-  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>(), teams: [] as Array<string | undefined> };
+  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>(), teams: [] as Array<string | undefined>, projects: [] as Array<string | undefined> };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -112,8 +112,15 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       }
       const before = hook.runs.get(id) ?? (hook.claimed.has(id) ? '' : undefined);
       hook.calls.push({ status: !signed ? 401 : before !== undefined ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
-      hook.teams.push((JSON.parse(raw) as { teamId?: string }).teamId);
+      const said = JSON.parse(raw) as { teamId?: string; project_id?: string };
+      hook.teams.push(said.teamId);
+      hook.projects.push(said.project_id);
       if (!signed) return json(401, { error: 'bad_signature' });
+      const unaccepted = opts.teams?.hookRefusal(said.teamId);
+      if (unaccepted) {
+        hook.calls.at(-1)!.status = 403;
+        return json(403, { error: unaccepted });
+      }
       if (before !== undefined) return json(200, { ok: true, duplicate: true, ...(before ? { runId: before } : {}) });
       hook.claimed.add(id);
       if (hook.starting) return void req.socket.destroy();
@@ -125,7 +132,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     }
     if (opts.flowHook && tokens.has(bearer)) {
       if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
-      if (url.pathname === '/api/v1/agents/acme-flow/settings') return json(200, { agentId: 'acme-flow', settings: { triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }] } });
+      if (url.pathname === '/api/v1/agents/acme-flow/settings' && req.method === 'GET') return json(200, { agentId: 'acme-flow', settings: { ...opts.teams?.settings.get('acme-flow'), triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }] } });
       if (url.pathname === '/api/v1/keymaster/agents/acme-flow/credentials') return json(200, { agentId: 'acme-flow', credentials: [{ name: FLOW_HOOK_CREDENTIAL, status: hook.secret ? 'present' : 'missing' }] });
       if (url.pathname === `/api/v1/keymaster/agents/acme-flow/credentials/${FLOW_HOOK_CREDENTIAL}` && req.method === 'POST') {
         if (hook.store === 201) hook.secret = (JSON.parse(raw) as { value: string }).value;
@@ -133,6 +140,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       }
     }
     if (opts.teams && tokens.has(bearer)) {
+      if (opts.teams.slowMs) await new Promise((r) => setTimeout(r, opts.teams!.slowMs));
       const said = opts.teams.handle(req.method ?? '', url.pathname, raw ? JSON.parse(raw) : {}, opts.who ?? 'user:pat.po');
       if (said) return json(...said);
     }

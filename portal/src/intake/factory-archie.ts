@@ -10,7 +10,7 @@ import type { SessionStore } from '../session.ts';
 import { FactoryClient } from '../setup/factory-client.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
-import { sendForTeam, teamRefusal, type TeamSource } from '../setup/product-teams.ts';
+import { TeamStart, type TeamSource } from '../setup/product-teams.ts';
 import { adoptedSkills, adoptedVersion, olderVersion, skillsTooOld, skillsUnread } from '../setup/skill-versions.ts';
 import { wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -260,13 +260,13 @@ export class FactoryArchieRunner {
     input.skill = { ...SKILL, ...(version ? { version } : {}) };
     if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);
     const product = String(rec(input.event).product ?? '');
-    const team = await this.o.teams?.forJob(auth, product) ?? {};
+    const team = await TeamStart.of(this.o.teams, auth, product);
     if (team.wait) return failed('Archie was not started.', team.wait);
     const outcome: StartOutcome = await this.attempts.start({
       scope, agentId: archie, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
-      send: (key) => sendForTeam(() => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
-        { input: wakeInput({ ...input, startKey: key }), ...(team.teamId ? { teamId: team.teamId } : {}) }, { 'idempotency-key': key }), () => this.o.teams?.tellAgain(auth, product)),
+      send: (key) => team.send((for_) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
+        { input: wakeInput({ ...input, startKey: key }), ...for_ }, { 'idempotency-key': key })),
     });
     if (outcome.kind === 'unknown') {
       return {
@@ -302,7 +302,7 @@ export class FactoryArchieRunner {
     }
     const reasons: Record<number, string> = {
       401: `Your factory sign-in has expired. Sign in again, then ${again}.`,
-      403: teamRefusal(res.body, 'Archie', again) ?? `The factory refused: you are not allowed to start Archie (${archie}).`,
+      403: team.refusal(res.body, 'Archie', again) ?? `The factory refused: you are not allowed to start Archie (${archie}).`,
       404: `Archie (${archie}) is not installed on the factory.`,
       409: `Archie (${archie}) is paused or isolated on the factory.`,
       402: "The factory refused: Archie's budget is exceeded.",

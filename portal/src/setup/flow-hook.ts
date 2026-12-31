@@ -147,7 +147,7 @@ export class FlowHook {
       200: 'the factory took the call and did not act on it',
       401: 'the factory did not accept the call. It can be a short fault, so the portal tries again',
       402: 'Flo\'s budget is spent. A person raises it on the factory',
-      403: 'the factory does not let the portal start Flo for this product\'s team. A fleet admin approves product setup again in fleet setup',
+      403: 'the factory does not let the portal wake Flo for this product\'s team. Someone on the team can still tell her to go. A fleet admin lets the portal do it by itself again in fleet setup, under "Each product has its own team"',
       404: 'Flo is not installed on the factory',
       409: 'Flo is paused or isolated on the factory',
       412: 'a secret that Flo needs is missing on the factory',
