@@ -14,7 +14,7 @@ import merge_gate
 import pin_check
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
-from fleet_findings import NO_FILE
+from fleet_findings import NO_FILE, NOTHING_ID
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, read_marker, redact, with_marker
 from round_tally import SHORTENED, last_attempt, late_hints, report
 from fleet_write import WriteLost, check_text, comment, send
@@ -209,13 +209,13 @@ def _nothing_changed(pull: dict, reviewer: str, first: dict, records: list, befo
     limit = fleet_attempts.check_limit(rec(config).get("max_retry_loops"))
     head, prior = first["head_sha"], first["prior_send_backs"]
     story = f"story #{first['story']}" if first.get("story") else "the story"
-    blocker = {"id": "no-changes", "severity": "blocker", "file": NO_FILE, "line": 1, "finding": NOTHING_CHANGED.format(base=first["base"], story=story),
+    blocker = {"id": NOTHING_ID, "severity": "blocker", "file": NO_FILE, "line": 1, "finding": NOTHING_CHANGED.format(base=first["base"], story=story),
                "source_ids": [], "raised_by": ["rev"], "kept_by": ["rev"]}
     outcome = "close_rethink" if last_attempt({"max_retry_loops": limit}, prior) else "send_back"
     said = report({"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": config_version, "outcome": outcome, "kind": "tally",
                          "send_backs": prior + 1, "max_retry_loops": limit}, [], [blocker], [], first["reason"])
     # First, because Flo gives Cody only the first ones.
-    kept = [{k: blocker[k] for k in ("id", "severity", "file", "line", "finding")}, *(k for k in before["kept"] if k.get("file") != NO_FILE)]
+    kept = [{k: blocker[k] for k in ("id", "severity", "file", "line", "finding")}, *(k for k in before["kept"] if k.get("id") != NOTHING_ID)]
     said = with_carry(said, {"kept": kept, "open_questions": before["open_questions"], "late_blockers": before["late_blockers"]})
     now = _open(pull["repo"], pull["number"], head, pull["base"])
     meanwhile = [r for _, r, _ in _records(now, reviewer)[len(records):] if r["head_sha"] == head and r["outcome"] not in ("review_error", "needs_split")]
@@ -294,7 +294,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     given = {k: v for k, v in (("juror_count", rec(config).get("juror_count")), ("max_retry_loops", rec(config).get("max_retry_loops")), ("keep_threshold", rec(config).get("keep_threshold"))) if v is not None}
     counted = {"pr": pull["number"], "head_sha": head, "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"], "reviews": first["reviews"],
                "changed_files": first.get("changed_files"), "previous_kept": before["kept"], "accepted_late_blockers": accepted, "prior_open_questions": before["open_questions"], "prior_late_blockers": before["late_blockers"],
-               "config": given}
+               "prior_late_seen": hints or [], "config": given}
     if notes_only:
         counted["reviews"] = _as_notes(first["reviews"])
     started = first["started"]

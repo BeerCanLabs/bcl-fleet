@@ -11,6 +11,7 @@ from pathlib import Path
 
 import jurors
 import review
+import tally
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
 from tests.test_attempts import CODY, PAGE, PR, REPO, REV, STORY, github, sha, verdict
@@ -509,6 +510,17 @@ class RoundTest(unittest.TestCase):
         self.assertEqual(asked(0, False), "no_changes")
         self.assertEqual(asked(0, True), "incomplete_diff")
         self.assertEqual(asked(None, False), "incomplete_diff")
+
+    def test_a_late_blockers_file_that_is_gone_keeps_the_finding_for_the_vote(self):
+        late = {**BUG, "severity": "blocker", "file": "app.js", "finding": "late one"}
+        real = jurors.run  # look_again is what review_round.py gives after a failed round
+        with mock.patch.object(jurors, "run", lambda *a, **k: real(*a, **{**k, "look_again": [late]})):
+            got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": [late]}), previous_kept=[])
+        first = got["reviews"][0]
+        self.assertEqual(([(f["file"], f["line"]) for f in first["findings"]], first["late_blockers"]), ([("(pull request)", 1)], []), got)
+        said = tally._votes({"pr": PR, "head_sha": HEAD, "round": 2, "reviews": got["reviews"], "changed_files": got["changed_files"], "previous_kept": [], "prior_late_blockers": [], "prior_late_seen": [late],
+                             "ballots": [{"voter": f"voter-{n}", "votes": [{"finding_id": f"m{i}", "vote": "keep"} for i in (1,)]} for n in (1, 2, 3)]})
+        self.assertEqual((said["outcome"], said["kept"][0]["file"]), ("send_back", "(pull request)"), said)
 
     def test_a_file_no_finding_was_kept_on_is_still_refused(self):
         before = {**BUG, "file": "app.js"}

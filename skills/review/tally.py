@@ -94,9 +94,10 @@ def _reviews(arguments: dict, head_sha: str | None = None, names: list[str] | No
     files = arguments.get("changed_files")
     if files is not None and not (isinstance(files, list) and all(isinstance(f, str) for f in files)):
         raise InputError("changed_files must be a list of paths")
-    kept = arguments.get("previous_kept")
+    # Every list of earlier findings the jurors were shown.
+    shown = [f for key in ("previous_kept", "prior_late_blockers", "prior_late_seen") if isinstance(arguments.get(key), list) for f in arguments[key]]
     round_no = arguments.get("round")
-    gone = reverted(kept, files) if isinstance(kept, list) and is_int(round_no) and round_no > 1 else []
+    gone = reverted(shown, files) if is_int(round_no) and round_no > 1 else []
     out = []
     for r in _panel(arguments.get("reviews"), "juror", JUROR, head_sha):
         status = r.get("status", "ok")
@@ -308,7 +309,7 @@ REVIEWS = {
             "status": {"type": "string", "enum": list(STATUSES)},
             "head_sha": {"type": "string"},
             "findings": {"type": "array", "items": FINDING},
-            "left_out": {"type": "array", "items": {"type": "string"}, "description": "From review_run_jurors, unchanged: the file of each finding left out because the pull request no longer changes it."},
+            "left_out": {"type": "array", "items": {"type": "string"}, "description": "From review_run_jurors, unchanged: the file of each nit left out because the pull request no longer changes it."},
             "why": {"type": "string", "description": "From review_run_jurors, unchanged: why a juror gave no usable answer."},
             "late_blockers": {"type": "array", "items": FINDING},
         },

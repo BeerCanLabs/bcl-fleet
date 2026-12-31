@@ -25,8 +25,10 @@ def _text(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-#: The place of a finding about the pull request as a whole, such as that it changes nothing. It is never a changed file.
+#: The place of a finding about the pull request as a whole: that it changes nothing, or what was found in a file it no longer changes.
 NO_FILE = "(pull request)"
+#: The id of the finding that a pull request changes nothing.
+NOTHING_ID = "no-changes"
 
 
 def reverted(previous: list, changed_files: list[str] | None) -> list[str]:
@@ -42,8 +44,10 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
     """Findings of one juror. Raises FindingError when any of them is not usable.
 
     A pull request finding names a file and a line. With `sections`, the names an epic has, it names one of those
-    instead. `either` takes both kinds, for a merge that does not say what was reviewed. A finding on a file in `gone` (see `reverted`)
-    is left out, and its file added to `left_out`; one on any other file the pull request does not change makes the reply unusable.
+    instead. `either` takes both kinds, for a merge that does not say what was reviewed. A nit on a file in `gone` (see `reverted`)
+    is left out, and its file added to `left_out`. Anything above a nit there stays, on NO_FILE with the file's name in its text, so
+    the jury votes on it: reverting a file need not fix what was found in it. A finding on any other file the pull request does not
+    change makes the reply unusable.
     """
     items = _items(reply, "findings")
     if items is None:
@@ -81,10 +85,15 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
             if _text(raw.get(key)):
                 found[key] = raw[key].strip()
         if not section and found["file"] in gone:
-            if left_out is not None:
-                left_out.append(found["file"])
-            continue
-        if changed_files is not None and not section and found["file"] not in changed_files:
+            if found["severity"] == "nit":
+                if left_out is not None:
+                    left_out.append(found["file"])
+                continue
+            if found["file"] != NO_FILE:
+                found.update(finding=f"In {found['file']}, which the pull request no longer changes: {found['finding']}", file=NO_FILE)
+        if not section and found["file"] == NO_FILE:
+            found["line"] = 1
+        elif changed_files is not None and not section and found["file"] not in changed_files:
             raise FindingError(f"finding {found['id']} is not on a changed file")
         out.append(found)
     return out
@@ -93,6 +102,8 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
 def _in_scope(finding: dict, changed: list[dict], previous_kept: list[dict]) -> bool:
     if any(c.get("file") == finding["file"] and c.get("line") == finding["line"] for c in changed):
         return True
+    if finding.get("file") == NO_FILE:
+        return True  # It names no line, so no line can put it out of scope; the vote decides.
     if finding.get("section"):
         return any((k.get("section") or k.get("file")) == finding["section"] for k in previous_kept)
     return any(k.get("file") == finding["file"] and is_int(k.get("line")) and abs(k["line"] - finding["line"]) <= 5 for k in previous_kept)
