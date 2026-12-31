@@ -15,7 +15,8 @@ import { MemorySessionStore, SESSION_COOKIE } from '../src/session.ts';
 import { FairUse } from '../src/fair-use.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
 import { PENDING_TTL_MS } from '../src/setup/github-app-create.ts';
-import { GitHubRepoSetup, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
+import { GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
+import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
 const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
@@ -26,7 +27,8 @@ const PERMISSIONS = { ...REQUIRED_PERMISSIONS.flow, ...SETUP_PERMISSIONS.flow };
 interface Opts {
   offers?: boolean | 'not-ready';
   /** What the factory answers when GitHub's code comes back. */
-  finish?: { status: number; body: Record<string, unknown> } | null;
+  finish?: { status: number; body: Record<string, unknown> | string } | null;
+  isAdmin?: boolean;
   /** Changes the address the factory sends the person to. */
   authorize?: (u: URL) => void;
   who?: string;
@@ -91,7 +93,7 @@ async function world(o: Opts = {}) {
     [p, sessions.create(`user:${p}`, { accessToken: `tok-${p}`, clientId: 'c', tokenEndpoint: `${factoryUrl}/token`, resource: `${factoryUrl}/api` }).id]));
   const server = createPortal({
     registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
-    factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => false,
+    factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts: draftsWithOwnMaps('widget-shop'),
     ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -258,8 +260,9 @@ withWorld('a factory that does not answer, or answers about another repo or app,
 });
 withWorld('an answer about another repo is refused', { offers: true, finish: { status: 200, body: { repo: 'acme/other', createdNow: true, apps: [] } } }, async (w) => {
   await w.save();
-  assert.match((await w.back(await w.go())).text, /answered about another repo, so nothing was recorded/);
-  assert.equal((await w.registry.get('widget-shop'))!.repoSetups, undefined);
+  assert.match((await w.back(await w.go())).text, /answered about another repo, so it is not known what was done/);
+  const [{ at: _, ...kept }, ...more] = (await w.registry.get('widget-shop'))!.repoSetups! as [any];
+  assert.deepEqual([kept, more], [{ repo: 'acme/widget-shop', by: 'user:pat', refused: 'answer_unclear', apps: [] }, []], 'it is not kept as something that was done');
   assert.equal(w.wakes.length, 0);
 });
 
@@ -445,7 +448,7 @@ test('a started step and its result belong to one session and end by themselves'
   assert.equal(a.setup.waiting(a.other, 'signed'), null);
   a.wait(PENDING_TTL_MS + 1);
   assert.equal(a.setup.waiting(a.session, 'signed'), null);
-  a.setup.keep(a.session, 'widget-shop', { finish: { kind: 'problem', message: 'x' } });
+  a.setup.keep(a.session, 'widget-shop', { repo: 'acme/widget-shop', finish: { kind: 'problem', message: 'x' } });
   assert.ok(a.setup.outcome(a.session, 'widget-shop'));
   assert.equal(a.setup.outcome(a.other, 'widget-shop'), undefined);
   assert.equal(a.setup.outcome(a.session, 'other'), undefined);
@@ -497,4 +500,243 @@ test('no answer to the address with GitHub\'s code passes it on', async () => {
     assert.deepEqual(seen.map((r) => r.status), [401, 400, 429, 404]);
     assert.deepEqual(seen.map((r) => r.referrer), Array(4).fill('no-referrer'));
   } finally { w.close(); }
+});
+
+const rename = (w: World, repoName = 'widget-app') => w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'rename', repoName }));
+const decide = (w: World, body: object) => w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify(body));
+const stopFlo = (w: World) => w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', startedBy: 'user:pat' });
+/** Runs `during` once, while the factory works on a finish. */
+const whileFinishing = (w: World, during: () => Promise<unknown>) => {
+  let ran = false;
+  w.hook.before = async (path) => { if (path.endsWith(FINISH) && !ran) { ran = true; await during(); } };
+};
+const refusal = (code: string, more: object = {}) => ({ status: 200, body: { repo: 'acme/widget-shop', login: 'pat-example', createdNow: false, madeEarlier: false, admin: false, apps: [], code, ...more } });
+
+for (const [name, finish] of [['a repo of that name exists', refusal('repo_exists')], ['the repo was created and Flo stopped', undefined]] as const) {
+  withWorld(`after ${name}, a rename shows the new repo and its buttons at once`, { offers: true, finish }, async (w) => {
+    await w.save();
+    assert.match((await w.back(await w.go())).text, finish ? /already exists/ : /is created\./);
+    await stopFlo(w);
+    assert.equal((await rename(w)).status, 200);
+    const { text } = await w.page();
+    assert.match(text, /acme\/widget-app is created \(private\).*Continue to GitHub.*Let Flo create it/s);
+    assert.doesNotMatch(text, /acme\/widget-shop|already exists|GitHub account/);
+  });
+}
+
+withWorld('what came of another repo is not shown, however the repo was changed', { offers: true, finish: refusal('repo_exists') }, async (w) => {
+  await w.save();
+  await w.back(await w.go());
+  await stopFlo(w);
+  await w.registry.recordRepo('widget-shop', { repoName: 'widget-app' });
+  const { text } = await w.page();
+  assert.match(text, /Continue to GitHub/);
+  assert.doesNotMatch(text, /already exists/);
+});
+
+test('a changed repo ends the results of every session', async () => {
+  const a = await alone(1);
+  for (const s of [a.session, a.other]) a.setup.keep(s, 'widget-shop', { repo: 'acme/widget-shop', finish: { kind: 'problem', message: 'x' } });
+  a.setup.forget('widget-shop', 'renamed');
+  assert.deepEqual([a.setup.outcome(a.session, 'widget-shop'), a.setup.outcome(a.other, 'widget-shop')], [undefined, undefined]);
+});
+
+for (const offers of ['not-ready', true] as const) {
+  withWorld(`a rename that is refused changes nothing (factory ${offers === true ? 'ready' : 'not ready'})`, { offers }, async (w) => {
+    await w.save();
+    await stopFlo(w);
+    // Someone else starts Flo after this request looked at the product and before it decides.
+    const look = w.registry.get.bind(w.registry);
+    // The first read decides whether the person may ask at all.
+    let reads = 0;
+    w.registry.get = async (id) => {
+      const p = await look(id);
+      if (id === 'widget-shop' && ++reads === 2) await w.registry.recordFlowRun('widget-shop', { runId: 'run-9', state: 'running', progress: 'Working', startedBy: 'user:lee' });
+      return p;
+    };
+    const before = w.wakes.length;
+    const r = await rename(w);
+    w.registry.get = look;
+    assert.equal(r.status, 409, r.text);
+    const p = (await look('widget-shop'))!;
+    assert.deepEqual([p.repoName, p.flowRun!.runId, w.wakes.length], [undefined, 'run-9', before]);
+  });
+}
+
+withWorld('two repo decisions at once are taken one after the other, each on what the one before left', { offers: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const write = w.registry.recordRepo.bind(w.registry);
+  w.registry.recordRepo = async (...a) => { await new Promise((r) => setTimeout(r, 30)); return write(...a); };
+  await Promise.all([decide(w, { action: 'other-repo', repo: 'acme/one' }), decide(w, { action: 'other-repo', repo: 'acme/two' })]);
+  // Dropping needs a second repo. Of two drops at once only what is left counts.
+  await write('widget-shop', { reposToProve: ['acme/one', 'acme/two'] });
+  const drops = await Promise.all([decide(w, { action: 'drop-repo' }), decide(w, { action: 'drop-repo' })]);
+  assert.deepEqual(drops.map((d) => d.status).sort(), [200, 409]);
+  assert.deepEqual((await w.registry.get('widget-shop'))!.reposToProve, ['acme/two']);
+});
+
+withWorld('Flo is not told to go on a map while the repo is being set up', { offers: true }, async (w) => {
+  await w.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:pat', pm: 'user:pat', team: [{ id: 'user:pat', role: 'product_owner' }] });
+  const map = '/api/products/widget-shop/maps/epic-40';
+  const approved = await w.send('pat', 'POST', `${map}/approve`, '{"revision":1}');
+  assert.equal(approved.status, 201, approved.text);
+  const state = await w.go();
+  let go = { status: 0, text: '' };
+  whileFinishing(w, async () => { go = await w.send('pat', 'POST', `${map}/go`, '{}'); });
+  await w.back(state);
+  assert.equal(go.status, 409, go.text);
+  assert.match(go.text, /being set up on GitHub/);
+  assert.equal(w.wakes.length, 0);
+  assert.equal((await w.send('pat', 'POST', `${map}/go`, '{}')).status, 200);
+  assert.equal(w.wakes.length, 1);
+});
+
+withWorld('the test product: Flo creates its repo, the page offers nothing else, and a restart waits its turn', { offers: true, isAdmin: true }, async (w) => {
+  const restart = () => w.send('pat', 'POST', '/portal-api/fleet-test-product', '{}');
+  const made = await restart();
+  assert.equal(made.status, 201, made.text);
+  assert.equal(w.wakes.length, 1);
+  const stop = () => w.registry.recordFlowRun('fleet-test-product', { runId: '', state: 'failed', progress: 'Flo stopped.', startedBy: 'user:pat' });
+  await stop();
+  const path = '/ui/products/fleet-test-product/github';
+  const page = await w.send('pat', 'GET', path);
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.text, /Continue to GitHub|value="github"/);
+  assert.equal((await w.send('pat', 'POST', path, 'action=github', 'application/x-www-form-urlencoded')).status, 409);
+  assert.equal(w.asked('/repo-setup/start').length, 0);
+  // A start from the page and the restart at once: one Flo. The restart has seen the stopped run when the page starts her.
+  const look = w.registry.get.bind(w.registry);
+  let pressed = false;
+  w.registry.get = async (id) => {
+    const p = await look(id);
+    if (!pressed && p?.flowRun?.state === 'failed') { pressed = true; await w.send('pat', 'POST', path, 'action=flo', 'application/x-www-form-urlencoded'); }
+    return p;
+  };
+  assert.equal((await restart()).status, 200);
+  assert.equal(w.wakes.length, 2);
+  w.registry.get = look;
+  // A new name also leaves it with Flo.
+  await stop();
+  const renamed = await w.send('pat', 'POST', '/portal-api/products/fleet-test-product/repo', JSON.stringify({ action: 'rename', repoName: 'try-out' }));
+  assert.deepEqual([renamed.status, renamed.json.githubStepUrl, w.wakes.length], [200, undefined, 3], renamed.text);
+});
+
+withWorld('the test product is not started again while its repo is being set up', { offers: true, isAdmin: true }, async (w) => {
+  await w.send('pat', 'POST', '/portal-api/fleet-test-product', '{}');
+  await w.registry.claimRepo('fleet-test-product', 'acme/tried');
+  await w.registry.recordFlowRun('fleet-test-product', { runId: '', state: 'failed', progress: 'Flo stopped.', startedBy: 'user:pat' });
+  const pressed = await w.send('pat', 'POST', '/ui/products/fleet-test-product/github', 'action=github', 'application/x-www-form-urlencoded');
+  let again = { status: 0 };
+  whileFinishing(w, async () => { again = await w.send('pat', 'POST', '/portal-api/fleet-test-product', '{}'); });
+  await w.callback(new URL(pressed.to).searchParams.get('state')!);
+  assert.equal(again.status, 409);
+  assert.equal(w.wakes.length, 1);
+});
+
+for (const [code, said] of [
+  ['not_repo_admin', /not an admin/], ['may_not_create', /does not let you create/], ['repo_exists', /already exists/], ['repo_not_marked', /could not be marked/],
+  ['repo_missing', /GitHub shows no repo acme\/widget-shop/], ['template_failed', /template repo/], ['github_unavailable', /GitHub is not answering or asks to wait/],
+] as const) {
+  // As the contract says it, and with the code in `error` under another status.
+  for (const finish of [refusal(code), { status: 409, body: { error: code, login: 'pat-example' } }]) {
+    withWorld(`${code} (HTTP ${finish.status}): the account is shown, and the used authorization is kept`, { offers: true, finish }, async (w) => {
+      await w.save();
+      const r = await w.back(await w.go());
+      assert.match(r.text, said);
+      assert.match(r.text, /GitHub account: pat-example\./);
+      assert.doesNotMatch(r.text, /is created\./);
+      const kept = (await w.registry.get('widget-shop'))!.repoSetups!;
+      assert.deepEqual(kept.map((k) => ({ ...k, at: '' })), [{ repo: 'acme/widget-shop', by: 'user:pat', githubLogin: 'pat-example', at: '', createdNow: false, refused: code, apps: [] }]);
+      assert.equal(w.wakes.length, code === 'repo_exists' ? 1 : 0);
+    });
+  }
+}
+
+for (const [status, error, said] of [
+  [400, 'state_invalid', /took too long or was used already/], [400, 'bad_input', /did not accept this step/], [403, 'forbidden', /does not let you do this step/],
+  [409, 'busy', /Someone else is doing this step/], [503, 'not_ready', /not ready for this step/],
+] as const) {
+  for (const body of [{ error }, ...(error === 'state_invalid' ? [] : ['no JSON'])]) {
+    withWorld(`HTTP ${status} ${error}${typeof body === 'string' ? ' without a code' : ''}: nothing was done, nothing is kept, and the person can start again`, { offers: true, finish: { status, body } }, async (w) => {
+      await w.save();
+      const r = await w.back(await w.go());
+      assert.match(r.text, said);
+      assert.match(r.text, /Continue to GitHub/);
+      assert.equal((await w.registry.get('widget-shop'))!.repoSetups, undefined);
+    });
+  }
+}
+
+withWorld('a record that cannot be written does not hide what was done, and Flo is started', { offers: true }, async (w) => {
+  await w.save();
+  const state = await w.go();
+  w.registry.recordRepo = async () => { throw new Error('disk-full-detail'); };
+  const r = await w.back(state);
+  assert.equal(r.status, 200);
+  assert.match(r.text, /acme\/widget-shop is created\..*could not write it down/s);
+  assert.doesNotMatch(r.text, /disk-full-detail/);
+  assert.equal(w.wakes.length, 1);
+});
+
+withWorld('something fails while Flo is started: the result stays, and the product is free again', { offers: true }, async (w) => {
+  await w.save();
+  const state = await w.go();
+  const look = w.registry.productForRepo.bind(w.registry);
+  let fail = false;
+  w.registry.productForRepo = async (repo) => { if (fail) throw new Error('read-detail'); return look(repo); };
+  whileFinishing(w, async () => { fail = true; });
+  const first = await w.callback(state);
+  fail = false;
+  assert.deepEqual([first.status, first.to], [303, '/ui/products/widget-shop/github']);
+  const { text } = await w.page();
+  assert.match(text, /acme\/widget-shop is created\..*it is not known whether she did/s);
+  assert.doesNotMatch(text, /read-detail|being set up on GitHub now/);
+});
+
+withWorld('loading the page again during the wait says that it is working', { offers: true }, async (w) => {
+  await w.save();
+  const state = await w.go();
+  let again = { status: 0, text: '' }, page = { status: 0, text: '' };
+  whileFinishing(w, async () => { again = await w.callback(state); page = await w.page(); });
+  const r = await w.back(state);
+  assert.equal(again.status, 409);
+  assert.match(again.text, /being set up on GitHub now.*href="\/ui\/products\/widget-shop"/s);
+  assert.match(page.text, /being set up on GitHub now/);
+  for (const t of [again.text, page.text]) assert.doesNotMatch(t, /name="action"|not started from your portal/);
+  assert.match(r.text, /acme\/widget-shop is created\./);
+  assert.equal(w.asked(FINISH).length, 1);
+});
+
+withWorld('back from GitHub after a rename: it is said that the name changed', { offers: true }, async (w) => {
+  await w.save();
+  const state = await w.go();
+  await rename(w);
+  const r = await w.callback(state);
+  assert.equal(r.status, 400);
+  assert.match(r.text, /name was changed while you were at GitHub, so nothing was done there/);
+});
+
+for (const [name, finish] of [['no answer', null], ['a gateway that gave up', { status: 504, body: '<html>' }]] as const) {
+  withWorld(`${name}: the product is held, and the page says when to try again`, { offers: true, finish }, async (w) => {
+    await w.save();
+    const r = await w.back(await w.go());
+    assert.match(r.text, /answer did not arrive.*may still be working on it.*Try again in 5 minutes/s);
+    assert.doesNotMatch(r.text, /name="action"/);
+    assert.deepEqual([(await w.press('flo')).status, (await w.press('github')).status, (await rename(w)).status, w.wakes.length], [409, 409, 409, 0]);
+    assert.equal((await w.registry.get('widget-shop'))!.repoSetups![0]!.refused, 'no_answer');
+    assert.equal((await w.registry.get('widget-shop'))!.repoSetups![0]!.createdNow, undefined);
+  });
+}
+
+test('a held product frees itself after five minutes', async () => {
+  const a = await alone(1);
+  assert.ok(a.setup.take(a.session, 'signed'));
+  a.wait(60_000);
+  a.setup.leaveHeld('widget-shop');
+  assert.deepEqual(a.setup.holds('widget-shop'), { unanswered: true, msLeft: HOLD_MS - 60_000 });
+  a.wait(HOLD_MS - 60_001);
+  assert.equal(a.setup.busy('widget-shop'), true);
+  a.wait(1);
+  assert.equal(a.setup.busy('widget-shop'), false);
+  assert.ok(HOLD_MS <= 5 * 60_000);
 });

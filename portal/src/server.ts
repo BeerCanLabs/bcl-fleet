@@ -1318,6 +1318,7 @@ export function createPortal(deps: PortalDeps) {
   const githubRepoSetup = appSetupFactory && usablePublicBase(publicBase, normalizeBasePath(deps.basePath)) ? new GitHubRepoSetup({ factory: appSetupFactory, publicBase }) : null;
   /** Held while a product is read again and Flo is started for it, or its repo's name is changed. */
   const productLock = new ProductLock();
+  const REPO_BUSY = 'The product\'s repo is being set up on GitHub now, so nothing was changed. Try again in a few minutes.';
   const publicOrigin = originOrNone(publicBase);
   const basePath = normalizeBasePath(deps.basePath);
   const flowClient = Buffer.from(rewriteDocument(FLOW_CLIENT, basePath), 'utf8');
@@ -2131,13 +2132,19 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               const fresh = await withFreshFlowRun(found, session);
               if (!['failed', 'unknown', 'lost'].includes(fresh.flowRun?.state ?? '')) return viewOf(fresh, 200);
               // Flo's run failed: start it again with the same defaults and record the new run.
-              const flowRun = await flowRunner.start({
-                product: fresh,
-                authorization: { principal: session.principal, sessionId: session.id },
-                defaults: await defaults(),
+              const shown = await productLock.run(fresh.productId, async () => {
+                const now = await deps.registry.get(fresh.productId) ?? fresh;
+                if (!['failed', 'unknown', 'lost'].includes(now.flowRun?.state ?? '')) return now;
+                if (githubRepoSetup?.busy(now.productId)) return null;
+                const flowRun = await flowRunner.start({
+                  product: now,
+                  authorization: { principal: session.principal, sessionId: session.id },
+                  defaults: await defaults(),
+                });
+                const saved = await deps.registry.get(now.productId) ?? now;
+                return saved.flowRun?.runId === flowRun.runId ? saved : deps.registry.recordFlowRun(now.productId, flowRun);
               });
-              const saved = await deps.registry.get(fresh.productId) ?? fresh;
-              const shown = saved.flowRun?.runId === flowRun.runId ? saved : await deps.registry.recordFlowRun(fresh.productId, flowRun);
+              if (!shown) return { status: 409, body: { error: 'flow_running', errors: [REPO_BUSY] } };
               return viewOf(shown, 200);
             }
             const done = await saveProductAndStartFlow(session, {
@@ -2186,105 +2193,100 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const refusal = repoCreationRefusal(settings, await isAdmin(req));
           const mayAlways = ['leave', 'other-repo', 'drop-repo'].includes(String(input.action));
           if (refusal && !mayAlways && !found.reposToProve?.length) return no(403, 'repo_creation_not_allowed', refusal);
-          const saved = await withFreshFlowRun(found, session);
-          const question = repoQuestion(saved);
-          const asksForRepo = Boolean(saved.reposToProve?.length);
-          // Showing that an existing repo is the team's neither creates a repo nor changes one, unless it is to be protected.
-          if (refusal && !mayAlways && (!asksForRepo || saved.branchProtectionYes)) return no(403, 'repo_creation_not_allowed', refusal);
-          // A check that got stuck does not keep the team from trying again; what it answers later is not used.
-          const isWorking = (p: Product) => Boolean(p.flowRun && isUnfinished(p.flowRun.state) && !(asksForRepo && p.flowRun.state === 'stuck'));
-          const working = isWorking(saved);
-          const start = async (product: Product, prove: boolean) => {
-            const flowRun = await productLock.run(product.productId, async () => {
-              // Someone else may have started her, or be creating the repo, since this was asked.
-              const now = await deps.registry.get(product.productId) ?? product;
-              if (isWorking(now) || githubRepoSetup?.busy(product.productId)) return null;
-              return flowRunner.start({
-                product: now, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults(),
+          await withFreshFlowRun(found, session);
+          // The fleet's test product gets its repo from Flo.
+          const offered = input.action === 'rename' && !found.fleetTest && await repoSetupOffered(session);
+          // Looked at and written in one go, so that a refused decision changes nothing and none is taken on an old answer.
+          return productLock.run(found.productId, async () => {
+            const saved = await deps.registry.get(found.productId) ?? found;
+            const question = repoQuestion(saved);
+            const asksForRepo = Boolean(saved.reposToProve?.length);
+            // Showing that an existing repo is the team's neither creates a repo nor changes one, unless it is to be protected.
+            if (refusal && !mayAlways && (!asksForRepo || saved.branchProtectionYes)) return no(403, 'repo_creation_not_allowed', refusal);
+            // A check that got stuck does not keep the team from trying again; what it answers later is not used.
+            const working = Boolean(saved.flowRun && isUnfinished(saved.flowRun.state) && !(asksForRepo && saved.flowRun.state === 'stuck'));
+            const busy = Boolean(githubRepoSetup?.busy(saved.productId));
+            const start = async (product: Product, prove: boolean) => {
+              const flowRun = await flowRunner.start({
+                product, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults(),
                 ...(prove ? { proveOwnership: true as const } : {}),
               });
-            });
-            if (!flowRun) return no(409, 'flow_running', 'Flo is already at work on this product, or its repo is being created now. Try again when that is done.');
-            return answer(await deps.registry.get(product.productId) ?? product, { flowRun });
-          };
-          const claimedByOther = async (repo: string) => {
-            const holder = await deps.registry.productForRepo(repo);
-            return Boolean(holder && holder.productId !== saved.productId);
-          };
-          if (input.action === 'leave') {
-            if (saved.kind === 'new' || !saved.branchProtectionYes || saved.branchProtected) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
-            return answer(await deps.registry.recordRepo(saved.productId, { branchProtectionYes: null }));
-          }
-          if (input.action === 'code' || input.action === 'check') {
-            if (!question || (saved.kind === 'new' && working)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
-            if (question.kind === 'claimed' || await claimedByOther(question.repo)) return no(409, 'repo_claimed', repoClaimedText(question.repo));
-            if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal) } });
-            if (working) return no(409, 'flow_running', 'Flo is still working on this product. Check again when she is done.');
-            if (!provenCheck(saved, question.repo) && !repoOwnership.open(saved.productId, question.repo, session.principal)) {
-              return no(409, 'code_needed', 'You have no code for this repo, or it has expired. Get a new one.');
+              return answer(await deps.registry.get(product.productId) ?? product, { flowRun });
+            };
+            const claimedByOther = async (repo: string) => {
+              const holder = await deps.registry.productForRepo(repo);
+              return Boolean(holder && holder.productId !== saved.productId);
+            };
+            if (input.action === 'leave') {
+              if (saved.kind === 'new' || !saved.branchProtectionYes || saved.branchProtected) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
+              return answer(await deps.registry.recordRepo(saved.productId, { branchProtectionYes: null }));
             }
-            // Protecting a repo Flo did not create needs its own yes, from the person asking now.
-            const next = saved.kind !== 'new' ? saved : await deps.registry.recordRepo(saved.productId, {
-              branchProtectionYes: input.protectBranch === true ? { repo: question.repo, confirmedBy: session.principal, confirmedAt: new Date().toISOString() } : null,
-            });
-            return start(next, true);
-          }
-          if (working) return no(409, 'flow_running', 'Flo is still working on this product. Try again when she is done.');
-          if (githubRepoSetup?.busy(saved.productId)) return no(409, 'flow_running', 'The repo is being set up on GitHub now. Try again when that is done.');
-          if (input.action === 'rename') {
-            if (saved.kind !== 'new' || saved.repos.length) return no(409, 'nothing_to_decide', 'This product already has its repo, so its name is not changed here.');
-            const repoName = typeof input.repoName === 'string' ? input.repoName.trim() : '';
-            const problem = repoNameProblem(repoName);
-            if (problem) return no(400, 'repo_name_invalid', problem);
-            const plan = planNewProduct(await defaults(), { name: saved.name, scope_id: saved.productId, repo_name: repoName });
-            if (!plan.configured) return no(409, 'new_product_not_configured', 'Fleet configuration is not complete, so Flo cannot create a repo yet.');
-            if (await claimedByOther(plan.repo!)) return no(409, 'repo_claimed', repoClaimedText(plan.repo!));
-            if (await repoSetupOffered(session)) {
-              const renamed = await productLock.run(saved.productId, async () => {
-                const now = await deps.registry.get(saved.productId);
-                if (!now || now.repos.length || isWorking(now) || githubRepoSetup?.busy(saved.productId)) return null;
-                // Whoever is at GitHub now would come back with the old name.
-                githubRepoSetup?.forget(saved.productId);
+            if (input.action === 'code' || input.action === 'check') {
+              if (!question || (saved.kind === 'new' && working)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
+              if (question.kind === 'claimed' || await claimedByOther(question.repo)) return no(409, 'repo_claimed', repoClaimedText(question.repo));
+              if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal) } });
+              if (working) return no(409, 'flow_running', 'Flo is still working on this product. Check again when she is done.');
+              if (busy) return no(409, 'flow_running', REPO_BUSY);
+              if (!provenCheck(saved, question.repo) && !repoOwnership.open(saved.productId, question.repo, session.principal)) {
+                return no(409, 'code_needed', 'You have no code for this repo, or it has expired. Get a new one.');
+              }
+              // Protecting a repo Flo did not create needs its own yes, from the person asking now.
+              const next = saved.kind !== 'new' ? saved : await deps.registry.recordRepo(saved.productId, {
+                branchProtectionYes: input.protectBranch === true ? { repo: question.repo, confirmedBy: session.principal, confirmedAt: new Date().toISOString() } : null,
+              });
+              return start(next, true);
+            }
+            if (working) return no(409, 'flow_running', 'Flo is still working on this product. Try again when she is done.');
+            if (busy) return no(409, 'flow_running', REPO_BUSY);
+            if (input.action === 'rename') {
+              if (saved.kind !== 'new' || saved.repos.length) return no(409, 'nothing_to_decide', 'This product already has its repo, so its name is not changed here.');
+              const repoName = typeof input.repoName === 'string' ? input.repoName.trim() : '';
+              const problem = repoNameProblem(repoName);
+              if (problem) return no(400, 'repo_name_invalid', problem);
+              const plan = planNewProduct(await defaults(), { name: saved.name, scope_id: saved.productId, repo_name: repoName });
+              if (!plan.configured) return no(409, 'new_product_not_configured', 'Fleet configuration is not complete, so Flo cannot create a repo yet.');
+              if (await claimedByOther(plan.repo!)) return no(409, 'repo_claimed', repoClaimedText(plan.repo!));
+              // Whoever is at GitHub now would come back with the old name.
+              githubRepoSetup?.forget(saved.productId, 'renamed');
+              if (offered) {
                 if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
                 await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null });
-                return deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: REPO_RENAMED, startedBy: session.principal });
+                const renamed = await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: REPO_RENAMED, startedBy: session.principal });
+                return answer(renamed, { githubStepUrl: repoSetupPath(saved.productId) });
+              }
+              // Whether the name is free on GitHub is known when Flo creates the repo; if it is not, she stops again.
+              return start(await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null }), false);
+            }
+            if (input.action === 'other-repo' || input.action === 'drop-repo') {
+              const drop = input.action === 'drop-repo';
+              if (!asksForRepo || (drop && !saved.repos.length && saved.reposToProve!.length < 2)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
+              const repo = typeof input.repo === 'string' ? input.repo.trim() : '';
+              if (!drop && !isRepoName(repo)) return no(400, 'validation_failed', 'repo must be owner/name');
+              const mine = saved.repos.some((r) => r.toLowerCase() === repo.toLowerCase());
+              if (!drop && !mine && await claimedByOther(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
+              const rest = saved.reposToProve!.slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
+              githubRepoSetup?.forget(saved.productId, 'other-repo');
+              // What the last check said was about the other repo. A result that comes later finds no run to belong to.
+              if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
+              if (saved.flowRun) {
+                await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: 'The product\'s repo was changed.', startedBy: session.principal });
+              }
+              await deps.registry.recordRepo(saved.productId, {
+                // A repo the product has already is not asked for again.
+                reposToProve: drop || mine ? rest : [repo, ...rest],
+                // A yes to protecting the other repo says nothing about this one.
+                ...(saved.branchProtectionYes ? { branchProtectionYes: null } : {}),
               });
-              if (!renamed) return no(409, 'flow_running', 'The repo is being created now, so its name stays as it is.');
-              return answer(renamed, { githubStepUrl: repoSetupPath(saved.productId) });
+              return answer((await deps.registry.get(saved.productId))!);
             }
-            githubRepoSetup?.forget(saved.productId);
-            // Whether the name is free on GitHub is known when Flo creates the repo; if it is not, she stops again.
-            return start(await deps.registry.recordRepo(saved.productId, { repoName, branchProtectionYes: null }), false);
-          }
-          if (input.action === 'other-repo' || input.action === 'drop-repo') {
-            const drop = input.action === 'drop-repo';
-            if (!asksForRepo || (drop && !saved.repos.length && saved.reposToProve!.length < 2)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
-            const repo = typeof input.repo === 'string' ? input.repo.trim() : '';
-            if (!drop && !isRepoName(repo)) return no(400, 'validation_failed', 'repo must be owner/name');
-            const mine = saved.repos.some((r) => r.toLowerCase() === repo.toLowerCase());
-            if (!drop && !mine && await claimedByOther(repo)) return no(409, 'repo_claimed', repoClaimedText(repo));
-            const rest = saved.reposToProve!.slice(1).filter((r) => r.toLowerCase() !== repo.toLowerCase());
-            githubRepoSetup?.forget(saved.productId);
-            // What the last check said was about the other repo. A result that comes later finds no run to belong to.
-            if (isFactoryFlowRunner(flowRunner)) flowRunner.forgetStart(saved.productId);
-            if (saved.flowRun) {
-              await deps.registry.recordFlowRun(saved.productId, { runId: '', state: 'failed', progress: 'The product\'s repo was changed.', startedBy: session.principal });
+            if (input.action === 'retry') {
+              if (question?.kind === 'prove') return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
+              const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
+              if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
+              return start(saved, false);
             }
-            await deps.registry.recordRepo(saved.productId, {
-              // A repo the product has already is not asked for again.
-              reposToProve: drop || mine ? rest : [repo, ...rest],
-              // A yes to protecting the other repo says nothing about this one.
-              ...(saved.branchProtectionYes ? { branchProtectionYes: null } : {}),
-            });
-            return answer((await deps.registry.get(saved.productId))!);
-          }
-          if (input.action === 'retry') {
-            if (question?.kind === 'prove') return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
-            const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
-            if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
-            return start(saved, false);
-          }
-          return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, drop-repo, retry or leave');
+            return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, drop-repo, retry or leave');
+          });
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
           const saved = await deps.registry.get(parts[2]);
@@ -2496,7 +2498,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const page = (status: number, view: Omit<Parameters<typeof repoSetupPage>[0], keyof typeof who>) => html(res, status, repoSetupPage({ ...who, ...view }), noStore);
         const state = isReturn ? url.searchParams.get('state') ?? '' : '';
         const waiting = isReturn ? githubRepoSetup?.waiting(session, state) ?? null : null;
-        if (isReturn && !waiting) return page(400, { problem: 'This step was not started from your portal page, or it took longer than ten minutes. Start it again from the product.' });
+        const over = isReturn && !waiting ? githubRepoSetup?.over(session, state) : null;
+        if (over) {
+          const p = await deps.registry.get(over.productId);
+          if (p && isProductMember(p, session.principal)) {
+            return over.why === 'working' ? page(409, { product: p, working: { unanswered: false, msLeft: 0 } })
+              : page(400, { product: p, problem: `The repo${over.why === 'renamed' ? '\'s name' : ''} was changed while you were at GitHub, so nothing was done there. Start again.` });
+          }
+        }
+        if (isReturn && !waiting) return page(400, { problem: 'This step was not started from your portal page, was used already, or took longer than ten minutes. The product\'s page shows how it stands.' });
         const productId = waiting?.productId ?? parts[2]!;
         const found = await deps.registry.get(productId);
         const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
@@ -2524,9 +2534,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (waiting && githubRepoSetup) {
           const setup = githubRepoSetup;
           const code = url.searchParams.get('code') ?? '';
-          const leave = (outcome: RepoSetupOutcome) => { setup.keep(session, productId, outcome); return redirect(res, repoSetupPath(productId), noStore); };
-          const problem = (message: string) => leave({ finish: { kind: 'problem', message } });
-          if (!found || !isProductMember(found, session.principal)) { setup.drop(state); return redirect(res, repoSetupPath(productId), noStore); }
+          const leave = (outcome?: RepoSetupOutcome) => {
+            if (outcome) setup.keep(session, productId, outcome);
+            return redirect(res, repoSetupPath(productId), noStore);
+          };
+          const problem = (message: string, repo = waiting.repo) => leave({ repo, finish: { kind: 'problem', message } });
+          if (!found || !isProductMember(found, session.principal)) { setup.drop(state); return leave(); }
           if (!code) { setup.drop(state); return problem('GitHub was not given your authorization, so nothing was changed.'); }
           await onPage(withFreshFlowRun(found, session), found);
           // Everything is looked at again before the code is used: the person may have been at GitHub for minutes.
@@ -2537,43 +2550,57 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               : !('repo' in plan) ? plan.problem
                 : !sameRepo(plan.repo, waiting.repo) || Boolean(plan.create) !== waiting.create ? 'The product\'s repo was changed while you were at GitHub, so nothing was done there. Start again.'
                   : isGoing(now) ? 'Flo is working on this product now, so nothing was changed. Try again when she is done.' : '';
-            if (why) { setup.drop(state); return why; }
-            return setup.take(session, state) ?? 'This step is being done already, so nothing was done twice.';
+            if (why) { setup.drop(state); return { why, repo: plan && 'repo' in plan ? plan.repo : waiting.repo }; }
+            const mine = setup.take(session, state);
+            // Loaded twice: the other request says what came of it. Someone else's: this one is not used.
+            if (!mine && setup.waiting(session, state)) { setup.drop(state); return { why: REPO_BUSY, repo: waiting.repo }; }
+            return mine;
           });
-          if (typeof taken === 'string') return problem(taken);
+          if (!taken) return leave();
+          if ('why' in taken) return problem(taken.why, taken.repo);
+          let answered = true;
           try {
             const finish = await setup.finish(session, taken, { code, state });
-            const outcome: RepoSetupOutcome = { finish };
-            if (finish.kind === 'done') {
-              await deps.registry.recordRepo(productId, { repoSetup: {
-                repo: finish.repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(), createdNow: finish.createdNow, apps: finish.apps,
-              } });
+            answered = !(finish.kind === 'problem' && finish.unanswered);
+            const outcome: RepoSetupOutcome = { repo: taken.repo, finish };
+            // GitHub's side is done. What fails from here on is said next to it, and does not hide it.
+            if (finish.kind === 'done' || finish.used) {
+              try {
+                await deps.registry.recordRepo(productId, { repoSetup: {
+                  repo: taken.repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(),
+                  ...(finish.createdNow === undefined ? {} : { createdNow: finish.createdNow }), ...(finish.kind === 'done' ? { apps: finish.apps } : { refused: finish.used!, apps: [] }),
+                } });
+              } catch (err) { logError(req, err); outcome.notKept = true; }
             }
             if (taken.create && (finish.kind === 'done' || finish.repoExists)) {
               // Flo knows the repo by its mark and goes on with it, once her app is on it. Before that she would take it for someone else's.
               const flo = finish.kind === 'done' ? finish.apps.find((a) => a.name === 'Flo')?.result : 'already';
               if (flo !== 'added' && flo !== 'already') outcome.floWaits = true;
               else {
-                // At a repo that is someone else's she stops, and the team is asked whose it is, as when she meets it herself.
-                const run = await startFlo(taken.repo, true);
-                if (run && finish.kind === 'done') outcome.flo = run.state === 'failed' ? run.failure ?? run.progress : '';
+                try {
+                  // At a repo that is someone else's she stops, and the team is asked whose it is, as when she meets it herself.
+                  const run = await startFlo(taken.repo, true);
+                  if (run && finish.kind === 'done') outcome.flo = run.state === 'failed' ? run.failure ?? run.progress : '';
+                } catch (err) { logError(req, err); outcome.flo = 'Something went wrong while Flo was started, so it is not known whether she did. The product\'s page shows it.'; }
               }
             }
             return leave(outcome);
           } finally {
-            setup.release(productId);
+            if (answered) setup.release(productId); else setup.leaveHeld(productId);
           }
         }
         if (!found) return send(res, 404, { error: 'product_not_found' });
         if (!isProductMember(found, session.principal)) return html(res, 404, intakeForbiddenPage(who));
         if (!appSetupFactory) return page(409, { product: found, problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' });
         const saved = await onPage(withFreshFlowRun(found, session), found);
-        const outcome = githubRepoSetup?.outcome(session, productId);
         const going = isGoing(saved);
         const plan = await planFor(saved);
-        if (!('repo' in plan)) return page(plan.status, { product: saved, problem: plan.problem, ...(outcome ? { outcome } : {}) });
+        if (!('repo' in plan)) return page(plan.status, { product: saved, problem: plan.problem });
         const { repo, create } = plan;
-        const offered = Boolean(githubRepoSetup && isFactoryFlowRunner(flowRunner) && await onPage(githubRepoSetup.offered(session, repo.split('/')[0]!), false));
+        const last = githubRepoSetup?.outcome(session, productId);
+        const outcome = last && sameRepo(last.repo, repo) ? last : undefined;
+        const working = githubRepoSetup?.holds(productId);
+        const offered = Boolean(githubRepoSetup && !(create && saved.fleetTest) && isFactoryFlowRunner(flowRunner) && await onPage(githubRepoSetup.offered(session, repo.split('/')[0]!), false));
         if (req.method === 'POST') {
           if (going || githubRepoSetup?.busy(productId)) return page(409, { product: saved, problem: 'Flo is still working on this product, or its repo is being created now. Try again when that is done.' });
           const action = isForm(req) ? new URLSearchParams(await rawBody(req)).get('action') : null;
@@ -2590,7 +2617,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         // Read in this request, after whatever the authorization did, with this page's own time limit.
         const apps = !create || outcome?.finish.kind === 'done' ? await appsOnRepo(inspectorFor(req, setupDeadline), repo) : undefined;
-        return page(200, { product: saved, repo, offered, going, ...(create ? { create: { visibility: create.visibility } } : {}), ...(apps ? { apps } : {}), ...(outcome ? { outcome } : {}) });
+        return page(200, { product: saved, repo, offered, going, ...(working ? { working } : {}), ...(create ? { create: { visibility: create.visibility } } : {}), ...(apps ? { apps } : {}), ...(outcome ? { outcome } : {}) });
       }
       if (parts[0] === 'ui' && parts[1] === 'products' && parts[2]) {
         if (!session) return html(res, 401, signInPage(url.pathname));
@@ -3227,27 +3254,34 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
         if (!already) {
+          if (githubRepoSetup?.busy(id)) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
           // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
           if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
-          flow = flowRunner.takeOverApprovedMap
-            ? await flowRunner.takeOverApprovedMap({
-              product,
-              mapId,
-              revision: lock.revision,
-              authorization: { principal: actor, sessionId: session.id },
-              approvedBy: lock.approvedBy,
-              approvedRole: lock.role,
-              lockedAt: lock.lockedAt,
-            })
-            : {
-              runId: '',
-              state: 'failed' as const,
-              progress: 'Flo could not start.',
-              failure: 'No harness is configured to start a Flo run.',
-              startedBy: actor,
-            };
-          locks.setFlow(id, mapId, flow);
-          await deps.registry.recordFlowRun(id, flow);
+          const run = await productLock.run(id, async () => {
+            if (githubRepoSetup?.busy(id)) return null;
+            const started = flowRunner.takeOverApprovedMap
+              ? await flowRunner.takeOverApprovedMap({
+                product: await deps.registry.get(id) ?? product,
+                mapId,
+                revision: lock.revision,
+                authorization: { principal: actor, sessionId: session.id },
+                approvedBy: lock.approvedBy,
+                approvedRole: lock.role,
+                lockedAt: lock.lockedAt,
+              })
+              : {
+                runId: '',
+                state: 'failed' as const,
+                progress: 'Flo could not start.',
+                failure: 'No harness is configured to start a Flo run.',
+                startedBy: actor,
+              };
+            locks.setFlow(id, mapId, started);
+            await deps.registry.recordFlowRun(id, started);
+            return started;
+          });
+          if (!run) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
+          flow = run;
           await allowJobsFor(session, await deps.registry.get(id));
         } else if (flowRunner.refreshRun) {
           flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
