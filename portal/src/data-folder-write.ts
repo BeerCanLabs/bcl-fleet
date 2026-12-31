@@ -20,10 +20,11 @@ function markWrite(err: unknown): void {
  * (docs/guided-setup.md, "A portal error when the data folder cannot be written or read leaves out the file path").
  * The content is on the disk before it replaces the old file. `tmp` names the temporary file for a caller that holds a
  * lock on the file; otherwise each write has its own, so two portals on one folder do not share one.
+ * `mode` is for a file that only the portal may read.
  */
-export function writeDataFileSync(path: string, data: string, tmp = `${path}.${process.pid}.${randomUUID()}.tmp`): void {
+export function writeDataFileSync(path: string, data: string, tmp = `${path}.${process.pid}.${randomUUID()}.tmp`, mode = 0o666): void {
   try {
-    const fd = openSync(tmp, 'w');
+    const fd = openSync(tmp, 'w', mode);
     try {
       writeFileSync(fd, data);
       fsyncSync(fd);

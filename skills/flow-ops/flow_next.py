@@ -31,8 +31,9 @@ WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
-#: Cody has longer: his repair has to be reviewed and merged before the checks can pass.
-LONGER = {"cody": 2 * 3600}
+#: Cody has longer: his repair has to be reviewed and merged before the checks can pass. Rev and Archie can work for more than
+#: half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
+LONGER = {"cody": 2 * 3600, "rev": 3600, "archie": 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
 GO_AGAIN = "on the map's page in the Product Portal, press Tell Flo to go"
@@ -607,6 +608,16 @@ def _walk(e: _Epic, epic: int, merge) -> None:
     _start(e, shape, stories, green)
 
 
+def _tell_portal(e: _Epic, found: dict) -> None:
+    """The portal wakes Flo again when nothing moves, and has to know when a person decides. A portal that cannot be told changes no step."""
+    if found["do"] == "again":
+        return
+    try:
+        fleet_portal.call("POST", f"/api/products/{e.ids['product']}/map-steps/{e.ids['map']}", {"step": found["step"], "do": found["do"], "why": found["why"][:600]})
+    except fleet_portal.PortalError:
+        pass
+
+
 def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None) -> dict:
     """`merge`: flow_ops_merge's own function. The step, with what is to be done: wake, again, call, wait, tell_team or none."""
     if checks not in (None, "", "fixed", "cody", "thanos", "person") or not isinstance(needs or "", str):
@@ -617,5 +628,6 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
     try:
         _walk(e, epic, merge)
     except _Stop as found:
+        _tell_portal(e, found.step)
         return found.step
     raise GateReadError("no_step", "no step was found")

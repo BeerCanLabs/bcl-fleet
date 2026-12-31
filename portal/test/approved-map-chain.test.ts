@@ -65,7 +65,7 @@ test('a second go before the epic is there makes no second epic', async (t) => {
   arrived(w);
 });
 
-test('a lost wake: a go soon after waits, a go after half an hour wakes again, and it goes on from there', async (t) => {
+test('a lost wake: a go soon after waits, a go after an hour wakes again, and it goes on from there', async (t) => {
   for (const [lost, step] of [['rev', 'map_review'], ['archie', 'stories_missing']] as const) {
     const w = await world(t);
     let once = true;
@@ -77,11 +77,150 @@ test('a lost wake: a go soon after waits, a go after half an hour wakes again, a
     await w.settle();
     assert.deepEqual([w.runs.at(-1)!.answer.step, w.runs.at(-1)!.answer.do], [step, 'wait']);
     assert.match(w.runs.at(-1)!.answer.why, /press Tell Flo to go\./);
-    w.github.ahead += 31 * 60;
+    w.github.ahead += 61 * 60;
     await w.go();
     await w.settle();
     arrived(w);
   }
+});
+
+test('a lost wake heals with nobody at the portal: it wakes Flo itself after an hour, and the work goes on to Cody', async (t) => {
+  for (const token of [true, false]) { // the portal on a factory cannot read runs
+    const lines = t.mock.method(console, 'log').mock.calls;
+    const w = await ChainWorld.start({ watch: true, token });
+    t.after(() => w.stop());
+    for (const lost of ['rev', 'archie', 'flow']) w.lose = ((before) => { let once = true; return (wake) => before(wake) || (wake.agent === lost && w.steps().length >= 1 && once && !(once = false)); })(w.lose);
+    await w.go();
+    await w.settle();
+    let woken = 0;
+    for (let n = 0; n < 6 && !w.wakesOf('cody').length; n++) {
+      assert.equal(await w.minutes(40), false, 'not before an hour has passed');
+      assert.equal(await w.minutes(21), true, `the portal wakes her (${w.steps().at(-1)})`);
+      woken++;
+      await w.settle();
+    }
+    assert.equal(woken, 3, 'once for each lost wake');
+    assert.ok(!lines.some((c) => String(c.arguments[0]).startsWith('ALERT')), 'each run of hers told its step, so none is called stuck');
+    t.mock.restoreAll();
+    arrived(w);
+    assert.match(w.runs.filter((r) => r.agent === 'flow').find((r) => r.message.includes('by itself'))!.message, /user:pat\.po told Flo to go/);
+  }
+});
+
+/** The map's review was lost with Rev, so the work stands still. */
+async function lostReview(t: TestContext, o: { hook?: boolean; token?: boolean } = {}): Promise<ChainWorld> {
+  const w = await ChainWorld.start({ watch: true, ...o });
+  t.after(() => w.stop());
+  let once = true;
+  w.lose = (wake) => wake.agent === 'rev' && once && !(once = false);
+  await w.go();
+  await w.settle();
+  return w;
+}
+
+test('a call the factory does not accept for a while is tried again, and it heals with no person', async (t) => {
+  const w = await lostReview(t);
+  const secret = w.hook.secret;
+  w.hook.secret = 'cannot be read now';
+  assert.equal(await w.minutes(61), false);
+  assert.equal(w.hook.calls.at(-1)!.status, 401);
+  assert.match(await w.page(), /The portal could not wake Flo by itself at .*It can be a short fault, so the portal tries again/);
+  w.hook.secret = secret;
+  assert.equal(await w.minutes(30), false);
+  assert.equal(await w.minutes(31), true);
+  await w.settle();
+  arrived(w);
+  assert.doesNotMatch(await w.page(), /could not wake Flo/);
+});
+
+test('a person says go while a wake has no answer yet: Flo is started once, and the go finds that run', async (t) => {
+  const w = await lostReview(t);
+  w.hook.mute = true;
+  assert.equal(await w.minutes(61), true);
+  w.hook.mute = false;
+  assert.equal(await w.go(), false, 'no second run beside it');
+  assert.equal(w.hook.runs.size, 1);
+  assert.match(await w.page(), /Run id: <code>run-hook-1<\/code>/);
+  await w.settle();
+  arrived(w);
+});
+
+test('Flo starts slowly: a go meanwhile starts no second one and says so, and the run is found once the factory names it', async (t) => {
+  const w = await lostReview(t);
+  w.hook.starting = true;
+  assert.equal(await w.minutes(61), true);
+  assert.equal(await w.go(), false);
+  assert.deepEqual([w.told.error, w.told.errors], ['flow_starting', ['Flo is being started. Look again in a moment.']]);
+  assert.match(await w.page(), /the factory has not answered yet\. Flo is being started\. Look again in a moment/);
+  assert.equal(w.hook.calls.at(-1)!.status, 200, 'the same call, which the factory has already');
+  w.hook.starting = false;
+  assert.equal(await w.minutes(2), false);
+  assert.equal(w.hook.runs.size, 1);
+  assert.match(await w.page(), /Run id: <code>run-hook-1<\/code>/);
+  await w.settle();
+  arrived(w);
+});
+
+test('the factory gives no usable answer for over an hour: the page says so, and a go works', async (t) => {
+  const w = await lostReview(t);
+  w.hook.fails = 503;
+  assert.equal(await w.minutes(61), false);
+  assert.equal(await w.go(), false);
+  assert.equal(w.told.error, 'flow_starting', 'it may be a short fault');
+  assert.equal(await w.minutes(61), false);
+  const page = await w.page();
+  assert.match(page, /The factory has not said for over an hour whether it started Flo/);
+  assert.match(page, /id="flow-go"/);
+  assert.equal(await w.go(), true);
+  assert.doesNotMatch(await w.page(), /flow-asked/);
+  await w.settle();
+  arrived(w);
+});
+
+test('Flo said that a person decides while a story is being built: the page has her words and the button, and the go is accepted', async (t) => {
+  const w = await ChainWorld.start({ watch: true });
+  t.after(() => w.stop());
+  await w.go();
+  await w.settle();
+  arrived(w);
+  assert.equal(await w.go(), false, 'the work goes on');
+  const said = await w.step({ step: 'story_blocked', do: 'tell_team', why: 'The product owner has to choose.' });
+  assert.equal(said, 200);
+  const page = await w.page();
+  assert.match(page, /Flo said: The product owner has to choose\. Another story is being built meanwhile/);
+  assert.match(page, /<button type="submit" id="flow-go">/);
+  assert.equal(await w.go(), true);
+});
+
+test('the portal cannot wake Flo: once the work of a map that has begun stands still, its page has the button', async (t) => {
+  const w = await ChainWorld.start({ watch: true, hook: false, token: false });
+  t.after(() => w.stop());
+  await w.go();
+  await w.settle();
+  arrived(w);
+  const button = /<button type="submit" id="flow-go">/;
+  assert.equal(await w.minutes(30), false);
+  assert.doesNotMatch(await w.page(), button);
+  assert.equal(await w.go(), false);
+  assert.equal(await w.minutes(180), false);
+  const page = await w.page();
+  assert.match(page, /Nothing has moved on this map since .*This portal cannot wake Flo by itself/);
+  assert.match(page, button);
+  assert.equal(await w.go(), true);
+});
+
+test('a map that waits for a person wakes nobody, and its page says why and has the button', async (t) => {
+  const w = await ChainWorld.start({ watch: true });
+  t.after(() => w.stop());
+  w.github.checks = () => [ACTION];
+  await w.go();
+  await w.settle();
+  assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
+  for (let n = 0; n < 4; n++) assert.equal(await w.minutes(120), false);
+  const page = await w.page();
+  assert.match(page, /id="flow-waits"><strong>This waits for a person<\/strong>/);
+  assert.match(page, /<button type="submit" id="flow-go">Tell Flo to go<\/button>/);
+  assert.equal(await w.go(), true, 'the person says go');
 });
 
 test('the wake back to Flo is lost: the go takes the next step from what is there', async (t) => {

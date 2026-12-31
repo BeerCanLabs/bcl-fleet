@@ -331,6 +331,13 @@ The readiness list has "A failed deploy starts Thanos". It is read from the fact
 webhook is set and its secret is stored. While the secret is missing it lists the steps, which are on the factory and in the
 product's cloud; the portal never takes the value. When the webhook is not set, it says who sets it.
 
+### Setup shows whether lost work is picked up by itself
+
+The readiness list has "Lost work is picked up by itself" ([flow-handoff.md](flow-handoff.md), "Lost wakes"). It is ready when Flo's webhook is set on the factory and the
+portal and the factory share its secret. **Let the portal wake Flo when work stands still** makes the secret and stores it, as the signed-in admin (`POST /portal-api/flow-hook`).
+The same happens when someone who may do it saves a product or tells Flo to go. The secret is on no page and in no log. When the webhook is not set, or the run checks are off, the item says that lost work is not picked up.
+The portal wakes her when nothing has happened for an hour. On the factory it cannot see whether a run is still going, and the item says that too. One refused call changes nothing; refusals for over an hour make the item "Not ready" until the button is pressed or a call is accepted again.
+
 ### Setup shows whether Tessa and Thanos may start their CI jobs
 
 The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when

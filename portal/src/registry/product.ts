@@ -77,6 +77,10 @@ export interface FlowRunRecord {
    * 'map-handoff': the run the owner's go on an approved map started. It is never checked as onboarding.
    */
   purpose?: 'onboarding' | 'map-handoff';
+  /** The portal started it by itself, because the work stood still (fleet/lost-work.ts). `startedBy` is who had told Flo to go. */
+  again?: true;
+  /** When a person's go started it, where the portal looks for lost work. */
+  goAt?: string;
   /** An onboarding run's plan (set at start) and Flo's report (read from the full result when the run finished). */
   onboarding?: FlowOnboardingRecord;
   /** The factory did not say which skill versions Flo has (setup/skill-versions.ts). Gone once her answer could be read. */

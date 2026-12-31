@@ -10,6 +10,7 @@ import { InMemoryConfigStore } from '../../src/config/store.ts';
 import { FactorySignIn } from '../../src/factory-signin.ts';
 import { DraftStore } from '../../src/intake/drafts.ts';
 import { InMemoryProductRegistry } from '../../src/registry/product.ts';
+import { runLimits } from '../../src/fleet/run-watch.ts';
 import { createPortal, unconfiguredInspector } from '../../src/server.ts';
 import { MemorySessionStore } from '../../src/session.ts';
 import { factoryGateway } from '../factory-gateway.ts';
@@ -20,7 +21,7 @@ import { saveWithProvenRepo } from './proven-repo.ts';
 import { wokenWith } from './woken-with.ts';
 
 type Json = Record<string, any>;
-export interface Wake { agent: string; message: string }
+export interface Wake { agent: string; message: string; /** The factory's id of a run the portal started. */ runId?: string }
 export interface Run extends Wake { rounds: number; tools: string[]; answer: Json; again?: Json }
 
 export const REPO = 'example-org/widget-shop';
@@ -60,16 +61,22 @@ export class ChainWorld {
   /** How long flow_ops_next_step waits for checks. */
   waitSeconds = 60;
   cookie = '';
+  /** What the last go was answered. */
+  told: Json = {};
   base = '';
   private readonly close: Array<() => void> = [];
   private factory!: Awaited<ReturnType<typeof fakeFactory>>;
   private gateway!: Awaited<ReturnType<typeof factoryGateway>>;
   private helpers = '';
+  /** The portal's next run check, when it makes them. */
+  private check?: () => void;
 
-  static async start(): Promise<ChainWorld> {
+  /** `watch`: the portal checks runs, and wakes Flo when work stands still. `hook`: it can wake her. `token`: it can read runs. */
+  static async start({ watch = false, hook = watch, token = true }: { watch?: boolean; hook?: boolean; token?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
-    w.factory = await fakeFactory();
+    w.factory = await fakeFactory({ flowHook: hook });
+    w.factory.tokens.add('service');
     w.gateway = await factoryGateway();
     w.close.push(() => w.github.stop(), () => { w.factory.server.closeAllConnections(); w.factory.server.close(); }, w.gateway.close);
     await w.startJurors();
@@ -84,6 +91,10 @@ export class ChainWorld {
     const app = createPortal({
       registry, drafts, sessions: new MemorySessionStore(), configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => false,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
+      ...(watch ? { runChecks: {
+        intervalMs: 90_000, limits: runLimits(undefined), serviceToken: () => token ? 'service' : undefined,
+        clock: { now: () => Date.now() + w.github.ahead * 1000, after: (_ms: number, job: () => void) => { w.check = job; return () => {}; } },
+      } } : {}),
     });
     await new Promise<void>((r) => app.listen(port, '127.0.0.1', r));
     w.close.push(() => { app.closeAllConnections(); app.close(); });
@@ -107,11 +118,37 @@ export class ChainWorld {
     await (await fetch(`${this.base}/ui/products/${PRODUCT}/maps/${MAP_ID}`, { headers: { cookie: this.cookie } })).text();
     const before = this.factory.calls.length;
     const res = await this.post(`/api/products/${PRODUCT}/maps/${MAP_ID}/go`);
-    assert.equal(res.status, 200, JSON.stringify(res.body));
+    this.told = res.body;
+    assert.ok(res.status === 200 || res.body.error === 'flow_starting', JSON.stringify(res.body));
     const call = this.factory.calls.slice(before).find((c) => c.method === 'POST' && c.path.endsWith('-flow/wake'));
-    if (call) this.queue.push({ agent: 'flow', message: (call.body as Json).input.message });
+    if (call) this.queue.push({ agent: 'flow', message: (call.body as Json).input.message, runId: [...this.factory.runs.keys()].at(-1) });
     return Boolean(call);
   }
+
+  /** Time passes, with the portal's run checks. True when one of them woke Flo. */
+  async minutes(n: number): Promise<boolean> {
+    this.github.ahead += n * 60;
+    const before = this.factory.hook.calls.length;
+    const check = this.check!;
+    this.check = undefined;
+    check();
+    while (!this.check) await new Promise((r) => setTimeout(r, 5));
+    const calls = this.factory.hook.calls.slice(before).filter((c) => c.status === 202);
+    for (const { message } of calls) this.queue.push({ agent: 'flow', message, runId: [...this.hook.runs.values()].at(-1) });
+    return calls.length > 0;
+  }
+
+  /** Flo's webhook on the factory. */
+  get hook() { return this.factory.hook; }
+
+  /** Flo's tool tells the portal this step. */
+  async step(found: Json): Promise<number> {
+    const env = this.gateway.run('acme-flow');
+    return (await fetch(`${env.FACTORY_ADDON_FLEET_URL}/api/products/${PRODUCT}/map-steps/${MAP_ID}`, { method: 'POST', headers: { authorization: `Bearer ${env.FACTORY_RUN_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(found) })).status;
+  }
+
+  /** The map's page, as the person who is signed in sees it. */
+  async page(): Promise<string> { return (await fetch(`${this.base}/ui/products/${PRODUCT}/maps/${MAP_ID}`, { headers: { cookie: this.cookie } })).text(); }
 
   /** What the factory says of Flo's runs: she ended. */
   private floEnded(): void { for (const run of this.factory.runs.values()) run.state = 'DONE'; }
@@ -145,7 +182,7 @@ export class ChainWorld {
     // One round of the model: the tools it calls together.
     const round = async (...calls: Array<[string, string, Json]>): Promise<Json[]> => {
       run.rounds++;
-      return Promise.all(calls.map(async ([skill, tool, args]) => { run.tools.push(tool); return this.tool(wake.agent, skill, tool, args); }));
+      return Promise.all(calls.map(async ([skill, tool, args]) => { run.tools.push(tool); return this.tool(wake.agent, skill, tool, args, wake.runId); }));
     };
     const data = dataOf(wake.message);
     if (wake.agent === 'flow') await this.flo(run, round, data);
@@ -217,8 +254,8 @@ export class ChainWorld {
   // --- the factory's side of a run ----------------------------------------------------------------------------------
 
   /** Runs one tool of a skill as this agent, and gives its answer. */
-  async tool(agent: string, skill: string, name: string, args: Json): Promise<Json> {
-    const env = this.gateway.run(`acme-${agent}`);
+  async tool(agent: string, skill: string, name: string, args: Json, runId = 'run-of-a-wake'): Promise<Json> {
+    const env = this.gateway.run(`acme-${agent}`, runId);
     this.github.tokens.set(env.FACTORY_RUN_TOKEN, { login: `acme-${agent}[bot]`, type: 'Bot' });
     const child = spawn('python3', [fileURLToPath(new URL('run-skill-tool.py', import.meta.url)), skill, ENTRY[skill]!, name], {
       env: { PATH: process.env.PATH, ...env, GITHUB_BASE_URL: this.github.url, SDLC_REVIEWER_LOGIN: 'acme-rev[bot]', FACTORY_URL: this.helpers, FACTORY_RUN_ID: 'run-1', SDLC_JUROR_ID: 'acme-juror', CHAIN_CLOCK: String(this.github.ahead), CHAIN_WAIT: String(this.waitSeconds) },

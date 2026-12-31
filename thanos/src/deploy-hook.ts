@@ -1,8 +1,10 @@
-// Thanos's webhook on the factory, which a failed CI/CD deploy calls (docs/thanos-environments.md, section 4d). What the
-// factory answers about it is read here, for the installer and for the portal's fleet setup.
+// The agents' webhooks on the factory: Thanos's, which a failed CI/CD deploy calls (docs/thanos-environments.md, section 4d),
+// and Flo's. What the factory answers about them is read here, for the installer and for the portal's fleet setup.
 
 /** The name the fleet gives the signing secret in Thanos's configuration. It is never the secret. */
 export const DEPLOY_HOOK_SECRET = 'DEPLOY_HOOK_SECRET';
+/** The same for Flo's webhook, which the Product Portal calls when work stands still (docs/flow-handoff.md, "Lost wakes"). */
+export const FLOW_HOOK_SECRET = 'FLOW_HOOK_SECRET';
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -14,16 +16,19 @@ export function webhookSecretRef(settings: unknown): string | undefined {
 }
 
 /**
- * Whether the signing secret is stored, from the factory's list of the agent's credentials. The factory keeps it under a
- * name of its own: WEBHOOK_SIGNING_<agent>_<name in the configuration>_<hash>. Undefined when the list does not have it.
+ * The signing secret in the factory's list of the agent's credentials. The factory keeps it under a name of its own:
+ * WEBHOOK_SIGNING_<agent>_<name in the configuration>_<hash>. Undefined when the list does not have it.
  */
-export function hookSecretStored(credentials: unknown, secretRef: string): boolean | undefined {
+export function hookCredential(credentials: unknown, secretRef: string): { name: string; stored: boolean } | undefined {
   const body = rec(credentials);
   const list = Array.isArray(body.credentials) ? body.credentials : Array.isArray(body.items) ? body.items : [];
   const name = new RegExp(`^WEBHOOK_SIGNING_[A-Z0-9_]*_${secretRef}_[0-9A-F]{16}$`);
   const found = list.map(rec).find((c) => typeof c.name === 'string' && name.test(c.name));
-  return found && found.status === 'present';
+  return found && { name: found.name as string, stored: found.status === 'present' };
 }
+
+/** Whether the signing secret is stored. Undefined when the factory's list does not have it. */
+export const hookSecretStored = (credentials: unknown, secretRef: string): boolean | undefined => hookCredential(credentials, secretRef)?.stored;
 
 /** What a person does once, in order. The value goes to two places and is typed in no chat, command or file here. */
 export function hookSecretSteps(agentId: string): string[] {

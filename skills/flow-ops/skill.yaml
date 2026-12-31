@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; flow_ops.py serves it to the agent.
 spec: 1
 id: flow-ops
-version: 0.4.1
+version: 0.4.2
 name: Flow Ops
 description: "Flo's writes on pull requests and stories: merge what the merge gate allows, record QA failures and stops, comment, save and show an epic map, keep the phase issue and the board, ask for the Ready check, find the next step of an approved map."
 language: python
@@ -19,6 +19,11 @@ actions:
     route: addon:fleet
     method: GET
     path: /api/products/{product}/map-approvals/{map}
+    hold: false
+  - id: flow_ops_map_step
+    route: addon:fleet
+    method: POST
+    path: /api/products/{product}/map-steps/{map}
     hold: false
   - id: flow_ops_epic_review
     route: addon:fleet

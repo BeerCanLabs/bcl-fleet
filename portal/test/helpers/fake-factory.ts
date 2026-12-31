@@ -1,6 +1,6 @@
 // A stand-in for the factory's sign-in, agents and runs, for tests of what the portal starts. Records every call; never a real factory.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -15,7 +15,12 @@ export interface FactoryOpts {
   expireFirstToken?: boolean;
   /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
   cody?: { policy: Record<string, unknown>; put?: number };
+  /** The fleet's agents are listed, and Flo has the webhook the installer gives her. */
+  flowHook?: boolean;
 }
+
+/** Where the factory keeps the secret of Flo's webhook. */
+export const FLOW_HOOK_CREDENTIAL = 'WEBHOOK_SIGNING_ACME_FLOW_FLOW_HOOK_SECRET_0123456789ABCDEF';
 
 /** Stand-in for the factory authorization server and API. Records every call; never a real factory. */
 export async function fakeFactory(opts: FactoryOpts = {}) {
@@ -26,6 +31,9 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const runs = new Map<string, Record<string, unknown>>();
   /** While true, a start is accepted by the network but gets no answer; the rest of the factory works. */
   const agents = { down: false };
+  /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
+   * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
+  const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>() };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -85,6 +93,37 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
         return json(200, opts.cody.policy);
       }
     }
+    if (opts.flowHook && url.pathname === '/api/v1/hooks/acme-flow' && req.method === 'POST') {
+      if (hook.down) return void req.socket.destroy();
+      const signed = Boolean(hook.secret) && req.headers['x-factory-signature'] === 'sha256=' + createHmac('sha256', hook.secret).update(raw).digest('hex');
+      const id = String(req.headers['x-github-delivery']);
+      if (hook.fails) return json(hook.fails, { error: 'unavailable' });
+      if (hook.claimed.has(id) && !hook.starting && !hook.runs.has(id)) {
+        const runId = `run-hook-${hook.runs.size + 1}`;
+        hook.runs.set(id, runId);
+        runs.set(runId, { runId, agentId: 'acme-flow', state: 'WORKING' });
+      }
+      const before = hook.runs.get(id) ?? (hook.claimed.has(id) ? '' : undefined);
+      hook.calls.push({ status: !signed ? 401 : before !== undefined ? 200 : 202, message: (JSON.parse(raw) as { message: string }).message });
+      if (!signed) return json(401, { error: 'bad_signature' });
+      if (before !== undefined) return json(200, { ok: true, duplicate: true, ...(before ? { runId: before } : {}) });
+      hook.claimed.add(id);
+      if (hook.starting) return void req.socket.destroy();
+      const runId = `run-hook-${hook.runs.size + 1}`;
+      hook.runs.set(id, runId);
+      if (hook.mute) return void req.socket.destroy();
+      runs.set(runId, { runId, agentId: 'acme-flow', state: 'WORKING' });
+      return json(202, { runId, state: 'STARTING' });
+    }
+    if (opts.flowHook && tokens.has(bearer)) {
+      if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
+      if (url.pathname === '/api/v1/agents/acme-flow/settings') return json(200, { agentId: 'acme-flow', settings: { triggers: [{ type: 'webhook', secretRef: 'FLOW_HOOK_SECRET' }] } });
+      if (url.pathname === '/api/v1/keymaster/agents/acme-flow/credentials') return json(200, { agentId: 'acme-flow', credentials: [{ name: FLOW_HOOK_CREDENTIAL, status: hook.secret ? 'present' : 'missing' }] });
+      if (url.pathname === `/api/v1/keymaster/agents/acme-flow/credentials/${FLOW_HOOK_CREDENTIAL}` && req.method === 'POST') {
+        if (hook.store === 201) hook.secret = (JSON.parse(raw) as { value: string }).value;
+        return json(hook.store, {});
+      }
+    }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
     if (wake && agents.down) return void req.socket.destroy();
     if (wake && req.method === 'POST') {
@@ -107,7 +146,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { server, url, calls, runs, agents, unreachable: Boolean(opts.unreachable) };
+  return { server, url, calls, runs, agents, hook, tokens, unreachable: Boolean(opts.unreachable) };
 }
 
 export const cookieOf = (res: Response, name: string) =>

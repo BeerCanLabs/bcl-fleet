@@ -10,6 +10,7 @@ import { refreshFactoryGrant } from './factory-client.ts';
 import type { Deadline, SharedReads } from './shared-reads.ts';
 import { agentListOf } from './installed-agent.ts';
 import { deployHookItem } from './deploy-hook-item.ts';
+import type { FactoryRead } from './factory-prices.ts';
 import { agentJobsItem, writeJobEntries } from './agent-jobs.ts';
 import type { Product } from '../registry/product.ts';
 import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts';
@@ -185,7 +186,7 @@ export class FactoryReadiness {
   }
 
   /** The agents and Finley items for one signed-in fleet admin's portal session. */
-  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string }): Promise<{ agents: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
+  async itemsFor(session: PortalSession | null, configuredApps = '', org = '', repos: readonly string[] = [], jobs?: { products: readonly Product[]; branch: string }, flowHookItem?: (flow: string, read: FactoryRead) => Promise<ReadinessItem>): Promise<{ agents: ReadinessItem; flowHook?: ReadinessItem; finley: ReadinessItem; githubApps: ReadinessItem; githubOrg: ReadinessItem; jurors: JurorsItem; work: ReadinessItem; chat?: ReadinessItem; deployHook?: ReadinessItem; sideBySide?: ReadinessItem; workspace?: ReadinessItem; agentJobs?: ReadinessItem }> {
     // Says what no setup can change yet. No later step waits for it.
     const work: ReadinessItem = { id: 'agent-work', label: AGENT_WORK_LABEL, state: 'not-ready', detail: agentWorkDetail('unknown') };
     const grant = session?.factoryGrant;
@@ -222,9 +223,11 @@ export class FactoryReadiness {
     const revFound = !rev.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === rev.id);
     const thanos = this.pick('thanos', rows);
     const tessa = this.pick('tessa', rows);
-    const [apps, agents, jurors, deployHook, sideBySide, workspace, agentJobs, workspaces] = await Promise.all([
+    const flow = this.pick('flow', rows);
+    const [apps, agents, jurors, flowHook, deployHook, sideBySide, workspace, agentJobs, workspaces] = await Promise.all([
       this.appReads(rows, call), this.agents(rows, list!, call),
       revFound ? jurorsItem(rev.id, call) : jurorsNotChecked('Rev was not found on the factory.'),
+      flowHookItem && !flow.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === flow.id) ? flowHookItem(flow.id!, call) : undefined,
       !thanos.ambiguous && rows.some((x) => String(x.id ?? x.agentId ?? '') === thanos.id) ? deployHookItem(thanos.id, call) : undefined,
       this.sideBySide(rows, call),
       this.workspace(rows, call, repos),
@@ -238,7 +241,7 @@ export class FactoryReadiness {
     const routes = rec(policy?.body).routes;
     const notYet = chatNotYetText(Array.isArray(routes) ? routes.map(String) : []);
     return {
-      agents, finley: this.finley(rows), githubApps: this.githubApps(apps, org), jurors, work: { ...work, detail: agentWorkDetail(codyBuilds) }, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(agentJobs ? { agentJobs } : {}), ...(sideBySide ? { sideBySide } : {}),
+      agents, finley: this.finley(rows), githubApps: this.githubApps(apps, org), jurors, work: { ...work, detail: agentWorkDetail(codyBuilds) }, ...(workspace ? { workspace } : {}), ...(deployHook ? { deployHook } : {}), ...(flowHook ? { flowHook } : {}), ...(agentJobs ? { agentJobs } : {}), ...(sideBySide ? { sideBySide } : {}),
       ...(notYet ? { chat: { id: 'chat', label: 'Chat with the fleet', state: 'not-ready' as const, detail: `Not ready: ${notYet}. Your team's choice is kept, and nothing has to be done.` } } : {}),
       githubOrg: org ? this.orgAccess(apps, org) : orgAccessNotChecked('', ''),
     };

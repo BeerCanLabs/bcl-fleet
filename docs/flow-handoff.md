@@ -113,7 +113,7 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 - **Slow checks.** GitHub's check events do not reach Flo on a factory. After 15 minutes the tool answers `again`, and Flo calls it once more in the same
   run. When they still run after that, the agent who can look at them is woken.
 - **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
-  Asked again within 30 minutes, it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
+  Asked again within an hour (Thanos: 30 minutes, Cody: two hours), it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
   The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
 - **An approved map that Rev sends back** cannot be changed in its pull request. The team has a changed map drawn and approves that one, or someone who may
   write to the repo merges the pull request.
@@ -158,14 +158,48 @@ merge gate decides as always. This happens at most three times in a day for a pu
 
 **A repair by Cody** has a pull request of its own. He reports it like any story, and Flo's tool finds it by the issue it closes, also when he did not. When `flow_ops_merge` merges it, its answer has `next`: Flo goes on with the epic that waited.
 
-**Lost wakes.** A wake that was not answered counts as lost after 30 minutes (Cody: two hours, because his repair is reviewed and merged first). Any wake
-or go after that starts the checks again, or wakes that agent once more, with no decision by a person. What is missing is something that wakes Flo by itself when
-an agent's run ends without waking her. The skills cannot do this with what they may do today, and turn on no schedule. One of these would close it:
+**Lost wakes.** A wake that was not answered counts as lost after an hour, because Rev and Archie can work that long (Thanos: 30 minutes; Cody: two hours, because his repair is reviewed and merged first). Any wake
+or go after that starts the checks again, or wakes that agent once more, with no decision by a person.
 
-- the factory wakes an agent once at a given time, or tells the agent that sent a wake that the run it started has ended (it does this for helper runs only); or
-- Flo gets a webhook trigger with its own signing secret, as Thanos has for failed deploys, and the portal or GitHub calls it.
+When an agent's run ends, crashes or is lost without waking Flo, **the portal wakes her again by itself**. At the end of each run check
+(section 7) it looks at every approved map that counts now and for which a person told Flo to go:
 
-Until then the portal's alert for stuck work (section 7) covers Flo's own runs only, and a team member presses the button on the map's page.
+- **When.** Nothing has happened on the map for an hour, the time `flow_next.py` gives Rev and Archie. What counts is a go, a story that starts or changes,
+  a demo's check or sign-off, Rev's review of the epic, and every call of an agent to the portal that names the map, its epic or one of its stories. While a story is being built it is `stories.check_after_minutes`,
+  when that is longer. A portal without a token to read runs, as on the factory, cannot see whether a run is still going. It goes by what happens on the map and says so.
+  It learns only that a run of Flo's is about to end, from the step that this run tells it.
+- **Never** while the portal knows that a run of Flo's for the product is live, when all demos are done, when a later map took its place, when the stored map is not the one that
+  was approved, or when only a person can go on: Flo's tool last said `tell_team` and no story is being built, or every demo that is left waits for somebody who is no agent of the fleet by name, role or id, or for a demo that does.
+- **Not after a week.** When nothing has happened on a map for 7 days, also before an upgrade, the portal wakes nobody for it. Its page has the go button.
+- **How often.** Three times without progress, after one hour, then two, then four. Then it stops. The map's page says what stands still, since when and
+  what the person can do, and has the go button. Progress, or a person's go, starts the count anew. Progress is what changed the work: a call by
+  an agent only shows that somebody is there. One map is woken for at each check, also when no answer comes. A map or a product that cannot be read is logged and left out, and the others have their turn.
+- **What Flo gets** is what a go sends, with `go.again: true`. `go.by` is who told her to go. She calls `flow_ops_next_step`, which finds the step. The tool also tells the portal
+  the step it found (`POST /api/products/:id/map-steps/:map`), so that the portal knows when a person decides. With older flow-ops the portal knows only what the demos say.
+- **Restart and two portals.** Each wake is written to `lost-work.json` in the data folder, under a lock, before it is sent. When no answer comes, the same
+  call with the same delivery id is sent again, and the factory starts one run for it. A refusal (paused, no budget) is no wake: it is shown on the map's page and tried again after an hour,
+  and every six hours after three refusals. The factory answers 401 also in a short fault, so only refusals over an hour or more make fleet setup and the page say that it has to be
+  set up again. The portal still goes on trying.
+- **A slow start.** The factory answers when the run has started, which can take longer than the portal waits. The same call then gets `duplicate: true`, without a run id until there is one.
+  That is no answer yet. A call the factory has, but whose run it does not name until the next wake is due, counts as a wake, and the next one is a new call.
+- **No answer for an hour** (`408`, `429`, `5xx` or none). The map's page says so and has the go button. The portal goes on with the same call.
+- **When Flo said `tell_team` while a story is being built**, the portal goes on waking her, and the map's page shows what she said and has the go button.
+- **When the portal cannot wake her**, or has no secret, the page of a map on which nothing has happened for an hour says so and has the go button, also when a story has begun.
+- **A person's go during a wake.** A wake without an answer is finished first, and its run is recorded as the map's run. The go then finds it and starts no second one.
+  When the factory still does not say whether she started, the go is answered `409 flow_starting`: look again in a moment. After an hour without an answer a go starts her.
+
+**Who may.** Nobody is signed in then, so the portal calls Flo's webhook on the factory (`POST /api/v1/hooks/<flo>`), signed with a secret of its own
+(`FLOW_HOOK_SECRET`). The authority for the work is the approval and the go that are recorded; the call carries no person's rights, and the portal checks
+again that both are there. The factory runs her as its webhook, so her own policy and budget hold. The secret can start Flo and do nothing else. A call that is sent twice starts
+one run. A forged one is refused, and an old one that got through would only make her look at an approved map again: her tool reads the map and its approval
+from the portal, not from the call.
+
+**Setup.** `factory fleet install` or `upgrade` gives Flo the webhook ([install-path.md](it/install-path.md), "Flo's hook"). The portal makes the secret, stores it on the factory
+with the rights of a signed-in person who may, and keeps its copy in `flow-hook.json` in the data folder, readable only by the portal. It does so when such a person saves a product or tells Flo to go,
+or presses **Let the portal wake Flo when work stands still** in fleet setup. A secret that the factory no longer accepts is made anew in the same way.
+Until it is set up, a lost wake waits for a person who presses the button, and fleet setup says so in "Lost work is picked up by itself".
+
+Code: `portal/src/fleet/lost-work.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
 
 ## Design
 
@@ -319,13 +353,14 @@ someone raises an alert once.
 
 `portal/src/fleet/run-reconciler.ts` checks every unfinished run: each product's Flo run, each
 locked map's Flo run, each Archie run from a PRD, and each Archie run from comments. It checks when the portal starts and
-then every 90 seconds, counted from the end of the last check. It only reads from the factory. The portal
+then every 90 seconds, counted from the end of the last check. It only reads runs from the factory; its one other
+call is the wake for lost work ("Lost wakes" above). The portal
 starts it when it begins to listen and stops it when it closes. Open starts (section 6) are kept across a portal
 restart, and the owner may go again after a `lost` run.
 
 | Setting | Meaning |
 |---|---|
-| `PORTAL_RUN_CHECK_SECONDS` | Seconds between checks. Default 90. `0` turns the checks off. |
+| `PORTAL_RUN_CHECK_SECONDS` | Seconds between checks. Default 90. `0` turns the checks off, and with them the wakes for lost work. |
 | `PORTAL_RUN_LIMIT_MINUTES` | Changes to the limits below, for example `WORKING=720,BLOCKED_FOR_HUMAN=60`. |
 | `PORTAL_FACTORY_SERVICE_TOKEN_FILE` | File holding a factory token the portal reads runs with. Read again each time, so it can be replaced while the portal runs. |
 | `PORTAL_FACTORY_SERVICE_TOKEN` | The same token as a value, when there is no file. |

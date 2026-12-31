@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+import fleet_portal
 import flow_checks
 import flow_next
 import flow_ops
@@ -29,7 +30,7 @@ class NextTest(unittest.TestCase):
     def test_an_agent_is_woken_again_only_after_a_while_and_three_times_a_day(self):
         now, e = 1_000_000.0, flow_next._Epic(REPO, IDS, False, None)
         ago = lambda *minutes: [now - 60 * m for m in minutes]  # noqa: E731
-        for said, again, want in (([], False, "wake"), (ago(5), False, "wait"), (ago(5), True, "wake"), (ago(31), False, "wake"), (ago(90, 60, 31), False, "tell_team"), (ago(90, 60, 31), True, "tell_team"), (ago(3000, 2900, 2800), False, "wake")):
+        for said, again, want in (([], False, "wake"), (ago(5), False, "wait"), (ago(5), True, "wake"), (ago(59), False, "wait"), (ago(61), False, "wake"), (ago(190, 120, 61), False, "tell_team"), (ago(190, 120, 61), True, "tell_team"), (ago(3000, 2900, 2800), False, "wake")):
             e.again, wrote = again, []
             with mock.patch.object(e, "_said", side_effect=lambda on, step, key: [] if step.endswith("-stuck") else said), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_now", return_value=now):
                 with self.assertRaises(flow_next._Stop) as got:
@@ -86,6 +87,14 @@ class NextTest(unittest.TestCase):
         with self.assertRaises(GateReadError) as got:
             go(mine)
         self.assertEqual(got.exception.error, "commit_refused")
+
+    def test_the_portal_is_told_the_step_and_a_portal_that_cannot_be_told_changes_nothing(self):
+        def walk(e, epic, merge):
+            e.stop("map_checks", do, "Because.")
+        for do, answer, posts in (("wait", (200, {}), 1), ("tell_team", (404, {}), 1), ("wake", fleet_portal.PortalError("addon_action_not_granted", "no"), 1), ("again", (200, {}), 0)):
+            with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", side_effect=[answer]) as call:
+                self.assertEqual(flow_next.next_step(None, REPO, IDS["product"], IDS["map"], EPIC)["do"], do)
+            self.assertEqual(call.call_args_list, [mock.call("POST", "/api/products/widget-shop/map-steps/epic-104", {"step": "map_checks", "do": do, "why": "Because."})] * posts)
 
     def test_who_solves_a_check(self):
         for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):
