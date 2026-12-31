@@ -677,6 +677,19 @@ withWorld('the company\'s rule about who may create repos holds here too', { off
   assert.deepEqual([w.wakes.length, w.asked('/repo-setup/start').length], [0, 0]);
 });
 
+withWorld('a fleet admin on the product\'s team may create the repo by call as well as on the page', { offers: true, who: 'fleet-admins', isAdmin: true }, async (w) => {
+  await w.save();
+  assert.equal((await w.page()).status, 200);
+  const step = await w.send('pat', 'GET', '/portal-api/products/widget-shop/github');
+  assert.equal(step.status, 200, step.text);
+  const left = await w.send('pat', 'GET', '/api/products/widget-shop/enablement');
+  assert.equal(left.status, 200, left.text);
+  assert.doesNotMatch(left.text, /only fleet admins create product repos/);
+  const flo = await w.send('pat', 'POST', '/portal-api/products/widget-shop/github', JSON.stringify({ action: 'flo' }));
+  assert.ok(flo.status < 300, `${flo.status} ${flo.text}`);
+  assert.equal(w.wakes.length, 1);
+});
+
 for (const [name, change] of [
   ['another site', (u: URL) => { u.hostname = 'github.example'; }], ['another page', (u: URL) => { u.pathname = '/login'; }],
   ['another return address', (u: URL) => { u.searchParams.set('redirect_uri', 'https://else.test/'); }], ['a scope', (u: URL) => { u.searchParams.set('scope', 'repo'); }],

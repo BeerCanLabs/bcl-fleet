@@ -2103,7 +2103,8 @@ export function createPortal(deps: PortalDeps) {
         if (plan && !plan.ready) return { status: 409, problem: 'Fleet configuration is not complete, so no repo can be created yet. A fleet admin completes it.' };
         const all = plan?.ready ? [plan.repo] : [...(p.mainRepo ? [p.mainRepo] : []), ...p.repos, ...(p.reposToProve ?? []).filter((r) => !sameRepo(r, p.mainRepo))];
         if (!all.length) return { status: 409, problem: 'This product has no repo yet.' };
-        const refusal = plan ? repoCreationRefusal(settings, admin) : '';
+        // `admin` is false for a product's own member on a call (asksAdmin), so a fleet admin on the team is asked about here.
+        const refusal = plan ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
         if (refusal) return { status: 403, problem: refusal };
         const taken: string[] = [];
         for (const repo of all) {
