@@ -288,7 +288,8 @@ function teamCard(p: Product, mayChange: boolean): string {
 }
 
 /** The steps of the list of what is left (setup/steps.ts), with what to do now. */
-function stepsPart(p: Product, steps: Step[]): string {
+function stepsPart(p: Product, steps: Step[] | null): string {
+  if (!steps) return '<div class="card" id="steps"><h2>What is left</h2><p>The factory has not answered yet, so this can\'t be shown now. Reload the page in a moment.</p></div>';
   if (!steps.length) return '';
   const done = steps.filter((s) => s.state === 'done').length;
   const here = `/ui/products/${encodeURIComponent(p.productId)}`;
@@ -318,7 +319,7 @@ export function productPage(opts: {
   /** Where one GitHub sign-in connects the repos that the product still waits for. */
   connectUrl?: string;
   /** What is left before the work goes on by itself. */
-  steps?: Step[];
+  steps?: Step[] | null;
   /** This person may add people to the product's team and take them off. */
   mayChangeTeam?: boolean;
 }): string {
@@ -340,7 +341,7 @@ export function productPage(opts: {
       <h1>${escapeHtml(opts.product.name)}</h1>
       <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD to open a session with Archie. Planning starts here, with Archie.'}</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
-      ${stepsPart(opts.product, opts.steps ?? [])}
+      ${stepsPart(opts.product, opts.steps === undefined ? [] : opts.steps)}
       ${repoNotice(opts.product, opts.repoSetup, opts.connectUrl)}
       ${opts.repoSetup && (opts.product.repos.length || opts.product.reposToProve?.length) ? `<p class="repo-apps"><a href="${escapeHtml(repoSetupPath(opts.product.productId))}">The fleet's GitHub Apps on this product's repo${opts.product.repos.length + (opts.product.reposToProve?.length ?? 0) > 1 ? 's' : ''}</a></p>` : ''}
       ${teamNotice(opts.product)}

@@ -90,6 +90,8 @@ import {
   sessionLimitsFromEnv,
 } from './session.ts';
 import { AI_ACCESS_MS, AI_PAGE_PATH, AiAccessDesk, aiTokenOf, cleanCode, type AiAccess } from './ai-access.ts';
+import { MCP_PATH, answerMcp } from './mcp.ts';
+import { OPENAPI_PATH, openApi } from './openapi.ts';
 import { AiRecords } from './ai-records.ts';
 import { fleetSteps, productSteps, type Step } from './setup/steps.ts';
 import { FleetModels } from './setup/fleet-models.ts';
@@ -1839,7 +1841,7 @@ export function createPortal(deps: PortalDeps) {
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
       if (agent && params.product) await heard(params.product, { map: params.map, epics: [Number(params.epic)] });
       if (caller?.kind === 'agent' && factoryCosts && params.product && await deps.registry.get(params.product)) await factoryCosts.seen(caller.run, params.product);
-      if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public') {
+      if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public' && rule.path !== MCP_PATH) {
         // Read here, so that the handler sees the same call without the AI's word that it was told to.
         const text = await rawBody(req);
         const { toldByPerson, ...rest } = (text ? parseJsonBody(text) : {}) as Record<string, unknown>;
@@ -2163,6 +2165,16 @@ export function createPortal(deps: PortalDeps) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const f = await fleetFor();
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
+      }
+      if (url.pathname === OPENAPI_PATH) return send(res, 200, openApi(portalAddress(req)));
+      if (url.pathname === MCP_PATH) {
+        if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed', errors: ['Send each MCP message with POST.'] }, { allow: 'POST' });
+        // Only with an AI's own token: a tool's call is recorded as that AI's.
+        if (!ai || !aiToken) return send(res, 403, { error: 'ai_sign_in_needed', errors: ['These tools are for an AI that signed in for a person. Start with POST /api/ai/sign-in.'] });
+        const answer = await answerMcp(req, aiToken, basePath, await jsonBody(req) as Record<string, unknown>);
+        if (answer.body) return send(res, answer.status, answer.body);
+        res.writeHead(answer.status);
+        return res.end();
       }
       // What is left, for the person and for their AI (docs/whats-left.md). The portal's pages show the same steps.
       if (url.pathname === '/api/setup/status' && session) return send(res, 200, { steps: await stepsOfFleet(session, await readinessFor(settings, session)) });
@@ -3308,7 +3320,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             principal: session.principal,
             isAdmin: admin,
             product: fresh,
-            steps: await stepsOfProduct(session, fresh),
+            steps: await onPage<Step[] | null>(stepsOfProduct(session, fresh), null),
             draft: drafts.current(product.productId),
             archieRun: archieRuns.latestForProduct(product.productId),
             factoryArchie: Boolean(archieRunner),
@@ -3750,6 +3762,23 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, approval);
       }
 
+      // The maps as an AI has to show them to its person before they decide: what counts now, and all of it.
+      if (parts[3] === 'maps' && parts.length <= 5 && req.method === 'GET' && session) {
+        await onPage(Promise.all([
+          refreshProductArchieRuns(id, session, product.name), ...(parts[4] ? [refreshMapArchieRevisions(id, parts[4], session, true)] : []),
+        ]).then(() => {}), undefined);
+        const shown = (m: NonNullable<ReturnType<typeof resolveProductMap>>) => {
+          const lock = locks.get(id, m.mapId);
+          // The initiative has no revisions and is not approved.
+          const revision = m.map.kind === 'epic-map' ? lock?.revision ?? revisions.current(id, m.mapId, m.data).revision : null;
+          return { id: m.mapId, title: m.map.title, kind: m.map.kind, revision, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
+        };
+        if (!parts[4]) return send(res, 200, { productId: id, maps: listProductMaps(id, drafts).map(shown) });
+        const found = resolveProductMap({ productId: id, mapId: parts[4], drafts });
+        if (!found) return send(res, 404, { error: 'map_not_found' });
+        const view = shown(found);
+        return send(res, 200, { productId: id, ...view, map: view.revision === null ? found.data : revisions.get(id, found.mapId, view.revision, found.data).data });
+      }
       if (parts[3] === 'maps' && parts[5] === 'comments' && parts.length === 6) {
         if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
         const actor = session.principal;

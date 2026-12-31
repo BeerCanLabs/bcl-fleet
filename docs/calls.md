@@ -1,0 +1,26 @@
+# Every call of the portal
+
+Everything a person can do on a page of the portal has a call, except what only a person may do. An AI finds the calls in two
+places, both for someone who is signed in:
+
+- `GET /api/openapi.json`: an OpenAPI 3.1 document.
+- `POST /api/mcp`: the same calls as MCP tools, over streamable HTTP. It needs the token of an AI that signed in for a person
+  ([portal-sign-in.md](portal-sign-in.md), "Your AI signs in as you"), in `X-Portal-Agent-Token`; a person's cookie does not work
+  here. Each POST has one JSON answer. There are no sessions and no streams, so GET answers 405.
+
+**One source.** Both are made from the access table in `portal/src/access-policy.ts`, which every request is checked against.
+An address that is not in the table is in neither. `portal/src/calls.ts` adds what a call does and its fields, and lists every
+page action with its call, or why it is for the person only. `portal/test/calls.test.ts` fails when an address has no words,
+when words are left over, when a form or button in a page is not in the list, or when an action has no call.
+
+**A tool is the call.** An MCP tool sends its call to the portal itself with the AI's own token. The rights, the rule that a
+person has to tell their AI to approve, and the record are those of the call. Both messages count for fair use.
+
+**What is not in them.** Pages, the health check, sign-in pages, and the addresses only the fleet's own agents may use.
+
+`x-ai` says what an AI may do with a call: `may`, or `when told`, which needs `toldByPerson` in the body. A person in a
+browser never sends `toldByPerson`, so the document does not mark it as required; the MCP tools do.
+
+**Maps as JSON.** `GET /api/products/<id>/maps` lists a product's maps, with the revision that counts, who approved it and whether
+Flo was told to go. `GET /api/products/<id>/maps/<map>` has all of a map in that revision, so an AI can show it before the
+person decides.

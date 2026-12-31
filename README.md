@@ -9,6 +9,8 @@ factory along.
 **GA intent:** what "GA" means for the fleet, the GA acceptance test, and where the fleet stands today are in
 [`docs/ga.md`](docs/ga.md).
 
+**Are you an AI?** [`AGENTS.md`](AGENTS.md) says how to sign in for your person, see what is left, and do it.
+
 ## What the fleet is for
 
 The aim of the fleet is to make sure that what gets built matches the intent. The fleet doesn't hold work back

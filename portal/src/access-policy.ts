@@ -114,6 +114,10 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/ai/end', access: 'session' },
   { methods: 'GET', path: '/api/ai/approvals', access: 'session' },
 
+  // Every call below as one document, and as MCP tools (docs/calls.md). A tool's own call is checked here again.
+  { methods: 'GET', path: '/api/openapi.json', access: 'session' },
+  { methods: '*', path: '/api/mcp', access: 'session', ai: 'may' },
+
   // Fleet.
   { methods: 'GET', path: '/api/fleet', access: 'session' },
   { methods: 'GET', path: '/api/setup-context', access: 'session' },
