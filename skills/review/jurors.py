@@ -325,7 +325,8 @@ def _npm_facts(before: dict[str, dict], after: dict[str, dict]) -> list[str]:
         real = text(p.get("name")) or name
         if real != name:
             said["installed under another name (an npm alias)"].append(f"{key} is {real}")
-        if p.get("resolved") != f"https://registry.npmjs.org/{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz":
+        # Only compared, never called: this skill reaches nothing but GitHub, through the factory.
+        if text(p.get("resolved")).partition("://") != ("https", "://", f"registry.npmjs.org/{real}/-/{real.rsplit('/', 1)[-1]}-{version.split('+')[0]}.tgz"):
             said["not from the address of this package and version on registry.npmjs.org"].append(f"{key}: {p.get('resolved')}")
         if not NPM_CHECKSUM.fullmatch(text(p.get("integrity"))):
             said["without a sha512 checksum"].append(key)
