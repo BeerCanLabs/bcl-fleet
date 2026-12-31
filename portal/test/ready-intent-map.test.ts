@@ -344,14 +344,14 @@ test('Flo\'s own tool gets the same answer: Ready with the approved map from the
   } finally { p.close(); }
 });
 
-// ---- Archie's own tool (skills/plan-ops, plan_ops_save_story): it makes a story only for the approved map.
+// ---- Archie's own tool (skills/plan-ops, plan_ops_save_stories): it makes a story only for the approved map.
 
 const ARCHIE = `
 import json, sys, urllib.request, urllib.error
 given = json.load(sys.stdin)
 sys.path.insert(0, given["skill"])
 from unittest import mock
-import fleet_portal, plan_ops
+import fleet_portal, issue_docs, plan_ops
 from tests.fake_hub import ARCHIE, REPO, EPIC, Hub, call
 def portal(method, path, body=None):
     req = urllib.request.Request(given["base"] + path, method=method, headers={"Authorization": "Bearer " + given["token"]})
@@ -361,10 +361,11 @@ def portal(method, path, body=None):
     except urllib.error.HTTPError as err:
         return err.code, json.loads(err.read())
 hub = Hub(ARCHIE)
+hub.issues[EPIC]["body"] = given["epic"]
 hub.files["docs/epic-maps/epic-%d.json" % EPIC] = given["map"]
 with mock.patch.object(fleet_portal, "call", portal):
-    out = call(hub, plan_ops.tools, "plan_ops_save_story", repo=REPO, epic=EPIC, key="k", title="T", text="x", product_id="widget-shop", map=given["id"])
-print(json.dumps(out))
+    out = call(hub, plan_ops.tools, "plan_ops_save_stories", repo=REPO, epic=EPIC, stories=[{**issue_docs.STORY_EXAMPLE[0], "key": "d1"}], product_id="widget-shop", map=given["id"])
+print(json.dumps({**out, "number": out["stories"][0]["number"]} if out["ok"] else out))
 `;
 
 function archieAsks(p: { base: string; archieToken: string }, map: string, id = 'epic-104'): Promise<{ number?: number; error?: string; reason?: string }> {
@@ -373,7 +374,7 @@ function archieAsks(p: { base: string; archieToken: string }, map: string, id = 
     let said = '', wrong = '';
     child.stdout.setEncoding('utf8').on('data', (d: string) => { said += d; });
     child.stderr.setEncoding('utf8').on('data', (d: string) => { wrong += d; });
-    child.stdin.end(JSON.stringify({ skill: fileURLToPath(new URL('../../skills/plan-ops', import.meta.url)), base: p.base, token: p.archieToken, map, id }));
+    child.stdin.end(JSON.stringify({ skill: fileURLToPath(new URL('../../skills/plan-ops', import.meta.url)), base: p.base, token: p.archieToken, map, id, epic: epicMd }));
     child.on('close', () => { if (said) done(JSON.parse(said)); else fail(new Error(wrong)); });
   });
 }

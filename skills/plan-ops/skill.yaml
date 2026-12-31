@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; plan_ops.py serves it to the agent.
 spec: 1
 id: plan-ops
-version: 0.2.7
+version: 0.3.0
 name: Plan Ops
 description: "Archie's work on GitHub: read a PRD, write epics and stories, hand an epic map over to Flo."
 language: python
