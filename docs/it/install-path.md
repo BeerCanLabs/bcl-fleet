@@ -727,21 +727,21 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write. While she sets up a repo, also administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write, administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
 | Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
 
-**Flo's app and Administration (write).** Administration would let Flo change the rules that stop an agent from merging its
-own work, so she holds it only while she sets up a repo.
+**Flo's app and Administration (write).** It is one of Flo's normal permissions and her app keeps it (the owner's decision,
+2026-12-31). An organization owner accepts it once, with the app's other permissions. With it Flo creates a new product's
+repo, sets its topics and protects its default branch. It also allows changing a repo's settings and the rules that stop an
+agent from merging its own work. How a new repo gets the agents is in [github-repo-setup.md](../github-repo-setup.md).
 
-- **On a factory**, Flo's token has every permission her app has, so the right lasts as long as the app holds it, and only
-  a person can take it away. A new app starts with it. Once the repo is set up, the person who manages the app removes
-  it on GitHub under **Permissions & events**; nobody has to accept a removal. Before the next brand-new product, that person adds it again and
-  an owner of the organization accepts. The run that set up the repo, the installer's `status` and the portal's
-  GitHub Apps step say so for as long as the app holds it. Without it everything else works, and creating a repo stops with a plain reason.
+- **On a factory**, Flo's token has every permission her app has. An app without Administration is reported by the
+  installer's `status` and the portal's GitHub Apps step like any missing permission, and creating a repo stops with a
+  plain reason. Everything else works.
 - **On any other harness**, `access/` gives it only to the token that creates a repo, ends that token right after, and
   refuses it for every token of a product's repo.
 

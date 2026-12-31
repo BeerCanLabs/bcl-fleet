@@ -81,7 +81,7 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   organization permissions and not the "Repository administration" permission. The minimum permissions of
   Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
   repository admin can normally install them. Flo's minimum includes Organization
-  projects (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
+  projects (write) and Administration (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
   manager rights can create it, but only an organization owner can install it (next items).
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
@@ -94,8 +94,8 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
   organization member with GitHub App manager rights can create it, but only an organization owner can install
   it: the manager sees **Request** instead of Install, and the owner approves the request. GitHub also does not
   let the app's permissions be raised later without an organization owner accepting them, so create Flo's app
-  with these permissions from the start (Administration can be removed once the repo is set up,
-  [install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line up an organization owner before setup. After that, a repository admin can add their repo unless the organization turned that off.
+  with these permissions from the start ([install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line
+  up an organization owner for that one time. After that, a repository admin can add their repo unless the organization turned that off.
   Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
   organization owner to approve.

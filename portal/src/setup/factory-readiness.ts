@@ -20,7 +20,7 @@ import { permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { agentWorkDetail, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
-import { HOW_TO_ADD_PERMISSIONS, holdsSetupPermission, REMOVE_SETUP_PERMISSION, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
+import { HOW_TO_ADD_PERMISSIONS, REQUIRED_PERMISSIONS, missingPermissions } from '../github/identities.ts';
 import type { GitHubPermissions } from '../../../access/interface.ts';
 import { githubInstallUrl, githubWebOrigin } from './github-urls.ts';
 
@@ -153,12 +153,11 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const granted = installed.map((o) => permsOf(o.permissions));
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
-  const setup = holdsSetupPermission(r.role, known) ? ` ${REMOVE_SETUP_PERMISSION}.` : '';
   const owner = installed[0]!;
   const help = (h: PermissionHelp | null) => (h ? { permission: h } : {});
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.${setup}`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${setup}`, ...withLink, ...(setup ? help(permissionHelp('remove', r.name, owner, org, ['administration:write'], github)) : {}) };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
 }
 
 export class FactoryReadiness {

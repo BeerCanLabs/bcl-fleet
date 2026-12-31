@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubInstallUrl, githubWebOrigin, isGitHubManifestAction } from './github-urls.ts';
-import { REQUIRED_IDENTITIES, requiredPermissions, SETUP_PERMISSIONS } from '../github/identities.ts';
+import { REQUIRED_IDENTITIES, requiredPermissions } from '../github/identities.ts';
 
 export const GITHUB_APP_START_PATH = '/ui/setup/github-app/start';
 export const GITHUB_APP_CALLBACK_PATH = '/ui/setup/github-app/callback';
@@ -67,9 +67,9 @@ export class GitHubAppSetup {
     const who = await this.readiness.agentIdFor(session, role);
     if ('problem' in who) return { kind: 'problem', status: 409, message: who.problem };
     const { id, name } = who;
-    // Each agent's minimum permissions (the same ones readiness checks), and Flo's for setup, go with the start; a factory that knows the
+    // Each agent's minimum permissions (the same ones readiness checks) go with the start; a factory that knows the
     // field builds the manifest with exactly these (metadata:read added), an older one ignores it.
-    const permissions = (REQUIRED_IDENTITIES as readonly string[]).includes(role) ? { ...requiredPermissions(role as never), ...SETUP_PERMISSIONS[role] } : undefined;
+    const permissions = (REQUIRED_IDENTITIES as readonly string[]).includes(role) ? requiredPermissions(role as never) : undefined;
     const res = await this.readiness.post(session, `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/start`, { org, ...(permissions ? { permissions } : {}) });
     if (!res) return { kind: 'problem', status: 502, message: `The factory did not answer, so ${name}'s GitHub App was not started. Try again in a moment.` };
     const b = rec(res.body);
