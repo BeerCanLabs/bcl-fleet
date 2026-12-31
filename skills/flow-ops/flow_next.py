@@ -37,7 +37,7 @@ LONGER = {"cody": 2 * 3600, "rev": 3600, "archie": 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
 #: The team's answer to a blocker in the approved map. Rev reads it by the same rule (epic_round.py).
-MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays\b", re.I | re.M)
+MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays( as it is)?[\"'*”]*\s*([.,;:!]|$)", re.I | re.M)
 GO_AGAIN = "on the map's page in the Product Portal, press Tell Flo to go"
 NO_CHECKS = "(no checks reported)"
 #: Reasons of the merge gate that Rev can settle with a round.
@@ -492,11 +492,13 @@ def _reports(e: _Epic) -> tuple[list[tuple[dict, str]], dict]:
     for post in sorted(read_all(f"/repos/{e.repo}/issues/{e.number}/comments"), key=lambda c: text(c.get("created_at"))):
         user, said = rec(post.get("user")), text(post.get("body"))
         who = text(user.get("login"))
+        if user.get("type") == "Bot" and read_marker(said, epic_maps.SHOWN):
+            e.stays = False  # another map needs another answer
         if same_login(who, reviewer):
             found = parse_epic_verdict(said)
             if found and found["epic"] == e.number:
                 reports.append((found, text(post.get("html_url"))))
-                e.answered = e.stays = False
+                e.answered, e.stays = False, e.stays and found["outcome"] == "review_error"
                 if found["outcome"] in ("send_back", "needs_human"):
                     events.append({"kind": "review", "id": f"{found['text_sha256']}:{found.get('round')}"})
                 elif found["outcome"] == "review_error" and found.get("jurors"):
@@ -526,16 +528,16 @@ def _review(e: _Epic, said: str) -> None:
     if outcome == "needs_human" and (e.answered or unasked):
         outcome = ""  # Rev judges this text again
     if outcome == "needs_human":
-        e.tell("epic_needs_a_person", epic, sha[:32], f"Rev's review of this epic needs a decision ({url}). Answer in a comment on the epic; then have Archie change the text, or, {GO_AGAIN}, and Rev looks at it again.")
+        e.tell("epic_needs_a_person", epic, digest(f"{sha} {url}")[:32], f"Rev's review of this epic needs a decision ({url}). Answer in a comment on the epic; then have Archie change the text, or, {GO_AGAIN}, and Rev looks at it again.")
     if outcome == "send_back" and (unasked or carry.get("sections") and carry.get("map_sha256") != digest((epic_maps.map_file(e.repo, epic, epic_maps.default_branch(e.repo)) or ("", ""))[1])):
         outcome = ""  # Rev did not know that the map is approved, or it is another map now: he looks again before anyone changes the text
     if outcome == "send_back":
         found = [{"section": text(k.get("section")) or text(k.get("file")), "finding": one_line(text(k.get("finding")))[:400]} for k in records(rec(last.get("carry")).get("kept")) or records(last.get("kept"))][:15]
-        in_map = [f for f in found if f["section"] in ("Epic map", "Status") or f["section"].startswith("Signatures")] if carry.get("map_approved") is True else []
+        in_map = [f for f in found if f["section"] in ("Epic map", "Status") or f["section"].startswith("Signatures (")] if carry.get("map_approved") is True else []
         if in_map and e.stays:
             outcome = ""  # the team answered, so nothing in the map holds the epic any more, and Rev counts again
         elif in_map and len(in_map) == len(found):
-            e.tell("epic_map_sent_back", epic, sha[:32], f"Rev holds this epic for something in its map ({url}), and what the team approved is locked. Either Rev is right: ask Archie for a changed map in the Product Portal and approve it there. Or the map is fine: write \"the map stays\" in a comment on the epic. Then, {GO_AGAIN}."
+            e.tell("epic_map_sent_back", epic, digest(f"{sha} {url}")[:32], f"Rev holds this epic for something in its map ({url}), and what the team approved is locked. Either Rev is right: ask Archie for a changed map in the Product Portal and approve it there. Or the map is fine: write \"the map stays\" in a comment on the epic. Then, {GO_AGAIN}."
                    + "".join(f"\n- {f['finding']}" for f in found), findings=[f["finding"] for f in found])
         if outcome:
             e.wake("epic_sent_back", "archie", epic, sha, f"Rev sent the text of epic #{epic} back with {len(found)} findings ({url}).",

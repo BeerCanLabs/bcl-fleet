@@ -22,7 +22,7 @@ from round_tally import late_hints
 
 VERDICTS = ("pass_to_approval", "send_back", "needs_human")
 #: A person's answer to a blocker in the approved map, as Flo asks for it. A quoted line is Flo's own.
-MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays\b", re.I | re.M)
+MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays( as it is)?[\"'*”]*\s*([.,;:!]|$)", re.I | re.M)
 
 
 def _hashes(said: str) -> dict:
@@ -65,7 +65,8 @@ def _stays(repo: str, epic: int, reviewer: str) -> bool:
     said = False
     for c in sorted(map(rec, read_all(f"/repos/{repo}/issues/{epic}/comments")), key=lambda c: text(c.get("created_at"))):
         user, body = rec(c.get("user")), text(c.get("body"))
-        if same_login(text(user.get("login")), reviewer) and parse_epic_verdict(body):
+        # Another map needs another answer. A round that failed gave no verdict, so the answer still stands.
+        if user.get("type") == "Bot" and read_marker(body, "fleet-epic-map-shown") or same_login(text(user.get("login")), reviewer) and rec(parse_epic_verdict(body)).get("outcome") in VERDICTS:
             said = False
         elif MAP_STAYS.search(body) and user.get("type") == "User" and not c.get("performed_via_github_app") and "<!-- fleet-" not in body:
             said = said or may_write(repo, text(user.get("login")))

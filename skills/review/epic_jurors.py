@@ -36,7 +36,7 @@ MAP_STAYS = "The team was asked about what a juror found in the map, and decided
 
 def locked(section) -> bool:
     """Whether nobody can change this section by writing: the map the team approved, and what plan_ops_save_epic writes by itself."""
-    return isinstance(section, str) and (section in ("Epic map", "Status") or section.startswith("Signatures"))
+    return isinstance(section, str) and (section in ("Epic map", "Status") or section == "Signatures" or section.startswith("Signatures ("))
 
 
 def is_note(finding: dict, stays: bool) -> bool:
@@ -236,10 +236,11 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
         found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(parse_findings(reply, source, None, names_of))]
-        if map_approved:
-            found = [f if not is_note(f, map_stays) else {**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"} for f in found
-                     if given["round"] == 1 or (f.get("section") or f.get("file")) in given["changed"] or not is_note(f, map_stays)]  # said again about what did not change, a note is no news
-        return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
+        # What is only written down needs no scope: said again about what did not change, it makes no round fail.
+        notes = [{**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"} for f in found if map_approved and is_note(f, map_stays)]
+        rest = [f for f in found if not (map_approved and is_note(f, map_stays))]
+        kept, late = read_scoped(rest, given["round"], rows, given["previous_kept"], look_again is not None, seen)
+        return [*kept, *notes], late
 
     def join(answers: list):
         if voting:

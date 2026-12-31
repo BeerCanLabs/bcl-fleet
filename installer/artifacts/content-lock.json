@@ -215,9 +215,9 @@
     "review@0.9.8": "sha256:454c8d790e0b7279a8d3ad6a3a0d15a02ac2190469644089160dc3f0a6ce0dfa",
     "rules@0.4.10": "sha256:f991ab2dbd9f0304e946e4166208218395ab13c8daae9e940e5c0ea2dc5aacd9",
     "tally@0.6.4": "sha256:53e914a214d2612c4643250ab324d3c06afb478c86ec7a53595d36abbdbbfb41",
-    "flow-ops@0.4.5": "sha256:35b0b993ce04374278c52fcb5fe4e23e05c1a8d45ff7bf61c6140c62043223cc",
+    "flow-ops@0.4.5": "sha256:02110c7d9bda25faf383d78cdaf9cec6921a004c9debf75648a98a3a1cb9626b",
     "plan-ops@0.3.2": "sha256:6da3bb8fdfb0b8c138b49e96bb57dfd66e2e97d7b712f8d63e8e92bc85f9ddfb",
-    "review@0.9.9": "sha256:a7e290dbb9f0a0a77d5aba0ac470ccb8a861d9662f09cc8d50cf31bff30a8cde",
-    "rules@0.4.11": "sha256:cfbc6e902fb39de6eba0b8671c89b8adeccb8ed60cdfaf542260e073ae30e18d"
+    "review@0.9.9": "sha256:77db421d1b95de2c692fc4c8511532eacde1d8ad583fda847cb60c11d384a6e0",
+    "rules@0.4.11": "sha256:00cae10df128c2db34ea3621ecf38a7f6180363325c6947c0632eb1c4920588e"
   }
 }

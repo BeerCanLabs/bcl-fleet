@@ -184,6 +184,33 @@ class EpicRoundTest(unittest.TestCase):
         got, factory = self.round(block)
         self.assertEqual((got["outcome"], len(factory.started)), ("pass_to_approval", 3), got)
 
+    def test_the_teams_answer_outlives_a_failed_round_and_is_for_that_map_only(self):
+        self.edit("## Scope", "## Epic map\n\nThe map.\n\n## Scope")
+        self.approve()
+        shown = {**self.answers[COMMENTS][-1], "created_at": "2026-01-31T00:01:00Z"}
+        block = juror([{"severity": "blocker", "section": "Epic map", "finding": "no demo shows it"}])
+        self.round(block)
+        start = list(self.answers[COMMENTS])
+        say = lambda words: self.answers.update({COMMENTS: [*start, {"id": 99, "user": DEV, "body": words, "created_at": "2026-02-01T00:00:30Z"}]})  # noqa: E731
+        start[-1]["created_at"] = "2026-01-31T00:00:00Z"
+        for words in ("The map stays wrong until demo two is changed.", "> the map stays"):
+            say(words)
+            self.assertTrue(self.round(block)[0]["already_reviewed"], words)
+        say("The map stays as it is")
+        self.assertEqual(self.round(lambda p, m, n: (0, "junk"))[0]["outcome"], "review_error")
+        self.assertEqual(self.round(block)[0]["outcome"], "pass_to_approval")
+        say("The map stays")
+        self.answers[COMMENTS].append({**shown, "created_at": "2026-02-02T00:00:00Z"})
+        self.assertTrue(self.round(block)[0]["already_reviewed"], "a map shown later needs its own answer")
+
+    def test_a_new_note_on_the_map_is_written_down_in_a_later_round(self):
+        self.edit("## Scope", "## Epic map\n\nThe map.\n\n## Scope")
+        self.approve()
+        self.round(juror([BUG]))
+        self.edit("Only new orders.", "Orders and returns.")
+        self.assertEqual(self.round(juror([{"severity": "bug", "section": "Epic map", "finding": "a new thought"}]))[0]["outcome"], "pass_to_approval")
+        self.assertIn("nit section Epic map — a new thought", self.answers[COMMENTS][-1]["body"])
+
     def test_a_text_that_only_moved_is_read_again(self):
         self.round(juror())
         self.answers[ISSUE] = {**self.answers[ISSUE], "body": "---\noutcome: orders ship on time\n---\n\n## Slices\n\nOne.\n\n## Scope\n\nOnly new orders.\n"}
