@@ -158,6 +158,8 @@ class NextTest(unittest.TestCase):
             "Cody's repair waits for its review": {"app": "", "repair": 9, "calls": ["", "", ""], "want": ["wake cody", "wake rev", "wait"]},
             "Cody says fixed while his repair waits": {"app": "", "repair": 9, "calls": ["", "fixed"], "want": ["wake cody", "wake rev"]},
             "Rev approved Cody's repair": {"app": "", "repair": 9, "round": {"outcome": "approve"}, "calls": ["", "fixed"], "want": ["wake cody", "call"]},
+            "Rev sent the approved map back for a note": {"calls": ["fixed", "", "", "failed", "failed", "failed"], "sent": "bug", "want": ["run", "wake rev", "wait", "wait", "wake rev", "wake rev", "tell_team"]},
+            "Rev found a blocker in it": {"calls": ["fixed"], "sent": "blocker", "want": ["run", "tell_team"]},
             "the push failed": {"lost": 1, "calls": ["fixed", "fixed"], "want": ["map_not_saved", "run", "wake rev"]},
         }.items():
             now, old, thanos = [1_000_000.0], "a" * 40, flow_next.digest("thanos 7")[:32]
@@ -190,9 +192,9 @@ class NextTest(unittest.TestCase):
 
             merge = lambda repo, n, limit: {"merged": False, **({"reason": "github_refused", "status": 405} if pull(repo, n)["head"] == old else {"reason": "no_approval"})}  # noqa: E731
             for said in given["calls"]:
-                e = flow_next._Epic(REPO, IDS, False, None, said)
+                e = flow_next._Epic(REPO, IDS, False, None, "" if said == "failed" else said, review_failed="no juror answered" if said == "failed" else "")
                 e.number = EPIC
-                with mock.patch.multiple(flow_next, read_pull=pull, _checks=checks, _now=lambda: now[0], _sleep=lambda s: now.__setitem__(0, now[0] + s), _round=lambda p, _: given.get("round", {}) if p["number"] == 9 else {}, read_settings=lambda *_: {"required_checks": [], "reviewer_login": "rev"}), \
+                with mock.patch.multiple(flow_next, read_pull=pull, _checks=checks, _now=lambda: now[0], _sleep=lambda s: now.__setitem__(0, now[0] + s), _round=lambda p, _: given.get("round", {}) if p["number"] == 9 else {"outcome": "send_back", "carry": {"kept": [{"severity": given["sent"], "finding": "x"}]}} if "sent" in given else {}, read_settings=lambda *_: {"required_checks": [], "reviewer_login": "rev"}), \
                         mock.patch.multiple(flow_checks, commit_again=commit, issue_for_cody=issue, repair_pull=lambda *_: given.get("repair", 0), facts=lambda *_: [{"name": "x", "conclusion": "failure", "app": given.get("app", "google-cloud-build")}]), \
                         mock.patch.object(e, "marks", side_effect=lambda _: list(marks)), mock.patch.object(e, "_write", side_effect=lambda on, step, key, text: marks.append((step, key, now[0]))):
                     try:

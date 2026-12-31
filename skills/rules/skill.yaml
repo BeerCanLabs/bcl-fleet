@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; rules.py serves it to the agent.
 spec: 1
 id: rules
-version: 0.4.9
+version: 0.4.10
 name: Rules
 description: "The fleet's rules, one sheet for each role, and the check of who may change a rule."
 language: python

@@ -119,7 +119,9 @@ export function parseBallot(reply: unknown, voter: string, mergedIds: string[]):
   const seen = new Set<string>();
   const votes = list.map((raw) => {
     if (!raw || typeof raw !== 'object') throw new Error('vote is not an object');
-    const o = raw as Record<string, unknown>;
+    const o = { ...(raw as Record<string, unknown>) };
+    if (o.vote == null && typeof o.keep === 'boolean') o.vote = o.keep ? 'keep' : 'drop';
+    else if (typeof o.keep === 'boolean' && o.keep !== (o.vote === 'keep')) throw new Error('vote says keep and drop');
     if (typeof o.finding_id !== 'string' || (o.vote !== 'keep' && o.vote !== 'drop')) throw new Error('vote missing finding_id or vote');
     if (!mergedIds.includes(o.finding_id)) throw new Error(`vote names unknown finding ${o.finding_id}`);
     if (seen.has(o.finding_id)) throw new Error(`ballot votes twice on ${o.finding_id}`);

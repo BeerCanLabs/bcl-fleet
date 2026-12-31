@@ -106,6 +106,11 @@ def parse_ballot(reply, merged_ids: list[str]) -> list[dict]:
         if not isinstance(raw, dict):
             raise FindingError("vote is not an object")
         fid, vote = raw.get("finding_id"), raw.get("vote")
+        if vote is None and isinstance(raw.get("keep"), bool):
+            # The other way models write it. A ballot that says both, and not the same, is refused below.
+            vote = "keep" if raw["keep"] else "drop"
+        elif isinstance(raw.get("keep"), bool) and raw["keep"] != (vote == "keep"):
+            raise FindingError("vote says keep and drop")
         if not isinstance(fid, str) or vote not in ("keep", "drop"):
             raise FindingError("vote missing finding_id or vote")
         if fid not in merged_ids:

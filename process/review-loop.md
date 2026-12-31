@@ -9,6 +9,10 @@ story that was blocked. A harness that behaves differently is wrong ([hard-rules
 Reference implementation: `portal/src/review/loop.ts`. Skill contracts: `skills/review/`, `skills/tally/`,
 `skills/open-questions/`.
 
+One pull request is different: the one with which Flo saves an intent map that the product team approved in the
+Product Portal, and nothing else. The team decided what is in that map, and it is locked. On it a `bug` counts as a
+`nit`: it is written in the report, and the work goes on. Only a `blocker` still goes back, to the product team.
+
 ## Finding classes
 <!-- rule-for: flow, rev, cody -->
 

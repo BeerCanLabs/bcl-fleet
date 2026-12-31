@@ -241,6 +241,11 @@ class RoundTest(unittest.TestCase):
         votes = {"votes": [{"finding_id": "m1", "vote": "keep"}, {"finding_id": "m2", "vote": "drop"}]}
         got, factory = run(repo(), lambda p, m, n: (0, votes), stage="vote", head_sha=HEAD, voter_list=ballot)
         self.assertEqual([(b["voter"], b["status"], b["votes"]) for b in got["ballots"]], [(f"voter-{n}", "ok", votes["votes"]) for n in (1, 2, 3)])
+        other = {"votes": [{"finding_id": "m1", "keep": True, "reason": "real"}, {"finding_id": "m2", "keep": False}]}
+        got, factory = run(repo(), lambda p, m, n: (0, other), stage="vote", head_sha=HEAD, voter_list=ballot)
+        self.assertEqual(([b["votes"] for b in got["ballots"]], len(factory.started)), ([votes["votes"]] * 3, 3), "the other way models write a vote counts as well")
+        both = {"votes": [{"finding_id": "m1", "vote": "drop", "keep": True}, {"finding_id": "m2", "vote": "drop"}]}
+        self.assertEqual({b["status"] for b in run(repo(), lambda p, m, n: (0, both), stage="vote", head_sha=HEAD, voter_list=ballot)[0]["ballots"]}, {"invalid"})
         self.assertEqual(run(repo(), nothing, stage="vote", head_sha=BEFORE, voter_list=ballot)[0]["error"], "head_moved")
 
     def long_change(self):
