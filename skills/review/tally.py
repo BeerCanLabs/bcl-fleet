@@ -102,14 +102,10 @@ def _reviews(arguments: dict, head_sha: str | None = None, names: list[str] | No
     for r in _panel(arguments.get("reviews"), "juror", JUROR, head_sha):
         status = r.get("status", "ok")
         usable = status in ("ok", "replaced")
-        said = r.get("left_out")
-        # Only what really is gone is taken from the caller, so nothing else of it gets into the report.
-        left = [f for f in said if f in gone] if isinstance(said, list) else []
-        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either, gone, left)
+        late = parse_findings(r.get("late_blockers") or [], r["juror"], files, names, either, gone)
         if any(f["severity"] != "blocker" for f in late):
             raise InputError(f"{r['juror']} lists a late blocker that is not a blocker")
-        found = parse_findings(r, r["juror"], files, names, either, gone, left) if usable else []
-        out.append({"juror": r["juror"], "status": status, "findings": found, "late_blockers": late, **_why(r, status), **({"left_out": left} if left else {})})
+        out.append({"juror": r["juror"], "status": status, "findings": parse_findings(r, r["juror"], files, names, either, gone) if usable else [], "late_blockers": late, **_why(r, status)})
     return with_unique_ids(out)
 
 
@@ -309,7 +305,6 @@ REVIEWS = {
             "status": {"type": "string", "enum": list(STATUSES)},
             "head_sha": {"type": "string"},
             "findings": {"type": "array", "items": FINDING},
-            "left_out": {"type": "array", "items": {"type": "string"}, "description": "From review_run_jurors, unchanged: the file of each nit left out because the pull request no longer changes it."},
             "why": {"type": "string", "description": "From review_run_jurors, unchanged: why a juror gave no usable answer."},
             "late_blockers": {"type": "array", "items": FINDING},
         },

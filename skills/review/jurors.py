@@ -574,12 +574,12 @@ def _plain(items: list[dict]) -> str:
     return json.dumps([{k: i[k] for k in keep if k in i} for i in items], ensure_ascii=False)
 
 
-def read_scoped(found: list[dict], round_no: int, changed: list[dict], previous_kept: list[dict], everything: bool, seen: list) -> tuple[list[dict], list[dict]]:
+def read_scoped(found: list[dict], round_no: int, changed: list[dict], previous_kept: list[dict], everything: bool, seen: list, gone: list[str] = ()) -> tuple[list[dict], list[dict]]:
     """scope_later_round, which also keeps every late blocker in `seen`: a reply that is refused, or never gets whole, named it all the
     same. With `everything` no finding is out of scope, and a blocker on what did not change is still a late one."""
-    late = scope_later_round([f for f in found if f["severity"] == "blocker"], round_no, changed, previous_kept)[1]
+    late = scope_later_round([f for f in found if f["severity"] == "blocker"], round_no, changed, previous_kept, gone)[1]
     seen += late
-    return ([f for f in found if f not in late], late) if everything else scope_later_round(found, round_no, changed, previous_kept)
+    return ([f for f in found if f not in late], late) if everything else scope_later_round(found, round_no, changed, previous_kept, gone)
 
 
 def uncounted(seen: list[dict], entries: list[dict]) -> dict:
@@ -610,8 +610,8 @@ def review_prompt(juror: str, given: dict) -> str:
         later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), "Lines changed since the previously reviewed head:",
                  fence("CHANGED LINES", "\n".join(f"{f}: {ranges(n)}" for f, n in given["changed"].items()) or "none"),
                  LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only those lines."]
-        if files_gone := [f for f in given.get("gone", []) if f != NO_FILE]:
-            later += ["The pull request no longer changes these files of previous findings. If the problem is still there, or the story now misses what that file did, report it on a changed file; "
+        if files_gone := [f for f in given.get("gone", []) if f != NO_FILE and f not in given.get("renamed", {})]:
+            later += ["The pull request no longer changes these files of previous findings. If the problem is still there, or the story now misses what that file did, report it; "
                       "otherwise do not repeat it.", fence("NO LONGER CHANGED", "\n".join(files_gone))]
         if given.get("renamed"):
             later += ["The pull request renamed these files. Name the new file in a finding.", fence("RENAMED", "\n".join(f"{old} is now {new}" for old, new in given["renamed"].items()))]
@@ -624,12 +624,11 @@ def review_prompt(juror: str, given: dict) -> str:
 
 def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
-    whole = []
-    if any(m.get("file") == NO_FILE for m in given["voter_list"]):
-        whole = [f"A finding on {NO_FILE} is about the change as a whole, such as a problem found in a file it no longer changes. Vote keep when the problem is still there or the story now misses what that file did."]
-        if given.get("part", (1, 1))[1] > 1:
-            whole += ["Every part votes on it, and one keep counts. Vote drop when this part does not show it."]
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, *whole, *_part_note(given, fence),
+    unseen = []
+    if any(m.get("file") not in given["all_files"] for m in given["voter_list"]):
+        unseen = ["Vote keep on a finding about something missing, or on a file that is not shown, unless what you see shows that it is wrong or fixed."]
+    story = [fence("STORY", given["story"])] if "story" in given else []
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, *unseen, *_part_note(given, fence), *story,
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
@@ -721,6 +720,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     given: dict = {"voter_list": ballot, "pr_body": pull["body"], "all_files": list(files)}
     about: dict = {"head_sha": pull["head"], "base": pull["base"], "prior_send_backs": attempts["failed_attempts"]}
+    if voting and any(m.get("file") not in files for m in ballot):
+        given["story"] = _story(pull["repo"], attempts["story"])  # The diff cannot show a voter what such a finding is about.
     if not voting:
         reviewer = reviewer_login(settings)
         if not reviewer:
@@ -734,9 +735,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         changed = _since(pull, last["head_sha"], files) if last else {}
         given.update(look_again=look_again, round=round_no, previous_kept=_objects(previous_kept, "previous_kept") if last else [], changed=changed, story=_story(pull["repo"], attempts["story"]))
         # What an earlier round found late is shown to the jurors with the kept findings, so it can be repeated in the same way.
-        # A renamed file is still changed: what was found in it can still be there, so a finding under the old name is asked again, never left out.
         given["renamed"] = {old: f["filename"] for f in listed if (old := text(f.get("previous_filename"))) and f.get("status") == "renamed" and old not in files} if last else {}
-        given["gone"] = reverted([*given["previous_kept"], *(look_again or [])], [*files, *given["renamed"]]) if last else []
+        given["gone"] = reverted([*given["previous_kept"], *(look_again or [])], list(files)) if last else []
         about.update(round=round_no, changed_files=list(files))
         if last:
             about.update(previous_head_sha=last["head_sha"], changed_lines={f: ranges(n) for f, n in changed.items()})
@@ -766,7 +766,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         except _TooBig:
             parts = split(pieces, fits)
         if voting:
-            asked = [(parts[n], [m for m in ballot if m.get("file") == NO_FILE or part_of(m, parts) == n]) for n in range(len(parts))]
+            asked = [(parts[n], [m for m in ballot if m.get("file") not in files or part_of(m, parts) == n]) for n in range(len(parts))]
             pairs = [(part, some) for part, share in asked if share for some in split(share, lambda some, part=part: fits(part, some))]
             parts, shares = [part for part, _ in pairs], [some for _, some in pairs]
     except _TooBig as err:
@@ -781,22 +781,18 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
 
     seen: list[dict] = []
-    #: By juror and part, the files of the findings left out of the last answer.
-    left_out: dict[tuple[str, int], list[str]] = {}
-
     def read_reply(name: str, part: int, reply):
         if voting:
             return parse_ballot(reply, [m["id"] for m in shares[part]])
         source = name if len(parts) == 1 else f"{name}-part-{part + 1}"
-        left = left_out[name, part] = []
-        found = parse_findings(reply, source, list(files), gone=given["gone"], left_out=left)
+        found = parse_findings(reply, source, list(files), gone=given["gone"])
         if len(parts) > 1:
             found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(found)]
-        return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen)
+        return read_scoped(found, given["round"], rows, given["previous_kept"], look_again is not None, seen, given["gone"])
 
     def join(answers: list):
         if voting:
-            # A finding on the change as a whole was voted on with every part, and one keep counts.
+            # A finding on a file that no part shows was voted on with every part, and one keep counts.
             votes = [vote for part in answers for vote in part]
             keep = {v["finding_id"] for v in votes if v["vote"] == "keep"}
             return [{"finding_id": i, "vote": "keep" if i in keep else "drop"} for i in dict.fromkeys(v["finding_id"] for v in votes)]
@@ -820,8 +816,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         if voting:
             return {**base, "votes": m["value"] or []}
         found, late = m["value"] or ([], [])
-        left = [f for p in range(len(parts)) for f in left_out.get((m["name"], p), [])] if m["value"] is not None else []
-        return {**base, "findings": found, "late_blockers": late, **({"left_out": left} if left else {})}
+        return {**base, "findings": found, "late_blockers": late}
 
     key, entries = "ballots" if voting else "reviews", [entry(m) for m in panel]
 

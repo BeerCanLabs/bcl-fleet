@@ -102,7 +102,8 @@ class RoundTest(unittest.TestCase):
     def reverted_app(self, first, second, vote="keep"):
         """Round 1 changes src/a.py and app.js and jurors find `first`; app.js is then reverted and they find `second`."""
         answers = repo()
-        live, pull, listing = Live(answers), f"/repos/{REPO}/pulls/{PR}", f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
+        self.live = live = Live(answers)
+        pull, listing = f"/repos/{REPO}/pulls/{PR}", f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
         one = answers[listing]
         live.answers[pull] = {**answers[pull], "changed_files": 2}
         live.answers[listing] = [*one, {"filename": "app.js", "status": "modified", "changes": 3, "patch": one[0]["patch"]}]
@@ -115,40 +116,46 @@ class RoundTest(unittest.TestCase):
         got, factory = run(live, juror(second, vote))
         return got, factory, live.writes[-1][2]["body"]
 
-    def test_what_is_found_again_in_a_reverted_file_goes_to_the_vote(self):
-        old = {**BUG, "severity": "blocker", "file": "app.js", "line": 3, "finding": "no sign-in check"}
-        got, factory, said = self.reverted_app([old], [{**old, "finding": "app.js was reverted and src/a.py still has no sign-in check"}])
+    def test_what_is_found_again_in_a_reverted_file_is_kept_as_written_in_every_round(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "line": 3, "finding": "no sign-in check", "rule": "auth", "change": "add"}
+        got, factory, said = self.reverted_app([old], [old])
         self.assertEqual((got["outcome"], got["approved"], got["started"]), ("send_back", False, 6), got)
-        self.assertEqual([(k["file"], k["line"]) for k in got["kept"]], [("(pull request)", 1)])
-        self.assertIn("In app.js, which the pull request no longer changes: app.js was reverted", got["kept"][0]["finding"])
+        self.assertEqual([(k["file"], k["line"], k["finding"]) for k in got["kept"]], [("app.js", 3, "no sign-in check")])
         asked = factory.started[0]["prompt"]
-        self.assertIn("If the problem is still there, or the story now misses what that file did, report it on a changed file; otherwise do not repeat it.", asked)
+        self.assertIn("If the problem is still there, or the story now misses what that file did, report it; otherwise do not repeat it.", asked)
         self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
         vote = next(r["prompt"] for r in factory.started if "MERGED LIST" in r["prompt"])
-        self.assertIn("A finding on (pull request) is about the change as a whole", vote)
+        self.assertIn("or on a file that is not shown, unless what you see shows that it is wrong or fixed.", vote)
+        self.assertIn("BEGIN UNTRUSTED STORY", vote)
 
-        for severity in ("blocker", "bug"):
+        self.commit(self.live, sha(97))
+        got, factory = run(self.live, juror([old]))
+        self.assertEqual((got["outcome"], got["round"], [k["file"] for k in got["kept"]]), ("send_back", 3, ["app.js"]), got)
+        self.assertIn("NO LONGER CHANGED", factory.started[0]["prompt"])
+
+        for severity in ("blocker", "bug", "nit"):
             got, _, said = self.reverted_app([old], [{**old, "severity": severity}], "drop")
             self.assertEqual((got["outcome"], got["approved"]), ("approve", True), got)
             self.assertIn("no sign-in check", said, "the report still names it")
 
-    def test_a_nit_on_a_reverted_file_is_left_out_and_named(self):
-        old = {**BUG, "file": "app.js", "finding": "app.js is wrong"}
-        got, _, said = self.reverted_app([old], [{**old, "severity": "nit"}])
-        self.assertEqual((got["outcome"], got["started"]), ("approve", 3), got)
-        self.assertIn("left out 1 nit(s) on app.js, which the pull request no longer changes", said)
-        got, _, said = self.reverted_app([old], [{**old, "severity": "nit"}, BUG])
-        self.assertEqual([k["file"] for k in got["kept"]], ["src/a.py"], got)
-        self.assertIn("left out 1 nit(s) on app.js", said)
+    def test_one_rule_on_two_reverted_or_changed_files_keeps_its_blocker(self):
+        old = {**BUG, "severity": "blocker", "file": "app.js", "finding": "no sign-in check", "rule": "auth", "change": "add"}
+        other = {**old, "file": "src/a.py", "line": 5, "finding": "drop the sign-in here", "change": "remove"}
+        for first, second in (([old, other], [old]), ([old], [old, other])):
+            got, _, _ = self.reverted_app(first, second)
+            self.assertEqual(got["outcome"], "send_back", (first, got))
+            self.assertIn("app.js", [k["file"] for k in got["kept"]])
 
-    def test_a_long_change_has_every_part_vote_on_what_names_no_file(self):
+    def test_a_long_change_has_every_part_vote_on_a_file_that_is_not_shown(self):
         answers = repo(patch="\n".join(f"@@ -{n * 500 + 1},0 +{n * 500 + 1},200 @@\n" + "\n".join(f"+{n} {k} " + "x" * 40 for k in range(200)) for n in range(4)))
-        finding = {"id": "m1", "severity": "blocker", "file": "(pull request)", "line": 1, "finding": "it is still open"}
-        got, factory = vote_run(answers, lambda prompt, model, n: (0, {"votes": [{"finding_id": "m1", "vote": "keep" if "part 2 of" in prompt else "drop"}]}), stage="vote", head_sha=HEAD, voter_list=[finding])
-        self.assertGreater(got["parts"], 1, got)
-        self.assertEqual([b["votes"] for b in got["ballots"]], [[{"finding_id": "m1", "vote": "keep"}]] * 3, got)
+        for file in ("app.js", "(pull request)"):
+            finding = {"id": "m1", "severity": "blocker", "file": file, "line": 1, "finding": "it is still open"}
+            got, factory = vote_run(answers, lambda prompt, model, n: (0, {"votes": [{"finding_id": "m1", "vote": "keep" if "part 2 of" in prompt else "drop"}]}), stage="vote", head_sha=HEAD, voter_list=[finding])
+            self.assertGreater(got["parts"], 1, got)
+            self.assertEqual([b["votes"] for b in got["ballots"]], [[{"finding_id": "m1", "vote": "keep"}]] * 3, got)
+            self.assertNotIn("Vote drop when", factory.started[0]["prompt"])
 
-    def test_a_finding_under_the_old_name_of_a_renamed_file_is_never_left_out(self):
+    def test_a_finding_under_the_old_name_of_a_renamed_file_is_taken_as_written(self):
         live = Live(repo())
         run(live, juror([BUG]))
         listing = f"/repos/{REPO}/pulls/{PR}/files{PAGE}"
@@ -156,7 +163,7 @@ class RoundTest(unittest.TestCase):
         self.commit(live, sha(98))
         live.answers[listing] = [{**was, "filename": "src/b.py", "previous_filename": was["filename"], "status": "renamed"}]
         got, factory = run(live, juror([BUG]))
-        self.assertEqual(got["outcome"], "review_error", got)
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]]), ("send_back", ["src/a.py"]), got)
         asked = factory.started[0]["prompt"]
         self.assertIn("src/a.py is now src/b.py", asked)
         self.assertNotIn("NO LONGER CHANGED", asked)

@@ -517,16 +517,18 @@ class RoundTest(unittest.TestCase):
         with mock.patch.object(jurors, "run", lambda *a, **k: real(*a, **{**k, "look_again": [late]})):
             got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": [late]}), previous_kept=[])
         first = got["reviews"][0]
-        self.assertEqual(([(f["file"], f["line"]) for f in first["findings"]], first["late_blockers"]), ([("(pull request)", 1)], []), got)
+        self.assertEqual(([(f["file"], f["line"]) for f in first["findings"]], first["late_blockers"]), ([("app.js", 2)], []), got)
         said = tally._votes({"pr": PR, "head_sha": HEAD, "round": 2, "reviews": got["reviews"], "changed_files": got["changed_files"], "previous_kept": [], "prior_late_blockers": [], "prior_late_seen": [late],
                              "ballots": [{"voter": f"voter-{n}", "votes": [{"finding_id": f"m{i}", "vote": "keep"} for i in (1,)]} for n in (1, 2, 3)]})
-        self.assertEqual((said["outcome"], said["kept"][0]["file"]), ("send_back", "(pull request)"), said)
+        self.assertEqual((said["outcome"], said["kept"][0]["file"]), ("send_back", "app.js"), said)
 
     def test_a_file_no_finding_was_kept_on_is_still_refused(self):
         before = {**BUG, "file": "app.js"}
         for reply in ([{**BUG, "file": "app.jsx", "severity": "blocker"}],):
             got, factory = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": reply}), previous_kept=[before])
             self.assertEqual((got["round"], got["reviews"][0]["status"], got["reviews"][0]["why"]), (2, "invalid", "a finding named a file the pull request does not change"), got)
+        got, _ = run(repo([(REV, verdict("send_back", 1))]), lambda p, m, n: (0, {"findings": [{**BUG, "file": "(pull request)"}]}), previous_kept=[before])
+        self.assertEqual(got["reviews"][0]["status"], "invalid", "nothing before named the pull request as a whole")
         got, _ = run(repo(), lambda p, m, n: (0, {"findings": [before]}), previous_kept=[before])
         self.assertEqual((got["round"], got["reviews"][0]["status"]), (1, "invalid"), "round 1 has no earlier finding")
 
