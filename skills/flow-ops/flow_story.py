@@ -69,7 +69,9 @@ def _branch(repo: str, pr: int) -> str:
         pull = rec(read(f"/repos/{repo}/pulls/{pr}"))
     except GateReadError:
         return ""
-    return text(rec(pull.get("head")).get("ref")) if pull.get("state") == "open" else ""
+    head = rec(pull.get("head"))
+    here = text(rec(head.get("repo")).get("full_name")).lower() == repo.lower()  # a fork's branch is no branch of this repo
+    return text(head.get("ref")) if here and pull.get("state") == "open" else ""
 
 
 def _cody(e, s: dict, first: str, task: str, **more) -> dict:

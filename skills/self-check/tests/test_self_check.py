@@ -460,7 +460,7 @@ class SelfCheckTest(unittest.TestCase):
         got, writes = self.check(head, pulls=[there])
         self.assertEqual((got["error"], writes), ("other_pull_request", []))
         self.assertIn("agent/first-run", got["reason"])
-        for other in ({"user": {"type": "User", "login": "pat"}}, {"body": "Closes #99"}, {"base": {"ref": "release"}}):
+        for other in ({"user": {"type": "User", "login": "pat"}}, {"body": "Closes #99"}, {"base": {"ref": "release"}}, {"head": {"ref": "main", "repo": {"full_name": "stranger/widget"}}}):
             got, writes = self.check(head, pulls=[{**there, **other}])
             self.assertNotIn("error", got, other)
 
