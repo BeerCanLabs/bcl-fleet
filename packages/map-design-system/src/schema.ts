@@ -45,6 +45,11 @@ export function schemaErrors(value: unknown, node: Schema, root: Schema = node, 
   if ('const' in node && value !== node.const) return [`${path} must be ${JSON.stringify(node.const)}`];
   if (node.enum && !node.enum.includes(value)) return [`${path} must be one of ${node.enum.join(', ')}`];
   const errors: string[] = [];
+  const fails = (option: Schema): boolean => schemaErrors(value, option, root, path).length > 0;
+  for (const part of node.allOf ?? []) errors.push(...schemaErrors(value, part, root, path));
+  if (node.anyOf?.every(fails)) errors.push(`${path} is not one of the allowed forms`);
+  if (node.not && !fails(node.not)) errors.push(`${path} has fields that do not go together`);
+  if (node.if && node.then && !fails(node.if)) errors.push(...schemaErrors(value, node.then, root, path));
   if (typeof value === 'string') {
     const n = textLength(value);
     if (n < (node.minLength ?? 0)) errors.push(`${path} must be at least ${node.minLength} characters, got ${n}`);
@@ -60,6 +65,10 @@ export function schemaErrors(value: unknown, node: Schema, root: Schema = node, 
     const obj = value as Record<string, unknown>;
     const props = (node.properties ?? {}) as Record<string, Schema>;
     for (const key of node.required ?? []) if (!Object.hasOwn(obj, key)) errors.push(`${path} needs ${key}`);
+    for (const [key, needs] of Object.entries((node.dependentRequired ?? {}) as Record<string, string[]>)) {
+      if (Object.hasOwn(obj, key)) for (const need of needs) if (!Object.hasOwn(obj, need)) errors.push(`${path} needs ${need} with ${key}`);
+    }
+    if (Object.keys(obj).length < (node.minProperties ?? 0)) errors.push(`${path} must not be empty`);
     for (const key of Object.keys(obj)) {
       if (Object.hasOwn(props, key)) errors.push(...schemaErrors(obj[key], props[key]!, root, `${path}.${key}`));
       else if (node.additionalProperties === false) errors.push(`${path} has an unknown field ${key}`);

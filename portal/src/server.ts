@@ -154,7 +154,7 @@ import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, t
 import { AgentRecords } from './setup/agent-records.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
-import { MapDrawError, skillPageScript } from './maps/draw.ts';
+import { MapDrawError, skillPageScripts } from './maps/draw.ts';
 import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from './maps/map-page.ts';
 import { mapsIndexPage, portalMapForComments, renderPortalMap } from './maps/page.ts';
 import { MapRevisionStore } from './maps/revisions.ts';
@@ -1320,7 +1320,7 @@ export function createPortal(deps: PortalDeps) {
   const routes = new WeakMap<IncomingMessage, string>();
   const requestIds = new WeakMap<IncomingMessage, string>();
   const headers = securityHeaders({
-    scripts: portalScripts(), scriptsAsTheyAre: [skillPageScript()], basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
+    scripts: portalScripts(), scriptsAsTheyAre: skillPageScripts(), basePath: normalizeBasePath(deps.basePath), formTargets: [githubWebOrigin()], https: publicOrigin.startsWith('https:'),
   });
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget").
   const fleetBudget = appSetupFactory ? new FleetBudget(appSetupFactory) : null;

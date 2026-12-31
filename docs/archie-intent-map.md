@@ -83,10 +83,8 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
 - `prd`: the PRD text as submitted
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
-- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`.
-  The instructions travel with the request so Archie has the skill for this run even when the skill is not
-  adopted on Archie in the factory. When Archie is confirmed to have it, only its id, commit and version are sent
-  (section 10).
+- `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "installed": true, "version": <the version he adopted, when the factory says it> }`.
+  The skill's text is never sent: Archie uses the one installed on him (section 10).
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
@@ -308,20 +306,13 @@ Not yet run against Archie on a deployed factory.
 
 ## 7. Archie gets the intent map skill, and the latest one (intent, December 21, 2026)
 
-- The install gives Archie `intent-map` 3.0.0 from `BeerCanLabs/intent-map`, not the fleet's `epic-map`
+- The install gives Archie `intent-map` from `BeerCanLabs/intent-map`, not the fleet's `epic-map`
   ([install-path.md](it/install-path.md), "Archie and the intent map skill").
-- The skill travels to Archie with each PRD and each comment send, so Archie has it even when it is not adopted
-  on Archie in the factory. The portal sends `SKILL.md` in `skill.instructions` and `references/` in
-  `skill.files`, with `skill.commit` naming the intent-map commit. The skill's programs are not sent, because Archie
-  cannot run a file he is given as text: the tools of the installed skill check and draw his maps.
+- Archie uses the skill installed on him. The portal sends none of its text (section 10).
 - The running portal checks the latest `BeerCanLabs/intent-map` `main` at start and every
-  `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5), downloads a newer commit unchanged, and sends it to Archie from
-  then on. When the latest cannot be read, it sends the newest copy it holds, or the vendored copy.
-- When a large PRD or map leaves less room under the 200,000 characters an agent is given, the portal leaves
-  `references/` out and names its files in `skill.filesOmitted`. `SKILL.md`
-  is always sent, unless Archie has the skill (section 10). If even `SKILL.md` and the PRD do not fit, the portal does not wake Archie and records the
-  Archie run as failed, saying the PRD and the intent map skill are too large to send.
-- The Archie run records the intent map commit and version sent.
+  `PORTAL_INTENT_MAP_CHECK_MINUTES` (default 5), only to say when Archie's version is older.
+- A PRD or map over the 200,000 characters an agent is given is not sent, and the Archie run says so.
+- The Archie run records the intent map version and commit he had, as the factory says them.
 
 ## 8. Syncing the intent map also updates the published fleet definition (intent, December 21, 2026)
 
@@ -406,11 +397,12 @@ every shipped example and every stored map keeps working.
 
 - `checkMap` (`packages/map-design-system/src/validate.ts`) applies every rule of
   `skills/intent-map/core/validate.py`: field names, types and lengths from the skill's own schema files, unique ids,
-  no dependency cycle, phases and demo numbers that follow the dependencies, merge spans, and each action's
-  DETERMINISTIC or INTERACTIVE class. The portal uses it for the maps Archie returns, and `sdlc-map validate`,
+  no dependency cycle, phases and demo numbers that follow the dependencies, merge spans, and whether each action is
+  System or User-facing (`SYSTEM`, `USER_FACING`; earlier maps say `DETERMINISTIC`, `INTERACTIVE`). The portal uses it for the maps Archie returns, and `sdlc-map validate`,
   `build` and `upgrade` use it for map files.
 - `validateMap` in the same file checks only what drawing a map needs. The portal uses it to open maps that are
-  already stored, so a map stored under earlier rules still opens. The local stand-in's drafts use it too.
+  already stored, so a map stored under earlier rules still opens. The map page checks a stored map with `checkMap(map, { stored: true })`:
+  rules newer than the map, such as a story no demo covers, are warnings there, so an earlier map keeps the skill's page. The local stand-in's drafts use it too.
 - The YAML check (`portal/src/epicmap/validate.ts`) keeps its own messages ([process/epic-map.md](../process/epic-map.md)),
   uses the same dependency walk, and then applies `checkMap`.
 - `packages/map-design-system/conformance/cases.json` holds the valid and invalid sample maps.
@@ -425,47 +417,44 @@ owner's decision, and needs those examples and `process/epic-map.md` to change f
 **Changes to the vendored skill.** `factory/intent-map/local-changes.patch` holds what the fleet changes in
 `skills/intent-map`. They belong upstream in `BeerCanLabs/intent-map`:
 
+- `schemas/epic-map-v3.schema.json`: `intervention` is any text and `observable` has no fixed length, because the skill's own validator
+  accepts both.
 - `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
   length limit is enforced.
-- `render/html.py`: an epic map is linked only when its address is relative or `https`, and shown as text otherwise;
-  the map data in the page holds no `<`.
+- `render/html.py`: in the map data in the page every `<` is escaped, so no text in a map can end the script it stands in. (The skill itself
+  now links only relative and `https` addresses.)
 - `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
 - `core/derive.py`: phases are worked out without recursion, so a chain of any length works. Before, a chain of about
   1,000 demos stopped with an error.
 
 `scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
-delete the patch, and when the patch does not apply it stops and changes nothing. Until upstream has them, a newer
-commit the portal downloads for Archie (section 7) does not have them.
+delete the patch, and when the patch does not apply it stops and changes nothing. The package for
+the factory gets the patch too when it is built from a downloaded copy, so one commit always gives one package.
 
-## 10. Always the latest intent map, in a smaller wake (intent, December 27, 2026)
+## 10. Archie uses his installed skill, and each commit has its own version (intent, December 31, 2026)
 
-**Archie always runs the latest intent map from `BeerCanLabs/intent-map` `main`.** This is the owner's decision. There is no
-setting that holds Archie on another commit; `BCL_INTENT_MAP_UPDATE=off` still turns the lookup off (section 7).
+**No skill text in a message.** Earlier the portal sent `SKILL.md` and its references when it could not prove that Archie had the latest.
+A company's check of what people send to a model can stop such a message, because instructions in it read like an attack; the same
+instructions in an installed skill are where they belong. So Archie always uses the installed skill.
 
-- The portal looks up `main` for each PRD and each comment send, so a new commit is used by the very next run.
-- Each run's record keeps the exact commit, and the product page and the map's comments panel show it, so a map can be
-  traced to the version that made it. `copy: "vendored"` means the files came from `skills/intent-map`, which also has
-  the fleet's local changes (section 9).
-- When the latest cannot be read, the newest copy held is used as before. The run then has `upToDate: false`, and the page
-  says it may be an older copy.
+- `intent-map` is adopted on Archie: he starts, whatever its version.
+- A newer one exists: he still starts. The product page and the map's comments panel say which version he had, which is the newest, and that
+  `factory fleet upgrade` installs it. The same when the factory does not say his version, or the newest could not be looked up.
+- The factory lists his skills and `intent-map` is not one of them: he is not started, and the page says to run `factory fleet upgrade` and
+  approve `intent-map` in the skill catalog.
+- The factory does not answer which skills he has: he starts, and his rules say to stop when the skill is missing.
 
-**A smaller wake.** A 5 KB PRD made a wake of 122,510 bytes, and 115,898 of them were the skill. When Archie is confirmed to
-have the latest skill, the portal sends only its id, commit and version, and the wake is 6,693 bytes. Otherwise it
-sends the files as before (124,858 bytes, with the local changes and the text below). It is confirmed only when the portal knows the latest
-commit, and both of these hold:
+A 5 KB PRD now makes a message of about 6 KB. With the text of the skill as it is today it would be over 50 KB, and more with the references.
 
-- the factory's answer to `GET /api/v1/agents/<archie>/skills` lists `intent-map` under `adopted` at the version the
-  portal would send;
-- the installed skill was built from the same commit. Two commits can have one version, so the version alone would leave
-  Archie on older instructions. The commit is `commit` on that adopted skill, when the factory gives it, or
-  `PORTAL_ARCHIE_SKILL_COMMIT`, which the deployment sets to the commit it installed.
+**One version for each commit.** Upstream does not raise its version with each commit, and a factory never takes a changed package under a version
+it has. So the package's version comes from the commit: `3.<date>.<time and package revision>`, in UTC. Commit `1dbb0c6`, made on December 30,
+2026 at 19:22:53 UTC, is `3.20261230.19225301`; the last two digits are the package revision.
 
-Archie's rules then say to use the installed skill, and to stop and say so if it is not there. A
-newer commit on `main` no longer matches, so the files are sent again until that commit is installed.
-
-**Needs factory support.** `commit` on each adopted skill; this repo does not know whether the factory gives it. The
-factory's skill check must also accept the intent map package before it can be adopted at all
-([it/install-path.md](it/install-path.md), "Archie and the intent map skill").
+- A later commit always has a higher version, as long as the commit times on `main` go up. The same commit has the same version and the same
+  package, from the vendored copy and from a downloaded one.
+- The package revision is in `factory/intent-map/skill.yaml`. Raise it when a file the fleet adds in `factory/intent-map` changes; a test says so.
+- The upstream label and commit stay in the package's manifest, and in what the installer prints.
+- Install, upgrade, `scripts/pack-intent-map.mjs`, `scripts/sync-intent-map.mjs` and its `--check` all use this version.
 
 **Untrusted text.** The PRD, the comments, the map and the product's own text are sent unchanged. Archie's rules
 ([process/portal-wakes.md](../process/portal-wakes.md)) name them as data written by people, and say not to follow instructions in them about tools, access, secrets,
@@ -478,7 +467,7 @@ factory.
 another drawing of it.
 
 - `portal/src/maps/draw.ts` runs the skill's own renderer, in `skills/intent-map`, for every map page: published maps,
-  their revisions, and drafts. It is always the copy in this repository. A copy the portal downloaded for Archie
+  their revisions, and drafts. It is always the copy in this repository. A copy the portal downloaded
   (section 7) is never run here. The portal image holds `python3` for this, and its build stops when the renderer does
   not work.
 - `portal/src/maps/map-page.ts` puts the portal's own parts around that page: the links back, the revisions, the

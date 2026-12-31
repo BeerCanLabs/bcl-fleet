@@ -1,6 +1,6 @@
 import { chatAvailable, chatNotYetText } from '../../access/factory-limits.ts';
 import { actionGapText, FACTORY_CAME_FIRST, FLEET_FIRST, WHO_APPROVES_ACTIONS } from '../../access/action-grants.ts';
-import { THANOS_CLOUD_CREDENTIALS } from './definition.ts';
+import { INTENT_MAP_SKILL, THANOS_CLOUD_CREDENTIALS } from './definition.ts';
 // Planner: desired state from the definition and answers, compared with live factory state.
 // Pure: no I/O, no secrets.
 
@@ -43,6 +43,14 @@ function catalogModel(id: string | undefined, catalog: CatalogModel[]): CatalogM
 
 /** What a missing system stops, for the person who adds it. */
 const SYSTEM_FOR: Record<string, string> = { github: 'the GitHub API: issues, pull requests, reviews and merges' };
+
+/** Whether semver `a` is above `b` (release numbers only). */
+export function newerThan(a: string, b: string): boolean {
+  const parts = (v: string) => v.split(/[.+-]/).slice(0, 3).map(Number);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
 
 export function planFleet(opts: {
   definition: FleetDefinition;
@@ -163,6 +171,8 @@ export function planFleet(opts: {
         items.push({ op: 'needs', kind: 'skill-version', id: key, summary: `${s.id} changed without a new version: the factory keeps the ${s.version} it has, so publish the change under a new version`, approver: 'fleet maintainer' });
       }
       if (haveSkills.get(s.id) === s.version) continue;
+      // When the latest intent map cannot be looked up, the copy at hand can be older than the one the agent has.
+      if (s.id === INTENT_MAP_SKILL.id && newerThan(haveSkills.get(s.id) ?? '', s.version)) continue;
       // A factory without the feature refuses this version of the skill, so the agent keeps the one it has.
       const problem = s.addon ? addonCallProblem(live.addonCalls) : undefined;
       if (problem) {

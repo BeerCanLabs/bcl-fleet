@@ -2,9 +2,7 @@
 // (docs/archie-intent-map.md, gap 11). The portal wakes Archie with the signed-in person's own factory
 // authorization. It never drafts the map itself on this path and never stores a token on a record.
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, relative } from 'node:path';
 import type { IntentMapUpdater } from './intent-map-updater.ts';
 import type { FlowRunState, Product } from '../registry/product.ts';
 import { sawMissing, sawState, type RunWatch, type WatchedRun } from '../fleet/run-watch.ts';
@@ -12,17 +10,30 @@ import type { SessionStore } from '../session.ts';
 import { FactoryClient } from '../setup/factory-client.ts';
 import { findStartedRun, runLookupPath, StartAttempts, unknownStart, type StartOutcome } from '../setup/start-attempts.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
-import { adoptedSkills, skillsTooOld, skillsUnread } from '../setup/skill-versions.ts';
+import { adoptedSkills, adoptedVersion, olderVersion, skillsTooOld, skillsUnread } from '../setup/skill-versions.ts';
 import { wakeFits, wakeInput } from '../setup/wake-message.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
 import { COMPANY_SLUG } from '../../../fleet/ids.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
-import { resolveIntentMap, sameCommit, skillVersion, VENDORED_DIR, vendoredCommit, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
+import { resolveIntentMap, type IntentMapResolution } from '../../../fleet/intent-map-source.ts';
 import { ambiguousMessage, pickInstalledAgent } from '../setup/installed-agent.ts';
 
 /** The same states as a Flo run (registry/product.ts). */
 export type ArchieRunState = FlowRunState;
+
+/** The intent map skill Archie had for a run. */
+export interface IntentMapUsed {
+  /** What the factory says he adopted. Not there when it does not say. */
+  version?: string;
+  commit?: string;
+  /** Whether that was the latest. Not there when that is not known. */
+  upToDate?: boolean;
+  /** The newest one the portal knew, when his is older or not known. */
+  newest?: { version: string; commit: string };
+  /** On runs from before December 31, 2026: the portal sent Archie this copy of the skill. */
+  copy?: 'vendored' | 'downloaded';
+}
 
 export interface ArchieRunRecord {
   sessionId: string;
@@ -35,8 +46,7 @@ export interface ArchieRunRecord {
   progress: string;
   failure?: string;
   draftRevision?: number;
-  /** The intent map skill sent to Archie: its commit on BeerCanLabs/intent-map and version. */
-  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
+  intentMap?: IntentMapUsed;
   submittedAt: string;
   updatedAt: string;
   /** The factory did not say which skill versions Archie has (setup/skill-versions.ts). */
@@ -50,8 +60,7 @@ export interface ArchieStartResult {
   state: ArchieRunState;
   progress: string;
   failure?: string;
-  /** The intent map skill sent to Archie. */
-  intentMap?: { commit: string; version: string; copy: 'vendored' | 'downloaded'; upToDate: boolean };
+  intentMap?: IntentMapUsed;
   /** The Archie agent id the portal used, when it looked it up on the factory agent list. */
   agentId?: string;
   /** The factory did not say which skill versions Archie has. Keep it on the run's record. */
@@ -78,13 +87,6 @@ export function archieAgentIdFromEnv(env: Record<string, string | undefined>, fa
   return `${companyFromHost(new URL(factoryUrl).host)}-archie`;
 }
 
-let skillText: string | undefined;
-/** The intent map skill's SKILL.md, vendored from BeerCanLabs/intent-map (skills/intent-map). */
-export function intentMapSkillText(): string {
-  skillText ??= readFileSync(new URL('../../../skills/intent-map/SKILL.md', import.meta.url), 'utf8');
-  return skillText;
-}
-
 export interface RevisionRequest {
   product: Product;
   mapId: string;
@@ -94,27 +96,11 @@ export interface RevisionRequest {
   authorization: FlowRunAuthorization;
 }
 
-function textFilesUnder(dir: string, root: string, out: Record<string, string>): void {
-  for (const name of readdirSync(dir).sort()) {
-    if (name === '__pycache__' || name === '.DS_Store' || name.endsWith('.pyc')) continue;
-    const f = join(dir, name);
-    if (statSync(f).isDirectory()) textFilesUnder(f, root, out);
-    else out[relative(root, f).split('\\').join('/')] = readFileSync(f, 'utf8');
-  }
-}
-
-/** The skill's references, unchanged. Its programs are not sent: a model cannot run a file it is given as text. */
-export function intentMapSkillFiles(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  try { textFilesUnder(join(dir, 'references'), dir, out); } catch { /* a copy without this folder sends what it has */ }
-  return out;
-}
-
-/** The skill one wake uses. */
-interface WakeSkill { text: string; dir: string; info: NonNullable<ArchieStartResult['intentMap']> }
-
 export const WAKE_TOO_LARGE =
-  'The PRD and the intent map skill are too large to send to Archie: the factory gives an agent at most 200,000 characters.';
+  'The PRD is too large to send to Archie: the factory gives an agent at most 200,000 characters.';
+
+/** The skill as Archie is told of it. It is installed on him; its text is never in the message. */
+const SKILL = { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true };
 
 export interface FactoryArchieOptions {
   factoryUrl: string;
@@ -130,9 +116,9 @@ export interface FactoryArchieOptions {
   /** The service token run checks read with, when one is configured (docs/flow-handoff.md, section 7). */
   serviceToken?: () => string | undefined;
   env?: NodeJS.ProcessEnv;
-  /** Resolves the intent map skill sent to Archie; defaults to the latest BeerCanLabs/intent-map main. */
+  /** Looks up the newest intent map skill, to say when Archie's is older. Used when there is no background check. */
   resolveIntentMap?: () => Promise<IntentMapResolution>;
-  /** The portal's background updater; its latest check is used when the lookup for this run fails. */
+  /** The portal's background check of the newest intent map skill. A start does not wait for it. */
   intentMapUpdater?: IntentMapUpdater;
 }
 
@@ -144,13 +130,12 @@ export class FactoryArchieRunner {
   private readonly attempts: StartAttempts;
   private readonly now: () => number;
   private readonly findInstalled: boolean;
-  /** Intent map resolution; defaults to the latest BeerCanLabs/intent-map main (fleet/intent-map-source.ts). */
   private readonly resolveSkill: () => Promise<IntentMapResolution>;
 
   constructor(opts: FactoryArchieOptions) {
     this.o = opts;
     this.findInstalled = opts.findInstalled ?? true;
-    this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env, maxAgeMs: 0 }));
+    this.resolveSkill = opts.resolveIntentMap ?? (() => resolveIntentMap({ env: opts.env ?? process.env }));
     this.archieAgentId = opts.archieAgentId;
     this.factory = new FactoryClient(opts);
     this.attempts = opts.startAttempts ?? new StartAttempts();
@@ -175,7 +160,7 @@ export class FactoryArchieRunner {
         ...(product.board ? { board: product.board } : {}),
       },
       prd,
-      skill: { id: 'intent-map', source: 'BeerCanLabs/intent-map', instructions: intentMapSkillText() },
+      skill: SKILL,
       message: `${submittedBy} submitted a PRD for ${product.name} in the Product Portal. Please draw its intent map with the intent-map skill.`,
     };
   }
@@ -215,75 +200,35 @@ export class FactoryArchieRunner {
       },
       map: { id: opts.mapId, revision: opts.revision, data: opts.map },
       comments: opts.comments.map((c) => ({ author: c.author, target: { kind: c.target.kind, id: c.target.id }, text: c.text })),
-      skill: { id: 'intent-map', source: 'BeerCanLabs/intent-map', instructions: intentMapSkillText() },
+      skill: SKILL,
       message: `${sentBy} sent the team's comments on epic map ${opts.mapId} (revision ${opts.revision}) for ${product.name} in the Product Portal. Please revise the map with the intent-map skill.`,
     };
   }
 
-  /** The intent map skill for one wake: the latest main, else the newest copy held, else the vendored copy. */
-  private async resolveForWake(): Promise<WakeSkill> {
-    let resolved: IntentMapResolution | undefined;
-    try {
-      resolved = await this.resolveSkill();
-    } catch {
-      const held = this.o.intentMapUpdater?.latest();
-      resolved = held && { ...held, upToDate: false }; // the latest could not be checked now
-    }
-    try {
-      if (!resolved) throw new Error('no resolution');
-      const { version, dir, origin } = resolved.copy;
-      // The vendored copy records a short commit; when it is the latest, the full one is known.
-      const commit = resolved.upToDate && resolved.latest ? resolved.latest : resolved.copy.commit;
-      return { text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), dir, info: { commit, version, copy: origin, upToDate: resolved.upToDate } };
-    } catch {
-      return { text: intentMapSkillText(), dir: VENDORED_DIR, info: { commit: vendoredCommit(), version: skillVersion(VENDORED_DIR), copy: 'vendored', upToDate: false } };
-    }
-  }
-
-  /**
-   * Whether Archie has the latest skill: the factory says this version is adopted, and it was built from this commit. Two
-   * commits can share a version, so the version alone is not enough: the commit comes from the factory's answer, or
-   * from PORTAL_ARCHIE_SKILL_COMMIT, which the deployment sets to the commit it installed.
-   */
-  private skillInstalled(adopted: Array<Record<string, unknown>> | undefined, skill: WakeSkill): boolean {
-    if (!skill.info.upToDate) return false; // a small wake never means an older skill
-    if (!adopted) return false;
-    const row = adopted.find((r) => (r.id ?? r.skillId) === 'intent-map' && r.version === skill.info.version);
-    if (!row) return false;
-    const commit = typeof row.commit === 'string' ? row.commit : (this.o.env ?? process.env).PORTAL_ARCHIE_SKILL_COMMIT?.trim() ?? '';
-    return sameCommit(commit, skill.info.commit);
-  }
-
-  /**
-   * Adds the skill's references to input.skill.files, unchanged. When that is too much for one wake, leaves them out and names
-   * them in skill.filesOmitted. Returns false when even SKILL.md and the PRD do not fit.
-   */
-  private fitSkillFiles(input: Record<string, unknown>, dir: string): boolean {
-    const skill = input.skill as Record<string, unknown>;
-    const files = intentMapSkillFiles(dir);
-    skill.files = files;
-    if (wakeFits(input)) return true;
-    skill.files = {};
-    skill.filesOmitted = Object.keys(files).sort();
-    return wakeFits(input);
+  /** The skill Archie has, and whether a newer one exists. Never a reason not to start him. */
+  private async skillUsed(version: string | undefined, commit: unknown): Promise<IntentMapUsed> {
+    const used: IntentMapUsed = { ...(version ? { version } : {}), ...(typeof commit === 'string' ? { commit } : {}) };
+    const found = this.o.intentMapUpdater ? this.o.intentMapUpdater.latest() : await this.resolveSkill().catch(() => undefined);
+    if (!found) return used;
+    if (version && !olderVersion(version, found.copy.version)) return found.upToDate ? { ...used, upToDate: true } : used;
+    return { ...used, ...(version ? { upToDate: false } : {}), newest: { version: found.copy.version, commit: found.copy.commit } };
   }
 
   /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
   private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string): Promise<ArchieStartResult> {
     return this.attempts.once(scope, async () => {
-      const used: { id: string; skill?: WakeSkill; skillsUnread?: true } = { id: '' };
+      const used: { id: string; skill?: IntentMapUsed; skillsUnread?: true } = { id: '' };
       const result = await this.wakeInner(authorization, input, again, used, scope);
       const withId = { ...result, ...(used.id && !result.agentId ? { agentId: used.id } : {}), ...(used.skillsUnread ? { skillsUnread: true as const } : {}) };
-      return used.skill && !withId.intentMap ? { ...withId, intentMap: used.skill.info } : withId;
+      return used.skill ? { ...withId, intentMap: used.skill } : withId;
     });
   }
 
-  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: WakeSkill; skillsUnread?: true }, scope: string): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: IntentMapUsed; skillsUnread?: true }, scope: string): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
-    const skill = used.skill = await this.resolveForWake();
-    assertNoSecrets({ ...input, skill: undefined });
+    assertNoSecrets(input);
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
       return failed('Archie was not started.',
@@ -302,13 +247,15 @@ export class FactoryArchieRunner {
     const old = skillsTooOld('archie', 'Archie', adopted, again);
     if (old) return failed('Archie was not started.', old);
     if (skillsUnread('archie', adopted)) used.skillsUnread = true;
-    if (this.skillInstalled(adopted, skill)) {
-      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, version: skill.info.version, installed: true };
-      if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);
-    } else {
-      input.skill = { id: 'intent-map', source: 'BeerCanLabs/intent-map', commit: skill.info.commit, instructions: skill.text };
-      if (!this.fitSkillFiles(input, skill.dir)) return failed('Archie was not started.', WAKE_TOO_LARGE);
+    const row = adopted?.find((r) => (r.id ?? r.skillId) === SKILL.id);
+    if (adopted && !row) {
+      return failed('Archie was not started.',
+        `Archie (${archie}) has no intent-map skill on the factory, and he draws every map with it. A factory admin runs factory fleet upgrade and approves intent-map in the skill catalog; then ${again}.`);
     }
+    const version = row && adoptedVersion(row);
+    used.skill = await this.skillUsed(version, row?.commit);
+    input.skill = { ...SKILL, ...(version ? { version } : {}) };
+    if (!wakeFits(input)) return failed('Archie was not started.', WAKE_TOO_LARGE);
     const outcome: StartOutcome = await this.attempts.start({
       scope, agentId: archie, now: this.now(),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),

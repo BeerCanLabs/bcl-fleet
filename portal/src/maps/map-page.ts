@@ -423,7 +423,7 @@ export function aroundSkillPage(page: string, map: NormalizedMap, links: PageLin
  * them, or drafted by the local stand-in, is shown in the portal's earlier design, and the page says so. Any other map the skill cannot draw is a MapDrawError.
  */
 export async function mapPage(data: unknown, links: PageLinks = {}, drawer: MapDrawer = mapDrawer): Promise<string> {
-  if (!checkMap(data).ok)
+  if (!checkMap(data, { stored: true }).ok)
     return withGoPanel(renderMapHtml(data, undefined, links), note('This map does not follow today\'s map rules, so the intent map skill cannot draw it. It is shown in the earlier design.'));
   const drawn = await drawer.draw(data);
   return aroundSkillPage(drawn.html, normalizeMap(data), links, drawn.refused);

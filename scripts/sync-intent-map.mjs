@@ -14,7 +14,8 @@
 // installer/artifacts/fleet-definition-<current version>.json (which a fresh install reads first) from the builder, keeping the
 // bclFleetCommit it records. When the vendored copy is already the latest but one of those files disagrees, a sync
 // brings it back in line. --check also verifies those files agree with the vendored skill, and exits 3 when one does
-// not, even when the vendored copy is the latest (docs/archie-intent-map.md, section 8).
+// not, even when the vendored copy is the latest (docs/archie-intent-map.md, section 8). The version is the factory package's own:
+// it comes from the commit's time, so it changes with every commit (fleet/intent-map-source.ts, packageVersion).
 //
 // Every file except SOURCE.md is the file at that commit, byte for byte, with the same executable bit, except for the
 // changes in factory/intent-map/local-changes.patch, when that file exists. A sync applies them to the new files. When
@@ -27,6 +28,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
+import { packageVersion, skillLabel, vendoredCommitTime } from '../fleet/intent-map-source.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DEST = join(ROOT, 'skills', 'intent-map');
@@ -62,8 +64,8 @@ export function recordedCommit() {
   return m ? m[1] : undefined;
 }
 
-function sourceNote(commit, date, changed) {
-  return `Vendored from BeerCanLabs/intent-map at ${commit} (${date}), the whole repository, unchanged${changed ? ' except for the local changes below' : ''}.
+function sourceNote(commit, committed, changed) {
+  return `Vendored from BeerCanLabs/intent-map at ${commit} (committed ${committed}), the whole repository, unchanged${changed ? ' except for the local changes below' : ''}.
 `
     + `Every file here except this SOURCE.md is the file at that commit, byte for byte, with the same executable bit${changed ? `,
 except for the changes in factory/intent-map/local-changes.patch, which belong upstream (docs/archie-intent-map.md, section 9).
@@ -71,7 +73,7 @@ A sync applies that patch again; delete the patch once upstream has the changes`
 `
     + `Synced by scripts/sync-intent-map.mjs, which updates this copy to the latest main of BeerCanLabs/intent-map.
 `
-    + `The Product Portal sends SKILL.md to Archie with each PRD (docs/archie-intent-map.md).
+    + `The Product Portal draws its map pages with this copy (docs/archie-intent-map.md, section 11).
 `
     + `The factory skill package for intent-map is built from this copy by scripts/pack-intent-map.mjs; the factory
 `
@@ -79,10 +81,8 @@ A sync applies that patch again; delete the patch once upstream has the changes`
 `;
 }
 
-function skillVersion(dir) {
-  const m = /^version:\s*"?([0-9][^\s"]*)"?\s*$/m.exec(readFileSync(join(dir, 'adapters', 'github-issues', 'skill.yaml'), 'utf8'));
-  return m ? m[1] : undefined;
-}
+/** The version of the factory package built from the vendored copy. */
+const vendoredVersion = () => packageVersion(vendoredCommitTime(DEST));
 
 /** The intent map version and commit recorded in installer/src/definition.ts. */
 function definitionTsPin() {
@@ -142,6 +142,7 @@ async function recordPins(commit7, version) {
   writeFileSync(DEF_TS, defNew);
   const man = readFileSync(MANIFEST, 'utf8')
     .replace(/(BeerCanLabs\/intent-map at )[0-9a-f]{7,40}/, `$1${commit7}`)
+    .replace(/^# Upstream label: .*$/m, `# Upstream label: ${skillLabel(DEST)}`)
     .replace(/^version: .*$/m, `version: ${version}`);
   writeFileSync(MANIFEST, man);
   // Rewrite the published definition from the builder, keeping the bclFleetCommit it records, so the published
@@ -171,8 +172,7 @@ async function main() {
     console.log(`vendored: ${have ?? '(unknown)'}`);
     console.log(`latest main of ${REPO}: ${latest.slice(0, 7)}${want !== latest ? ` (asked for ${want.slice(0, 7)})` : ''}`);
     if (same) {
-      const version = skillVersion(DEST);
-      if (!version) throw new Error('skills/intent-map/adapters/github-issues/skill.yaml has no version');
+      const version = vendoredVersion();
       const drift = disagreements(version, have);
       if (!drift.length) { console.log('skills/intent-map is up to date.'); return 0; }
       for (const d of drift) console.log(d);
@@ -183,8 +183,8 @@ async function main() {
     }
     if (check) {
       console.log('skills/intent-map is not the latest intent map.');
-      const version = skillVersion(DEST);
-      if (version && have) for (const d of disagreements(version, have)) console.log(d);
+      const version = vendoredVersion();
+      if (have) for (const d of disagreements(version, have)) console.log(d);
       return 3;
     }
     const tree = join(work, 'tree');
@@ -197,10 +197,9 @@ async function main() {
     const changed = applyLocalChanges(tree);
     for (const n of readdirSync(DEST)) rmSync(join(DEST, n), { recursive: true, force: true });
     for (const n of readdirSync(tree)) spawnSync('cp', ['-a', join(tree, n), join(DEST, n)]);
-    const date = git(['-C', clone, 'show', '-s', '--format=%cs', want]).trim();
-    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), date, changed));
-    const version = skillVersion(DEST);
-    if (!version) throw new Error('skills/intent-map/adapters/github-issues/skill.yaml has no version');
+    const committed = new Date(Number(git(['-C', clone, 'show', '-s', '--format=%ct', want])) * 1000).toISOString().replace('.000Z', 'Z');
+    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), committed, changed));
+    const version = vendoredVersion();
     // Record the commit and version where the fleet names them, including the published fleet definition.
     await recordPins(want.slice(0, 7), version);
     console.log(`skills/intent-map updated to ${want.slice(0, 7)} (intent-map ${version}).`);

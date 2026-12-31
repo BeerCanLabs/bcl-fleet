@@ -20,8 +20,10 @@ export const VENDORED_DIR = join(REPO_ROOT, 'skills', 'intent-map');
 export interface IntentMapCopy {
   /** Commit on BeerCanLabs/intent-map (full, or the short commit recorded in SOURCE.md). */
   commit: string;
-  /** The skill's own version (adapters/github-issues/skill.yaml). */
+  /** The version of the factory package built from this commit (packageVersion). */
   version: string;
+  /** The version the skill's own repository gives it (adapters/github-issues/skill.yaml). */
+  label: string;
   /** Folder holding the skill's files. */
   dir: string;
   origin: 'vendored' | 'downloaded';
@@ -62,7 +64,32 @@ export function vendoredCommit(dir = VENDORED_DIR): string {
   return m[1]!;
 }
 
-export function skillVersion(dir: string): string {
+/** What the fleet itself adds to the package (factory/intent-map). Raised when it changes, so the same commit gets a new version too. */
+export function packageRevision(root = REPO_ROOT): number {
+  const m = /^# Package revision: ([1-9]\d?)$/m.exec(readFileSync(join(root, 'factory', 'intent-map', 'skill.yaml'), 'utf8'));
+  if (!m) throw new Error('factory/intent-map/skill.yaml has no package revision from 1 to 99');
+  return Number(m[1]);
+}
+
+/**
+ * The version of the factory package for one commit: 3.<date>.<time><package revision>, from the commit's own time in UTC.
+ * The skill's repository changes without raising its label, and the factory never replaces a version it has. So each commit gets
+ * its own version, the same wherever it is built, and a later commit a higher one.
+ */
+export function packageVersion(committed: Date, revision = packageRevision()): string {
+  const t = committed.toISOString().replace(/\D/g, '');
+  return `3.${t.slice(0, 8)}.${Number(t.slice(8, 14) + String(revision).padStart(2, '0'))}`;
+}
+
+/** When the vendored commit was made, as skills/intent-map/SOURCE.md records it. */
+export function vendoredCommitTime(dir = VENDORED_DIR): Date {
+  const m = /BeerCanLabs\/intent-map at [0-9a-f]{7,40} \(committed (\S+Z)\)/.exec(readFileSync(join(dir, 'SOURCE.md'), 'utf8'));
+  if (!m) throw new Error('skills/intent-map/SOURCE.md does not record when the intent-map commit was made');
+  return new Date(m[1]!);
+}
+
+/** The version the skill's own repository gives it. */
+export function skillLabel(dir: string): string {
   for (const f of ['adapters/github-issues/skill.yaml', 'SKILL.md']) {
     const p = join(dir, f);
     if (!existsSync(p)) continue;
@@ -73,10 +100,10 @@ export function skillVersion(dir: string): string {
 }
 
 function vendoredCopy(): IntentMapCopy {
-  return { commit: vendoredCommit(), version: skillVersion(VENDORED_DIR), dir: VENDORED_DIR, origin: 'vendored' };
+  return { commit: vendoredCommit(), version: packageVersion(vendoredCommitTime()), label: skillLabel(VENDORED_DIR), dir: VENDORED_DIR, origin: 'vendored' };
 }
 
-interface CacheIndex { copies: Array<{ commit: string; version: string; order: number; savedAt: string; /** Vendored commit when this copy was downloaded as the latest main. */ vendoredAtDownload?: string }> }
+interface CacheIndex { copies: Array<{ commit: string; /** When the commit was made. A copy an earlier fleet kept has none, and is downloaded again. */ committed?: string; order: number; savedAt: string; /** Vendored commit when this copy was downloaded as the latest main. */ vendoredAtDownload?: string }> }
 
 function readIndex(env: NodeJS.ProcessEnv): CacheIndex {
   try {
@@ -87,9 +114,9 @@ function readIndex(env: NodeJS.ProcessEnv): CacheIndex {
 
 function downloadedCopies(env: NodeJS.ProcessEnv): Array<IntentMapCopy & { order: number; vendoredAtDownload?: string }> {
   return readIndex(env).copies
-    .filter((c) => existsSync(join(cacheRoot(env), c.commit, 'SKILL.md')))
+    .filter((c) => c.committed && existsSync(join(cacheRoot(env), c.commit, 'SKILL.md')))
     .map((c) => ({
-      commit: c.commit, version: c.version, dir: join(cacheRoot(env), c.commit), origin: 'downloaded' as const, order: c.order,
+      commit: c.commit, version: packageVersion(new Date(c.committed!)), label: skillLabel(join(cacheRoot(env), c.commit)), dir: join(cacheRoot(env), c.commit), origin: 'downloaded' as const, order: c.order,
       ...(c.vendoredAtDownload ? { vendoredAtDownload: c.vendoredAtDownload } : {}),
     }));
 }
@@ -162,8 +189,8 @@ export async function latestMainCommit(env: NodeJS.ProcessEnv = process.env, fet
   throw new Error(`could not read main of ${base} (git ls-remote exit ${r.status ?? 'none'})`);
 }
 
-/** Puts one commit's whole tree into dest. Checks a GitHub archive is that commit. */
-export async function downloadCommit(commit: string, dest: string, env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, until = Date.now() + LOOKUP_MS): Promise<void> {
+/** Puts one commit's whole tree into dest and says when the commit was made. Checks a GitHub archive is that commit. */
+export async function downloadCommit(commit: string, dest: string, env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch, until = Date.now() + LOOKUP_MS): Promise<Date> {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`not a full commit: ${commit}`);
   const work = mkdtempSync(join(tmpdir(), 'intent-map-dl-'));
   try {
@@ -210,12 +237,15 @@ export async function downloadCommit(commit: string, dest: string, env: NodeJS.P
     if (!existsSync(join(tree, 'SKILL.md')) || !/^name:\s*intent-map\s*$/m.test(readFileSync(join(tree, 'SKILL.md'), 'utf8'))) {
       throw new Error(`intent-map ${short(commit)} has no SKILL.md named intent-map`);
     }
+    // git archive, which GitHub uses too, gives every file the time of the commit.
+    const committed = new Date(Math.floor(statSync(join(tree, 'SKILL.md')).mtimeMs / 1000) * 1000);
     mkdirSync(dirname(dest), { recursive: true });
     const stage = `${dest}.tmp-${process.pid}`;
     rmSync(stage, { recursive: true, force: true });
     renameSync(tree, stage);
     rmSync(dest, { recursive: true, force: true });
     renameSync(stage, dest);
+    return committed;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -267,14 +297,13 @@ export async function resolveIntentMap(opts: ResolveOptions = {}): Promise<Inten
         value = { copy, latest, upToDate: true, vendoredCommit: vendored.commit, checked: true };
       } else {
         const dest = join(cacheRoot(env), latest);
-        await downloadCommit(latest, dest, env, opts.fetch ?? fetch, until);
+        const committed = await downloadCommit(latest, dest, env, opts.fetch ?? fetch, until);
         const idx = readIndex(env);
         const order = Math.max(0, ...idx.copies.map((c) => c.order)) + 1;
-        const version = skillVersion(dest);
-        idx.copies = [...idx.copies.filter((c) => c.commit !== latest), { commit: latest, version, order, savedAt: new Date().toISOString(), vendoredAtDownload: vendored.commit }];
+        idx.copies = [...idx.copies.filter((c) => c.commit !== latest), { commit: latest, committed: committed.toISOString(), order, savedAt: new Date().toISOString(), vendoredAtDownload: vendored.commit }];
         writeFileSync(join(cacheRoot(env), 'index.json'), `${JSON.stringify(idx, null, 2)}\n`);
         value = {
-          copy: { commit: latest, version, dir: dest, origin: 'downloaded' },
+          copy: { commit: latest, version: packageVersion(committed), label: skillLabel(dest), dir: dest, origin: 'downloaded' },
           latest, upToDate: true, vendoredCommit: vendored.commit, checked: true,
         };
       }
@@ -294,7 +323,7 @@ export function forgetIntentMapLookups(): void { memo = undefined; }
 /** One line naming the intent map skill in use. */
 export function describeIntentMap(r: IntentMapResolution): string {
   const c = r.copy;
-  const head = `Intent Map skill (Archie): intent-map ${c.version} from the intent-map repository at ${short(c.commit)}`;
+  const head = `Intent Map skill (Archie): intent-map ${c.version} from the intent-map repository at ${short(c.commit)}, which calls itself ${c.label}`;
   const vend = sameCommit(c.commit, r.vendoredCommit) ? '' : `; the repo vendors ${short(r.vendoredCommit)}`;
   if (r.problem) {
     return `${head} (${c.origin === 'vendored' ? 'vendored copy' : 'downloaded by an earlier run'}${vend}; the latest on main could not be checked: ${r.problem})`;
@@ -305,7 +334,7 @@ export function describeIntentMap(r: IntentMapResolution): string {
 
 export function intentMapJson(r: IntentMapResolution): Record<string, unknown> {
   return {
-    id: 'intent-map', version: r.copy.version, source: INTENT_MAP_REPO, commit: r.copy.commit, copy: r.copy.origin,
+    id: 'intent-map', version: r.copy.version, label: r.copy.label, source: INTENT_MAP_REPO, commit: r.copy.commit, copy: r.copy.origin,
     dir: r.copy.dir, vendoredCommit: r.vendoredCommit, latestOnMain: r.latest ?? null, upToDate: r.upToDate,
     ...(r.problem ? { problem: r.problem } : {}),
   };

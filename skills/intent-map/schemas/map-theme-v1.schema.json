@@ -141,22 +141,109 @@
         "badges": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "INTERACTIVE",
-            "DETERMINISTIC"
-          ],
           "properties": {
-            "INTERACTIVE": {
+            "USER_FACING": {
               "$ref": "#/$defs/badge"
             },
-            "DETERMINISTIC": {
+            "SYSTEM": {
               "$ref": "#/$defs/badge"
+            },
+            "INTERACTIVE": {
+              "$ref": "#/$defs/badge",
+              "description": "Legacy alias for USER_FACING."
+            },
+            "DETERMINISTIC": {
+              "$ref": "#/$defs/badge",
+              "description": "Legacy alias for SYSTEM."
             },
             "APPROVED": {
               "$ref": "#/$defs/simpleBadge"
             },
             "PROPOSED": {
               "$ref": "#/$defs/simpleBadge"
+            }
+          },
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "USER_FACING"
+                  ]
+                },
+                {
+                  "required": [
+                    "INTERACTIVE"
+                  ]
+                }
+              ]
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "SYSTEM"
+                  ]
+                },
+                {
+                  "required": [
+                    "DETERMINISTIC"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "completion": {
+          "type": "object",
+          "description": "Optional colors for the green check drawn on completed demos and the header progress count. Omitted tokens fall back to built-in light or dark defaults.",
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/hex"
+            },
+            "ink": {
+              "$ref": "#/$defs/hex"
+            },
+            "border": {
+              "$ref": "#/$defs/hex"
+            }
+          }
+        },
+        "progress": {
+          "type": "object",
+          "description": "Optional colors for live progress badges (inProgress and waiting) on approved maps. Omitted tokens fall back to built-in light or dark defaults with WCAG >= 4.5 contrast.",
+          "additionalProperties": false,
+          "properties": {
+            "inProgress": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fill": {
+                  "$ref": "#/$defs/hex"
+                },
+                "ink": {
+                  "$ref": "#/$defs/hex"
+                },
+                "border": {
+                  "$ref": "#/$defs/hex"
+                }
+              }
+            },
+            "waiting": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fill": {
+                  "$ref": "#/$defs/hex"
+                },
+                "ink": {
+                  "$ref": "#/$defs/hex"
+                },
+                "border": {
+                  "$ref": "#/$defs/hex"
+                }
+              }
             }
           }
         }

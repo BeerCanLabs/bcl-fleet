@@ -54,10 +54,10 @@ index 51ccc90..de66c59 100644
  
 diff --git a/core/schema_check.py b/core/schema_check.py
 new file mode 100644
-index 0000000..22576c4
+index 0000000..6186add
 --- /dev/null
 +++ b/core/schema_check.py
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,76 @@
 +"""Check a map against this skill's own JSON Schema files, including every length limit. Stdlib only."""
 +from __future__ import annotations
 +
@@ -92,6 +92,14 @@ index 0000000..22576c4
 +    if "enum" in node and value not in node["enum"]:
 +        return [f"{path} must be one of {', '.join(node['enum'])}"]
 +    errors: list[str] = []
++    for part in node.get("allOf", []):
++        errors += _walk(value, part, root, path)
++    if "anyOf" in node and all(_walk(value, option, root, path) for option in node["anyOf"]):
++        errors.append(f"{path} is not one of the allowed forms")
++    if "not" in node and not _walk(value, node["not"], root, path):
++        errors.append(f"{path} has fields that do not go together")
++    if "if" in node and not _walk(value, node["if"], root, path):
++        errors += _walk(value, node.get("then", {}), root, path)
 +    if isinstance(value, str):
 +        if len(value) < node.get("minLength", 0):
 +            errors.append(f"{path} must be at least {node['minLength']} characters, got {len(value)}")
@@ -102,6 +110,10 @@ index 0000000..22576c4
 +    elif isinstance(value, dict):
 +        props = node.get("properties", {})
 +        errors += [f"{path} needs {key}" for key in node.get("required", []) if key not in value]
++        errors += [f"{path} needs {need} with {key}" for key, needs in node.get("dependentRequired", {}).items()
++                   if key in value for need in needs if need not in value]
++        if len(value) < node.get("minProperties", 0):
++            errors.append(f"{path} must not be empty")
 +        for key, item in value.items():
 +            if key in props:
 +                errors += _walk(item, props[key], root, f"{path}.{key}")
@@ -123,18 +135,18 @@ index 0000000..22576c4
 +        _LOADED[name] = json.loads((_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
 +    return _walk(data, _LOADED[name], _LOADED[name], "map")
 diff --git a/core/validate.py b/core/validate.py
-index 1b8fe5c..e1f49a9 100644
+index 774c391..4d61548 100644
 --- a/core/validate.py
 +++ b/core/validate.py
-@@ -7,6 +7,7 @@ import re
- from .classify import HARNESS_RULE, classify_action, demo_execution
- from .convert import v1_to_v3, v2_to_v3
+@@ -12,6 +12,7 @@ from .convert import v1_to_v3, v2_to_v3
  from .derive import longest_chain_depths
+ from .handoff import HANDOFF_MARKER, check_contract_detail, check_handoff, is_marked
+ from .independence import check_independence
 +from .schema_check import schema_errors
  
  _SLUG = re.compile(r"\A[a-z][a-z0-9-]{0,48}\Z")
  _STORY = re.compile(r"\A(#[0-9]+|[A-Z][A-Z0-9]*-[0-9]+|[A-Z][A-Z0-9]*[0-9]+(?:\.[0-9]+)*)\Z")
-@@ -473,6 +474,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
+@@ -874,6 +875,7 @@ def _check_v3(data: dict, *, cover_stories: bool, require_value_statement: bool)
                  "Consider consolidating related sequential demos into 2-5 cohesive parallel slices."
              )
  
@@ -142,7 +154,7 @@ index 1b8fe5c..e1f49a9 100644
      return {"ok": not errors, "errors": errors, "warnings": warnings, "view": view}
  
  
-@@ -706,6 +708,7 @@ def check_initiative_map(data: dict) -> dict:
+@@ -1120,6 +1122,7 @@ def check_initiative_map(data: dict) -> dict:
                  "Consider splitting each independent track/program into its own Initiative Map."
              )
  
@@ -151,83 +163,45 @@ index 1b8fe5c..e1f49a9 100644
  
  
 diff --git a/render/html.py b/render/html.py
-index f338c24..e602c69 100644
+index 2eb65b2..09e9a24 100644
 --- a/render/html.py
 +++ b/render/html.py
-@@ -2,6 +2,7 @@
- from __future__ import annotations
- 
- import json
-+import re
- from html import escape
- from core.classify import demo_execution
- from render.svg import render_svg
-@@ -160,9 +161,11 @@ _INTERACTIVE_JS = r"""
-       : "";
-     var mapRef = "";
-     if (typeof epic.epic_map === "string" && epic.epic_map) {
--      mapRef = '<p><a href="' + esc(epic.epic_map) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>';
--    } else if (epic.epic_map && epic.epic_map.url) {
--      mapRef = '<p><a href="' + esc(epic.epic_map.url) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
-+      mapRef = epic.epic_map_href
-+        ? '<p><a href="' + esc(epic.epic_map_href) + '">Epic Map: ' + esc(epic.epic_map) + ' →</a></p>'
-+        : '<p>Epic Map: ' + esc(epic.epic_map) + '</p>';
-+    } else if (epic.epic_map_href) {
-+      mapRef = '<p><a href="' + esc(epic.epic_map_href) + '" target="_blank" rel="noopener">Open Epic Map →</a></p>';
-     }
- 
-     var edgeItems = [];
-@@ -285,8 +288,23 @@ _INTERACTIVE_JS = r"""
- """
- 
- 
-+_HTTPS = re.compile(r"https://[^/\\]", re.IGNORECASE)
-+_SCHEME = re.compile(r"[^/?#]*:")
-+
-+
-+def _link_address(ref: object) -> str | None:
-+    """The address to link an epic map to: a relative or https one, else None (shown as text)."""
-+    if isinstance(ref, dict):
-+        ref = ref.get("url")
-+    if not isinstance(ref, str) or not ref or ref != ref.strip() or "\\" in ref or any(ord(c) < 32 for c in ref):
-+        return None
-+    if _HTTPS.match(ref):
-+        return ref
-+    return None if ref.startswith("//") or _SCHEME.match(ref) else ref
-+
-+
- def _enrich_doc(doc: dict) -> dict:
--    """Ensure every epic-map demo carries computed execution & execution_reasons."""
-+    """Ensure every epic-map demo carries computed execution & execution_reasons, and each epic its map link."""
-     out = json.loads(json.dumps(doc))
-     if out.get("kind", "epic-map") == "epic-map":
-         for d in out.get("demos") or []:
-@@ -294,6 +312,11 @@ def _enrich_doc(doc: dict) -> dict:
-                 ex, reasons = demo_execution(d.get("actions"))
-                 d["execution"] = ex
-                 d["execution_reasons"] = reasons
-+    for ep in out.get("epics") or []:
-+        ep.pop("epic_map_href", None)
-+        href = _link_address(ep.get("epic_map"))
-+        if href:
-+            ep["epic_map_href"] = href
+@@ -599,6 +599,12 @@ def _enrich_doc(doc: dict) -> dict:
      return out
  
  
-@@ -338,7 +361,7 @@ def render_html(
++def _script_json(value: object) -> str:
++    """JSON for a script element. No text in it can end the script, start a comment or look like a tag."""
++    text = json.dumps(value, sort_keys=True, ensure_ascii=False)
++    return "<\\/".join(part.replace("<", "\\u003c") for part in text.split("</"))
++
++
+ def render_html(
+     doc: dict,
+     *,
+@@ -714,7 +720,7 @@ def render_html(
              '</ul>'
          )
  
--    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("</", "<\\/")
-+    embedded_json = json.dumps(enriched, sort_keys=True, ensure_ascii=False).replace("<", "\\u003c")
+-    embedded_json = json.dumps(doc, sort_keys=True, ensure_ascii=False).replace("</", "<\\/")
++    embedded_json = _script_json(doc)
+     derived_map: dict[str, dict] = {}
+     if kind == "epic-map":
+         for d in enriched.get("demos") or []:
+@@ -725,7 +731,7 @@ def render_html(
+                     "action_kinds": [classify_action(a)[0] for a in d.get("actions") or []],
+                     "user_sees": user_sees_of(d.get("actions")),
+                 }
+-    derived_json = json.dumps(derived_map, sort_keys=True, ensure_ascii=False).replace("</", "<\\/")
++    derived_json = _script_json(derived_map)
  
      banner_html = ""
      if kind == "initiative-map":
 diff --git a/render/layout.py b/render/layout.py
-index 9beb31b..ae7ebab 100644
+index b88be9e..420f4db 100644
 --- a/render/layout.py
 +++ b/render/layout.py
-@@ -33,12 +33,12 @@ TITLE_FONT_SIZE = 12.5
+@@ -34,12 +34,12 @@ TITLE_FONT_SIZE = 12.5
  PILL_H = 18
  
  
@@ -243,7 +217,7 @@ index 9beb31b..ae7ebab 100644
      for ch in text:
          if ch in wide:
              total += font_size * (scale + 0.22)
-@@ -55,13 +55,14 @@ def _split_long_words(words: list[str], max_w: float, font_size: float, bold: bo
+@@ -56,13 +56,14 @@ def _split_long_words(words: list[str], max_w: float, font_size: float, bold: bo
      """Break any single word wider than max_w into pieces that fit."""
      out: list[str] = []
      for w in words:
@@ -265,7 +239,7 @@ index 9beb31b..ae7ebab 100644
      return out
  
  
-@@ -73,23 +74,26 @@ def wrap_text(text: str, max_w: float, font_size: float = 12.5, bold: bool = Fal
+@@ -74,23 +75,26 @@ def wrap_text(text: str, max_w: float, font_size: float = 12.5, bold: bool = Fal
      if not words:
          return [""]
      lines: list[str] = []
@@ -304,3 +278,27 @@ index 9beb31b..ae7ebab 100644
          lines.append(rest)
      return lines[:max_lines]
  
+diff --git a/schemas/epic-map-v3.schema.json b/schemas/epic-map-v3.schema.json
+index e42e899..669d750 100644
+--- a/schemas/epic-map-v3.schema.json
++++ b/schemas/epic-map-v3.schema.json
+@@ -309,7 +309,6 @@
+           "observable": {
+             "type": "string",
+             "minLength": 10,
+-            "maxLength": 1200,
+             "description": "What you should expect from this demo: one plain sentence saying what the person sees. Put the detail in acceptance_criteria or sample_output. validate warns when it is longer than 250 characters, and refuses a map marked handoff: v1 when it is longer than 1000 characters."
+           },
+           "independent_because": {
+@@ -435,10 +434,7 @@
+                   "description": "Legacy pre-v0.7.0 classification field, accepted for compatibility. Ignored when user_facing is set."
+                 },
+                 "intervention": {
+-                  "enum": [
+-                    "none",
+-                    "person"
+-                  ],
++                  "type": "string",
+                   "description": "Legacy pre-v0.7.0 classification field, accepted for compatibility. Ignored when user_facing is set."
+                 },
+                 "ambiguous": {

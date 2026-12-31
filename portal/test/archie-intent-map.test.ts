@@ -224,7 +224,7 @@ test('submitting a PRD starts Archie in the factory with the PRD and the intent 
     assert.equal(input.prd.trim(), PRD.trim());
     assert.equal(input.skill.id, 'intent-map');
     assert.equal(input.skill.source, 'BeerCanLabs/intent-map');
-    assert.match(input.skill.instructions, /Intent Map/);
+    assert.deepEqual(input.skill, { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true }, 'the skill is named; its text is not sent');
     assert.equal(input.submittedBy, 'user:pat.po');
     assert.equal(p.drafts.history('pantry-list').length, 0, 'the portal does not draft the map itself');
 

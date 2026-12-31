@@ -50,6 +50,7 @@ function factory(adopted?: unknown) {
   };
 }
 
+const MAPS = { id: 'intent-map', version: '3.0.0' };
 const PRODUCT = { productId: 'shop', name: 'Shop', kind: 'existing', repos: ['example-org/shop'], techLead: 'user:pat', pm: 'user:pat', createdAt: '' } as unknown as Product;
 
 /** Every message, by the event it is about. */
@@ -110,9 +111,9 @@ test('what the message leaves out is in the agent\'s rules, in the same answer i
 
 test('an agent with older skills is not started, and the page says what to do; a factory that does not say its versions stops nobody', async () => {
   for (const [adopted, starts] of [
-    [[{ id: 'rules', version: '0.4.6' }, { id: 'onboard-product', version: '9.0.0' }], false],
-    [[{ skillId: 'rules', version: '0.4.10' }, { skillId: 'onboard-product', version: '0.10.0' }], true],
-    [[{ id: 'rules' }], true],
+    [[{ id: 'rules', version: '0.4.6' }, { id: 'onboard-product', version: '9.0.0' }, MAPS], false],
+    [[{ skillId: 'rules', version: '0.4.10' }, { skillId: 'onboard-product', version: '0.10.0' }, MAPS], true],
+    [[{ id: 'rules' }, MAPS], true],
     [undefined, true],
   ] as const) {
     const f = factory(adopted);
