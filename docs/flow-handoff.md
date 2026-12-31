@@ -109,8 +109,8 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 | a story is not Ready | Flo wakes Archie with the errors |
 | stories may start | the tool opens the phase issue and takes their places; Flo wakes Cody for each |
 
-- **Slow checks.** GitHub's check events do not reach Flo on a factory, and the factory has no one-time wake. After the 15 minutes someone tells Flo
-  to go again when the checks are green.
+- **Slow checks.** GitHub's check events do not reach Flo on a factory, and the factory has no one-time wake. After the 15 minutes someone presses
+  **Tell Flo to go** on the map's page when the checks are green.
 - **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
   Asked again within 30 minutes, it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
   The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
@@ -129,7 +129,8 @@ waiting: state `queued`, progress "The map is approved and locked. Tell Flo to g
 
 ### 2. The owner's go
 
-After the lock, the map page shows a **Tell Flo to go** button to a team member whose role holds decision
+After the lock, the Flo panel at the top of the map page says that the map is approved, by whom and when, so nobody looks for an
+approval button. It shows a **Tell Flo to go** button to a team member whose role holds decision
 authority under the product's approval rule (the same people who may approve the map). Pressing it is the
 owner's go, a structured action with no free text to interpret.
 
@@ -141,7 +142,7 @@ method, such as a `GET` from a pasted or linked address, starts nothing and answ
 - When Flo was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
 - A run of Flo that ended well has not always started the work. While no story of the map is being built or done, the page says so and shows
-  **Tell Flo to go again**. A second go takes the next step from what is there ([the way to the first story](#from-the-go-to-the-first-story)). On December 30, 2026 a first go
+  the button again, with the same words. A second go takes the next step from what is there ([the way to the first story](#from-the-go-to-the-first-story)). On December 30, 2026 a first go
   only looked at the branches, and the page had no way to go on.
 - Two goes for the same locked map that arrive together (a double click, or two tabs) start Flo once. The
   second waits for the first and then returns the run the first recorded.
@@ -217,7 +218,7 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
 | `408`, `502` or `504`, or no answer after the start was sent | `unknown` | The factory did not confirm the start in time, so the portal cannot tell whether Flo started (section 6). |
 | other error status | `failed` | The factory could not start Flo (HTTP `<status>`). |
 | no factory authorization on this session | `failed` | The portal has no factory authorization for you. Sign in with the Agent Factory, then tell Flo to go. |
-| the factory could not be connected to | `failed` | The factory could not be reached, so Flo was not started. Tell Flo to go again when it is back. |
+| the factory could not be connected to | `failed` | The factory could not be reached, so Flo was not started. Press Tell Flo to go when it is back. |
 
 A failure never undoes the approval: the map stays locked and the owner can tell Flo to go again.
 

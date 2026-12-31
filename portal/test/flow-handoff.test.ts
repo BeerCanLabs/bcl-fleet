@@ -140,7 +140,7 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     // She ended, and no story of the map is being built: the work may never have begun, so she can be told again.
     const idle = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     assert.match(idle, /No story of this map is being built yet/);
-    assert.match(idle, /id="flow-go">Tell Flo to go again</);
+    assert.match(idle, /id="flow-go">Tell Flo to go</);
     const next = await (await go(base, cookie)).json() as { alreadyStarted: boolean; flow: { runId: string } };
     assert.equal(next.alreadyStarted, false);
     const wakes = ff.calls.filter((c) => c.method === 'POST');
@@ -152,11 +152,11 @@ test('approval locks the map without starting Flo; the owner go wakes Flo in the
     mapProgress.link('widget-shop', [{ story: '7', map: MAP, demo: 'd1' }]);
     const mapPage = async () => (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     const start = () => stories.next('widget-shop', { phase: 1, stories: [{ story: '7', dependsOn: [] }], finished: [], limit: 3, checkAfterMinutes: 60 });
-    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go</);
     assert.deepEqual((await start()).start, ['7']);
     assert.doesNotMatch(await mapPage(), /id="flow-go"/);
     await stories.release('widget-shop', '7');
-    assert.match(await mapPage(), /id="flow-go">Tell Flo to go again</);
+    assert.match(await mapPage(), /id="flow-go">Tell Flo to go</);
 
     // With a story that is being built the work has begun: nothing to press, and a go starts nobody.
     assert.deepEqual((await start()).start, ['7']);
@@ -273,7 +273,9 @@ for (const [status, pattern] of [
       assert.match(body.flow.failure, pattern);
       const page = await (await fetch(base + `/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
       assert.match(page, /locked at revision 1/);
-      assert.match(page, /Tell Flo to go again/);
+      assert.match(page, /id="flow-go">Tell Flo to go</);
+      assert.match(page, /This map is approved\.<\/strong> user:pat\.po approved revision 1 on <time datetime="[^"]+">\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/time>/);
+      assert.ok(page.indexOf('id="flow-go-approved"') < page.indexOf('id="flow-go"'), 'said before the button');
       assert.match(page, pattern);
     } finally { await closeAll(app, ff.server); }
   });

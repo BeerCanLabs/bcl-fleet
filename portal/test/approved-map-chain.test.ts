@@ -76,7 +76,7 @@ test('a lost wake: a go soon after waits, a go after half an hour wakes again, a
     await w.go();
     await w.settle();
     assert.deepEqual([w.runs.at(-1)!.answer.step, w.runs.at(-1)!.answer.do], [step, 'wait']);
-    assert.match(w.runs.at(-1)!.answer.why, /tell Flo to go again/);
+    assert.match(w.runs.at(-1)!.answer.why, /press Tell Flo to go\./);
     w.github.ahead += 31 * 60;
     await w.go();
     await w.settle();
