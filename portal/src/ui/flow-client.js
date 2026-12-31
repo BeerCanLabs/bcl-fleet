@@ -971,17 +971,18 @@
     v.agents.forEach(function (a) {
       var li = el('li');
       li.appendChild(el('strong', '', a.agent));
-      li.appendChild(el('small', '', 'works for each product\'s team' + (a.jobs.length ? ' and starts ' + a.jobs.join(', ') + ' in the product\'s repos' : '')));
+      li.appendChild(el('small', '', 'works for each product\'s team' + (a.jobs.length ? ' and starts ' + a.jobs.join(', ') + ' in the product\'s repos' : '') + (a.repos && (v.cody || !approved) ? ' and in the product\'s repos' : '')));
       ul.appendChild(li);
     });
     card.appendChild(ul);
     log.appendChild(card);
     if (v.approvedBy) say('Approved by ' + v.approvedBy + (v.approvedAt ? ' on ' + v.approvedAt.slice(0, 10) : '') + '. Normal is up to ' + v.perDay + ' new products in 24 hours; ' + (v.addedToday || 0) + ' were added in the last 24 hours.');
+    if (approved && v.message) say(v.message);
     if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
     if (v.missing.length) say('Not finished: ' + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: 'warn' });
     var list = [];
     if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
-    if (!approved || v.missing.length) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
+    if (!approved || v.missing.length || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
     if (v.approvedBy) list.push({ label: 'Withdraw the approval', go: function () {
       say('Products that have their team keep working. A new product, or another repo, then waits until a fleet admin approves again. Withdraw?');
       chips([{ label: 'Withdraw', go: function () { return sendApproval('DELETE', ''); } }, { label: 'Keep it', cls: 'primary', go: showSetupApproval }]);
@@ -2437,6 +2438,8 @@
     if (MODE !== 'product' && ctx.isAdmin && /[?&]budget=1/.test(location.search)) return showFleetBudget();
     // A link straight back to fleet readiness, without starting the fleet configuration questions.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]readiness=1(&|$)/.test(location.search)) return showReadiness();
+    // A link straight to the products' teams, from the notice that new products are paused.
+    if (MODE !== 'product' && ctx.isAdmin && /[?&]teams=1(&|$)/.test(location.search)) return showSetupApproval();
     // A link straight to the fleet's test product step.
     if (MODE !== 'product' && ctx.isAdmin && /[?&]testproduct=1/.test(location.search)) return showFleetTestProduct();
     // From a product's page: what the team still has to say about its repo.

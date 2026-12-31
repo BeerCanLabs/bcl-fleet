@@ -198,6 +198,8 @@ export interface FactoryTeamRecord {
   id?: string;
   /** What the factory was last told: its members and repos. When the product has others, it is told again. */
   told?: string;
+  /** Cody may work in its repos because it has this team, so nobody has to allow them. */
+  cody?: true;
   /** What keeps the team from being as it should be, for the people of the product. */
   problem?: string;
 }

@@ -619,6 +619,15 @@ function portalScripts(): string[] {
   return ownScripts;
 }
 
+const pausedNoticeHtml = (since: string): string =>
+  `<div class="alert" role="alert" style="margin:0;padding:.7rem 1rem;background:#4a2a22;color:#fff;border-bottom:1px solid #b45f3c">New products are paused since ${escapeHtml(since.slice(0, 16).replace('T', ' '))} UTC, because more were added in 24 hours than is normal. Products that are there go on. <a href="/ui/setup?teams=1" style="color:#7ff0de">Look, and switch new products on again</a></div>`;
+
+/** Puts a notice below a page's header. */
+function withNotice(page: string, notice: string): string {
+  const end = notice ? page.indexOf('</header>') : -1;
+  return end < 0 ? page : page.slice(0, end + 9) + notice + page.slice(end + 9);
+}
+
 /** Adds a Sign out button after the signed-in person in a page header. */
 function withSignOut(page: string, principal: string): string {
   const end = page.indexOf('</header>');
@@ -1562,7 +1571,9 @@ export function createPortal(deps: PortalDeps) {
       // (`/ui/setup` sends a person who is not a fleet admin on to product onboarding).
       const guidedLinks = (page: string) => (factoryUrl ? page.replaceAll('href="/">', 'href="/ui/setup">') : page);
       const html = (r: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) =>
-        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(page, session.principal) : page), headers);
+        sendPage(r, status, guidedLinks(session && !page.includes('<h1>Sign in</h1>') ? withSignOut(withNotice(page, pausedNotice), session.principal) : page), headers);
+      /** For a fleet admin: new products are paused (docs/factory-teams.md). */
+      let pausedNotice = '';
       const notDrawn = (q: IncomingMessage, r: ServerResponse, err: MapDrawError, back: string) => {
         logError(q, err);
         const { status, page, headers } = mapNotDrawn(err, back);
@@ -1634,6 +1645,10 @@ export function createPortal(deps: PortalDeps) {
         ? !(ruleProduct && session && isProductMember(ruleProduct, session.principal))
         : !['public', 'member', 'team', 'agent'].includes(rule.access);
       const admin = Boolean(session) && asksAdmin && await isAdmin(req);
+      if (productTeams && session?.factoryGrant && req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/ui/'))) {
+        const since = await productTeams.pausedSince(admin ? session : null);
+        if (since && (admin || await isAdmin(req))) pausedNotice = pausedNoticeHtml(since);
+      }
       /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
       const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
       if (rule.access === 'admin' && !admin) {
@@ -1698,6 +1713,10 @@ export function createPortal(deps: PortalDeps) {
   /** Adds repos to those Cody may work in on the factory, as this person. */
   const allowCody = async (by: PortalSession, repos: readonly string[]): Promise<WorkspaceAnswer> => {
     const factory = factoryUrl ? new FactoryReadiness({ factoryUrl, sessions, ...factoryFetchOpt }) : null;
+    const byTeam = await productTeams?.codyRepos() ?? [];
+    const all = repos;
+    repos = all.filter((r) => !byTeam.includes(r));
+    if (all.length && !repos.length) return { state: 'ready', missing: [], detail: `Cody may work in ${all.join(', ')} already` };
     if (!factory || !repos.length) return { state: 'unknown', missing: [...repos], detail: factory ? 'no product has a repo yet' : 'this portal is not pointed at a factory' };
     const found = await factory.fleetAgents(by);
     if ('problem' in found) return { state: 'unknown', missing: [...repos], detail: found.problem.replace(/\.$/, '') };
@@ -1731,7 +1750,7 @@ export function createPortal(deps: PortalDeps) {
     const testProduct = await fleetTestProduct();
     const [real, fleet, teams] = await Promise.all([
       thanosReadiness(testProduct?.productId ?? null, cloudPrefill(st.cloud), deadline),
-      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch() }, flowHookItem) ?? null,
+      readinessUntil(deadline)?.itemsFor(session, configuredAppsText(deps.apps), st.new_product.github_org, await productRepos(), { products: await deps.registry.list(), branch: jobsBranch(), codyRepos: await productTeams?.codyRepos() ?? [] }, flowHookItem) ?? null,
       session?.factoryGrant && productTeams ? deadline.within(productTeams.item(session), undefined) : undefined,
     ]);
     return [...items, ...(fleet ? [fleet.jurors, ...(fleet.deployHook ? [fleet.deployHook] : []), ...(fleet.flowHook ? [fleet.flowHook] : []), ...(fleet.agentJobs ? [fleet.agentJobs] : []), ...(fleet.sideBySide ? [fleet.sideBySide] : []), ...(teams ? [teams] : []), ...(fleet.workspace ? [fleet.workspace] : []), runCostsItem(factoryCosts, Boolean(process.env.ADDON_NAME?.trim())), fleet.work, ...(fleet.chat ? [fleet.chat] : [])] : [])].map((i) => (i.id === 'thanos' ? real?.thanos ?? late(i) : i.id === 'tessa' ? real?.tessa ?? late(i)

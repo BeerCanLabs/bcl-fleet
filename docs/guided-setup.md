@@ -360,6 +360,7 @@ The readiness list has "Cody can work in the products' repos" as soon as a produ
 in Cody's policy on the factory ([it/install-path.md](it/install-path.md), "Cody's workspace") and names each that is missing, with the exact
 values an admin can enter there. **Let Cody work in the products' repos** adds them with the signed-in admin's own rights on the factory
 (`POST /portal-api/cody-repos`). Adding a product, and telling Flo to go, do the same for that product's repos when the person may; when not, Flo starts all the same.
+Once each product has its own team ([factory-teams.md](factory-teams.md)), Cody may work in its repos without this, and the item counts them as ready.
 
 ### Setup shows whether stories run at the same time
 
@@ -372,7 +373,8 @@ missing there, the item is not shown.
 ### Setup gives each product its own team
 
 The readiness list has "Each product has its own team" on a portal that the factory installed. A fleet admin approves it once and says how many new products in 24 hours
-are normal; when more are added, the item says that new ones are paused, with the button that switches them on again (`/portal-api/setup-approval`).
+are normal; when more are added, the item says that new ones are paused, with the button that switches them on again (`/portal-api/setup-approval`). While they are paused, fleet admins see a notice on every page of the portal
+that leads there (`/ui/setup?teams=1`).
 What it approves and what follows is in [factory-teams.md](factory-teams.md).
 
 ### Setup shows each juror's model and price

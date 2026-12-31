@@ -7,6 +7,8 @@ type Answer = [status: number, body: Body];
 export class TeamsFactory {
   /** An older factory: it knows none of these addresses. */
   old = false;
+  /** It knows teams, but not yet agents that work in the products' repos. */
+  noWorkspaceAgents = false;
   down = false;
   approval: Body | undefined;
   pausedSince: string | undefined;
@@ -38,6 +40,8 @@ export class TeamsFactory {
     const shown = (): Answer => [200, { addon: 'fleet', approval: this.approval ?? null, teamsUsed: this.teams.size, newTeams: { perDay: this.approval?.newTeamsPerDay ?? null, addedLast24Hours: this.added, paused: Boolean(this.pausedSince), pausedSince: this.pausedSince ?? null } }];
     if (at[1]!.startsWith('setup-approval')) {
       if (!this.admins.has(who)) return [403, { error: 'forbidden' }];
+      if (method === 'PUT' && this.noWorkspaceAgents && 'workspaceAgents' in body) return [400, { error: 'invalid_approval', message: 'unknown field workspaceAgents' }];
+      if (method === 'PUT' && !(body.workspaceAgents ?? []).every((id: string) => body.agents.some((a: Body) => a.agent === id))) return [400, { error: 'invalid_approval', message: 'workspaceAgents: not one of the approved agents' }];
       if (method === 'PUT') this.approval = { ...body, approvedBy: who, approvedAt: '2026-12-31T10:00:00.000Z' };
       if (method === 'DELETE') this.approval = undefined;
       if (method === 'POST' && at[1] === 'setup-approval/resume') { this.pausedSince = undefined; this.added = 0; }
@@ -69,6 +73,11 @@ export class TeamsFactory {
     if (teamId === undefined) return undefined;
     if (!this.teams.get(String(teamId))?.members.includes(who)) return 'team_not_allowed';
     return AGENTS.includes(agent) ? undefined : 'agent_does_not_serve_team';
+  }
+
+  /** The repos an agent may work in: those of the teams, when it was approved for that. */
+  worksIn(agent: string): string[] {
+    return this.approval?.workspaceAgents?.includes(agent) ? [...this.teams.values()].flatMap((t) => t.repositories) : [];
   }
 
   /** The jobs an agent may start: what was approved, for the repos of the teams. */

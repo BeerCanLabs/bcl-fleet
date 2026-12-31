@@ -46,6 +46,7 @@ test('one approval: a second product gets its team, agents and jobs from its own
     ...['archie', 'cody', 'rev'].map((r) => ({ agent: `acme-${r}`, serveTeams: true, workflows: [] })),
     { agent: 'acme-tessa', serveTeams: true, workflows: ['fleet-tessa.yml'] }, { agent: 'acme-thanos', serveTeams: true, workflows: ['fleet-thanos.yml'] },
   ]);
+  assert.deepEqual(w.factory.approval!.workspaceAgents, ['acme-cody']);
   assert.deepEqual([w.factory.approval!.teamPrefix, w.factory.approval!.newTeamsPerDay], ['fleet-', 20]);
   w.factory.requests.length = 0;
   await w.add('Shop');
@@ -53,8 +54,25 @@ test('one approval: a second product gets its team, agents and jobs from its own
   assert.ok(w.factory.requests.every((r) => !r.endsWith(ADMIN)), 'no admin did anything');
   assert.deepEqual(w.factory.teams.get('fleet-billing'), { name: 'Billing', members: [SAM], repositories: ['acme/billing'], createdBy: SAM });
   assert.deepEqual(w.factory.jobs('acme-thanos'), ['acme/shop fleet-thanos.yml', 'acme/billing fleet-thanos.yml']);
+  assert.deepEqual([w.factory.worksIn('acme-cody'), w.factory.worksIn('acme-rev'), await w.teams.codyRepos()], [['acme/shop', 'acme/billing'], [], ['acme/shop', 'acme/billing']]);
   assert.deepEqual(await w.teams.forJob(as(SAM), 'billing'), { teamId: 'fleet-billing' });
   assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
+});
+
+test('a factory that does not include the repos Cody works in: the rest is approved, what is left is said, and after its update Approve does it', async () => {
+  const w = world();
+  w.factory.noWorkspaceAgents = true;
+  await w.add('Shop');
+  assert.match((await w.teams.approve(admin, 20)).message, /^Approved\. .*an admin still allows those for each product/);
+  assert.deepEqual([w.factory.teams.has('fleet-shop'), await w.teams.codyRepos()], [true, []]);
+  const item = await w.teams.item(admin);
+  assert.equal(item!.state, 'ready');
+  assert.match(item!.detail, /does not include the repos Cody works in/);
+  assert.equal((await w.teams.view(admin)).cody, false);
+  w.factory.noWorkspaceAgents = false;
+  await w.teams.approve(admin, 20);
+  assert.deepEqual(await w.teams.codyRepos(), ['acme/shop']);
+  assert.match((await w.teams.item(admin))!.detail, /nor for the repos Cody works in\.$/);
 });
 
 test('the team follows the product, and nothing is sent when nothing changed', async () => {
@@ -176,8 +194,8 @@ test('the team is kept on disk', async (t) => {
   assert.equal((await new FileProductRegistry(dir).get('shop'))!.factoryTeam!.id, 'fleet-shop');
 });
 
-async function portal(t: TestContext, teams: TeamsFactory, isAdmin: boolean) {
-  const factory = await fakeFactory({ teams });
+async function portal(t: TestContext, teams: TeamsFactory, isAdmin: boolean, cody?: { policy: Record<string, unknown>; put?: number; puts?: number }) {
+  const factory = await fakeFactory({ teams, ...(cody ? { cody } : {}) });
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const registry = new InMemoryProductRegistry();
@@ -192,7 +210,8 @@ async function portal(t: TestContext, teams: TeamsFactory, isAdmin: boolean) {
     const res = await fetch(base + path, { method, headers: { cookie, 'cache-control': 'no-cache', ...(body === undefined ? {} : { 'content-type': type }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, body: await res.json() as Record<string, any> };
   };
-  return { factory, registry, call };
+  const page = async (path: string) => (await fetch(base + path, { headers: { cookie } })).text();
+  return { factory, registry, call, page };
 }
 
 test('fleet setup: a fleet admin approves with one number, sees it, and nobody else can', async (t) => {
@@ -236,6 +255,59 @@ test('every job the portal starts for a product is for that product\'s team, and
   }
   const wakes = p.factory.calls.filter((c: Call) => c.path.endsWith('/wake')).map((c: Call) => { const b = c.body as { teamId?: string; input: { project_id?: string } }; return [c.path.split('/')[4], b.teamId, b.input.project_id]; });
   assert.deepEqual(wakes, ['shop', 'billing'].flatMap((id) => [['acme-flow', `fleet-${id}`, id], ['acme-archie', `fleet-${id}`, id]]));
+});
+
+test('a second product gets Cody\'s repo without a request that takes an admin; without that approval the portal asks as before', async (t) => {
+  for (const covered of [true, false]) {
+    const teams = new TeamsFactory();
+    teams.admins.add('user:boss');
+    teams.noWorkspaceAgents = !covered;
+    const cody: { policy: Record<string, unknown>; put: number; puts?: number } = { policy: { workspace: { repositories: ['acme/first'] } }, put: 403 };
+    const p = await portal(t, teams, true, cody); // Pat may see the portal's setup page, and is no admin on the factory
+    // The admin approved while there was one product.
+    const boss = new ProductTeams({ registry: p.registry, addon: 'fleet', agents: async () => ({ agents: AGENTS }), send: async (_who, method, path, body) => { const [status, said] = teams.handle(method, path, (body ?? {}) as Record<string, unknown>, 'user:boss')!; return { status, body: said }; } });
+    await p.registry.register({ name: 'First', repos: ['acme/first'], techLead: 'user:boss', pm: 'user:boss', owner: 'user:boss' }, 5);
+    assert.equal((await boss.approve({ id: 'boss' } as PortalSession, 20)).status, 200);
+    await p.call('POST', '/portal-api/products', { name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] });
+    // Flo has seen that the repo is the team's, and is done.
+    await p.registry.claimRepo('shop', 'acme/shop');
+    await p.registry.recordFlowRun('shop', { runId: 'run-1', state: 'succeeded', progress: '', startedBy: PAT });
+    await p.page('/ui/products/shop');
+    assert.ok((await p.registry.get('shop'))!.factoryTeam!.told);
+    const items = (await p.call('GET', '/portal-api/guided-setup')).body.readiness as ReadinessItem[];
+    const work = items.find((i) => i.id === 'cody-workspace')!;
+    if (covered) {
+      assert.deepEqual([teams.worksIn('acme-cody'), cody.puts], [['acme/first', 'acme/shop'], undefined]);
+      assert.deepEqual([work.state, work.needs], ['ready', undefined], work.detail);
+    } else {
+      assert.ok(cody.puts! > 0, 'it asks as the person who adds the product');
+      assert.deepEqual([work.state, work.needs], ['not-ready', ['repos']]);
+    }
+  }
+});
+
+test('while new products are paused, a fleet admin sees it on every page with the link to switch them on, and nobody else does', async (t) => {
+  const teams = new TeamsFactory();
+  teams.admins.add(PAT);
+  teams.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 1, agents: [] };
+  teams.pausedSince = '2026-12-31T12:00:00.000Z';
+  const p = await portal(t, teams, true);
+  // Pat is on this product, and is an admin too.
+  await p.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] }, 5);
+  const pages = ['/ui/products', '/ui/setup', '/ui/setup/product', '/ui/admin/settings', '/ui/products/shop'];
+  for (const path of pages) assert.match(await p.page(path), /<\/header><div class="alert"[^>]*>New products are paused since 2026-12-31 12:00 UTC.*href="\/ui\/setup\?teams=1"/s, path);
+  assert.equal(teams.requests.filter((r) => r.startsWith('GET')).length, 1, 'the factory is asked once a minute');
+  assert.equal((await p.call('POST', '/portal-api/setup-approval/resume', {})).status, 200);
+  for (const path of pages) assert.doesNotMatch(await p.page(path), /New products are paused/, path);
+
+  const other = new TeamsFactory();
+  other.approval = { teamPrefix: 'fleet-', newTeamsPerDay: 1, agents: [] };
+  other.pausedSince = '2026-12-31T12:00:00.000Z';
+  const q = await portal(t, other, false);
+  const said = await q.call('POST', '/portal-api/products', { name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] });
+  assert.equal(said.status, 201);
+  assert.match((await q.registry.get('shop'))!.factoryTeam!.problem!, /The portal shows this to the fleet admins on every page/);
+  assert.doesNotMatch(await q.page('/ui/products'), /New products are paused since/);
 });
 
 test('a person who is not on the team is told so; a team the factory has wrong is told again and the start goes through', async (t) => {

@@ -16,7 +16,7 @@ export interface FactoryOpts {
   runState?: string;
   expireFirstToken?: boolean;
   /** Cody's policy, which this person may change (a number: how a change is answered). Absent: the factory lists no agents. */
-  cody?: { policy: Record<string, unknown>; put?: number };
+  cody?: { policy: Record<string, unknown>; put?: number; puts?: number };
   /** The factory makes a team for each product, once an admin approved it. */
   teams?: TeamsFactory;
   /** Who signs in. */
@@ -94,6 +94,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
       if (url.pathname === '/api/v1/registry/agents') return json(200, ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'].map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
       if (url.pathname === '/api/v1/agents/acme-cody/policy') {
         if (req.method === 'GET') return json(200, { ...opts.cody.policy, revision: 'p1:1' });
+        opts.cody.puts = (opts.cody.puts ?? 0) + 1;
         if (opts.cody.put) return json(opts.cody.put, { error: 'forbidden' });
         opts.cody.policy = JSON.parse(raw) as Record<string, unknown>;
         return json(200, opts.cody.policy);

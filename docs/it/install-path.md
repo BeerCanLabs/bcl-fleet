@@ -519,7 +519,9 @@ agent declares it and a person approved it. The fleet's skills declare every Git
 A factory with workspaces (agent-factory TSK-727) gives an agent a container with git and build tools for each job. Cody builds, tests
 and pushes there, and only in the repositories that his policy names (`workspace.repositories`, exact names, at most 50).
 
-- **The portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
+- **Once each product has its own team** ([../factory-teams.md](../factory-teams.md)), its repos count as approved for Cody, and no admin does anything for a new product.
+  On a factory that does not take this in the approval yet, the next point stays.
+- **Otherwise the portal adds a product's repos,** when somebody who may set policy (`policy.set`) tells Flo to go on it, or with one press in
   fleet setup. It never takes one away, and changes nothing else in the policy. The first repo makes the factory start Cody anew with a workspace.
 - **Packages** come from `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`. A product that needs another site has it added by a factory admin,
   in `workspace.packageSites` of Cody's policy. What an admin set there stays.

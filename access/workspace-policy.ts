@@ -45,11 +45,11 @@ export async function hasWorkspaces(read: Read): Promise<boolean | undefined> {
   return listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null));
 }
 
-/** Whether the agent may work in each of `repos`. Reads only. */
-export async function readWorkspace(read: Read, agentId: string, repos: readonly string[]): Promise<WorkspaceAnswer> {
+/** Whether the agent may work in each of `repos`. `byTeam` are those it may work in without being named in its policy. Reads only. */
+export async function readWorkspace(read: Read, agentId: string, repos: readonly string[], byTeam: readonly string[] = []): Promise<WorkspaceAnswer> {
   const [policy, systems] = await Promise.all([read(`/api/v1/agents/${encodeURIComponent(agentId)}/policy?include=revision`), read('/api/v1/systems')]);
   if (policy?.status !== 200) return { state: 'unknown', missing: [], detail: `the policy of ${agentId} could not be read (${said(policy)})` };
-  const missing = lacking(policy.body, repos.filter((r) => REPOSITORY.test(r)));
+  const missing = lacking(policy.body, repos.filter((r) => REPOSITORY.test(r) && !byTeam.includes(r)));
   const listed = systems?.status === 200 ? rec(systems.body).systems : undefined;
   if (Array.isArray(listed) && !listed.map(rec).some((s) => s.id === GIT_SYSTEM && (s.status === 'approved' || s.approvedVersion != null))) {
     return { state: 'no-git-system', missing, detail: `the factory has no system ${GIT_SYSTEM}, so no agent can copy or push code. On a factory with workspaces a factory admin runs factory connector add github-actions; an older one has to be updated first` };

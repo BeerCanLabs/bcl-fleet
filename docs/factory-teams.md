@@ -10,6 +10,7 @@ setup under **Each product has its own team**. It approves:
 
 - that the portal makes teams whose id begins with `fleet-`, for people who sign in to the portal, and lets the six fleet agents work for them;
 - that Tessa starts `fleet-tessa.yml` and Thanos `fleet-thanos.yml` in the repos of a product, always on the default branch;
+- that Cody works in the repos of a product, without a further approval for each repo;
 - that the portal may wake Flo for a product's team when nobody is signed in. Only the portal has the secret for that. Thanos's
   webhook has no such right, because its secret is in the cloud of every product.
 
@@ -17,7 +18,9 @@ Nothing else: the factory refuses another agent, file, team or repo. Products th
 
 **New products in 24 hours.** There is no limit on how many products a fleet has. The admin says how many new ones in 24 hours are normal (20 when
 nothing is changed). When more are added, new ones pause until a fleet admin has looked and presses **Switch new products on again**. Products
-that are there are not affected. Fleet setup shows the pause to every fleet admin; neither the portal nor the factory sends a message about it.
+that are there are not affected. The portal tells every fleet
+admin at the top of every page, with the link to switch new products on again. It cannot send mail or chat messages, and neither can the factory; a factory
+with an event bus also puts the pause there (`ADDON_SETUP_PAUSED`).
 
 **Withdraw the approval.** Products keep their team, agents and jobs. A new product, or another repo for one that is there, then waits, and the page says that a fleet
 admin has to approve again.
@@ -36,7 +39,8 @@ admin has to approve again.
 - **The factory refuses a team** (paused, withdrawn, no answer): a new product waits, and the page says who can do what. One that is under way goes on.
 - **A repo the fleet's GitHub Apps are not on:** the product gets its team, without the jobs in that repo. The page says so, and the next start tries again.
 - **Somebody deleted the team on the factory:** its id is never used again, so the product gets the next one, such as `fleet-shop-2`, with an empty memory.
-- **Not covered by the approval:** the repos Cody may work in. An admin still allows those for each product ([it/install-path.md](it/install-path.md), "Cody's workspace").
+- **A factory that does not take Cody's repos in the approval yet:** all the rest is approved, and an admin still allows his repos for each product
+  ([it/install-path.md](it/install-path.md), "Cody's workspace"). Fleet setup says so. After the factory is updated, press **Approve** again.
 - **A product cannot be removed in the portal,** so its team is not either. An admin deletes it on the factory.
 
 ## Memory
