@@ -49,6 +49,34 @@ test('Cody\'s run ended and woke nobody', async () => {
   assert.equal(await look(LIVE.slice(0, 2), { stepAt: at(31) }), null, 'her tool has found a step since');
 });
 
+test('what was kept of her runs is lost, as after an update: the map is followed from the go through the agents', async () => {
+  const chain = [
+    run('f0', 'flow', 0, 1), run('t1', 'thanos', 1, 10, by('flow', 'f0')), run('f1', 'flow', 10, 12, by('thanos', 't1')),
+    run('c1', 'cody', 12, 30, by('flow', 'f1')), run('f2', 'flow', 30, 30.2, by('cody', 'c1')),
+  ];
+  for (const stepAt of [at(11), undefined]) assert.deepEqual(await look(chain, { flowRun: 'f0', looked: {}, stepAt }), EMPTY);
+  assert.equal(await look(chain, { flowRun: 'f0', looked: { 'shop::epic-2': ['f1'] }, stepAt: at(11) }), null, 'her run in between looked at another map');
+});
+
+test('Cody told Flo something while he worked, and ended later without a word', async () => {
+  const mid = [...LIVE.slice(0, 2), run('f2', 'flow', 10, 11, by('cody', 'c1'))], looked = { 'shop::epic-1': ['f1', 'f2'] };
+  assert.deepEqual(await look(mid, { looked, stepAt: at(11) }), { kind: 'unsaid', at: at(30) });
+  const last = [...LIVE.slice(0, 2), run('f2', 'flow', 29, 29.5, by('cody', 'c1'))];
+  assert.equal(await look(last, { looked, stepAt: at(29.4) }), null, 'his run ended soon after he woke her');
+});
+
+test('how her run ended is said as it was', async () => {
+  const as = (o: Row, more: Partial<MissedOptions> = {}) => look([...LIVE.slice(0, 2), { ...LIVE[2]!, ...o }], more);
+  const cases = [[await as({}), /without looking at this map\. Her model probably gave no answer/], [await as({ state: 'FAILED' }), /her run failed at/], [await as({ state: 'TIMED_OUT' }), /her run ran out of time at/],
+    [await as({}, { asked: ['f2'] }), /before her tool had found the next step/]] as const;
+  for (const [n, [missed, says]] of cases.entries()) {
+    const { w, lost } = world(facts({ missed: missed! })), page = panel(w.facts, lost);
+    assert.match(page, says);
+    assert.match(page, /she can still wait for him for up to two hours/);
+    assert.equal(/gave no answer/.test(page), n === 0);
+  }
+});
+
 test('nothing was missed, somebody is at it, or the portal cannot tell', async () => {
   const two = LIVE.slice(0, 2);
   const cases: Array<[string, Row[], Partial<MissedOptions>?]> = [
@@ -62,6 +90,8 @@ test('nothing was missed, somebody is at it, or the portal cannot tell', async (
     ['a juror works for Rev', [...two, run('r1', 'rev', 30, 32, by('cody', 'c1')), run('j1', 'juror', 31, null, { parentRunId: 'r1' })]],
     ['a helper of Cody\'s works', [...two, run('h1', 'cody.helper', 29, null, { parentRunId: 'c1' })]],
     ['Cody was woken again for his helper', [...two, run('c3', 'cody', 31, null, { trigger: 'helper-run-ended' })]],
+    ['Cody went on in a later run after his helper, and that one woke her', [...two, run('c3', 'cody', 31, 33, { trigger: 'helper-run-ended' })]],
+    ['Flo is at work, and only her own list says so', [...LIVE, { ...run('f3', 'flow', 31, null), state: 'QUEUED' }]],
     ['a person stopped her run', [...two, { ...LIVE[2]!, state: 'CANCELLED' }]],
     ['a person stopped Cody', [LIVE[0]!, { ...LIVE[1]!, state: 'CANCELLED' }]],
     ['Rev ended and woke nobody, which is looked at elsewhere', [LIVE[0]!, run('r1', 'rev', 2, 30, by('flow', 'f1'))]],
@@ -79,12 +109,13 @@ test('nothing was missed, somebody is at it, or the portal cannot tell', async (
 test('which of Flo\'s runs found a step is kept, and a run that only took the turn did not', () => {
   const turns = new FlowTurns(), step = { step: 'stories_start', do: 'wake' };
   turns.take('m', 'f1', START);
-  assert.deepEqual(turns.looked(START), {});
+  assert.deepEqual(turns.looked(START), { looked: { m: [] }, asked: ['f1'] });
   turns.found('m', 'f1', step, START);
   turns.found('m', 'f1', step, START);
   turns.found('m', undefined, step, START);
-  assert.deepEqual(turns.looked(START), { m: ['f1'] });
-  assert.deepEqual(turns.looked(START + 8 * 24 * 60 * 60_000), {});
+  turns.take('m', 'f1', START);
+  assert.deepEqual(turns.looked(START), { looked: { m: ['f1'] }, asked: [] });
+  assert.deepEqual(turns.looked(START + 8 * 24 * 60 * 60_000), { looked: {}, asked: [] });
 });
 
 const facts = (o: Partial<MapFacts> = {}): MapFacts => ({

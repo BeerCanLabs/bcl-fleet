@@ -3,6 +3,7 @@
 
 import { putIn } from '../base-path.ts';
 import { endedWithoutWork, mayStartAgain } from '../fleet/run-watch.ts';
+import type { Missed } from '../fleet/missed-runs.ts';
 import { isLive, MOST_WAKES, type Standing } from '../fleet/lost-work.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapLock } from './lock.ts';
@@ -41,6 +42,12 @@ const GO = 'Press Tell Flo to go: she looks at what is there and takes the next 
 /** What a go is told while the factory has not said whether it started her. */
 export const STARTING = 'Flo is being started. Look again in a moment.';
 
+/** How Flo's run ended that took no step. */
+function missedHow({ at, state, asked }: Missed): string {
+  if (state) return `${state === 'FAILED' ? 'failed' : 'ran out of time'} at ${when(at)}, before she had found the next step.`;
+  return asked ? `ended at ${when(at)}, before her tool had found the next step.` : `ended at ${when(at)} without looking at this map. Her model probably gave no answer.`;
+}
+
 function standingLines(view: MapWatchView): string[] {
   const s = view.standing, { refused, asked } = s;
   if (s.state === 'finished') return [];
@@ -57,10 +64,10 @@ function standingLines(view: MapWatchView): string[] {
     lines.push(`<p id="flow-still"><strong>Nothing has moved on this map since ${when(s.since)}.</strong>${said} ${why}</p>`);
   }
   if (s.missed && !asked) {
-    const what = s.missed.kind === 'empty' ? `Flo was woken, and her run ended at ${when(s.missed.at)} without looking at this map. Her model probably gave no answer.` : `Cody's run ended at ${when(s.missed.at)}, and Flo was not told.`;
+    const what = s.missed.kind === 'empty' ? `Flo was woken, and her run ${missedHow(s.missed)}` : `Cody's run ended at ${when(s.missed.at)}, and Flo was not told.`;
     const next = !view.wakes ? `This portal cannot wake Flo by itself. ${GO}`
-      : s.state === 'stopped' || refused ? '' : s.wakes >= MOST_WAKES ? `The portal has woken her ${s.wakes} times since the work last moved and does not wake her again by itself. In the factory, look at Flo's last runs and her model.`
-        : `The portal wakes her again by itself, ${s.wakes ? `after a longer wait each time. It has woken her ${s.wakes === 1 ? 'once' : `${s.wakes} times`} since the work last moved.` : 'within a few minutes.'} You do not have to do anything.`;
+      : s.state === 'stopped' || refused ? '' : s.wakes >= MOST_WAKES ? `The portal has woken her ${s.wakes} times since the work last moved and does not wake her again by itself. In the factory, look at Flo's last runs.`
+        : `The portal wakes her again by itself, ${s.wakes ? `after a longer wait each time. It has woken her ${s.wakes === 1 ? 'once' : `${s.wakes} times`} since the work last moved.` : 'within a few minutes.'} She then looks at what is there. When that is an unfinished pull request of Cody's, or none, she can still wait for him for up to two hours.`;
     lines.push(`<p id="flow-missed"><strong>The next step was not taken.</strong> ${what}${next ? ` ${next}` : ''}</p>`);
   }
   if (asked) {

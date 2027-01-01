@@ -1611,7 +1611,7 @@ export function createPortal(deps: PortalDeps) {
     const { productId, mapId } = facts, key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
     if (!lostWork || !lock || ['finished', 'person', 'old'].includes(lostWork.standing(facts).state)) return undefined;
     const looked = flowTurns.looked(clockNow()), runs = looked && await runsReader(productId, lock, reads);
-    return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, looked, ...runs })) || undefined;
+    return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, ...looked, ...runs })) || undefined;
   };
   /** How the factory's lists of runs are read for a map. Null when nobody's rights are there to read them with. */
   const runsReader = async (productId: string, lock: MapLock, reads: Map<string, Promise<FactoryAnswer | null>>) => {

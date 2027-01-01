@@ -35,8 +35,8 @@ export interface Awaited {
 }
 /** What Flo's tool says with a step: whom it waits for, and whether she wakes that one now. */
 export interface Waits { agent: string; ref: string; woken: boolean }
-/** `looked`: the runs of Flo's that found a step, for each map. */
-interface Kept { looked: Record<string, Array<{ run: string; at: string }>>; held: Record<string, { run: string; until: number }>; woke: Record<string, LastWake>; awaited: Record<string, Awaited[]> }
+/** `looked`: the runs of Flo's whose tool looked at each map. `asked`: it has found no step yet. */
+interface Kept { looked: Record<string, Array<{ run: string; at: string; asked?: true }>>; held: Record<string, { run: string; until: number }>; woke: Record<string, LastWake>; awaited: Record<string, Awaited[]> }
 
 /** What a step says about everybody it waits for; what cannot be used is left out. */
 export function waitsIn(said: unknown): Waits[] {
@@ -61,6 +61,7 @@ export class FlowTurns {
   take(map: string, run: string | undefined, now: number, go?: string): { turn: boolean; last?: LastWake; ended?: Record<string, string>; out_of_steps?: string[] } {
     return this.change(now, (k) => {
       const other = k.held[map];
+      if (run && !k.looked[map]?.some((l) => l.run === run)) k.looked[map] = [...(k.looked[map] ?? []), { run, at: new Date(now).toISOString(), asked: true as const }].slice(-MOST_LOOKED);
       if (run && other && other.run !== run && other.until > now) return { turn: false };
       if (run) k.held[map] = { run, until: now + HELD_MS };
       const woke = k.woke[map], { times, ...last } = woke ?? {};
@@ -86,9 +87,12 @@ export class FlowTurns {
     });
   }
 
-  /** The runs of Flo's that found a step in the last days, for each map. Null when it cannot be read now. */
-  looked(now: number): Record<string, string[]> | null {
-    return this.change(now, (k) => Object.fromEntries(Object.entries(k.looked).map(([map, all]) => [map, all.map((l) => l.run)])));
+  /** The runs of Flo's in the last days that found a step, for each map, and those that only asked for one. Null when it cannot be read now. */
+  looked(now: number): { looked: Record<string, string[]>; asked: string[] } | null {
+    return this.change(now, (k) => ({
+      looked: Object.fromEntries(Object.entries(k.looked).map(([map, all]) => [map, all.filter((l) => !l.asked).map((l) => l.run)])),
+      asked: Object.values(k.looked).flat().filter((l) => l.asked).map((l) => l.run),
+    }));
   }
 
   /** The agents Flo waits for on this map. */
