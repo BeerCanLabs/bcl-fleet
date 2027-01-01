@@ -16,7 +16,7 @@ import flow_checks
 import flow_next
 import flow_plan
 from fleet_github import GateReadError, may_write, read, read_all, read_pull, read_settings, rec, records, reviewer_login, same_login, text
-from fleet_issues import _change, digest, read_issue, reopen, trusted
+from fleet_issues import _change, _record_in, digest, read_issue, reopen, trusted
 from fleet_markers import is_int, one_line, parse_qa_result
 
 #: A commit that is merged and not right: its deploy failed, Tessa failed it, or the team tried the demo. Cody repairs it in a new pull request.
@@ -322,12 +322,15 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             _still_waits(e, s, pr, "story_held", "story_not_deployed")
         if by == "thanos" and outcome == "no-deploy" and e.deploys():
             outcome, needs = "failed", needs or "the portal says that the fleet deploys this product"
-        there = next((key for st, key, _ in reversed(marks) if st == DEPLOYED and key.startswith(commit)), "")
-        anew = by == "thanos" and outcome in ("deployed", "no-deploy") and bool(there)  # Tessa had found that it was gone
+        was = there = next((key for st, key, _ in reversed(marks) if st == DEPLOYED and key.startswith(commit)), "")
         if by == "thanos" and outcome in ("deployed", "no-deploy"):
             sha = heard.get("sha", "")
-            there = f"{commit} {sha if outcome == 'deployed' and re.fullmatch(r'[0-9a-f]{40}', sha) else commit if outcome == 'deployed' else '-'}"
-        if there and not any((st, key) == (DEPLOYED, there) for st, key, _ in marks):
+            known = was.split(" ")[-1] if was and not was.endswith(" -") else commit
+            there = f"{commit} {'-' if outcome == 'no-deploy' else sha if re.fullmatch(r'[0-9a-f]{40}', sha) else known}"
+        # The same result can come twice. Tessa tests again when another version runs there now, or when it was deployed because she had found that it was gone.
+        asked = [st for st, key, _ in marks if st in ("story_deploy", "story_test") and key == digest(commit)[:32]]
+        anew = by == "thanos" and bool(was) and (there != was or asked[-1:] == ["story_deploy"])
+        if there != was:
             e._write(pr, DEPLOYED, there, "Thanos deployed this version." if outcome == "deployed" else "This product is not deployed, so the story is done with its merge and green checks.")
         if by == "thanos" and outcome == "cody":
             _again(e, s, pull, commit, f"story #{n} is merged and could not be deployed: {needs or 'the log of the deploy says why'}.", heard, [{"finding": needs}])
@@ -339,17 +342,21 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             e.wake("story_deploy", "thanos", pr, commit, f"story #{n} is merged, and its version has to be deployed before it is tested.",
                    f"Story #{n} of {e.repo} is merged. Call thanos_wait_deployed with this data: it waits until the product's CI/CD job has deployed it. {json.dumps({'type': 'story-merged', **_data(e, s, pr=pr, commit=commit)})} Then wake Flo with its wake_flow, unchanged.", story=n)
         if not there.endswith(" -"):
-            e.failed = {"tessa": needs or "the checks did not run"} if by == "tessa" else {"tessa": "the version had to be deployed again"} if anew else {}
+            e.failed = {"tessa": needs or "the checks did not run"} if by == "tessa" else {"tessa": "the version had to be deployed again" if there == was else "another version is deployed now"} if anew else {}
             e.wake("story_test", "tessa", pr, commit, f"story #{n} is deployed and has to be tested there.",
                    f"Test story #{n} of {e.repo} where it is deployed. Call tessa_test_story with this data: it runs the checks, waits for them and posts the result. {json.dumps({'type': 'story-deployed', **_data(e, s, pr=pr, commit=commit, sha=there.split(' ')[1])})} Then wake Flo with its wake_flow, unchanged.", story=n)
     _finish(e, n, "done")
     if read_issue(e.repo, n).get("state") == "open":
         _change(e.repo, n, {"state": "closed"})
     e.did.append(f"story #{n} is done")
+    _card(e, n, "done")
+
+
+def _card(e, n: int, state: str) -> None:
     try:
-        flow_plan.set_card(e.repo, n, "done")
+        flow_plan.set_card(e.repo, n, state)
     except GateReadError:
-        pass  # the board only shows it; the story is done without its card
+        pass  # the board only shows it; what it shows is so without its card
 
 
 def by_tester(post: dict, author: str) -> bool:
@@ -422,6 +429,70 @@ def _start_more(e, s: dict) -> dict:
     if said:
         return {"needs": f"It is merged with pull request #{merged['number']} and is not right yet, so it needs a new branch and a new pull request. {said[-1]}"[:2000]}
     return {} if not e.deploys() or read(f"/repos/{e.repo}/contents/Dockerfile?ref={epic_maps.default_branch(e.repo)}", (404,)) else {"needs": FIRST}
+
+
+# --- the end of a phase and of the epic ---------------------------------------------------------------------------
+
+EPIC_DONE = "epic_done"
+
+
+def closed_as_done(e, issue: dict) -> bool:
+    """Whether Flo closed this epic because all of it was done. One that a person closed stays closed."""
+    return rec(issue.get("closed_by")).get("type") != "User" and any(st == EPIC_DONE for st, _, _ in e.marks(e.number))
+
+
+def _phase_text(said: str, done: bool, built: list[int]) -> str:
+    """The text of a phase issue with its state. Only the words Flo put there are changed; what others wrote stays."""
+    listed = (", ".join(f"#{n}" for n in built) or "nothing yet") + (" and every demo of this phase" if done else "")
+    for name, old, new in (("Status", "in progress|In Review|Done", "Done" if done else "in progress"), ("Done", r"nothing yet|#\d+(?:, #\d+)*(?: and every demo of this phase)?", listed),
+                           ("Next", "the stories above|nothing, this phase is done", "nothing, this phase is done" if done else "the stories above")):
+        said = re.sub(rf"(\*\*{name}:\*\*[ \t]*)(?:{old})(?=[ \t]*\r?(?:\n|$))", lambda m, new=new: m.group(1) + new, said, count=1)
+    return said
+
+
+def close_done(e, issue: dict, shape: dict, stories: list[dict], green: set[str]) -> bool:
+    """Closes the issue of each phase whose stories and demos are done, and the epic's when all of it is. What Flo closed opens again when something in
+    it is open again. True: the whole epic is done."""
+    place = {s["id"]: s["phase"] for s in shape["slices"]}
+    every = bool(stories) and all(s["done"] for s in stories) and set(place) <= green
+    phases: dict[int, dict] = {}
+    for page in range(1, 31):
+        batch = records(read(f"/repos/{e.repo}/issues?state=all&labels=phase&per_page=100&page={page}"))
+        for one in batch:  # newest first, and the oldest counts, as where it is opened
+            about = _record_in(one, "fleet-phase")
+            if about.get("epic") == e.number and is_int(about.get("phase")):
+                phases[int(about["phase"])] = one
+        if len(batch) < 100:
+            break
+    for phase, one in sorted(phases.items()):
+        mine, n, said = [s for s in stories if place.get(s["demo"]) == phase], int(one["number"]), text(one.get("body"))
+        # A phase that a changed map no longer has is over with the epic.
+        done = every or (phase in place.values() and all(s["done"] for s in mine) and all(d in green for d, p in place.items() if p == phase))
+        now = _phase_text(said, done, [s["number"] for s in mine if s["done"]])
+        if done and one.get("state") == "open":
+            try:
+                fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/close-phase", {"phase": n})
+            except fleet_portal.PortalError:
+                pass  # its budget then counts small work until the next phase starts
+            _change(e.repo, n, {"body": now, "state": "closed"})
+        elif not done and phase in place.values() and one.get("state") != "open" and re.search(r"\*\*Status:\*\*[ \t]*Done\b", said):
+            _change(e.repo, n, {"body": now, "state": "open"})
+        else:
+            continue
+        e.did.append(f"{'closed' if done else 'opened'} the phase issue #{n}{'' if done else ' again'}")
+        _card(e, n, "done" if done else "in_progress")
+    if every and issue.get("state") == "open":
+        key = digest(text(e.ids["map"]))[:32]
+        if (EPIC_DONE, key) not in {(st, k) for st, k, _ in e.marks(e.number)}:
+            e._write(e.number, EPIC_DONE, key, "Every story and every demo of this epic is done, so Flo closes it.")
+        _change(e.repo, e.number, {"state": "closed"})
+        e.did.append(f"closed epic #{e.number}")
+        _card(e, e.number, "done")
+    elif not every and issue.get("state") != "open":
+        reopen(e.repo, e.number)
+        e.did.append(f"opened epic #{e.number} again")
+        _card(e, e.number, "in_progress")
+    return every
 
 
 # --- the demos ----------------------------------------------------------------------------------------------------

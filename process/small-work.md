@@ -67,7 +67,7 @@ start that triage or the size check would not allow.
    the start check again.
    Small work **waits** in the same way while the budget of the phase in progress is spent
    ([phases.md](phases.md#budget-caps-spend)), because its cost counts toward that budget. The phase in
-   progress is the one that started a story last, until Flo closes it after the retro; between phases no budget holds
+   progress is the one that started a story last, until Flo closes it when all of it is done; between phases no budget holds
    small work. Small work has no round budget.
 6. The cost module's refusal is out of scope for this path. The start check is the seam that module will use
    later; this slice does not implement billing.

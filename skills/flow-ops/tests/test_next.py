@@ -447,6 +447,42 @@ class NextTest(unittest.TestCase):
         self.assertEqual(checked(story(5, "add", False), board=ready)[0], [], "nor offered to try")
         self.assertEqual(checked(story(5, "add", True), board=ready)[0], [{"agent": "tessa"}])
 
+    def test_the_issues_of_what_is_done_are_closed_and_others_words_stay(self):
+        hub, e = Hub(), flow_next._Epic(REPO, IDS, False, None)
+        e.number = EPIC
+        shape = {"slices": [{"id": "cart", "phase": 1}, {"id": "pay", "phase": 2}]}
+        story = lambda n, demo, done=True: {"number": n, "demo": demo, "done": done}  # noqa: E731
+        text = lambda n, phase, done="nothing yet": f"# Phase {phase}\n\n**Phase issue:** #{n}  **Status:** in progress\n\n**Done:** {done}\n**Next:** the stories above\n\n" + format_marker("fleet-phase", {"v": 1, "epic": EPIC, "phase": phase}) + "\n\nPat: thanks"  # noqa: E731
+        for n, phase, done in ((61, 1, "nothing yet"), (62, 2, "the cart, says Pat"), (63, 3, "nothing yet")):
+            hub.issue(n, text(n, phase, done), ("phase",), fake_hub.FLO)
+        hub.issue(64, text(64, 1).replace(f'"epic":{EPIC}', '"epic":99').replace(f'"epic": {EPIC}', '"epic": 99'), ("phase",), fake_hub.FLO)
+        asked = []
+
+        def close(stories, green, of=shape):
+            with hub, mock.patch.object(fleet_portal, "call", side_effect=lambda method, path, body: asked.append((path.rpartition("/")[2], body["phase"])) or (409, {})):
+                got = flow_story.close_done(e, dict(hub.issues[EPIC]), of, stories, green)
+            return got, [hub.issues[n]["state"] for n in (61, 62, 63, 64, EPIC)]
+
+        o, c = "open", "closed"
+        self.assertEqual(close([story(51, "cart"), story(52, "pay", False)], {"cart"}), (False, [c, o, o, o, o]), "each phase on its own")
+        self.assertIn("**Status:** Done\n\n**Done:** #51 and every demo of this phase\n**Next:** nothing, this phase is done\n", hub.issues[61]["body"])
+        self.assertTrue(hub.issues[61]["body"].endswith("Pat: thanks"))
+        self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart"}), (False, [c, o, o, o, o]), "a demo waits for a person")
+        self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart", "pay"}), (True, [c, c, c, o, c]), "also a phase that the map no longer has")
+        self.assertIn("**Done:** the cart, says Pat\n", hub.issues[62]["body"])
+        self.assertEqual((asked, hub.cards), ([("close-phase", n) for n in (61, 62, 63)], {61: "Done", 62: "Done", 63: "Done", EPIC: "Done"}))
+        with hub:
+            self.assertTrue(flow_story.closed_as_done(e, hub.issues[EPIC]))
+            self.assertFalse(flow_story.closed_as_done(e, {**hub.issues[EPIC], "closed_by": fake_hub.PO}))
+        before = len(hub.writes)
+        close([story(51, "cart"), story(52, "pay")], {"cart", "pay"})
+        self.assertEqual(len(hub.writes), before, "nothing is done twice")
+        changed = {"slices": [*shape["slices"], {"id": "tax", "phase": 1}]}
+        self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart", "pay"}, changed), (False, [o, c, c, o, o]), "the team approved a changed map")
+        self.assertIn("**Status:** in progress\n\n**Done:** #51\n**Next:** the stories above\n", hub.issues[61]["body"])
+        hub.issues[61]["state"] = c  # by a person
+        self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart", "pay"}, changed)[1][0], c)
+
     def test_the_portal_is_told_the_demo_of_every_open_story_and_an_older_one_holds_up_nothing(self):
         stories = [{"number": n, "map": "epic-1", "demo": d, "done": done} for n, d, done in ((4, "list", True), (5, "add", False), (6, "add", False), (7, "", False))]
         before, after = {"maps": [{"map": "epic-1", "demos": [{"demo": "add", "stories": [{"story": "6"}]}]}]}, {"maps": []}

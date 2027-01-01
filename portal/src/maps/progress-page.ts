@@ -36,7 +36,7 @@ const SCRIPT = `
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
   function when(at) { return at ? new Date(at).toLocaleString() : ''; }
   function took(from, to) { var m = Math.max(0, Math.round((new Date(to) - new Date(from)) / 60000)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
-  function totals(list) {
+  function totals(list, note) {
     var t = el('table'), head = el('tr');
     ['Story', 'State', 'Started', 'Time taken', 'Cost'].forEach(function (h) { var c = el('th', '', h); c.scope = 'col'; head.appendChild(c); });
     t.appendChild(head);
@@ -47,6 +47,7 @@ const SCRIPT = `
     });
     root.appendChild(el('h2', '', 'Time and cost of each story'));
     root.appendChild(t);
+    if (list.some(function (s) { return !s.runs; })) root.appendChild(el('p', '', note ? 'Why a cost is not known yet: ' + note : 'A cost is not known yet when no run is recorded for the story. Runs from before the portal could read costs are not counted.'));
     root.appendChild(el('p', 'quiet', 'The cost is that of the model calls the agents made for the story. Cloud resources are not in it. The time runs from the first start until the story was done.'));
   }
   function who(s) { return s.kind === 'agent' ? 'the agent ' + s.id : s.id; }
@@ -137,7 +138,7 @@ const SCRIPT = `
       root.appendChild(box);
     });
     if (view.on_team) {
-      if (view.story_totals.length) totals(view.story_totals);
+      if (view.story_totals.length) totals(view.story_totals, view.costs_note);
       delegated(root, ''); delegate(root, '');
       if (view.left_behind.length) {
         root.appendChild(el('p', '', 'These stories are for a demo of an earlier map that is different now. Work that runs ends its round, and nothing else starts for them until they name a demo of this map:'));

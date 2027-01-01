@@ -16,7 +16,8 @@ import { MapProgressStore } from '../src/maps/progress-store.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import type { FlowRunner } from '../src/setup/flow-run.ts';
-import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { createPortal, unconfiguredInspector, type PortalDeps } from '../src/server.ts';
+import { MemorySessionStore } from '../src/session.ts';
 import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
 import { RunCostStore } from '../src/stories/run-costs.ts';
@@ -47,7 +48,7 @@ function map() {
 let now = Date.parse('2026-12-28T10:00:00Z');
 const clock = () => new Date((now += 1000)).toISOString();
 
-async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRunner?: FlowRunner, runCosts = new RunCostStore()) {
+async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRunner?: FlowRunner, runCosts = new RunCostStore(), more: Partial<PortalDeps> = {}) {
   const drafts = new DraftStore();
   const registry = new InMemoryProductRegistry();
   await registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: 'tl.lee', pm: 'pat.po', team: [{ id: 'pat.po', role: 'product_owner' }, { id: 'dev.kim', role: 'developer' }] });
@@ -57,7 +58,7 @@ async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRu
     registry, drafts, configs: new InMemoryConfigStore(), apps: [], inspector: unconfiguredInspector, actor: () => 'tester', runCosts, ...(flowRunner ? { flowRunner } : {}),
     stories: new FileStoryBoard(dir, { now: clock }), locks: new MapLockStore({ dataDir: dir }), revisions: new MapRevisionStore({ dataDir: dir }),
     mapProgress: new MapProgressStore({ dataDir: dir, now: clock }),
-    agentCredentials: new AgentCredentials(['flow', 'tessa', 'rev'].map((a) => `${a}=${secret(a)}`).join('\n')),
+    agentCredentials: new AgentCredentials(['flow', 'tessa', 'rev'].map((a) => `${a}=${secret(a)}`).join('\n')), ...more,
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -626,6 +627,42 @@ test('a story whose text names the new demo while it still runs on the old one e
       assert.deepEqual([next.start, next.waiting.map((w: Body) => w.reason)], [[], ready ? ['waits for the demo "Sign and deliver an event", which is not green yet'] : []]);
     } finally { p.close(); }
   }
+});
+
+test('without a token of its own the portal reads what stories cost with the sign-in of someone of the team, and the page says why a cost is not known', async () => {
+  const sessions = new MemorySessionStore(), used: string[] = [];
+  const grant = (accessToken: string) => ({ accessToken, clientId: 'c', tokenEndpoint: 'https://factory.example/token', resource: 'r' });
+  const at = new Date().toISOString();
+  const run = (runId: string) => ({ runId, agentId: 'acme-cody', state: 'WORKING', createdAt: at, updatedAt: at });
+  let status = 403;
+  const p = await portal(undefined, undefined, undefined, {
+    sessions, factoryUrl: 'https://factory.example', factoryCosts: { agents: new Map([['acme-cody', 'cody']]) }, runChecks: { intervalMs: 20, limits: {}, serviceToken: () => undefined },
+    fetch: (async (url: string | URL, init?: RequestInit) => {
+      const { pathname } = new URL(String(url));
+      if (/ledger|runs/.test(pathname)) used.push(`${init?.method} ${new Headers(init?.headers).get('authorization')}`);
+      const llm = (runId: string, costUsd: number) => ({ agentId: 'acme-cody', runId, type: 'llm', costUsd, timestamp: new Date().toISOString() });
+      if (pathname === '/api/v1/ledger') return Response.json([llm('cody-1', 0.75), llm('cody-2', 9)], { status });
+      const id = /^\/api\/v1\/runs\/(.+)$/.exec(pathname)?.[1];
+      return id ? Response.json(run(id), { status }) : Response.json({}, { status: 404 });
+    }) as typeof fetch,
+  } as Partial<PortalDeps>);
+  const see = async () => (await p.as('pat.po', 'GET', `/api/demos/shop/${MAP}`)).body;
+  const until = async (ok: (b: Body) => boolean) => { let b: Body = {}; for (let i = 0; i < 250; i++) { b = await see(); if (ok(b)) return b; await new Promise((r) => setTimeout(r, 20)); } assert.fail(JSON.stringify([b.costs_note, b.story_totals])); };
+  try {
+    await p.next([{ story: 11, map: MAP, demo: 'd1' }]);
+    for (const [runId, story] of [['cody-1', 11], ['cody-2', 12]]) assert.equal((await p.as('agent:flow', 'POST', '/api/runs/finish', { productId: 'shop', runId, agent: 'cody', story })).status, 200);
+    sessions.create('out.sider', grant('not-of-the-team'));
+    const nobody = await until((b) => Boolean(b.costs_note));
+    assert.match(nobody.costs_note, /^Nobody of a product's team is signed in/);
+    assert.deepEqual(used, [], 'somebody else\'s sign-in is not used');
+    sessions.create('dev.kim', grant('kims'));
+    assert.match((await until((b) => /HTTP 403/.test(b.costs_note ?? ''))).costs_note, /runs\.read and ledger\.read/);
+    status = 200;
+    const known = await until((b) => b.story_totals[0].runs > 0);
+    assert.deepEqual([known.story_totals.map((s: Body) => [s.story, s.costUsd]), known.costs_note], [[['#11', 0.75]], undefined]);
+    assert.deepEqual([...new Set(used)], ['GET Bearer kims'], 'it only reads');
+    assert.match((await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`)).text, /Why a cost is not known yet: /);
+  } finally { p.close(); }
 });
 
 test('the team sees what each story took and cost, from its first start; somebody asked to sign off does not', async () => {

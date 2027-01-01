@@ -46,9 +46,11 @@ export interface MeasuredRun extends RunPlace {
 }
 
 export interface FactoryCostsOptions {
-  /** Reads one factory address with the portal's own token; null when the factory did not answer. */
+  /** Reads one factory address, with the portal's own token or the sign-in of someone of a team; null when the factory did not answer. */
   read: (path: string) => Promise<FactoryAnswer | null>;
   canRead: () => boolean;
+  /** Set when the portal has no token of its own: whether someone is signed in now whose sign-in can read. */
+  signedIn?: () => Promise<boolean>;
   /** The installed fleet agents' ids and what each is. */
   agents: ReadonlyMap<string, CostAgent>;
   /** The product and phase of a run that is known elsewhere: started by the portal, or recorded before. */
@@ -80,6 +82,13 @@ export function runCostsItem(costs: Pick<FactoryCosts, 'on' | 'problem'> | null,
   return costs.problem ? item('not-ready', `Not ready: ${costs.problem.replace(/^Run costs: /, '')}.`) : item('ready', 'Ready: the portal reads what each run cost from the factory\'s ledger.');
 }
 
+/** Why the costs of a product's stories are not known, for its team; '' when nothing is wrong. It names no run, which can be another product's. */
+export function whyNoCosts(costs: Pick<FactoryCosts, 'on' | 'unread'> | null): string {
+  if (!costs) return 'This portal does not know the factory or the fleet\'s company, so it cannot read what runs cost. IT has to set PORTAL_FLEET_COMPANY.';
+  if (!costs.on) return 'This portal has nothing to read what runs cost with. IT has to turn its run checks on (PORTAL_RUN_CHECK_SECONDS), or give it a factory token with runs.read and ledger.read (PORTAL_FACTORY_SERVICE_TOKEN_FILE).';
+  return costs.unread;
+}
+
 export const ENDED: ReadonlySet<string> = new Set(['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
 /** A run's last model calls can reach the ledger just after it ended. */
 export const SETTLE_MS = 2 * 60_000;
@@ -105,6 +114,8 @@ export class FactoryCosts {
   private readonly measuring = new Map<string, Promise<unknown>>();
   private since: number;
   private said = '';
+  /** Why no cost at all could be read at the last check, or ''. */
+  unread = '';
   private checked = false;
 
   constructor(o: FactoryCostsOptions) {
@@ -160,12 +171,15 @@ export class FactoryCosts {
     const from = this.now();
     let problem = '';
     let works = true;
+    this.unread = '';
     try {
+      if (this.o.signedIn && !(await this.o.signedIn())) throw new Unreadable('nobody of a product\'s team is signed in, and this portal has no token of its own to read the ledger with');
       await this.readNewRows();
       this.since = from;
     } catch (e) {
       if (!(e instanceof Unreadable)) throw e;
       works = false;
+      this.unread = `${e.message[0]!.toUpperCase()}${e.message.slice(1)}. The portal tries again by itself.`;
       problem = `Run costs: ${e.message}, so budgets count only what Flo reports`;
     }
     if (works) {
@@ -331,7 +345,7 @@ export class FactoryCosts {
   }
 
   private unreadable(what: string, a: FactoryAnswer | null): Unreadable {
-    const why = a ? `HTTP ${a.status}${a.status === 401 || a.status === 403 ? '; its token needs runs.read and ledger.read' : ''}` : 'it did not answer';
+    const why = a ? `HTTP ${a.status}${a.status === 401 || a.status === 403 ? `; ${this.o.signedIn ? 'whoever it is read for' : 'its token'} needs runs.read and ledger.read` : ''}` : 'it did not answer';
     return new Unreadable(`${what} could not be read from the factory (${why})`);
   }
 

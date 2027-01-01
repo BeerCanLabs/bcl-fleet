@@ -641,16 +641,18 @@ refuses when content changed under a version already recorded.
 
 ### Budgets need the runs' costs
 
-A budget holds only when the Portal knows what each run cost. It reads that from the factory's ledger with a token of its
-own, for an install and for an upgrade alike:
+A budget holds only when the Portal knows what each run cost. It reads that from the factory's ledger, with a token of its
+own or else with the sign-in of someone of a product's team, for an install and for an upgrade alike:
 
 - **A Portal you host yourself:** give it `PORTAL_FACTORY_SERVICE_TOKEN_FILE` (or `PORTAL_FACTORY_SERVICE_TOKEN`), a factory
   token that may do `runs.read` and `ledger.read` and nothing else, and `PORTAL_FLEET_COMPANY`. A token from before this
   upgrade may have only `runs.read`; give it `ledger.read` too.
-- **A Portal on the factory (`/fleet`):** the factory refuses a setting that holds a token, and has no other way to give an
-  add-on one, so this Portal cannot read the ledger yet. That needs a change in the factory.
+- **A Portal on the factory (`/fleet`):** the factory refuses a setting that holds a token, so this Portal reads the ledger
+  with the sign-in of someone of a product's team, and needs nothing set up. That person needs `runs.read` and `ledger.read` in the
+  factory, which every viewer has. While nobody is signed in nothing is read; it is caught up with when somebody is.
+  Runs from before this worked are not counted.
 
-Without it, budgets count only the costs Flo reports, so a phase or round cap can be passed unnoticed. The hard stop is then
+While the ledger is not read, budgets count only the costs Flo reports, so a phase or round cap can be passed unnoticed. The hard stop is then
 the factory's own monthly budget for each agent, which fleet setup sets
 ([guided-setup.md](../guided-setup.md), "Guided setup sets the fleet budget"): the factory itself stops an agent that has
 spent it, whatever the Portal knows. It is one amount for all products together. Fleet setup says so to the fleet

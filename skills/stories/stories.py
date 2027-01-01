@@ -124,6 +124,6 @@ def tools() -> list[dict]:
             "map": {"type": "string"}, "demo": {"type": "string"}, "passed": {"type": "boolean"},
             "commit": {"type": "string", "description": "The commit the checks ran on, 40 characters."},
             "evidence": {"type": "string", "description": "Where the result can be seen: a link, or one plain sentence."}}, ["map", "demo", "passed", "commit", "evidence"]),
-        _tool("stories_close_phase", "Says that a phase is over, when you close its phase issue after the retro. Its budget then holds no more small work. Refused while one of its stories is in progress.", close_phase, {
+        _tool("stories_close_phase", "Says that a phase is over, when you close its phase issue. Its budget then holds no more small work. Refused while one of its stories is in progress.", close_phase, {
             "phase": {"type": "integer", "description": "The phase issue's number."}}, ["phase"]),
     ]
