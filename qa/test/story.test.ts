@@ -29,16 +29,25 @@ test('unit and integration criteria are not UI checks unless they carry browser 
   assert.equal(isUiCriterion({ id: 'AC1', given: 'x', when: 'they open /', then: 'shows "Hi"', verify: 'e2e' }), true);
 });
 
-test('a visual criterion, and any manual one of a front-end story, is looked at in the browser', () => {
-  const visual = { id: 'AC1', given: 'x', when: 'they open the page', then: 'the page shows the items', verify: 'visual' };
-  assert.equal(isUiCriterion(visual), true);
-  const story = (layer: string) => parseStory(`---\nlayer: ${layer}\nacceptance_criteria:\n  - {id: AC1, given: x, when: y, then: z, verify: manual}\n---\n`).acceptance_criteria[0]!;
-  assert.equal(isUiCriterion(story('frontend')), true);
-  assert.equal(isUiCriterion(story('backend')), false);
+test('a visual criterion is looked at in the browser', () => {
+  assert.equal(isUiCriterion({ id: 'AC1', given: 'x', when: 'they open the page', then: 'the page shows the items', verify: 'visual' }), true);
 });
 
+const steps = (when: string, then: string) => deriveSteps({ id: 'AC1', given: 'x', when, then, verify: 'e2e' });
+const shows = { action: 'expect_visible', selector: 'body :visible' };
+
 test('a page whose criterion names nothing to look for has to show something at least', () => {
-  const steps = (then: string) => deriveSteps({ id: 'AC1', given: 'x', when: 'they open /pantry', then, verify: 'e2e' });
-  assert.deepEqual(steps('the page shows the items'), [{ action: 'goto', path: '/pantry' }, { action: 'expect_visible', selector: 'body' }]);
-  assert.deepEqual(steps('the page shows "Milk"'), [{ action: 'goto', path: '/pantry' }, { action: 'expect_text', text: 'Milk' }]);
+  assert.deepEqual(steps('they open /pantry', 'the page shows the items'), [{ action: 'goto', path: '/pantry' }, shows]);
+  assert.deepEqual(steps('they open /pantry', 'the page shows "Milk"'), [{ action: 'goto', path: '/pantry' }, { action: 'expect_text', text: 'Milk' }]);
+});
+
+test('what a page shows only after an action is not looked for on a page that nobody touched', () => {
+  assert.deepEqual(steps('a guest opens /pay and sends the form', 'the page shows "Order paid"'), [{ action: 'goto', path: '/pay' }, shows]);
+});
+
+test('punctuation after a path and an apostrophe in a word are no part of what is checked', () => {
+  assert.deepEqual(steps('a guest opens /pay, then waits.', "the customer's orders are under the shop's name"), [{ action: 'goto', path: '/pay' }, shows]);
+  assert.equal(steps('they open /pantry.', 'x')[0]?.path, '/pantry');
+  assert.equal(steps('they open /', 'x')[0]?.path, '/');
+  assert.deepEqual(steps('they open /', "the page shows 'Hello'")[1], { action: 'expect_text', text: 'Hello' });
 });

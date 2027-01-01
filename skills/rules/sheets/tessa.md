@@ -283,7 +283,9 @@ On top of the usual Definition of Ready, a `frontend` story:
   browser check);
 - names accessibility in the Design / UX lens;
 - names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
-- names in each such criterion the page's path, and in quotes the words a person then sees. Tessa looks for exactly those.
+- has one such criterion for what the page shows right after it is opened, without a click, a sign-in or special data: `verify`
+  is `e2e` or `visual`, `when` has the page's path, and `then` has in double quotes the words a person then sees. Tessa opens
+  that path and looks for exactly those words. What appears after an action, or needs data, is `integration`: the page's test proves it.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
@@ -320,9 +322,10 @@ checks fill the same result.
 
 1. Read the story header (`process/templates/story.md`) and take every acceptance criterion.
 2. Treat a criterion as UI when `verify` is `e2e`, `visual`, `ui` or `browser`, when it carries explicit `browser` steps, or
-   when `verify` is `manual` and the story is a front-end story or the text names a path or quoted visible text.
+   when `verify` is `manual` and the text names a path or quoted visible text.
 3. Skip criteria that are not UI (`unit`, `integration`, `doc`) with result `skipped` and a reason.
-4. Open the preview in a browser. For each UI criterion, follow the steps, then record `pass` or `fail`.
+4. Open the page in a browser. For each UI criterion, follow its `browser` steps, or without them open its path and look for its
+   quoted words, then record `pass` or `fail`. What needs an action and has no `browser` steps is only opened.
 5. Capture a screenshot for every UI criterion, plus console errors and failed network requests.
 6. Post one pull-request comment with the per-criterion table, the head SHA, the preview URL, and the error logs.
    A re-run on the same head updates the marked comment.

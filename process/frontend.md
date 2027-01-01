@@ -89,7 +89,9 @@ On top of the usual Definition of Ready, a `frontend` story:
   browser check);
 - names accessibility in the Design / UX lens;
 - names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
-- names in each such criterion the page's path, and in quotes the words a person then sees. Tessa looks for exactly those.
+- has one such criterion for what the page shows right after it is opened, without a click, a sign-in or special data: `verify`
+  is `e2e` or `visual`, `when` has the page's path, and `then` has in double quotes the words a person then sees. Tessa opens
+  that path and looks for exactly those words. What appears after an action, or needs data, is `integration`: the page's test proves it.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 

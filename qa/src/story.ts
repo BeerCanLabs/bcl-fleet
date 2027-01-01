@@ -29,7 +29,6 @@ function asStep(raw: unknown, criterionId: string, index: number): BrowserStep {
 
 export function parseStory(markdown: string): StoryHeader {
   const header = parseFrontMatter(markdown);
-  const page = header.layer === 'frontend';
   const raw = header.acceptance_criteria;
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('story has no acceptance_criteria');
   const acceptance_criteria: AcceptanceCriterion[] = raw.map((item, i) => {
@@ -45,7 +44,6 @@ export function parseStory(markdown: string): StoryHeader {
       verify: String(ac.verify ?? ''),
       evidence: ac.evidence === undefined ? undefined : String(ac.evidence),
       browser,
-      ...(page ? { page } : {}),
     };
   });
   return {
@@ -56,11 +54,15 @@ export function parseStory(markdown: string): StoryHeader {
 }
 
 const PATH = /(?:^|[\s"'`(])(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)/;
-const QUOTED = /"([^"]+)"|'([^']+)'/g;
+// An apostrophe inside a word opens no quote: "the customer's orders".
+const QUOTED = /"([^"]+)"|(?<![A-Za-z0-9])'([^']+)'(?![A-Za-z0-9])/g;
+/** What a person does on the page after it is open. Without `browser` steps nobody does it here. */
+const ACTS = /\b(click|press|tap|send|submit|enter|fill|type|add|save|delete|remove|change|edit|choose|select|upload|search|sign|log)(s|es|ed|ing)?\b/i;
 
 export function extractPath(text: string): string | undefined {
   const m = PATH.exec(text);
-  return m?.[1];
+  // The sentence goes on after it: "they open /pantry, then".
+  return m?.[1]?.replace(/(?<=.)[.,;:!?)\]'"`]+$/, '');
 }
 
 export function extractQuoted(text: string): string[] {
@@ -76,7 +78,7 @@ export function isUiCriterion(ac: AcceptanceCriterion): boolean {
   if (ac.browser?.length) return true;
   const verify = ac.verify.toLowerCase();
   if (verify === 'e2e' || verify === 'visual' || verify === 'ui' || verify === 'browser') return true;
-  if (verify === 'manual' && (ac.page || extractQuoted(ac.then).length > 0 || extractPath(ac.when) || extractPath(ac.given))) return true;
+  if (verify === 'manual' && (extractQuoted(ac.then).length > 0 || extractPath(ac.when) || extractPath(ac.given))) return true;
   return false;
 }
 
@@ -86,12 +88,13 @@ export function deriveSteps(ac: AcceptanceCriterion): BrowserStep[] {
   const steps: BrowserStep[] = [];
   const path = extractPath(ac.when) ?? extractPath(ac.given) ?? '/';
   steps.push({ action: 'goto', path });
-  for (const text of extractQuoted(ac.then)) steps.push({ action: 'expect_text', text });
-  if (/\bvisible\b/i.test(ac.then) && extractQuoted(ac.then).length === 0) {
+  // What the page shows after a click is proven by the story's own test. Looking for it on a page nobody touched would fail a good page.
+  if (!ACTS.test(ac.when)) for (const text of extractQuoted(ac.then)) steps.push({ action: 'expect_text', text });
+  if (!ACTS.test(ac.when) && /\bvisible\b/i.test(ac.then) && extractQuoted(ac.then).length === 0) {
     steps.push({ action: 'expect_text', text: ac.then });
   }
-  // The story names nothing to look for: at least the page has to show something, not only to answer.
-  if (steps.length === 1) steps.push({ action: 'expect_visible', selector: 'body' });
+  // Nothing to look for: at least the page has to show something, not only to answer.
+  if (steps.length === 1) steps.push({ action: 'expect_visible', selector: 'body :visible' });
   return steps;
 }
 
