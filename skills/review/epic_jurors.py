@@ -30,7 +30,9 @@ Severity rubric:
 Each finding names one severity and one section from SECTION NAMES."""
 #: The product team decides what is in the map, and nobody who works on the epic can change it (process/review-loop.md).
 APPROVED_MAP = ("The product team approved this map in the Product Portal, so it is locked, its stories may start, and nobody has to approve or sign anything more. Judge whether the epic's text and its stories fit the map, "
-                "and not what the team put into the map. In the map itself only a blocker counts. A tool writes the sections Epic map, Status and Signatures.")
+                "and not what the team put into the map. In the map itself only a blocker counts. A tool writes the sections Epic map, Status and Signatures. "
+                "GitHub numbers the stories when they are saved, after the map was drawn: the numbers in the epic are the right ones, and a story fits the map by what it is about. "
+                "The epic only lists its stories. Each has its own text, where a tool has put what the first deploy needs, so do not report that as missing here.")
 MAP_STAYS = "The team was asked about what a juror found in the map, and decided that the map stays as it is."
 
 

@@ -151,6 +151,16 @@ class EpicRoundTest(unittest.TestCase):
                                   f"The epic map on main. {how}\n\n{words}\n\n" + format_marker("fleet-epic-map-shown", {"v": 1, "epic": EPIC, "sha256": sha or hashlib.sha256(said.encode()).hexdigest()}))):
             self.answers[COMMENTS] = [*self.answers[COMMENTS], {"id": 900 + n, "user": flo, "body": body, "created_at": f"2026-01-0{n + 1}T00:00:00Z"}]
 
+    def test_the_jurors_do_not_see_story_numbers_a_map_was_drawn_with(self):
+        # A map is drawn before its stories have issues. Three jurors held an epic over "#1, #2" in the map and "#3, #4" in the epic, which nobody can change.
+        told = json.dumps({"template": "epic-map-v3", "stories": ["#901"], "demos": [{"id": "d1", "name": "See the chores", "stories": ["#901", "#902"]}, "odd"]})
+        shown = json.loads(epic_round._as_approved(told))
+        self.assertEqual((shown.get("stories"), shown["demos"]), (None, [{"id": "d1", "name": "See the chores"}, "odd"]))
+        self.assertEqual([json.loads(epic_round._as_approved(odd)) for odd in ('{"demos": 3}', "[1]")], [{"demos": 3, "approval": {"state": "approved"}}, [1]])
+        given = {"map_approved": True, "round": 1, "sections": ["Stories"], "part": (1, 1), "pieces": [{"file": "Stories", "map": False, "text": "- #3"}], "voter_list": []}
+        for said in (epic_jurors.review_prompt("juror-1", given), epic_jurors.vote_prompt("voter-1", given)):
+            self.assertIn("the numbers in the epic are the right ones", said)
+
     def test_only_a_map_the_team_approved_is_softened_and_shown_as_approved(self):
         self.edit("## Scope", "## Signatures (epic version 1)\n\nNone.\n\n## Epic map\n\nThe map.\n\n## Scope")
         start = dict(self.answers)
