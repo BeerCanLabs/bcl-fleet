@@ -798,7 +798,7 @@ def _start(e: _Epic, shape: dict, stories: list[dict], green: set[str]) -> None:
         message = (f"Correct these stories of epic #{e.number} of {repo}: the Ready check does not take them. {_data(task='fix-stories', **e.names, stories=fix)} "
                    "Then wake Flo with repo, epic, product_id, map_id and stories.")
         more["not_ready"] = sorted(wrong)
-        if not wakes:
+        if not wakes and not unread:  # else what could not be read is said, and not hidden behind a wait for Archie
             e.wake(*asked, message, **more)
         if e.ask(*asked) is None:
             wakes.append({"agent": "archie", "message": message})

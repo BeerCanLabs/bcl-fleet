@@ -116,7 +116,7 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 - **Slow checks.** GitHub's check events do not reach Flo on a factory. After 15 minutes the tool answers `again`, and Flo calls it once more in the same
   run. When they still run after that, the agent who can look at them is woken.
 - **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
-  Asked again within an hour (Thanos: 30 minutes, Cody: two hours), it answers `wait`, unless the factory says that the agent's run has ended. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
+  Asked again within an hour (Thanos: 30 minutes, Cody: two hours), it answers `wait`, unless the factory says that the agent's run has ended (for Cody: a run that builds or repairs a story). After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
   The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
 - **An approved map that Rev sends back** cannot be changed in its pull request. The team has a changed map drawn and approves that one, or someone who may
   write to the repo merges the pull request.

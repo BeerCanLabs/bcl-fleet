@@ -567,6 +567,16 @@ class NextTest(unittest.TestCase):
         self.assertEqual(start((), (62,)), ([51], ["cody"], "again", [61, 62]), "a place that was taken has its wake")
         with self.assertRaises(GateReadError):
             start((1, 2))
+        # A story that is not Ready, whose Archie was woken before, does not hide that the other one could not start.
+        not_ready = lambda repo, product, of: {"stories": [{"story": n, "ready": n != 52, "errors": ["No estimate."]} for n in of]}  # noqa: E731
+
+        def beside(answer):
+            with mock.patch.object(flow_next, "_phase", side_effect=unread), mock.patch.object(flow_next.flow_plan, "check_ready", not_ready), mock.patch.object(e, "ask", return_value=answer):
+                return self._step(lambda: flow_next._start(e, shape, [story(51, "cart"), story(52, "pay")], set()))
+        with self.assertRaises(GateReadError):
+            beside({"do": "wait", "why": "Archie was woken"})
+        found = beside(None)
+        self.assertEqual(([w["agent"] for w in found["wakes"]], found.get("then")), (["archie"], "again"))
 
     def _step(self, work):
         try:
