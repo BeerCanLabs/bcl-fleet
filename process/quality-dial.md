@@ -53,7 +53,7 @@ Rev's own review, because Rev does not review.
 
 The round report names, for each finding, who raised it, each vote, and who kept it.
 9. On a front-end story, Rev also requires a test that runs the page ([frontend.md](frontend.md)). Nobody asks for a browser
-   run or a preview link on the PR: Tessa checks the page where it is deployed, or the team sees it in the demo.
+   run or a preview link on the PR.
 10. When a kept finding contradicts the previous round (same file and rule, opposite change), the gate stops
     spending send-backs on it, applies the safe default, and records an open question for the owner
     ([review-loop.md](review-loop.md)).
