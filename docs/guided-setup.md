@@ -551,7 +551,7 @@ asks for it (`boardSetup` in her wake), and she calls `find_or_make_board` of th
 **The yes.** Connecting the product is the yes for this one file, and for nothing else. It is said before that, where the product is connected and where Flo is started: in the chat,
 on the page "Repo on GitHub", in the steps `connect-github` and `add-agents`, and in the description of each call that does it. Only an admin of the repo can give it. The portal
 knows one by the GitHub sign-in, or by a one-time code that an admin posted. A code of someone who may only write to the repo connects it too, and then a person merges. With each
-connection the portal keeps that this was said (`toldBoard`). One from before version 0.48.2 does not have it, so there a person merges the pull request, once.
+connection the portal keeps that this was said (`toldBoard`). One from before version 0.48.3 does not have it, so there a person merges the pull request, once.
 
 **What she merges.** Only the pull request her tool opened: from her branch `fleet/sdlc-yaml`, one commit, exactly the new `sdlc.yaml`. Her tool writes that file:
 the portal gives only the product's id, name and people. Before the merge the tool reads the file at the commit it merges and compares it with what it would write. When somebody
@@ -1320,7 +1320,7 @@ The intended behavior:
    fails, so what the portal shows and what the files hold stay the same.
 5. A portal started without a data folder, as the tests do, keeps grooming and approvals in memory as before. The
    grooming command-line tool keeps working with its `--data` folder as before.
-6. Sign-ins survive a restart too since fleet 0.48.2 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
+6. Sign-ins survive a restart too since fleet 0.48.3 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
 
 On this branch, run on December 21, 2026 at about 7:05 AM MST in the same way, with the portal started as it runs, with no
 factory configured and the development sign-in on, on a new data folder: after the restart, `GET /api/products/pantry-list/grooming`
@@ -1396,7 +1396,7 @@ The intended behavior:
 6. A portal started without a data folder, as the tests do, keeps deploy freezes, small-work requests and review rounds in
    memory as before.
 7. Who may read or change them does not change.
-8. Sign-ins survive a restart too since fleet 0.48.2 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
+8. Sign-ins survive a restart too since fleet 0.48.3 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
 
 On this branch, run on December 21, 2026 at about 7:40 AM MST in the same way, after the restart
 `GET /api/start-state/pantry-list` answered 200 `{"productId":"pantry-list","deployFreeze":true}`, `GET /api/small-work`

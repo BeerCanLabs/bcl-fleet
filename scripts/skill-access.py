@@ -66,7 +66,7 @@ NEEDS = [
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
     (r"POST /repos/\{\}/git/(refs|trees|commits)|PATCH /repos/\{\}/git/refs/heads/fleet/epic-map-.*", {"contents": "write"}),
     (r"(POST|PATCH) /repos/\{\}/issues(/\{\})?", {"issues": "write"}),
-    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
+    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits(/\{\})?|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
     (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),
     (r"GET /repos/\{\}/actions/(runs/\{\}(/artifacts)?|artifacts/\{\}/zip|workflows/\{\}/runs)", {"actions": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),

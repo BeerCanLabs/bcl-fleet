@@ -31,6 +31,11 @@ actions:
     method: GET
     path: /repos/{owner}/{repo}/commits
     hold: false
+  - id: github-get-commits-one
+    route: github
+    method: GET
+    path: /repos/{owner}/{repo}/commits/{id}
+    hold: false
   - id: github-get-commits-check-runs-one
     route: github
     method: GET
@@ -55,11 +60,6 @@ actions:
     route: github
     method: GET
     path: /repos/{owner}/{repo}/pulls/{id}
-    hold: false
-  - id: github-get-pulls-files-one
-    route: github
-    method: GET
-    path: /repos/{owner}/{repo}/pulls/{id}/files
     hold: false
   - id: github-get-rules-branches
     route: github
