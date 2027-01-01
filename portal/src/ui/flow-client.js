@@ -1110,7 +1110,7 @@
     if (v.message) say(v.message);
     if (v.going) return followTeams(v.going);
     if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
-    if (v.missing.length) say((v.later ? 'Not finished yet, and nobody has to press anything for it: ' : 'Not finished: ') + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: v.later ? '' : 'warn' });
+    if (v.missing.length) say((v.later ? 'Not finished yet, and there is nothing to press now: ' : 'Not finished: ') + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: v.later ? '' : 'warn' });
     var list = [];
     if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
     if (!approved || (v.missing.length && !v.later) || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });

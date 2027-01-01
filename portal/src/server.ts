@@ -39,7 +39,7 @@ import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
 import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
-import { againText, orAgain, OUT_OF_STEPS, waitsForStart, type Again } from './intake/again.ts';
+import { againText, MOST_REFUSED_MS, orAgain, OUT_OF_STEPS, waitsForStart, type Again } from './intake/again.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord, type ArchieStartResult, type LaterTry } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
@@ -940,6 +940,7 @@ async function refreshArchieRunOnce(opts: {
 /** Why he is started again after a run with this end. Not after one that a person ended, or that a start cannot change. */
 const endedBadly = (state: string, why: string): string => (['FAILED', 'TIMED_OUT', 'HEARTBEAT_LOST'].includes(state) ? `the run ended ${state}.${why}` : '');
 
+const NEW_IDEA = 'The team started a new idea.';
 /** A new start was due, and is not made: a person has to ask for it. */
 function notAgain<T extends ArchieRunRecord | ArchieRevisionRecord>(run: T, why = ''): T {
   const { again, ...rest } = run;
@@ -1722,16 +1723,22 @@ export function createPortal(deps: PortalDeps) {
     archieSendInFlight.set(key, mine);
     return () => { if (archieSendInFlight.get(key) === mine) archieSendInFlight.delete(key); release(); };
   };
-  /** The record after a later try was asked for; null while nothing was started and it can still work in a moment. */
-  const afterStart = <T extends ArchieRunRecord | ArchieRevisionRecord>(run: T, started: ArchieStartResult): T | null => {
+  /** The record after a later try was asked for. Nothing was started and it can still work in a moment: it waits on, for an hour at most. */
+  const afterStart = <T extends ArchieRunRecord | ArchieRevisionRecord>(run: T, started: ArchieStartResult): T => {
     const { agentId, later, ...fields } = started;
-    if (later) return null;
+    if (later) {
+      const since = run.again!.refused ?? new Date(clockNow()).toISOString();
+      return clockNow() - Date.parse(since) < MOST_REFUSED_MS ? { ...run, again: { ...run.again!, refused: since } }
+        : notAgain(run, `For an hour he could not be started again. ${started.failure ?? started.progress}`);
+    }
     if (started.state === 'failed' && !started.runId) return notAgain(run, started.failure ?? started.progress);
-    const { waits: _w, ...note } = run.again!;
+    const { waits: _w, refused: _r, ...note } = run.again!;
     const next = { ...run, ...fields, again: note, archieAgentId: agentId ?? run.archieAgentId };
     return { ...next, progress: next.progress + againText(next) };
   };
   const tryOf = (id: string, note: Again, by: string): LaterTry => ({ note, by, key: `again-${createHash('sha256').update(`${id}:${note.after}`).digest('hex').slice(0, 32)}` });
+  /** The PRDs he is being started again for at this moment, and whether the team started a new idea meanwhile. */
+  const starting = new Map<string, { left?: true }>();
   const prdAgain = async (product: Product, sessionId: string): Promise<void> => {
     const run = archieRuns.get(sessionId);
     if (!run || !waitsForStart(run)) return;
@@ -1740,10 +1747,14 @@ export function createPortal(deps: PortalDeps) {
     if (!prd || archieRuns.latestForProduct(product.productId)?.sessionId !== sessionId) return store(notAgain(run, 'Another PRD was sent since.'));
     const authorization = rightsFor(product, run.submittedBy);
     if (!authorization) return;
-    const started = await archieRunner!.start({ product, prd, authorization, later: tryOf(sessionId, run.again!, run.submittedBy) });
-    const now = archieRuns.get(sessionId);
-    const next = now && waitsForStart(now) ? afterStart(now, started) : null;
-    if (next) store(next);
+    if (starting.has(sessionId)) return;
+    const mine: { left?: true } = {};
+    starting.set(sessionId, mine);
+    try {
+      const started = await archieRunner!.start({ product, prd, authorization, later: tryOf(sessionId, run.again!, run.submittedBy) });
+      const now = archieRuns.get(sessionId);
+      if (now && waitsForStart(now)) store(started.later && mine.left ? notAgain(now, NEW_IDEA) : afterStart(now, started));
+    } finally { starting.delete(sessionId); }
   };
   const mapAgain = async (product: Product, id: string): Promise<void> => {
     const before = archieRevisions.get(id);
@@ -1752,6 +1763,8 @@ export function createPortal(deps: PortalDeps) {
     try {
       const run = archieRevisions.get(id);
       if (!run || !waitsForStart(run)) return;
+      // He may be at something else about this map, such as an older message that was sent again. This one waits for that.
+      if (archieRevisions.listForMap(productId, mapId).some((r) => r.id !== id && !waitsForStart(r) && isUnfinished(r.state) && !isHeldUp(r)) || ((u) => u && u.id !== id)(archieRevisions.unconfirmed(productId, mapId, clockNow()))) return;
       const current = revisions.stored(productId, mapId).at(-1);
       if (locks.isLocked(productId, mapId)) return void archieRevisions.put(notAgain(run, 'The map is approved by now, so it stays as it is.'));
       if (!current || current.revision !== run.fromRevision) return void archieRevisions.put(notAgain(run, 'There is a newer revision of the map by now.'));
@@ -1762,8 +1775,7 @@ export function createPortal(deps: PortalDeps) {
       const started = run.said === undefined ? await archieRunner!.startRevision({ ...on, comments: comments.byIds(productId, run.commentIds) })
         : await archieRunner!.startTalk({ ...on, id, summary: confirmedFor(productId, mapId), chat: talkFor(turns.slice(0, turns.findIndex((t) => t.id === id) + 1)) });
       const now = archieRevisions.get(id);
-      const next = now && waitsForStart(now) ? afterStart(now, started) : null;
-      if (next) archieRevisions.put(next);
+      if (now && waitsForStart(now)) archieRevisions.put(afterStart(now, started));
     } finally { release(); }
   };
   /**
@@ -1819,7 +1831,10 @@ export function createPortal(deps: PortalDeps) {
     /** The team starts a new idea: what a held-up run of the old one brings later is not used. */
     leaveArchie: (sessionId) => {
       const run = archieRuns.get(sessionId);
-      if (run && waitsForStart(run)) return void archieRuns.put(notAgain(run, 'The team started a new idea.'));
+      // The factory is starting him for it right now: that run is kept and shown like any other that goes on.
+      const now = starting.get(sessionId);
+      if (now) return void (now.left = true);
+      if (run && waitsForStart(run)) return void archieRuns.put(notAgain(run, NEW_IDEA));
       if (!run || !isHeldUp(run)) return;
       const why = `Archie's run ${run.runId} was held up, and the team started a new idea.`;
       archieRuns.put({ ...run, state: 'failed', progress: why, failure: why });

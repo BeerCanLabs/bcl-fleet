@@ -6,6 +6,8 @@ import { isUnfinished } from '../fleet/run-watch.ts';
 import { keptText } from '../secrets/kept.ts';
 
 export const MOST_TRIES = 3;
+/** How long a start that the factory does not take just now is asked for again, before a person is asked. */
+export const MOST_REFUSED_MS = 60 * 60_000;
 
 export interface Again {
   /** Which try this is, from 2. */
@@ -16,6 +18,8 @@ export interface Again {
   after: string;
   /** He is not started for it yet. */
   waits?: true;
+  /** Since when the factory has not taken this start, though somebody was there to ask for it. */
+  refused?: string;
 }
 
 interface Tried { state: string; runId: string; progress: string; failure?: string; watch?: unknown; again?: Again }

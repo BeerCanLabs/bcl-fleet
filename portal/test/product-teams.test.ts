@@ -250,6 +250,70 @@ test('what an admin approved is finished by the portal itself, as that admin whi
   assert.equal(memory()[0], 'purpose-built');
 });
 
+test('what an approval does not cover is not done by the portal itself: fewer agents, or one installed again under another id', async () => {
+  for (const [what, agents, approval] of [
+    ['only Tessa', AGENTS, { ...approvalOf(), agents: approvalOf().agents.filter((a: { agent: string }) => a.agent === 'acme-tessa'), approvedBy: ADMIN }],
+    ['another id', AGENTS.map((a) => (a.role === 'rev' ? { ...a, id: 'acme-rev-2' } : a)), { ...approvalOf(), approvedBy: ADMIN }],
+  ] as const) {
+    const w = world(undefined, { signedIn: () => admin, agents: async () => ({ agents: [...agents] }) });
+    (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false, memoryWaits: true });
+    await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    w.factory.approval = approval;
+    assert.equal((await w.teams.view(admin)).state, 'none', what);
+    await w.teams.goOn();
+    assert.deepEqual([w.factory.teams.size, w.factory.settings.get('acme-flow')!.memory.archetype], [0, 'purpose-built'], what);
+  }
+});
+
+test('a file of an older portal does not say whether the memory was ever on: the portal switches nothing on by itself, and Approve does', async (t) => {
+  for (const memoryWaits of [false, true, undefined]) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'teams-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const made = world(undefined, { signedIn: () => admin, dataDir });
+    await made.add('Shop');
+    await made.teams.approve(admin, 20);
+    writeFileSync(join(dataDir, 'product-teams.json'), JSON.stringify({ given: true, memoryWaits }));
+    for (const r of ['flow', 'archie']) made.factory.settings.get(`acme-${r}`)!.memory.archetype = 'purpose-built'; // switched off on purpose
+    const w = made.restarted();
+    await w.view(admin);
+    await w.goOn();
+    await w.goOn();
+    const view = await w.view(admin);
+    assert.deepEqual([made.factory.settings.get('acme-flow')!.memory.archetype, view.missing, view.later], ['purpose-built', ['Flo and Archie do not remember their products yet'], undefined]);
+    await w.approve(admin, 20);
+    assert.equal(made.factory.settings.get('acme-flow')!.memory.archetype, 'team-member');
+  }
+});
+
+test('an approval that ends while the teams are made does not switch the memory on any more, nor for the second agent', async () => {
+  for (const at of ['teams/', 'acme-flow/settings']) for (const end of ['withdrawn', 'another admin'] as const) {
+    const w = world(undefined, { signedIn: () => admin });
+    const o = (w.teams as unknown as { o: ProductTeamsOptions }).o, send = o.send;
+    await w.teams.approve(admin, 20);
+    for (const r of ['flow', 'archie']) w.factory.settings.get(`acme-${r}`)!.memory.archetype = 'purpose-built';
+    (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false, memoryWaits: true });
+    await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    o.send = async (...a) => {
+      const said = await send(...a);
+      if (a[1] === 'PUT' && a[2].includes(at)) w.factory.approval = end === 'withdrawn' ? undefined : { ...approvalOf(), approvedBy: 'user:other.admin' };
+      return said;
+    };
+    await w.teams.goOn();
+    assert.deepEqual([w.factory.teams.has('fleet-old'), ...['flow', 'archie'].map((r) => w.factory.settings.get(`acme-${r}`)!.memory.archetype)], [true, at === 'teams/' ? 'purpose-built' : 'team-member', 'purpose-built'], `${at} ${end}`);
+  }
+});
+
+test('the text about older work says one thing about pressing Approve', async () => {
+  for (const signedIn of [undefined, () => admin]) {
+    const w = world(undefined, { underWay: async () => ['shop'], ...(signedIn ? { signedIn } : {}) });
+    await w.add('Shop');
+    await w.teams.approve(admin, 20);
+    const said = (await w.teams.item(admin))!.detail;
+    assert.match(said, signedIn ? /switches it on by itself\. Nobody has to approve again for that\.$/ : /press Approve again\.$/);
+    assert.equal(/Nobody has to/.test(said) && /press Approve again/.test(said), false, said);
+  }
+});
+
 test('a product from before the teams gets its team under the approval that is there; a refused one, a shared repo and a withdrawn approval wait for a person', async () => {
   const w = world(undefined, { signedIn: (who) => (who === ADMIN ? admin : null) });
   await w.teams.approve(admin, 20);
@@ -653,7 +717,7 @@ test('when the work without a team has ended, a fleet admin sees on every page t
   assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
 });
 
-test('with the regular round, that memory is switched on without anybody pressing anything', async (t) => {
+test('with the regular round, a product from before gets its team without anybody pressing anything', async (t) => {
   const teams = new TeamsFactory();
   teams.admins.add(PAT);
   teams.approval = { ...approvalOf(), approvedBy: PAT };
@@ -665,8 +729,8 @@ test('with the regular round, that memory is switched on without anybody pressin
   assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
   assert.equal(teams.teams.size, 0, 'looking changes nothing');
   round!();
-  for (let n = 0; n < 200 && teams.settings.get('acme-archie')!.memory.archetype !== 'team-member'; n++) await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual([[...teams.teams.keys()], ...['flow', 'archie'].map((r) => teams.settings.get(`acme-${r}`)!.memory.archetype)], [['fleet-shop'], 'team-member', 'team-member']);
+  for (let n = 0; n < 200 && !teams.teams.size; n++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([[...teams.teams.keys()], ...['flow', 'archie'].map((r) => teams.settings.get(`acme-${r}`)!.memory.archetype)], [['fleet-shop'], 'purpose-built', 'purpose-built'], 'this portal does not know whether the memory was ever on, so an admin decides');
   assert.ok(!teams.requests.some((r) => r.startsWith('PUT setup-approval')));
 });
 

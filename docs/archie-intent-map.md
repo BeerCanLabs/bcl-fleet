@@ -543,6 +543,7 @@ A person is asked only after the third. How it works:
   starts nothing itself: the next round does.
 - The tries are counted on the record of the work, which is on disk. Each start has one key, so a restart of the portal starts nothing twice, and nobody
   else can send him something about the same map meanwhile.
+- A start that the factory does not take just now (no answer, 429, 5xx, a sign-in that ended) is asked for again in each round, for an hour. Then a person is asked.
 - Not started again: a run that a person stopped, a start the factory refused (a budget, a paused agent, missing rights), a PRD that a newer one replaced, and a map that
   was approved or changed meanwhile. With the run checks switched off (`PORTAL_RUN_CHECK_SECONDS=0`) nothing is started again either, and **Try again** is there at once.
 

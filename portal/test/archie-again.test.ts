@@ -184,6 +184,50 @@ test('a start the factory does not confirm is not sent twice, and one it could n
   assert.match((await x.left()).title, /^Approve the intent map/);
 });
 
+test('a start the factory keeps refusing for the moment is given up after an hour, and then a person can send again', async (t) => {
+  for (const status of [401, 429, 503]) {
+    const x = await world(t);
+    const map = await toMap(x), MAP = `/api/products/library/maps/${map}`;
+    await x.pat('POST', `${MAP}/talk`, { action: 'say', message: 'Members only.' });
+    x.w.ends('DONE', { result: NO_STEPS });
+    x.w.settings.wakeStatus = status;
+    await x.w.round();
+    x.w.clock.now += 50 * 60_000;
+    await x.w.restart();
+    await x.w.round();
+    assert.equal((await x.pat('GET', `${MAP}/talk`)).body.step, 'archie', `${status}: still asked for`);
+    x.w.clock.now += 11 * 60_000;
+    await x.w.round();
+    const talk = (await x.pat('GET', `${MAP}/talk`)).body;
+    assert.deepEqual([talk.step, talk.actions], ['failed', ['say', 'retry']], String(status));
+    assert.match(talk.note, /For an hour he could not be started again\./);
+    x.w.settings.wakeStatus = undefined;
+    assert.ok((await x.pat('POST', `${MAP}/talk`, { action: 'retry' })).status < 300);
+    assert.equal((await x.pat('GET', `${MAP}/talk`)).body.step, 'archie');
+  }
+});
+
+test('a later try waits while Archie is at something else about the same map', async (t) => {
+  const x = await world(t);
+  const map = await toMap(x), MAP = `/api/products/library/maps/${map}`;
+  await x.pat('POST', `${MAP}/talk`, { action: 'say', message: 'Members only.' });
+  x.w.ends('DONE', { result: NO_STEPS });
+  x.w.settings.wakeStatus = 503;
+  await x.w.round();
+  x.w.settings.wakeStatus = undefined;
+  const waiting = x.w.revisions.talk('library', map).at(-1)!, wakes = x.w.wakes().length;
+  const { again: _a, ...plain } = waiting;
+  for (const state of ['running', 'unknown'] as const) {
+    x.factory.runs.set('run-other', { runId: 'run-other', state: 'WORKING' });
+    x.w.revisions.put({ ...plain, id: 'other', state, runId: state === 'running' ? 'run-other' : '', watch: { since: new Date(x.w.clock.now).toISOString() } as never });
+    await x.w.round();
+    assert.equal(x.w.wakes().length, wakes, state);
+  }
+  x.w.revisions.put({ ...plain, id: 'other', state: 'failed', runId: '' });
+  await x.w.round();
+  assert.deepEqual([x.w.wakes().length, x.w.told().again.try], [wakes + 1, 2]);
+});
+
 test('a talk and sent comments are tried again too, without a service credential while the person is signed in', async (t) => {
   const x = await world(t, { reads: false });
   const map = await toMap(x), MAP = `/api/products/library/maps/${map}`;
