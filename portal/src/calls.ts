@@ -129,7 +129,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /api/products/:product/maps/:map/talk': { name: 'map_talk', does: 'The talk with Archie about a map.' },
   'POST /api/products/:product/maps/:map/talk': { name: 'talk_to_archie', does: 'Says something to Archie about a map. He answers, or changes it.', body: { 'action!': oneOf('say: a message. retry: again.', 'say', 'retry'), message: text('For say.') } },
   'POST /api/products/:product/maps/:map/approve': { name: 'approve_map', does: 'Approves a map in the revision the person read. It is locked then.', body: { 'revision!': num('The revision the person read.') } },
-  'POST /api/products/:product/maps/:map/go': { name: 'tell_flo_to_go', does: 'Tells Flo to start work on an approved map.' },
+  'POST /api/products/:product/maps/:map/go': { name: 'tell_flo_to_go', does: 'Tells Flo to start work on an approved map. It is given once: after that work that stops goes on by itself, and a second call starts nothing (alreadyStarted).' },
   'GET /api/products/:product/map-approvals/:map': { name: 'map_approval', does: 'Who approved a map, which revision, and what it says.' },
 
   // Demos of an approved map.

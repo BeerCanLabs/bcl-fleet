@@ -22,7 +22,7 @@ _CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https
 
 def why(by: dict, limit: int) -> str:
     parts = [f"{by[k]} {name}{'' if by[k] == 1 else 's'}" for k, name in KINDS]
-    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team starts it again with a fresh count."
 
 
 def count(events: list[dict], limit: int) -> dict:

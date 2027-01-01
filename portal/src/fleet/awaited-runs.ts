@@ -33,7 +33,8 @@ export async function lookAtAwaited(o: { turns: FlowTurns; map: string; now: num
   for (const w of waits) {
     const id = o.agentId(w.agent);
     const mine = (r: Row) => r.agentId === id && wokenBy(r, w.run) && typeof r.runId === 'string';
-    if (active.some(mine)) continue;
+    const live = active.find(mine);
+    if (live) { o.turns.seen(o.map, w, String(live.state), o.now); continue; }
     // One run of Flo's can wake the same agent for two stories. The factory does not say which is which, so all of them have to be over.
     const runs = rows(await o.read(`/api/v1/runs?agent=${encodeURIComponent(id)}`))?.filter(mine) ?? [];
     if (runs.length < all.filter((x) => x.agent === w.agent && x.run === w.run).length) {
@@ -44,7 +45,7 @@ export async function lookAtAwaited(o: { turns: FlowTurns; map: string; now: num
       continue;
     }
     // Its helpers still work, the factory has just woken the agent again for one of them, or whom it woke at its end is at it.
-    if (runs.some((run) => goesOn(run) || active.some((r) => r.parentRunId === run.runId || wokenBy(r, String(run.runId)))) || active.some((r) => r.agentId === id && r.trigger === 'helper-run-ended')) continue;
+    if (runs.some((run) => goesOn(run) || active.some((r) => r.parentRunId === run.runId || wokenBy(r, String(run.runId)))) || active.some((r) => r.agentId === id && r.trigger === 'helper-run-ended')) { o.turns.seen(o.map, w, 'WORKING', o.now); continue; }
     o.turns.ended(o.map, w, Math.max(...runs.map((r) => Date.parse(String(r.updatedAt)) || o.now)), o.now, (runs.at(-1)!.result as Row | null | undefined)?.stopped === 'step_limit');
   }
 }

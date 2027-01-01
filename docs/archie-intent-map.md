@@ -143,7 +143,7 @@ A finished run is stored once, even when several pages read the run at the same 
 has no "Send comments to Archie" button, because sending comments revises an epic map.
 
 The owner reviews, comments and approves the map as today. Approval locks the map and waits for the owner's
-**Tell Flo to go**.
+**Tell Flo to go**, which is given once.
 
 When the run is `DONE` but the result holds no intent map, or the map fails the check, the Archie run is
 recorded as `failed` with the reason, and no map is published.

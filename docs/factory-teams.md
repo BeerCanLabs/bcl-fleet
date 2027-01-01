@@ -56,7 +56,7 @@ jobs without a team share one memory:
 
 - every product has its team; and
 - no approved map is being worked on since before its product had a team. The agents in that work wake each other without one, so the memory stays off, and
-  fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, the
+  fleet setup names the products. When the work is finished, or the portal has started Flo there again for lost work, the
   portal switches it on.
 
 The portal finishes this by itself, and so it does for a product that began before products had teams: the regular round (every 90 seconds) does it while the admin

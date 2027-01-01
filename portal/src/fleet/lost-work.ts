@@ -1,6 +1,6 @@
 // Work on an approved map that stands still because a run of an agent was lost, or ended without waking Flo: the run checks
 // find it and wake Flo again (docs/flow-handoff.md, "Lost wakes"). What to do next is found by Flo's own tool, so a wake
-// too many only makes her look. Bounded, and kept in the data folder, so a restart or a second portal does not wake more.
+// too many only makes her look. There is no last wake, so no person has to start the work again; the pauses grow. Kept in the data folder, so a restart or a second portal does not wake more.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,23 +11,29 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
 import type { StoryRecord } from '../stories/board.ts';
 import type { Missed } from './missed-runs.ts';
+import type { Awaited } from '../stories/flow-turns.ts';
 import { isUnfinished } from './run-watch.ts';
 
-/**
- * How long nothing may happen, and how often there is a wake without progress. The time is what flow_next.py gives Rev and
- * Archie (LONGER), and MOST_WAKES is its own: a wake before that would only make Flo wait for them.
- */
+/** How long nothing may happen on a map, when nothing says that the run Flo waits for is over: Rev and Archie can work that long (LONGER in flow_next.py is a little shorter). */
 export const QUIET_MS = 60 * 60_000;
-export const MOST_WAKES = 3;
-/** After the run that Flo waits for has ended, this long is enough for its answer to reach her. */
+/** After a run has ended, this long is enough for its answer to reach Flo. */
 export const ENDED_MS = 3 * 60_000;
-/** When Flo missed what she was told, each further wake waits this many times longer: her model may need a while to answer again. */
-export const MISSED_TIMES = 4;
-/** A map on which nothing has happened for this long is a person's to take up again. */
+/** Her tool asks for its turn at the start of her run. One that has not by then did not come to it. */
+export const SILENT_MS = 15 * 60_000;
+/** While a person has to act, Flo looks whether it is done: nobody has to tell her. */
+export const PERSON_MS = 15 * 60_000;
+/** Flo's tool starts a story whose runs came to nothing anew after half an hour (LOST_SECONDS in flow_story.py). */
+export const RETRY_MS = 31 * 60_000;
+/** A refused call starts nothing, so it is tried again soon. */
+export const REFUSED_MS = 5 * 60_000;
+/** Each wake without progress makes the next pause twice as long, up to this. There is no last one. */
+export const LONGEST_MS = 6 * 60 * 60_000;
+/** A map on which nothing has happened for this long is looked at once a day. */
 export const OLD_MS = 7 * 24 * 60 * 60_000;
-/** After this many refusals in a row the portal asks this seldom. */
-const MANY_REFUSALS = 3;
-const SLOW_MS = 6 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** Whatever happens, the portal starts Flo no more often than this in an hour for one map. */
+export const MOST_AN_HOUR = 6;
+const HOUR_MS = 60 * 60_000;
 /** A read of a run this old says nothing about now. The run checks store one at least every five minutes. */
 const FRESH_MS = 10 * 60_000;
 /** A wake without an answer this young is still being sent, maybe by another portal. The call itself ends sooner. */
@@ -51,6 +57,12 @@ export interface MapFacts extends MapPlace {
   heard: string[];
   /** When the run of the agent Flo waits for ended. Absent while it goes on, and when the portal cannot tell. */
   ended?: string | undefined;
+  /** The agents Flo waits for now, as her tool said. */
+  waits?: Awaited[];
+  /** A run of Flo's is looking at the map at this moment, as her tool says. */
+  looking?: boolean;
+  /** When a person last did something on the map that Flo has to see, such as a sign-off. */
+  acted?: string | undefined;
   /** Flo's run ended without looking at the map, or Cody's ended without waking her, and nobody is at it. */
   missed?: Missed | undefined;
   /** The fleet's agents, by every name they go by, in lower case. Somebody else whom a story waits for is a person. */
@@ -60,7 +72,11 @@ export interface MapFacts extends MapPlace {
 }
 
 /** The step Flo's tool found last. */
-export interface StepNote { step: string; do: string; why: string; at: string }
+export interface StepNote {
+  step: string; do: string; why: string; at: string;
+  /** The issue or pull request it is about, as owner/name#12. */
+  on?: string;
+}
 
 interface Wake {
   at: string;
@@ -77,25 +93,34 @@ export interface MapWatch {
   /** Every step found so far. A new one is progress; there are only so many. */
   steps?: string[];
   step?: StepNote;
+  /** What Flo's tool last did itself, such as merging a pull request. */
+  did?: { what: string; at: string };
+  /** When the portal started Flo in the last hour. */
+  sent?: string[];
   /** The factory took no wake. It does not count as one, and is over when something happens. */
   refused?: { at: string; why: string; times: number };
 }
 
 export interface Standing {
-  /** `old`: nothing has happened for so long that nobody is woken by the portal. `stopped`: it woke her as often as it may. */
-  state: 'finished' | 'moving' | 'due' | 'person' | 'stopped' | 'old';
+  /** `person`: only somebody of the team or an admin can bring it on. */
+  state: 'finished' | 'moving' | 'person';
   /** When the work last moved on. What Flo says again after a wake by the portal, or an agent's call, is no such time. */
   since: string;
-  /** Nothing has happened since for longer than it may take. */
-  still: boolean;
+  /** When the portal starts Flo by itself. Absent while an agent works, and when there is nothing to do. */
+  next?: string;
   wakes: number;
+  /** A run of Flo's works now. */
+  flo?: true;
+  /** The agents Flo waits for. */
+  waits?: Awaited[];
   /** What Flo's tool found last, when nothing has moved since. */
   said?: StepNote;
+  did?: MapWatch['did'];
   refused?: MapWatch['refused'];
-  /** Why nothing moves, when Flo missed what she was told. */
+  /** Flo's last run, or what should have woken her, came to nothing. */
   missed?: Missed;
-  /** A wake without an answer: Flo may be starting. `long`: for so long that a person may start her all the same. */
-  asked?: { at: string; long: boolean };
+  /** A wake without an answer: Flo may be starting. */
+  asked?: { at: string };
 }
 
 const time = (at: string | undefined): number => Date.parse(at ?? '') || 0;
@@ -108,11 +133,9 @@ export const isLive = (run: FlowRunRecord | undefined, now: number): boolean =>
 const progressOf = (f: MapFacts, w: MapWatch): number =>
   Math.max(time(w.progressAt), ...f.progress.map(time), time(f.flow.goAt));
 
-/** Only a person can bring it on: somebody was named who is no agent, or its run was lost twice. */
-function waitsForPerson(d: DemoProgress, stories: ReadonlyMap<string, StoryRecord>, agents: ReadonlySet<string>): boolean {
-  const open = d.stories.filter((s) => s.state !== 'done');
-  if (open.some((s) => s.state === 'running')) return false;
-  if (open.length && open.every((s) => s.state === 'released' && stories.get(s.story)?.retried)) return true;
+/** Only a person can bring it on: somebody was named who is no agent. */
+function waitsForPerson(d: DemoProgress, agents: ReadonlySet<string>): boolean {
+  if (d.stories.some((s) => s.state === 'running')) return false;
   if (d.state !== 'waiting') return false;
   const on = (d.waiting_on ?? YOUR_TEAM).trim().toLowerCase();
   return on !== 'other work' && !agents.has(on);
@@ -120,55 +143,81 @@ function waitsForPerson(d: DemoProgress, stories: ReadonlyMap<string, StoryRecor
 
 /** Whether something of the map can go on without a person. */
 function canMove(f: MapFacts): boolean {
-  const stories = new Map(f.stories.map((s) => [s.story, s]));
   const demos = new Map(f.demos.map((d) => [d.demo, d]));
   const held = (id: string, seen: Set<string>): boolean => {
     const d = demos.get(id);
     if (!d || d.state === 'done' || seen.has(id)) return false;
     seen.add(id);
-    return waitsForPerson(d, stories, f.agents) || (f.needs.get(id) ?? []).some((n) => held(n, seen));
+    return waitsForPerson(d, f.agents) || (f.needs.get(id) ?? []).some((n) => held(n, seen));
   };
   return f.demos.some((d) => d.state !== 'done' && (d.stories.some((s) => s.state === 'running') || !held(d.demo, new Set())));
 }
 
+/** An agent did not manage what it was woken for. Flo asks it again by herself after a while, so no person is needed. */
+export const triesAgain = (step: string): boolean => step === 'story_lost' || step.endsWith('-stuck');
+
+/** Flo's own run for the map came to nothing, as far as its record says. What the factory's lists of runs say comes first (missed-runs.ts). */
+function ownMissed(f: MapFacts, w: MapWatch, started: number): Missed | undefined {
+  const { flow } = f;
+  if (flow.later) return { kind: 'later', at: iso(started || time(flow.watch?.since)) };
+  // Her tool was heard of since, so she came to it.
+  if (!started || Math.max(time(w.step?.at), time(w.heardAt)) >= started) return undefined;
+  if (flow.state === 'failed' || flow.state === 'lost') return { kind: 'empty', at: iso(Math.max(started, time(flow.watch?.since))), state: flow.state === 'lost' ? 'LOST' : 'FAILED' };
+  // Before the time is over it is only when the portal will look, which the page does not call missed.
+  return flow.state !== 'succeeded' ? { kind: 'silent', at: iso(started) } : undefined;
+}
+
 export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   const progressAt = progressOf(f, w);
-  const wakes = w.wakes.filter((x) => time(x.at) > progressAt);
+  const wakes = w.wakes.filter((x) => time(x.at) > progressAt), last = time(wakes.at(-1)?.at), n = wakes.length;
   // A run that is lost is so since the portal noticed it, which is no event.
   const run = f.flow.state === 'lost' ? 0 : time(f.flow.watch?.since);
   const event = Math.max(progressAt, time(w.heardAt), time(w.step?.at), ...f.heard.map(time), f.flow.again ? 0 : run);
+  const from = Math.max(event, run, last), stepAt = time(w.step?.at);
   const building = f.stories.some((s) => s.state === 'running');
-  const quiet = building ? Math.max(QUIET_MS, f.checkAfterMinutes * 60_000) : QUIET_MS;
-  const idle = now - Math.max(event, run, ...wakes.map((x) => time(x.at)));
-  const latest = wakes.at(-1);
-  const asked = latest?.open ? { at: latest.at, long: now - time(latest.at) >= QUIET_MS } : undefined;
-  let said: StepNote | undefined;
+  const waits = (f.waits ?? []).filter((x) => !x.ended && !x.passed);
+  const atWork = waits.some((x) => now - time(x.seen) < FRESH_MS);
+  const said = w.step && stepAt >= progressAt ? w.step : undefined;
   const refused = w.refused && time(w.refused.at) > event ? w.refused : undefined;
-  let missed: Missed | undefined;
-  const as = (state: Standing['state'], still = idle >= quiet): Standing =>
-    ({ state, since: iso(progressAt || event), still, wakes: wakes.length, ...(said ? { said } : {}), ...(refused ? { refused } : {}), ...(missed ? { missed } : {}), ...(asked ? { asked } : {}) });
+  const asked = wakes.at(-1)?.open ? { at: wakes.at(-1)!.at } : undefined;
+  const as = (state: Standing['state'], next?: number, more: Partial<Standing> = {}): Standing => ({
+    state, since: iso(progressAt || event), wakes: n, ...(next === undefined ? {} : { next: iso(next) }), ...(said ? { said } : {}), ...(w.did ? { did: w.did } : {}),
+    ...(waits.length ? { waits } : {}), ...(refused ? { refused } : {}), ...(asked ? { asked } : {}), ...more,
+  });
+  const pause = (first: number): number => Math.min(first * 2 ** Math.min(n, 20), Math.max(first, LONGEST_MS));
+  /** Not more often than MOST_AN_HOUR, whatever the reason is. */
+  const at = (next: number): number => {
+    const sent = (w.sent ?? []).map(time).filter((t) => now - t < HOUR_MS);
+    return sent.length < MOST_AN_HOUR ? next : Math.max(next, sent.sort((a, b) => a - b).at(-MOST_AN_HOUR)! + HOUR_MS);
+  };
 
-  if (f.demos.length && f.demos.every((d) => d.state === 'done')) return as('finished', false);
-  if (isLive(f.flow, now) || isLive(f.productRun, now)) return as('moving', false);
-  if (w.step && time(w.step.at) >= progressAt) said = w.step;
-  // A story that is being built goes on without that person, and its run can be lost all the same.
-  if (said?.do === 'tell_team' && !building) return as('person', true);
-  if (f.demos.length && !canMove(f)) return as('person');
-  if (now - event > OLD_MS) return as('old');
-  // Over once her tool has found a step, or a person told her to go.
-  if (f.missed && time(f.missed.at) > Math.max(time(w.step?.at), time(f.flow.goAt))) missed = f.missed;
-  if (asked) return as(now - time(asked.at) < SENDING_MS ? 'moving' : 'due');
-  if (wakes.length >= MOST_WAKES) return as(idle >= quiet ? 'stopped' : 'moving');
-  if (refused && now - time(refused.at) < (refused.times >= MANY_REFUSALS ? SLOW_MS : QUIET_MS)) return as('moving');
+  if (f.demos.length && f.demos.every((d) => d.state === 'done')) return as('finished');
+  if (f.looking || isLive(f.flow, now) || isLive(f.productRun, now)) return as('moving', undefined, { flo: true });
+  // The same call again. It starts one run, however often it is sent.
+  if (asked) return as('moving', time(asked.at) + SENDING_MS);
+  const person = (said?.do === 'tell_team' && !triesAgain(said.step) && !building && !atWork) || (f.demos.length > 0 && !canMove(f));
+  const since = Math.max(stepAt, time(f.flow.goAt));
+  const missed = person ? undefined : f.missed && time(f.missed.at) > since ? f.missed : ownMissed(f, w, Math.max(time(f.flow.goAt), time(w.wakes.at(-1)?.at)));
+  const silent = missed?.kind === 'silent' ? time(missed.at) + SILENT_MS : 0;
+  const more = missed && now >= silent ? { missed } : {}, state = person ? 'person' as const : 'moving' as const;
+  if (refused) return as(state, at(time(refused.at) + Math.min(REFUSED_MS * 2 ** (refused.times - 1), HOUR_MS)), more);
+  if (now - event > OLD_MS) return as(state, at(Math.max(last, event + OLD_MS - DAY_MS) + DAY_MS), more);
   // What other agents do meanwhile on the map does not tell her, so it is no reason to wait.
-  if (missed) {
-    const since = Math.max(time(missed.at), ...w.wakes.map((x) => time(x.at)));
-    return as(now - since >= ENDED_MS * MISSED_TIMES ** wakes.length ? 'due' : 'moving');
-  }
-  // Nobody is at work any more, so there is nothing to wait an hour for.
-  if (f.ended && Math.min(idle, now - time(f.ended)) >= ENDED_MS) return as('due');
-  return as(idle >= quiet * 2 ** wakes.length ? 'due' : 'moving');
+  const soon: number[] = [];
+  if (missed) soon.push(Math.max(time(missed.at), last, silent - pause(ENDED_MS)));
+  if (f.acted && time(f.acted) > since) soon.push(Math.max(time(f.acted), last));
+  if (f.ended) soon.push(Math.max(time(f.ended), from));
+  // She found nobody to wake and nothing is being built: nobody is at work who could wake her.
+  if (said && (said.do === 'none' || said.do === 'call') && !building && !waits.length) soon.push(from);
+  if (soon.length) return as(state, at(Math.min(...soon) + pause(ENDED_MS)), more);
+  // What people say in the portal is seen there, so Flo has to look only for what they do elsewhere.
+  if (person) return as('person', at(from + (said?.do === 'tell_team' ? pause(PERSON_MS) : DAY_MS)));
+  if (atWork) return as('moving');
+  if (said?.step === 'story_lost') return as('moving', at(from + pause(RETRY_MS)), more);
+  return as('moving', at(from + pause(building ? Math.max(QUIET_MS, f.checkAfterMinutes * 60_000) : QUIET_MS)), more);
 }
+
+const isDue = (s: Standing, now: number): boolean => s.next !== undefined && time(s.next) <= now;
 
 export type WakeAnswer =
   | { kind: 'started'; runId?: string }
@@ -209,11 +258,13 @@ export class LostWork {
   hear(place: MapPlace): void { this.heard.set(keyOf(place), { ...place, at: iso(this.now()) }); }
 
   /** Flo's tool found this step. */
-  note(place: MapPlace, found: Omit<StepNote, 'at'>): void {
+  note(place: MapPlace, { did, ...found }: Omit<StepNote, 'at'> & { did?: string }): void {
     const at = iso(this.now());
     this.change(place, (w) => {
       const seen = w.steps ?? [];
-      if (!seen.includes(found.step)) { w.steps = [...seen, found.step].slice(-100); w.progressAt = at; }
+      // Also when what a person had to do is done.
+      if (!seen.includes(found.step) || (w.step?.do === 'tell_team' && found.do !== 'tell_team')) { w.steps = [...seen.filter((x) => x !== found.step), found.step].slice(-100); w.progressAt = at; }
+      if (did) w.did = { what: did, at };
       w.step = { ...found, at };
     });
   }
@@ -238,7 +289,7 @@ export class LostWork {
     if (!this.o.ready()) return;
     const due: Array<{ map: MapFacts; at: number }> = [];
     for (const map of await this.o.maps()) {
-      this.attempt(map, () => { if (this.standing(map).state === 'due') due.push({ map, at: progressOf(map, this.watchOf(map)) }); });
+      this.attempt(map, () => { if (isDue(this.standing(map), this.now())) due.push({ map, at: progressOf(map, this.watchOf(map)) }); });
     }
     for (const { map } of due.sort((a, b) => a.at - b.at)) {
       const again = this.watchOf(map).wakes.at(-1)?.open === true;
@@ -258,27 +309,21 @@ export class LostWork {
     }
   }
 
-  /** A wake that has no answer yet is sent once more now, so that a person's go does not start Flo beside it. */
-  async finishOpen(map: MapFacts, send: LostWorkOptions['wake']): Promise<void> {
-    const at = this.watchOf(map).wakes.at(-1);
-    if (at?.open && time(at.at) > progressOf(map, this.watchOf(map))) await this.send(map, at.at, send, true);
-  }
-
   private async wake(map: MapFacts): Promise<WakeAnswer | null> {
     // Decided again and written down while no other portal can: whoever comes second finds the wake there.
     const call = this.change(map, (w) => {
       const found = standing(map, w, this.now());
-      if (found.state !== 'due') return null; // another portal was first
+      if (!isDue(found, this.now())) return null; // another portal was first
       if (!found.refused) delete w.refused;
       const progressAt = progressOf(map, w);
       w.wakes = w.wakes.filter((x) => time(x.at) > progressAt);
       if (progressAt) w.progressAt = iso(progressAt);
       const open = w.wakes.at(-1);
       if (open?.open) {
-        if (!open.taken || this.now() - time(open.at) < QUIET_MS * 2 ** w.wakes.length) return { at: open.at, again: true };
-        // The factory will not say any more which run that was. It counts as a wake, and the next one is due.
+        if (!open.taken || this.now() - time(open.at) < QUIET_MS) return { at: open.at, again: true };
+        // The factory will not say any more which run that was. It counts as a wake, and the next one comes after its pause.
         delete open.open;
-        if (w.wakes.length >= MOST_WAKES) return null;
+        return null;
       }
       w.wakes.push({ at: iso(this.now()), open: true });
       return { at: w.wakes.at(-1)!.at, again: false };
@@ -299,11 +344,16 @@ export class LostWork {
     this.change(map, (w) => {
       const mine = w.wakes.find((x) => x.at === at && x.open);
       if (!mine) return; // answered meanwhile
-      if (answer.kind === 'started') { delete mine.open; delete w.refused; return; }
+      if (answer.kind === 'started') {
+        delete mine.open;
+        delete w.refused;
+        w.sent = [...(w.sent ?? []).filter((x) => this.now() - time(x) < HOUR_MS), iso(this.now())];
+        return;
+      }
       w.wakes = w.wakes.filter((x) => x !== mine);
       if (answer.kind === 'refused') w.refused = { at: iso(this.now()), why: answer.why, times: (w.refused?.times ?? 0) + 1 };
     });
-    if (answer.kind === 'started') this.o.log?.(`Lost work: nothing happened on ${about}, so Flo was woken again${answer.runId ? ` (run ${answer.runId})` : ''}`);
+    if (answer.kind === 'started') this.o.log?.(`Lost work: the work on ${about} does not go on by itself, so Flo was woken${answer.runId ? ` (run ${answer.runId})` : ''}`);
     if (answer.kind === 'refused') this.o.log?.(`Lost work: Flo could not be woken for ${about}: ${answer.why}`);
     return answer;
   }

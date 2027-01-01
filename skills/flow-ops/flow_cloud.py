@@ -10,11 +10,12 @@ import json
 
 import fleet_portal
 import flow_next
+import flow_story
 from fleet_github import rec, text
 from fleet_issues import digest
 
 STEP = "cloud_setup"
-#: Only a person can go on, and tells Flo to go after it.
+#: Only a person can go on. Nobody sees here when they did, so Thanos is asked again after a while, or when somebody of the team wrote on the epic.
 STOPPED = ("cloud_needs_a_person", f"{STEP}-stuck")
 
 
@@ -48,14 +49,14 @@ def _next(e, state: str, why: str, heard: dict) -> None:
     on, product = e.number, e.ids["product"]
     if state in ("missing", "removed"):
         said = why or f"The environment of {product} was removed, so Thanos does not create it again by himself. A fleet admin asks him to, or the product owner turns deploys off in the product's settings."
-        e.tell(f"cloud_{state}", on, digest(said)[:32], f"{product} cannot be deployed yet, so its stories are built and not merged. {said} Then, {flow_next.GO_AGAIN}.")
+        e.tell(f"cloud_{state}", on, digest(said)[:32], f"{product} cannot be deployed yet, so its stories are built and not merged. {said} {flow_next.GOES_ON}")
     marks = flow_next.since_go(e.marks(on))
     stops, asked = [at for s, _, at in marks if s in STOPPED], [at for s, _, at in marks if s == STEP]
-    if stops and max(stops) >= max(asked, default=0.0) and not e.again and e.go <= max(stops):
-        e.stop(STOPPED[0], "tell_team", f"{product} cannot be deployed yet, so its stories are built and not merged. Epic #{on} says what stopped Thanos. When that is settled, {flow_next.GO_AGAIN}.", said_on=on, posted=False)
+    if stops and max(stops) >= max(asked, default=0.0) and not e.again and e.go <= max(stops) and flow_next._now() - max(stops) < flow_story.retry_after(len(stops)) and not flow_story.word_since(e, [on], max(stops)):
+        e.stop(STOPPED[0], "tell_team", f"{product} cannot be deployed yet, so its stories are built and not merged. Epic #{on} says what stopped Thanos. {flow_next.GOES_ON}", said_on=on, posted=False)
     if heard.get("outcome") == "person" and not (stops and max(stops) >= max(asked, default=0.0)):
         needs = heard.get("needs") or "Look at the last run of Thanos in the factory."
-        e.tell(STOPPED[0], on, digest(f"{needs} {len(stops)}")[:32], f"{product} cannot be deployed yet, so its stories are built and not merged. {needs} Then, {flow_next.GO_AGAIN}.")
+        e.tell(STOPPED[0], on, digest(f"{needs} {len(stops)}")[:32], f"{product} cannot be deployed yet, so its stories are built and not merged. {needs} {flow_next.GOES_ON}")
     if heard and heard.get("outcome") != "person":
         e.failed = {"thanos": heard.get("needs") or "the portal does not have its record"}
     # After a person settled something he is asked anew, as often as before.

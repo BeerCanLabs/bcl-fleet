@@ -26,7 +26,8 @@ DEPLOYED = "story_deployed"
 LOST, LOST_SECONDS, MOST_LOST = "story_lost", 30 * 60, 3
 TEAM = "your team"
 RACE_SECONDS = 120
-#: What a person had to settle, by step. After it they tell Flo to go.
+SETTLED = "When it is settled, say so in a comment here: nobody can see that from GitHub."
+#: What a person had to settle, by step. A comment of the team says that it is settled.
 PERSON = (LOST, "story_held", "story_stopped", "story_needs_a_person", "story_not_deployed")
 #: What Cody was woken for to repair. No review or test failed in some of these, so the count of those does not see them.
 REPAIRS = ("story_checks", "story_behind", AGAIN)
@@ -94,21 +95,32 @@ def _cody(e, s: dict, first: str, task: str, **more) -> dict:
 
 
 def goes_on(e, n: int, known: dict, open_: bool = True, sync=None) -> bool:
-    """A person told Flo to go after they had to act for this story, or after it stopped for its failed attempts, so what was asked and counted before
-    is settled. Written down once for each go, before anybody is woken, because only the wake of that go says it. True: the label blocked was taken off."""
-    if not e.go or not (open_ or known):
+    """Someone of the team answered after they had to act for this story, or after it stopped for its failed attempts, so what was asked and counted before
+    is settled: they wrote a comment on the story or its pull request, or told Flo to go. Written down once for each answer, before anybody is woken.
+    True: the label blocked was taken off."""
+    if known.get("state") not in ("running", "stopped", "released") and not (e.go and open_):
         return False
-    go, key, pulls = flow_next._iso(e.go), digest(f"{e.go}")[:32], pulls_of(e.repo, n)
-    stopped, on_of = 0, []
-    if open_ and pulls:
+    pulls = pulls_of(e.repo, n)
+    places = [n, *(int(p["number"]) for p in pulls)]
+    stopped, answers = 0, {}
+    if e.go and open_ and pulls:
         pr = int(next((p for p in pulls if p.get("state") == "open"), pulls[0])["number"])
         count = fleet_attempts.read_attempts(e.repo, pr, e.limit, story=n)
-        stopped = pr if count["stopped"] and go > count["stopped_at"] else 0
-    if known.get("state") in ("running", "stopped", "released"):
-        on_of = [on for on in [n, *(int(p["number"]) for p in pulls)] if any((st in PERSON or st.endswith("-stuck")) and at < e.go for st, _, at in flow_next.since_go(e.marks(on)))]
-    for on in dict.fromkeys([*([stopped] if stopped else []), *on_of]):
+        if count["stopped"] and flow_next._iso(e.go) > count["stopped_at"]:
+            stopped, answers[pr] = pr, e.go
+    if known:
+        said = {on: [at for st, _, at in flow_next.since_go(e.marks(on)) if st in PERSON or st.endswith("-stuck")] for on in places}
+        # A story that stopped for its failed attempts has the label blocked until its count is read again.
+        labelled = next((on for on in places[1:] if any(st == "story_stopped" for st, _, _ in flow_next.since_go(e.marks(on)))), 0)
+        word = word_since(e, places, min(max(ats) for ats in said.values() if ats)) if any(said.values()) else 0.0
+        for on, ats in said.items():
+            if ats and (e.go > min(ats) or word > max(ats)):
+                answers[on] = max(e.go if e.go > min(ats) else 0.0, word if word > max(ats) else 0.0)
+        stopped = stopped or (labelled if labelled in answers else 0)
+    for on, at in answers.items():
+        key = digest(f"{at}")[:32]
         if (flow_next.GONE_ON, key) not in {(st, k) for st, k, _ in e.marks(on)}:
-            e._write(on, flow_next.GONE_ON, key, "The team told Flo to go, so the story goes on.", go=go)
+            e._write(on, flow_next.GONE_ON, key, "The team told Flo to go, so the story goes on." if at == e.go else "The team answered, so the story goes on.", go=flow_next._iso(at))
     return bool(stopped and sync and sync(e.repo, stopped, e.limit).get("label_changed"))
 
 
@@ -129,18 +141,41 @@ def _repairs(e, s: dict) -> int:
     return len({(st, key) for marks in places for st, key, at in marks if st in REPAIRS and at >= since})
 
 
-def _person(e, s: dict, step: str, on: int, key: str, why: str, **more):
-    """The story waits for a person: on GitHub, on the map's page and in the answer."""
+def _person(e, s: dict, step: str, on: int, key: str, why: str, wait_for: str = TEAM, **more):
+    """The story waits for a person, or for a later try of Flo's: on GitHub, on the map's page and in the answer."""
     e.waits.pop(f"cody_story:{s['number']}", None)  # the portal wakes nobody for a run that a person looks at next
-    flow_next._asked(lambda: fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/waiting", {"story": _ref(e, s["number"]), "on": TEAM, "reason": why[:400]}))
+    flow_next._asked(lambda: fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/waiting", {"story": _ref(e, s["number"]), "on": wait_for, "reason": why[:400]}))
     e.tell(step, on, digest(key)[:32], why, story=s["number"], **more)
 
 
+def retry_after(times: int) -> float:
+    """An hour after the first stop, then twice as long each time, a day at most."""
+    return min(3600 * 2 ** max(min(times, 10) - 1, 0), flow_next.DAY)
+
+
+def word_since(e, places: list[int], since: float) -> float:
+    """When someone of the team last wrote on one of these issues after `since`, or 0. An agent on a plain account is known by the records it posts."""
+    posts = [p for on in places for p in read_all(f"/repos/{e.repo}/issues/{on}/comments")]
+    who = lambda p: text(rec(p.get("user")).get("login")).lower()  # noqa: E731
+    agents = {who(p) for p in posts if "<!-- fleet-" in text(p.get("body"))}
+    for p in sorted(posts, key=lambda p: text(p.get("created_at")), reverse=True):
+        at = flow_next._seconds(text(p.get("created_at")))
+        if at <= since:
+            return 0.0
+        if text(p.get("body")).strip() and rec(p.get("user")).get("type") == "User" and not p.get("performed_via_github_app") and who(p) not in agents and may_write(e.repo, who(p)):
+            return at
+    return 0.0
+
+
 def _still_waits(e, s: dict, on: int, *steps: str) -> None:
-    """The last thing said there is that a person has to act, and nobody told Flo to go since."""
-    last = (flow_next.since_go(e.marks(on)) or [("", "", 0.0)])[-1][0]
+    """The last thing said there is that a person has to act, and nobody answered since. What nobody can see from here, such as a permission, is tried
+    again after a while, so that nobody has to say that it is settled."""
+    marks = flow_next.since_go(e.marks(on)) or [("", "", 0.0)]
+    last, at = marks[-1][0], marks[-1][2]
+    if last == "story_not_deployed" and flow_next._now() - at >= retry_after(sum(st == last for st, _, _ in marks)):
+        return
     if last in steps:
-        said = told(e, on, (last,))[-1].replace("**This waits for a person.**", "").strip()
+        said = told(e, on, (last,))[-1].removeprefix(flow_next.WAITS).removeprefix(flow_next.NOT_YET).strip()
         e.stop(last, "tell_team", said, said_on=on, posted=False, story=s["number"])
 
 
@@ -149,13 +184,17 @@ def _lost(e, s: dict, pull: dict | None, why: str, needs: str):
     n = s["number"]
     said = f"Cody's run for story #{n} ended and {why}{': ' + needs if needs else ''}."
     got = _finish(e, n, "lost")
-    if not got.get("retry"):
-        s.update(state="released", held=True)  # nothing starts it again in this very call
     if got.get("retry"):
         e._write(n, "story_retry", digest(f"{e.now}")[:32], f"Flo wakes Cody once more: {said}")
         e.stop("story_retry", "wake", said, story=n, wakes=[_cody(e, s, f"{'Go on with pull request #' + str(pull['number']) + ' of' if pull else 'Build'} story #{n} of {e.repo}, and nothing else. An earlier run of yours ended and {why}.",
                                                                     "build-story", phase=s["phase"], **({"pr": pull["number"]} if pull else {}), **({"needs": needs} if needs else {}))])
-    _person(e, s, LOST, n, f"{e.now}", f"{said} That happened twice. {'Settle what it says' if needs else 'Look at the last runs of Cody in the factory'}, then, {flow_next.GO_AGAIN}.")
+    _later(e, s, f"{said} That happened twice.", needs)
+
+
+def _later(e, s: dict, said: str, needs: str):
+    """The story gave its place back, and is started anew after a while (held)."""
+    s.update(state="released", held=True)  # nothing starts it again in this very call
+    _person(e, s, LOST, s["number"], f"{e.now}", f"{said} Flo starts the story again by herself after half an hour, {MOST_LOST} times in a day at most. {'Somebody can settle what it says meanwhile' if needs else "Who can see the factory finds the reason in Cody's last runs"}.", wait_for="Flo")
 
 
 def held(repo: str, issue: dict, known: dict, marks) -> bool:
@@ -191,12 +230,12 @@ def _send_back(e, s: dict, pull: dict, commit: str, step: str, why: str, heard: 
         # A person settled what stopped it. Its place is given back, and it starts again below with what was said here.
         _finish(e, n, "released")
         s.update(state="released", held=False)
-        e.stop("story_goes_on", "none", f"The team told Flo to go, so story #{n} starts again.", story=n)
+        e.stop("story_goes_on", "none", f"The team answered, so story #{n} starts again.", story=n)
     if said and heard.get("agent") != "cody":
         _still_waits(e, s, pull["number"], "story_held")
     limit = fleet_attempts.check_limit(e.limit)
     if step in REPAIRS and (step, commit) not in {(st, key) for st, key, _ in e.marks(pull["number"])} and _repairs(e, s) >= limit:
-        _person(e, s, "story_held", pull["number"], f"{commit} {step} {limit}", f"Story #{n} does not go on: Cody was woken {limit} times to repair it, and it is still not right. The last time: {why} Look at what it says. Then, {flow_next.GO_AGAIN}.")
+        _person(e, s, "story_held", pull["number"], f"{commit} {step} {limit}", f"Story #{n} does not go on: Cody was woken {limit} times to repair it, and it is still not right. The last time: {why} Look at what it says. {SETTLED} {flow_next.GOES_ON}")
     got = _next_round(e, body)
     if not got.get("go") and got.get("again"):
         left = int(max(said, default=0.0) + flow_next.LONGER["cody"] - flow_next._now())
@@ -205,16 +244,20 @@ def _send_back(e, s: dict, pull: dict, commit: str, step: str, why: str, heard: 
         got = _next_round(e, {**body, "no_live_run": True})
     if not got.get("go"):
         needs = heard.get("needs") or ""
-        _person(e, s, "story_held", pull["number"], f"{commit} {got.get('reason')}", f"Story #{n} does not go on: {got.get('reason') or 'a budget is spent'}.{' Cody said: ' + needs + '.' if needs else ''} Then, {flow_next.GO_AGAIN}.")
+        if got.get("again"):  # he was woken twice for this commit, and both runs came to nothing: that is no failed attempt, and no person has to answer
+            if _finish(e, n, "lost").get("retry"):
+                _finish(e, n, "lost")
+            _later(e, s, f"Cody was woken twice to repair this and left no new commit: {why}{' Cody said: ' + needs + '.' if needs else ''}", needs)
+        _person(e, s, "story_held", pull["number"], f"{commit} {got.get('reason')}", f"Story #{n} does not go on: {got.get('reason') or 'a budget is spent'}.{' Cody said: ' + needs + '.' if needs else ''} {SETTLED} {flow_next.GOES_ON}")
     e._write(pull["number"], step, commit, f"Flo wakes Cody: {why}")
     e.stop(step, "wake", why, story=n, wakes=[_cody(e, s, first, "fix-story", pr=pull["number"], phase=s["phase"], commit=commit, why=why[:600], findings=findings, **more)])
 
 
 def _stopped(e, s: dict, pr: int, sync) -> None:
-    """The story had too many failed attempts. GitHub says why, and a comment of the team or their go starts it again."""
+    """The story had too many failed attempts. GitHub says why, and a comment of the team starts it again."""
     got = sync(e.repo, pr, e.limit)
     if got.get("stopped"):
-        _person(e, s, "story_stopped", pr, f"{got.get('failed_attempts')} {got.get('why')}", f"Story #{s['number']} has stopped. {got.get('why')} To go on, {flow_next.GO_AGAIN}.")
+        _person(e, s, "story_stopped", pr, f"{got.get('failed_attempts')} {got.get('why')}", f"Story #{s['number']} has stopped. {got.get('why')} {flow_next.GOES_ON}")
 
 
 def _answered(e, pr: int, since: str) -> bool:
@@ -283,7 +326,7 @@ def _review(e, s: dict, pr: int, heard: dict, merge, sync) -> None:
     if why == "github_refused" and done.get("status") in (405, 409) and (done.get("status") == 409 or _mergeable(e, pr) in ("behind", "dirty")):
         _send_back(e, s, pull, pull["head"], "story_behind", f"GitHub does not merge pull request #{pr}: its branch is behind the default branch or in conflict with it.", heard, [], f"{fix} Merge the default branch into it and keep both sides' work.")
     who = "Answer Rev's question in a comment on this pull request" if outcome == "needs_human" else flow_next.FOR_PERSON.get(why, "Someone of the product team who may write to the repo has to settle that on this pull request")
-    _person(e, s, "story_needs_a_person", pr, f"{pull['head']} {why} {url}", f"Pull request #{pr} of story #{n} cannot be merged: {'Rev needs a decision (' + url + ')' if outcome == 'needs_human' else why}. {who}. Then, {flow_next.GO_AGAIN}.", reason=why)
+    _person(e, s, "story_needs_a_person", pr, f"{pull['head']} {why} {url}", f"Pull request #{pr} of story #{n} cannot be merged: {'Rev needs a decision (' + url + ')' if outcome == 'needs_human' else why}. {who}. {flow_next.GOES_ON}", reason=why)
 
 
 def qa_of(repo: str, story: int, pr: int, commit: str) -> tuple[dict, dict] | None:
@@ -351,7 +394,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
     if not qa:
         if main := e.other_repo():
             _person(e, s, "story_repo_not_deployed", n, f"{commit} {main}", f"Story #{n} is merged with pull request #{pr} and is neither deployed nor tested: of this product the fleet deploys only {main}, its main repo, and this story is in {e.repo}. "
-                    f"What is missing is a place to deploy {e.repo} and a CI/CD job for it, and the fleet cannot make these for a second repo yet. So the story stays open. Either it is built in {main} instead, or the product owner turns deploys off in the product's settings, and then a story of this product is done with its merge and green checks. Then, {flow_next.GO_AGAIN}.")
+                    f"What is missing is a place to deploy {e.repo} and a CI/CD job for it, and the fleet cannot make these for a second repo yet. So the story stays open. Either it is built in {main} instead, or the product owner turns deploys off in the product's settings, and then a story of this product is done with its merge and green checks. {flow_next.GOES_ON}")
         if by not in ("thanos", "tessa"):
             _still_waits(e, s, pr, "story_held", "story_not_deployed")
         if by == "thanos" and outcome == "no-deploy" and e.deploys():
@@ -372,7 +415,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
         if by == "thanos" and outcome == "cody":
             _again(e, s, pull, commit, f"story #{n} is merged and could not be deployed: {needs or 'the log of the deploy says why'}.", heard, [{"finding": needs}])
         if by == "thanos" and outcome == "person":
-            _person(e, s, "story_not_deployed", pr, f"{commit} {needs}", f"Story #{n} is merged and could not be deployed. {needs or 'Look at the last run of Thanos in the factory'}. When that is settled and it was the deploy that failed, run the product's CI/CD job again. Then, {flow_next.GO_AGAIN}.")
+            _person(e, s, "story_not_deployed", pr, f"{commit} {needs} {sum(st == 'story_not_deployed' for st, _, _ in flow_next.since_go(marks))}", f"Story #{n} is merged and could not be deployed. {needs or 'Look at the last run of Thanos in the factory'}. When that is settled and it was the deploy that failed, run the product's CI/CD job again. {flow_next.GOES_ON}")
         gone = by == "tessa" and outcome == "not-deployed"
         if not there or gone:
             e.failed = {"thanos": needs or "the version is not deployed"} if gone or by == "thanos" else {}
@@ -643,8 +686,8 @@ def joined(steps: list[dict], last: dict, more: list[dict], stories: list[dict] 
             said["then"] = "again"
     if steps:
         said["stories"] = [{"story": x.get("story"), "step": x["step"], "do": x["do"], "why": x["why"][:300]} for x in steps]
-    waits = next((x for x in steps if x["do"] == "tell_team"), None) or next(({"step": LOST, "do": "tell_team", "why": f"Cody's runs for story #{s['number']} came to nothing twice. The story says what stopped him."} for s in stories if s["held"] and s["state"] == "released"), None)
-    # The go button of the map's page is there while a person has to act, whatever else goes on. A wake that nothing else would heal is not hidden by it.
+    waits = next((x for x in steps if x["do"] == "tell_team"), None) or next(({"step": LOST, "do": "tell_team", "why": f"Cody's runs for story #{s['number']} came to nothing twice. The story says what stopped him, and Flo starts it again by herself.", "said_on": s['number']} for s in stories if s["held"] and s["state"] == "released"), None)
+    # The map's page says it while a person has to act, whatever else goes on. A wake that nothing else would heal is not hidden by it.
     if waits and said["do"] not in ("tell_team", "again") and (said["do"] != "wake" or any(s["state"] == "running" for s in stories)):
-        said["portal"] = {k: waits[k] for k in ("step", "do", "why")}
+        said["portal"] = {k: waits[k] for k in ("step", "do", "why", "said_on") if k in waits}
     return said

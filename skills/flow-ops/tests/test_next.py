@@ -38,12 +38,38 @@ class NextTest(unittest.TestCase):
     def test_an_agent_is_woken_again_only_after_a_while_and_three_times_a_day(self):
         now, e = 1_000_000.0, flow_next._Epic(REPO, IDS, False, None)
         ago = lambda *minutes: [now - 60 * m for m in minutes]  # noqa: E731
-        for said, again, want in (([], False, "wake"), (ago(5), False, "wait"), (ago(5), True, "wake"), (ago(59), False, "wait"), (ago(61), False, "wake"), (ago(190, 120, 61), False, "tell_team"), (ago(190, 120, 61), True, "tell_team"), (ago(3000, 2900, 2800), False, "wake")):
+        for said, again, want in (([], False, "wake"), (ago(5), False, "wait"), (ago(5), True, "wake"), (ago(57), False, "wait"), (ago(61), False, "wake"), (ago(190, 120, 61), False, "tell_team"), (ago(190, 120, 61), True, "tell_team"), (ago(3000, 2900, 2800), False, "wake")):
             e.again, wrote = again, []
             with mock.patch.object(e, "_said", side_effect=lambda on, step, key: [] if step.endswith("-stuck") else said), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a)), mock.patch.object(flow_next, "_now", return_value=now):
                 with self.assertRaises(flow_next._Stop) as got:
                     e.wake("map_review", "rev", 7, "abc", "it waits for a review.", "Review it.")
             self.assertEqual((got.exception.step["do"], len(wrote)), (want, 0 if want == "wait" else 1), (said, again))
+
+    def test_what_was_asked_three_times_is_asked_again_a_day_later(self):
+        now, e = 10_000_000.0, flow_next._Epic(REPO, IDS, False, None)
+        iso = lambda ago: flow_next._iso(now - ago)  # noqa: E731
+        with mock.patch.object(flow_next, "_now", return_value=now):
+            for ago, want in ((2 * 3600, "tell_team"), (25 * 3600, None)):
+                e.last = {"step": "epic_missing", "at": iso(ago), "times": 3}
+                got = e._lately("epic_missing", "archie", "no epic yet.")
+                self.assertEqual(got and got["do"], want)
+                if got:
+                    self.assertIn("Flo asks Archie again by herself", got["why"])
+                    self.assertNotIn("press", got["why"])
+
+    def test_a_comment_of_the_team_says_that_a_story_goes_on(self):
+        people, hub = {"type": "User"}, Hub()
+        stop = format_marker(flow_next.MARK, {"v": 1, "step": "story_held", "key": "k", "epic": EPIC})
+        said = lambda login, body, minute, **who: {"id": minute, "user": {"login": login, **(who or people)}, "body": body, "created_at": f"2026-01-01T00:{minute:02}:00Z"}  # noqa: E731
+        flo = lambda minute: said("acme-flow[bot]", f"**This waits for a person.** Look.\n\n{stop}", minute, type="Bot")  # noqa: E731
+        for posts, goes in (([flo(5)], False), ([said("pat", "Before.", 4), flo(5)], False), ([flo(5), said("pat", "Done.", 6)], True), ([flo(5), said("acme-flow[bot]", "Done.", 6, type="Bot")], False),
+                            ([flo(5), said("stranger", "Done.", 6)], False), ([flo(5), said("coder", f"x\n\n{stop}", 6), said("coder", "Done.", 7)], False)):
+            e, wrote = flow_next._Epic(REPO, IDS, False, None), []
+            e.number, hub.comments[EPIC] = EPIC, posts
+            with hub, mock.patch.object(flow_next.flow_story, "pulls_of", return_value=[]), mock.patch.object(flow_next.flow_story, "may_write", side_effect=lambda repo, who: who != "stranger"), mock.patch.object(flow_next, "trusted", return_value=True), \
+                    mock.patch.object(e, "_write", side_effect=lambda on, step, *a, **more: wrote.append((on, step, more["go"]))):
+                flow_next.flow_story.goes_on(e, EPIC, {"state": "running"})
+            self.assertEqual(wrote, [(EPIC, "story_goes_on", "2026-01-01T00:06:00Z")] if goes else [], posts[-1])
 
     def test_rev_is_asked_again_at_once_when_his_review_could_not_be_held_but_not_for_ever(self):
         now, e = 1_000_000.0, flow_next._Epic(REPO, IDS, False, None, review_failed="the factory could not be reached")
@@ -103,7 +129,8 @@ class NextTest(unittest.TestCase):
         for go in (0.0, stopped - 60):
             steps, written = review(go)
             self.assertEqual(([s["step"] for s in steps], written), (["epic_held"], []), go)
-            self.assertIn("press Tell Flo to go", steps[0]["why"])
+            self.assertIn("A comment from someone on the team starts it again", steps[0]["why"])
+            self.assertNotIn("Tell Flo to go", steps[0]["why"])
         steps, written = review(stopped + 60, 1)
         self.assertEqual((steps[0]["step"], steps[0]["do"], [w["agent"] for w in steps[0].get("wakes", [])], len(written)), ("epic_review", "wake", ["rev"], 1), steps)
 
@@ -440,13 +467,14 @@ class NextTest(unittest.TestCase):
             self.assertIn("Repair it.", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
 
     def test_the_place_to_deploy_is_asked_for_until_the_portal_has_it_or_a_person_has_to_act(self):
-        marks, now = [], [1_000_000.0]
+        marks, now, wrote = [], [1_000_000.0], [0.0]
 
         def look(setup, heard=None, again=False, go=0.0, status=200):
             e = flow_next._Epic(REPO, IDS, again, None)
             e.number, e.go = EPIC, go
             now[0] += 60
             with mock.patch.object(fleet_portal, "call", lambda *_: (status, {"deploy": True, **({"setup": setup} if setup else {})})), mock.patch.object(flow_next, "_now", lambda: now[0]), \
+                    mock.patch.object(flow_cloud.flow_story, "word_since", lambda e, on, since: wrote[0] if wrote[0] > since else 0.0), \
                     mock.patch.object(e, "marks", lambda _: list(marks)), mock.patch.object(e, "_write", lambda on, step, key, said, **_: marks.append((step, key, now[0]))):
                 found = flow_cloud.set_up(e, heard or {})
             return [(s["do"], s["step"]) for s in found], e.no_deploy_yet, found
@@ -467,7 +495,16 @@ class NextTest(unittest.TestCase):
             self.assertEqual(look({"state": "failed"})[0], [("tell_team", "cloud_needs_a_person")], "nobody is woken")
         self.assertEqual(len([m for m in marks if m[0] == "cloud_needs_a_person"]), 1, "said once")
         self.assertEqual(look({"state": "failed"}, go=now[0] + 30)[0], [("wake", "cloud_setup")], "the team told Flo to go")
-        # Three times in a day, then a person looks.
+        # It stops again. Nobody has to say that it is settled: he is asked again after an hour, and then after longer. A comment of the team is enough at once.
+        look({"state": "failed"}, heard("person", "Permission denied."))
+        now[0] += 3600
+        self.assertEqual(look({"state": "failed"})[0], [("tell_team", "cloud_needs_a_person")], "two stops: two hours")
+        now[0] += 3600
+        self.assertEqual(look({"state": "failed"})[0], [("wake", "cloud_setup")])
+        look({"state": "failed"}, heard("person", "Permission denied."))
+        wrote[0] = now[0] + 1
+        self.assertEqual(look({"state": "failed"})[0], [("wake", "cloud_setup")], "the team wrote on the epic")
+        # Three times in a day, then it waits for the next one.
         for _ in range(2):
             self.assertEqual(look(waits, heard("failed"))[0], [("wake", "cloud_setup")])
         self.assertEqual(look(waits, heard("failed"))[0], [("tell_team", "cloud_setup-stuck")])

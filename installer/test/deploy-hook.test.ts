@@ -46,7 +46,7 @@ test('an install sets the webhook once and says in plain steps where its secret 
     assert.deepEqual(f.agents.get('acme-thanos')!.triggers, HOOK);
     assert.ok([...f.agents.values()].every((a) => ['acme-thanos', 'acme-flow'].includes(a.id) || !a.triggers), 'nobody else gets one');
     assert.deepEqual(f.agents.get('acme-flow')!.triggers, FLOW_HOOK);
-    assert.match(first.text, /open step {2}acme-flow: the webhook is set and waits for its secret\. Until then lost work waits[^\n]*\n\s+1\. In the Product Portal, open fleet setup/);
+    assert.match(first.text, /open step {2}acme-flow: the webhook is set and waits for its secret\. Until then the work on a map stops[^\n]*\n\s+1\. In the Product Portal, open fleet setup/);
     assert.match(first.text, /open step {2}acme-thanos: the webhook is set and waits for its secret/);
     assert.match(first.text, /1\. Make a secret[^\n]*\n\s+2\. In the Agent Factory, open the credentials page of acme-thanos[^\n]*\n\s+3\. Store the same value[^\n]*\n\s+4\. Have the product's CI\/CD job created again/);
     const writes = settingsWrites(f);

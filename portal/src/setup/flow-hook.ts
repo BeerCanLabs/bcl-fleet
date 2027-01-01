@@ -31,7 +31,7 @@ const REFUSALS = 3;
 const REFUSED_MS = 60 * 60_000;
 
 const UPGRADE = 'A factory admin runs factory fleet upgrade, which sets it or says that the factory must be updated first';
-const WITHOUT = 'Until then lost work is not picked up by itself: when nothing has happened on a map for an hour, a person presses Tell Flo to go.';
+const WITHOUT = 'Until then the work on a map stops when an agent\'s run is lost, and its page says so. Once this is set, it goes on by itself.';
 const other = (agent: string, ref: string) => `${agent} has a webhook that the fleet did not set (${ref})`;
 
 export class FlowHook {
@@ -147,7 +147,7 @@ export class FlowHook {
       200: 'the factory took the call and did not act on it',
       401: 'the factory did not accept the call. It can be a short fault, so the portal tries again',
       402: 'Flo\'s budget is spent. A person raises it on the factory',
-      403: 'the factory does not let the portal wake Flo for this product\'s team. Someone on the team can still tell her to go. A fleet admin lets the portal do it by itself again in fleet setup, under "Each product has its own team"',
+      403: 'the factory does not let the portal wake Flo for this product\'s team. A fleet admin lets the portal do it by itself again in fleet setup, under "Each product has its own team"',
       404: 'Flo is not installed on the factory',
       409: 'Flo is paused or isolated on the factory',
       412: 'a secret that Flo needs is missing on the factory',
@@ -168,7 +168,7 @@ export class FlowHook {
     const place = credentials?.status === 200 ? hookCredential(credentials.body, ref) : undefined;
     if (!place) return item('not-checked', `Not checked: the factory did not say whether the secret of ${agent}'s webhook is stored.`);
     if (place.stored && this.ready() && !this.broken() && this.kept()?.agent === agent) {
-      return item('ready', `Ready: when nothing has happened on an approved map for an hour, the portal wakes Flo again by itself, at most three times without progress.${seesRuns ? '' : ' It cannot see on this factory whether a run of hers is still going, so it goes by what happens on the map.'}`);
+      return item('ready', `Ready: when a run on an approved map has ended or failed and nothing follows, the portal wakes Flo again by itself within minutes, and then after longer and longer pauses.${seesRuns ? '' : ' On this factory it can read runs only while somebody of the team is signed in. Else it goes by what happens on the map, and a lost run of another agent is noticed after an hour.'}`);
     }
     const why = this.broken() ? 'the factory has not accepted the portal\'s calls for over an hour' : 'the portal and the factory do not share a secret for it yet';
     return item('not-ready', `Not ready: ${why}. The portal makes one with your rights when you let it, here or with the next go. ${WITHOUT}`, { canAllow: true });

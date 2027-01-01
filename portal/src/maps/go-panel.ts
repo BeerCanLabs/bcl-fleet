@@ -1,10 +1,12 @@
-// The owner's "Tell Flo to go" panel on a locked epic map (docs/flow-handoff.md, #105).
+// Flo's panel on a locked epic map (docs/flow-handoff.md, #105): "Tell Flo to go" until a person has pressed it once, and from
+// then on what is going on, for whom it waits, and what the portal does next by itself.
 // Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
 import { putIn } from '../base-path.ts';
-import { endedWithoutWork, mayStartAgain } from '../fleet/run-watch.ts';
+import { heldUpText, isHeldUp } from '../fleet/run-watch.ts';
 import type { Missed } from '../fleet/missed-runs.ts';
-import { isLive, MOST_WAKES, type Standing } from '../fleet/lost-work.ts';
+import { triesAgain, type Standing, type StepNote } from '../fleet/lost-work.ts';
+import type { Awaited } from '../stories/flow-turns.ts';
 import { escapeHtml } from '../ui/html.ts';
 import type { MapLock } from './lock.ts';
 
@@ -20,66 +22,107 @@ function approvedLine(lock: MapLock): string {
   return `<p id="flow-go-approved"><strong>This map is approved.</strong>${lock.approvedBy ? ` ${escapeHtml(lock.approvedBy)} approved revision ${lock.revision}${lock.throughAi ? ` through their AI, &ldquo;${escapeHtml(lock.throughAi)}&rdquo;,` : ''}${when}.` : ''} Nobody has to approve it again.</p>`;
 }
 
-/** Nothing goes on by itself, or not surely: a person may tell Flo to go. */
-export const standsStill = ({ standing: s, wakes }: MapWatchView): boolean =>
-  s.state === 'stopped' || s.state === 'old' || s.said?.do === 'tell_team' || Boolean(s.asked?.long) || Boolean(s.missed && !wakes) || (s.still && (s.state === 'person' || !wakes || Boolean(s.refused)));
-
 const when = (at: string): string => `<time datetime="${escapeHtml(at)}">${escapeHtml(at.slice(0, 16).replace('T', ' '))} UTC</time>`;
 
-/** What the portal does by itself about a map whose work stands still (docs/flow-handoff.md, "Lost wakes"). */
+/** What goes on with a map for which a person told Flo to go (docs/flow-handoff.md, "Lost wakes"). */
 export interface MapWatchView {
   standing: Standing;
-  /** The portal can wake Flo by itself. */
+  /** The portal can start Flo by itself. */
   wakes: boolean;
-  /** It has a token to read runs with. */
-  seesRuns: boolean;
   /** The factory has refused for so long that it has to be set up again. */
   broken?: boolean;
+  /** Where GitHub is, for the address of an issue or pull request. */
+  github?: string;
 }
 
-const GO = 'Press Tell Flo to go: she looks at what is there and takes the next step from it.';
+/** What each agent is woken for, by the step of Flo's tool: as something to do, as it is being done, and what comes after it. */
+const WORK: ReadonlyArray<[step: RegExp, todo: string, doing: string, next: string]> = [
+  [/^epic_missing/, 'save the epic', 'is saving the epic', 'the map goes into the repo'],
+  [/^epic_(text|sent_back)/, 'correct the epic', 'is correcting the epic', 'the stories'],
+  [/^epic_review/, 'review the epic', 'is reviewing the epic', 'building the stories'],
+  [/^stories_missing/, 'write the stories', 'is writing the stories', 'a review of the epic'],
+  [/^stories_/, 'correct the stories', 'is correcting the stories', 'building the stories'],
+  [/^map_review/, 'review the map', 'is reviewing the map', 'the stories'],
+  [/^map_/, 'look at the checks of the map', 'is looking at the checks of the map', 'the stories'],
+  [/^repair_review/, 'review the repair of the checks', 'is reviewing the repair of the checks', 'the map goes into the repo'],
+  [/^cloud_setup/, 'make the place to deploy to', 'is making the place to deploy to', 'the first deploy'],
+  [/^story_review/, 'review a story', 'is reviewing a story', 'it is merged and deployed'],
+  [/^story_deploy/, 'deploy a story', 'is deploying a story', 'Tessa tests it'],
+  [/^story_test/, 'test a story', 'is testing a story', 'the next stories'],
+];
+const workOf = (w: Awaited): [string, string, string] => {
+  const story = /^cody_story:(\d+)/.exec(w.ref)?.[1];
+  if (story) return [`build story #${story}`, `is building story #${story}`, 'a review of it'];
+  const known = WORK.find(([step]) => step.test(w.ref));
+  return known ? [known[1], known[2], known[3]] : ['do the next part', 'is at work', ''];
+};
+const named = (role: string): string => escapeHtml(role.charAt(0).toUpperCase() + role.slice(1));
 
-/** What a go is told while the factory has not said whether it started her. */
-export const STARTING = 'Flo is being started. Look again in a moment.';
+/** What holds up an agent's run in the factory, and who can change it. */
+const HELD: Record<string, string> = {
+  BLOCKED_BUDGET_EXCEEDED: 'has no budget left in the factory, so the run waits. A factory admin can raise it.',
+  BLOCKED_FOR_HUMAN: 'waits in the factory for a person to answer. Somebody who may answer there opens the run.',
+  BLOCKED_UNHEALTHY: 'cannot work, because the factory calls the agent unhealthy. A factory admin can see why.',
+};
 
-/** How Flo's run ended that took no step. */
-function missedHow({ at, state, asked }: Missed): string {
-  if (state) return `${state === 'FAILED' ? 'failed' : 'ran out of time'} at ${when(at)}, before she had found the next step.`;
-  return asked ? `ended at ${when(at)}, before her tool had found the next step.` : `ended at ${when(at)} without looking at this map. Her model probably gave no answer.`;
+const ON = ' The work then goes on by itself.';
+const HELD_LINE = (who: string, why: string): string => `<p id="flow-held"><strong>${who}</strong> ${escapeHtml(why)}${ON}</p>`;
+
+function workLine(w: Awaited): string {
+  const [todo, doing] = workOf(w), who = named(w.agent);
+  if (w.state && HELD[w.state]) return HELD_LINE(who, HELD[w.state]!);
+  const works = w.seen && w.state !== 'QUEUED' && w.state !== 'STARTING';
+  return works ? `<p>${who} ${doing} (since ${when(w.at)}).</p>` : `<p>Flo asked ${who} to ${todo} (at ${when(w.at)}).</p>`;
 }
 
-function standingLines(view: MapWatchView): string[] {
-  const s = view.standing, { refused, asked } = s;
-  if (s.state === 'finished') return [];
-  const lines: string[] = [];
-  const said = s.said ? ` Flo last said: ${escapeHtml(s.said.why)}` : '';
-  if (s.said?.do === 'tell_team' && s.state !== 'stopped' && s.state !== 'old') {
-    lines.push(`<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.since)}. Flo said: ${escapeHtml(s.said.why)}${s.state === 'person' ? '' : ' Another story is being built meanwhile.'} When it is done, press Tell Flo to go.</p>`);
-  } else if (s.state === 'stopped') {
-    lines.push(`<p id="flow-stopped"><strong>The work on this map stands still.</strong> Nothing has moved since ${when(s.since)}. The portal woke Flo ${s.wakes} times and nothing moved, so it stopped.${said}</p>`
-      + '<p>What you can do: look at the last runs of Flo and the other agents in the factory, and put right what ended them. Then press Tell Flo to go: she takes the next step from what is there.</p>');
-  } else if (s.state === 'old' || (s.still && standsStill(view) && !asked)) {
-    const why = s.state === 'person' ? 'What is left waits for a person; the demos above say for whom. When that is done and the work does not go on, press Tell Flo to go.'
-      : `${s.state === 'old' ? 'After a week the portal does not wake Flo by itself. ' : view.wakes ? '' : 'This portal cannot wake Flo by itself. '}${GO}`;
-    lines.push(`<p id="flow-still"><strong>Nothing has moved on this map since ${when(s.since)}.</strong>${said} ${why}</p>`);
+/** Why Flo has to be started, when something came to nothing. */
+function missedLine({ kind, at, state, asked }: Missed, failure: string): string {
+  if (kind === 'later') return `The factory could not start Flo at ${when(at)}${failure ? `: ${escapeHtml(failure)}` : '.'}`;
+  if (kind === 'silent') return `Flo was started at ${when(at)}, and nothing was heard of her since.`;
+  if (kind === 'unsaid') return `Cody's run ended at ${when(at)}, and Flo was not told.`;
+  if (state === 'LOST') return 'The factory no longer knows Flo\'s last run.';
+  if (state) return `Flo's last run ${state === 'FAILED' ? 'failed' : 'ran out of time'} at ${when(at)}${failure ? ` (${escapeHtml(failure.replace(/\.$/, ''))})` : ''}.`;
+  return `Flo's last run ended at ${when(at)}, before ${asked ? 'her tool had found' : 'she had taken'} the next step.`;
+}
+
+/** What Flo said, with the address of what it is about. */
+function saidBy(said: StepNote, github = 'https://github.com'): string {
+  const [repo, n] = (said.on ?? '').split('#');
+  return `${escapeHtml(said.why)}${n ? ` <a href="${escapeHtml(`${github}/${repo}/issues/${n}`)}">Open #${n} on GitHub</a>` : ''}`;
+}
+
+/** What is going on now, in the place where the button was. */
+function nowLines(view: MapWatchView, flow: MapLock['flow']): string[] {
+  const s = view.standing, { said, refused, missed, asked, next } = s, lines: string[] = [];
+  if (s.state === 'finished') return ['<p id="flow-now"><strong>Everything on this map is built.</strong></p>'];
+  // Without the right to start her it says so once, and names no time.
+  const starts = view.wakes && next ? ` The portal starts her ${missed?.kind === 'later' ? '' : 'again '}by itself at ${when(next)}.` : '';
+  const person = said?.do === 'tell_team' && !triesAgain(said.step);
+  if (s.state === 'person') {
+    lines.push(said && person
+      ? `<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.since)}. Flo said: ${saidBy(said, view.github)}</p>`
+      : `<p id="flow-waits"><strong>This waits for a person</strong>, since ${when(s.since)}. The demos on this page say for whom and what to do.</p>`);
+    lines.push(`<p>Nothing has to be pressed here when it is done: the work then goes on by itself.${person && view.wakes && next ? ` Flo looks again at ${when(next)}.` : ''}</p>`);
+  } else {
+    lines.push('<p id="flow-now"><strong>Work is going on.</strong></p>');
+    if (s.flo) lines.push(isHeldUp(flow) ? HELD_LINE('Flo:', heldUpText(flow, 'Flo')) : '<p>Flo is looking at what comes next.</p>');
+    const waits = s.waits ?? [];
+    lines.push(...waits.map(workLine));
+    if (said?.do === 'tell_team') {
+      lines.push(person ? `<p id="flow-waits"><strong>One part waits for a person</strong>, since ${when(said.at)}. Flo said: ${saidBy(said, view.github)} The rest goes on meanwhile.</p>`
+        : `<p id="flow-tries"><strong>An agent did not manage this yet.</strong> Flo said: ${saidBy(said, view.github)}</p>`);
+    }
+    if (missed && !asked) lines.push(`<p id="flow-missed">${missedLine(missed, flow.failure ?? '')}${refused ? '' : starts}</p>`);
+    else if (!s.flo && !refused && !asked && starts) lines.push(`<p id="flow-next">${waits.length ? `When nothing comes of it, the portal has Flo look again at ${when(next!)}.` : `Flo looks at what comes next at ${when(next!)}.`}</p>`);
+    if (s.did) lines.push(`<p id="flow-last">Last: Flo ${escapeHtml(s.did.what)} (${when(s.did.at)}).</p>`);
+    const after = waits.map((w) => workOf(w)[2]).find(Boolean);
+    if (after) lines.push(`<p id="flow-after">Next: ${after}.</p>`);
   }
-  if (s.missed && !asked) {
-    const what = s.missed.kind === 'empty' ? `Flo was woken, and her run ${missedHow(s.missed)}` : `Cody's run ended at ${when(s.missed.at)}, and Flo was not told.`;
-    const next = !view.wakes ? `This portal cannot wake Flo by itself. ${GO}`
-      : s.state === 'stopped' || refused ? '' : s.wakes >= MOST_WAKES ? `The portal has woken her ${s.wakes} times since the work last moved and does not wake her again by itself. In the factory, look at Flo's last runs.`
-        : `The portal wakes her again by itself, ${s.wakes ? `after a longer wait each time. It has woken her ${s.wakes === 1 ? 'once' : `${s.wakes} times`} since the work last moved.` : 'within a few minutes.'} She then looks at what is there. When that is an unfinished pull request of Cody's, or none, she can still wait for him for up to two hours.`;
-    lines.push(`<p id="flow-missed"><strong>The next step was not taken.</strong> ${what}${next ? ` ${next}` : ''}</p>`);
+  if (asked) lines.push(`<p id="flow-asked">The portal is starting Flo since ${when(asked.at)}. The factory has not answered yet, and the portal goes on asking.</p>`);
+  if (refused && !view.broken) lines.push(`<p id="flow-refused"><strong>The portal could not start Flo</strong> at ${when(refused.at)}: ${escapeHtml(refused.why)}.${view.wakes && next ? ` It tries again at ${when(next)}, and the work then goes on.` : ''}</p>`);
+  if (!view.wakes) {
+    lines.push(`<p id="flow-cannot"><strong>The portal cannot start Flo by itself${view.broken ? ' any more' : ' yet'}.</strong> ${view.broken ? 'The factory has not accepted its calls for over an hour. ' : ''}A fleet admin lets it, once, in <a href="/ui/setup">fleet setup</a> under "Lost work is picked up by itself". Until then the work stops when an agent's run is lost; after that it goes on by itself.</p>`);
   }
-  if (asked) {
-    lines.push(asked.long
-      ? `<p id="flow-asked"><strong>The factory has not said for over an hour whether it started Flo.</strong> The portal has asked it since ${when(asked.at)} and goes on asking. ${GO}</p>`
-      : `<p id="flow-asked">The portal is waking Flo by itself since ${when(asked.at)}, and the factory has not answered yet. ${STARTING}</p>`);
-  }
-  if (refused) {
-    lines.push(`<p id="flow-refused">The portal could not wake Flo by itself at ${when(refused.at)}: ${view.broken
-      ? 'the factory has not accepted its calls for over an hour. A fleet admin sets it up again in fleet setup. The portal goes on trying' : escapeHtml(refused.why)}.</p>`);
-  }
-  if (!view.seesRuns && lines.length) lines.push('<p>This portal cannot see whether a run of Flo\'s is still going. The factory shows it.</p>');
   return lines;
 }
 
@@ -91,34 +134,24 @@ export function goPanel(opts: {
   /** Why Flo cannot be told to go yet. */
   notYet?: string;
   factoryRunner: boolean;
-  /** A story of this map is being built or done. */
-  workBegun: boolean;
+  /** A person told Flo to go on this map, and it counts. That is done once. */
+  told: boolean;
   /** Null: Flo does not run in the factory, or this map does not count now. */
   watch?: MapWatchView | null;
-  now?: number;
 }): string {
-  const flow = opts.lock.flow;
+  const { flow } = opts.lock, lines = [approvedLine(opts.lock)];
   const action = `/api/products/${encodeURIComponent(opts.productId)}/maps/${encodeURIComponent(opts.mapId)}/go`;
-  const idle = endedWithoutWork(flow, opts.workBegun);
-  const still = Boolean(opts.watch && standsStill(opts.watch)) && !isLive(flow, opts.now ?? Date.now());
-  const started = !mayStartAgain(flow) && !idle && !still;
-  const waiting = !flow.runId && flow.state !== 'failed' && flow.state !== 'unknown';
-  const lines = [approvedLine(opts.lock)];
-  if (waiting) {
-    lines.push(`<p id="flow-go-status">Flo has not been started for this map yet.</p>`);
+  const run = `<p id="flow-go-status">${escapeHtml(flow.progress)}${flow.runId ? ` Run id: <code>${escapeHtml(flow.runId)}</code>.` : ''}</p>`;
+  const failure = flow.failure ? `<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>` : '';
+  const notYet = opts.notYet ? `<p id="flow-go-not-yet"><strong>Flo cannot ${opts.told ? 'go on' : 'be told to go'} yet.</strong> ${escapeHtml(opts.notYet)} <a href="/ui/products/${encodeURIComponent(opts.productId)}">Open the product</a></p>` : '';
+  if (opts.told) {
+    if (opts.watch) lines.push(...nowLines(opts.watch, flow));
+    if (flow.runId) lines.push(run, flow.result ? `<p>${escapeHtml(flow.result)}</p>` : '');
+    if (!opts.watch) lines.push(failure, notYet);
   } else {
-    lines.push(`<p id="flow-go-status">${escapeHtml(flow.progress)}${flow.runId ? ` Run id: <code>${escapeHtml(flow.runId)}</code>.` : ''}</p>`);
-    if (flow.result) lines.push(`<p>${escapeHtml(flow.result)}</p>`);
-    if (flow.failure) lines.push(`<p class="flow-go-failure" style="color:#b91c1c">${escapeHtml(flow.failure)}</p>`);
-  }
-  if (idle && !still && !opts.watch?.standing.missed) lines.push(`<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. ${opts.watch?.wakes && !opts.watch.standing.refused ? 'When nothing has happened for an hour, the portal wakes Flo again by itself. You can also press Tell Flo to go' : 'When nothing has come after an hour, press Tell Flo to go'}: she looks at what is there and takes the next step from it.</p>`);
-  if (opts.watch) lines.push(...standingLines(opts.watch));
-  if (!started && opts.notYet) {
-    lines.push(`<p id="flow-go-not-yet"><strong>Flo cannot be told to go yet.</strong> ${escapeHtml(opts.notYet)} <a href="/ui/products/${encodeURIComponent(opts.productId)}">Open the product</a></p>`);
-  } else if (!started && opts.canGo) {
-    lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">Tell Flo to go</button></form>`);
-  } else if (!started) {
-    lines.push(`<p class="hint">A team member whose role holds decision authority tells Flo to go.</p>`);
+    lines.push(flow.state === 'failed' || flow.state === 'unknown' ? run + failure : '<p id="flow-go-status">Flo has not been started for this map yet.</p>');
+    lines.push(notYet || (opts.canGo ? `<form method="post" action="${action}"><button type="submit" id="flow-go">Tell Flo to go</button></form>`
+      : '<p class="hint">A team member whose role holds decision authority tells Flo to go.</p>'));
   }
   const where = opts.factoryRunner
     ? 'Flo runs in the factory.'

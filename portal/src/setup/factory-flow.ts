@@ -465,8 +465,8 @@ export class FactoryFlowRunner implements FlowRunner {
       return applyRunState(found, { state: 'STARTING', ...outcome.run }, flow, this.now());
     }
     if (outcome.kind === 'not-sent') {
-      return this.failure(by, 'Flo was not started.',
-        `The factory could not be reached, so Flo was not started. ${{ go: 'Press Tell Flo to go', start: 'Save again', tell: 'Press "Tell Flo"', chat: 'Press "Try again"' }[what]} when it is back.`);
+      return { ...this.failure(by, 'Flo was not started.',
+        `The factory could not be reached, so Flo was not started.${{ go: '', start: ' Save again when it is back.', tell: ' Press "Tell Flo" when it is back.', chat: ' Press "Try again" when it is back.' }[what]}`), later: true };
     }
     const res = outcome.answer;
     const b = rec(res.body);
@@ -491,7 +491,9 @@ export class FactoryFlowRunner implements FlowRunner {
       402: "The factory refused: Flo's budget is exceeded.",
       412: 'Flo cannot start: a required secret is not bound on the factory.',
     };
-    return this.failure(by, 'Flo could not start.', reasons[res.status] ?? `The factory could not start Flo (HTTP ${res.status}).`);
+    // No refusal of this person: the portal can start her without them once that is over.
+    const later = res.status === 402 || res.status === 408 || res.status === 409 || res.status === 429 || res.status >= 500;
+    return { ...this.failure(by, 'Flo could not start.', reasons[res.status] ?? `The factory could not start Flo (HTTP ${res.status}).`), ...(later ? { later } : {}) };
   }
 
   async start(input: StartFlowRunInput): Promise<FlowRunRecord> {

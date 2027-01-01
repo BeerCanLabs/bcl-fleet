@@ -291,6 +291,12 @@ test('the record says what was really done, whatever the AI says about it, and w
   const shown = (await w.call({ cookie }, 'GET', `/ui/products/widget-shop/maps/${m.id}`)).text;
   assert.match(shown, new RegExp(`${ANA} approved revision ${m.revision} through their AI, &ldquo;Acme AI&rdquo;`));
 
+  // The first go is the person's word too.
+  const go = `/api/products/widget-shop/maps/${m.id}/go`;
+  const untold = await w.call(ai, 'POST', go, {});
+  assert.deepEqual([untold.status, untold.json.error], [403, 'person_must_tell']);
+  assert.notEqual((await w.call(ai, 'POST', go, { toldByPerson: 'Tell Flo to go on this map' })).json.error, 'person_must_tell');
+
   // A secret is written down nowhere.
   const key = `ghp_${'a1B2'.repeat(9)}`;
   assert.equal((await w.call(ai, 'POST', '/api/products/widget-shop/team', { add: BEN, toldByPerson: `Use the key ${key}` })).json.error, 'secret_rejected');

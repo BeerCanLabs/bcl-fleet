@@ -271,7 +271,7 @@ flowchart TD
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
     (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).
     At the limit the story stops and says why; when a kept blocker or bug was the last failure, Cody also closes the PR and writes a rethink note on
-    the story. A comment from someone on the team, or telling Flo to go, sends the story back to step 7 with a fresh count
+    the story. A comment from someone on the team sends the story back to step 7 with a fresh count
     ([review-loop.md](review-loop.md#when-a-story-stops)). Before a story is blocked, the gate retries a truncated or failed coder reply once and
     checks for an open pull request. A QA failure sends the story back to Cody with the failing
     criteria listed. A UX verdict is not a Rev send-back.
@@ -1496,9 +1496,8 @@ Decided by Dale Sackrider, December 28, 2026.
   records on the story's pull requests, so no agent keeps it.
 - **A stopped story says why.** Flo posts how many attempts of each kind failed and adds the `blocked` label. No agent
   works on that story. Other stories carry on. This holds even when its pull request is still open.
-- **A comment from someone on the team, or telling Flo to go, restarts it with a fresh count.** A go counts when it is
-  given after the last failure: Flo writes it on the pull request before she wakes anyone, and only such a record of an
-  agent counts. A comment counts on the pull request or on the story. The team
+- **A comment from someone on the team restarts it with a fresh count.** Nothing else has to be done: Flo sees the comment when
+  she looks the next time. It counts on the pull request or on the story. The team
   is a person who may write to the repo. It has to be a normal comment, not a review or a reply inside one. A comment from anyone else, or from an agent or app, changes nothing, and
   neither does any comment before the story stops.
 

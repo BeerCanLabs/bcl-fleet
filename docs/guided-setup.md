@@ -337,7 +337,7 @@ product's cloud; the portal never takes the value. When the webhook is not set, 
 
 The readiness list has "Lost work is picked up by itself" ([flow-handoff.md](flow-handoff.md), "Lost wakes"). It is ready when Flo's webhook is set on the factory and the
 portal and the factory share its secret. **Let the portal wake Flo when work stands still** makes the secret and stores it, as the signed-in admin (`POST /portal-api/flow-hook`).
-The same happens when someone who may do it saves a product or tells Flo to go. The secret is on no page and in no log. When the webhook is not set, or the run checks are off, the item says that lost work is not picked up.
+The same happens when someone who may do it saves a product or tells Flo to go. The secret is on no page and in no log. When the webhook is not set, or the run checks are off, the item says that the work on a map stops when an agent's run is lost, and that it goes on by itself once this is set.
 The portal wakes her when nothing has happened for an hour. On the factory it cannot see whether a run is still going, and the item says that too. One refused call changes nothing; refusals for over an hour make the item "Not ready" until the button is pressed or a call is accepted again.
 
 ### Setup shows whether Tessa and Thanos may start their CI jobs

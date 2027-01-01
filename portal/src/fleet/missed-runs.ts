@@ -7,12 +7,13 @@
 import type { FactoryAnswer } from '../setup/factory-client.ts';
 import { causedBy, causesOf, goesOn, rows, type Row } from './awaited-runs.ts';
 
-/** `empty`: Flo's run ended without a step for the map. `unsaid`: Cody's run ended and did not wake her. `at`: when that run ended. */
+/** `empty`: Flo's run ended without a step for the map. `unsaid`: Cody's run ended and did not wake her. `silent`: Flo was started and her tool was never heard of.
+ * `later`: the factory could not start her when a person told her to go. `at`: when that run ended, or the start. */
 export interface Missed {
-  kind: 'empty' | 'unsaid';
+  kind: 'empty' | 'unsaid' | 'silent' | 'later';
   at: string;
   /** How Flo's run ended, when not by itself. */
-  state?: 'FAILED' | 'TIMED_OUT';
+  state?: 'FAILED' | 'TIMED_OUT' | 'LOST';
   /** Her tool was called in it, and had found no step yet. */
   asked?: true;
 }

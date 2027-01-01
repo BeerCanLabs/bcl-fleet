@@ -458,7 +458,7 @@ export function productSteps(f: ProductFacts): Step[] {
     if (c.state === 'there') return [{ ...step, state: 'done' }];
     if (c.state === 'waits') return [{ ...step, title: `${step.title}: Thanos creates it himself while the first story is built`, state: 'done' }];
     if (c.state === 'removed') return [{ ...step, title: `${step.title}: it was removed`, link: productPage, click: 'The product owner turns deploys off in the product\'s settings, or a fleet admin asks Thanos to create it again.', ...blocked('Someone had this product\'s environment removed, so Thanos does not create it again by himself.') }];
-    if (c.state === 'failed') return [{ ...step, link: productPage, click: 'When that is put right, tell Flo to go again: Thanos goes on where he stopped.', ...blocked(`Thanos could not finish creating it: ${c.why}`) }];
+    if (c.state === 'failed') return [{ ...step, link: productPage, click: 'When that is put right, nothing has to be pressed: Flo asks Thanos again by herself, and he goes on where he stopped.', ...blocked(`Thanos could not finish creating it: ${c.why}`) }];
     return [{ ...step, link: url(f.base, '/ui/setup'), click: 'A fleet admin opens fleet setup. This is done once, not for each product. When the fleet is not to deploy this product, the product owner turns deploys off in its settings instead.', ...blocked(c.why) }];
   };
   const steps = inTurn([register, connect(), add(), ...cloud(), idea(), approve(), go()]);

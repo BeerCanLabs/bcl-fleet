@@ -18,6 +18,7 @@ import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { freePort } from './helpers/free-port.ts';
 import { peopleFactory } from './helpers/people-factory.ts';
 import { docx, p } from '../scripts/make-prd-files.ts';
+import '../../fleet/test/no-lookup.ts';
 
 const SRC = join(import.meta.dirname, '../src');
 const routeOf = (key: string) => { const [m, p] = key.split(' ') as [string, string]; return matchRoute(m, p.split('/').filter(Boolean))?.rule ?? null; };

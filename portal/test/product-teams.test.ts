@@ -803,14 +803,13 @@ test('the portal wakes Flo for a product with a team after a withdrawal too; for
   await w.settle();
   delete teams.teams.get('fleet-widget-shop')!.hook;
   const started = w.hook.runs.size;
-  await w.minutes(61);
-  await w.minutes(61);
+  for (let n = 0; n < 7 && w.hook.calls.at(-1)!.status !== 403; n++) await w.minutes(61);
   assert.equal(w.hook.calls.at(-1)!.status, 403);
   assert.equal(w.hook.runs.size, started, 'it is not started without the team either');
-  assert.match(await w.page(), /could not wake Flo by itself at <time[^>]*>[^<]*<\/time>: the factory does not let the portal wake Flo for this product&#39;s team\. Someone on the team can still tell her to go/);
+  assert.match(await w.page(), /The portal could not start Flo<\/strong> at <time[^>]*>[^<]*<\/time>: the factory does not let the portal wake Flo for this product&#39;s team\. A fleet admin lets the portal do it by itself again in fleet setup/);
 });
 
-test('work that began before the product had a team keeps the memory off until Flo is told to go again', async (t) => {
+test('work that began before the product had a team keeps the memory off until the portal starts Flo there again', async (t) => {
   const teams = new TeamsFactory();
   teams.admins.add(PAT);
   const w = await ChainWorld.start({ watch: true, teams, admin: true });

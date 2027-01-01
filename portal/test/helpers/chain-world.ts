@@ -102,6 +102,8 @@ export class ChainWorld {
   private factory!: Awaited<ReturnType<typeof fakeFactory>>;
   private gateway!: Awaited<ReturnType<typeof factoryGateway>>;
   private helpers = '';
+  /** How the factory answers when a person has Flo started. */
+  readonly answers: { wakeStatus?: number } = {};
   /** The portal's next run check, when it makes them. */
   private check?: () => void;
 
@@ -109,7 +111,7 @@ export class ChainWorld {
   static async start({ watch = false, hook = watch, token = true, deploys = true, cloud = true, teams, admin = false }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; /** What the product runs on is there already. */ cloud?: boolean; teams?: TeamsFactory; admin?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
-    w.factory = await fakeFactory({ flowHook: hook, ...(teams ? { teams } : {}) });
+    w.factory = await fakeFactory(Object.assign(w.answers, { flowHook: hook, ...(teams ? { teams } : {}) }));
     w.factory.tokens.add('service');
     w.gateway = await factoryGateway();
     w.close.push(() => w.github.stop(), () => { w.factory.server.closeAllConnections(); w.factory.server.close(); }, w.gateway.close);
@@ -189,6 +191,18 @@ export class ChainWorld {
     const calls = this.factory.hook.calls.slice(before).filter((c) => c.status === 202);
     for (const { message } of calls) this.queue.push({ agent: 'flow', message, runId: [...this.hook.runs.values()].at(-1) });
     return calls.length > 0;
+  }
+
+  /** Nobody does anything: time passes until the portal starts Flo by itself, and then the agents work. Gives after how many minutes she was started. */
+  async goesOn(most = 7 * 60): Promise<number> {
+    for (let n = 3; n <= most; n += 3) if (await this.minutes(3)) { await this.settle(); return n; }
+    throw new Error(`the portal did not start Flo in ${most} minutes: ${JSON.stringify(this.runs.at(-1)?.answer)}`);
+  }
+
+  /** Flo is woken once more, as by an agent that finished something else of the map. */
+  async askAgain(): Promise<void> {
+    this.push('flow', `Look what comes next. ${JSON.stringify({ repo: this.github.repo, product_id: PRODUCT, map_id: MAP_ID })}`);
+    await this.settle();
   }
 
   /** What the portal started on the factory as a person, as it was sent. */

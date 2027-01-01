@@ -498,7 +498,7 @@ definition gives her `triggers: [{type: webhook, secretRef: FLOW_HOOK_SECRET}]`.
   time one saves a product, tells Flo to go, or presses **Let the portal wake Flo when work stands still** in fleet setup. The report and `factory fleet status` say so while it is missing.
 - **At an existing installation:** run `factory fleet upgrade`, approve the new flow-ops skill when the factory asks for it, then press that button once.
 - **The portal keeps its copy** in `flow-hook.json` in its data folder. After a restore without that file, press the button again: it makes a new one.
-- A factory that cannot give an agent a webhook yet, or run checks that are turned off (`PORTAL_RUN_CHECK_SECONDS=0`), leave everything as it was: a person presses Tell Flo to go.
+- A factory that cannot give an agent a webhook yet, or run checks that are turned off (`PORTAL_RUN_CHECK_SECONDS=0`), cannot do this: the work on a map then stops when an agent's run is lost, and the map's page and fleet setup say who can change that.
 
 ### Each agent's approved actions
 

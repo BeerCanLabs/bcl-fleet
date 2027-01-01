@@ -634,7 +634,7 @@ Flo merges no story of the product before the portal has the record of the job, 
 - **A cause that passes is tried again,** a bounded number of times. Google Cloud does not know a new service account everywhere for a minute or two, and refuses
   when two products change the project's permissions at once. `cicd --create` waits up to two minutes for that, and Thanos's tool starts it again up to
   three times.
-- **Anything else is one sentence for the one who can settle it.**
+- **Anything else is one sentence for the one who can settle it.** Flo asks him again by herself after an hour, then after twice as long each time and once a day at most, so nobody has to say that it is settled.
 - **An environment that a person had removed is not created again by itself.**
 - **A story that was merged before there was a job** is built once after the job is made, as the branch is then (`cicd --build --sha <commit>`). Where the tag `ci-jobs-v1`
   is of a version without that, Cody makes one small pull request, and its merge starts the job.

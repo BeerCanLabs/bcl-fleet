@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 
 async function world(t: TestContext): Promise<ChainWorld> {
-  const w = await ChainWorld.start();
+  const w = await ChainWorld.start({ watch: true });
   t.after(() => w.stop());
   return w;
 }
@@ -47,7 +47,7 @@ test('from the go to Cody: slow checks, an epic sent back once, the go pressed a
     if (run.agent !== 'flow') return;
     // Asked again at once, the tool wakes nobody.
     assert.deepEqual([run.again!.wakes ?? [], run.again!.did], [[], []], `${run.answer.step} twice`);
-    if (run.answer.step !== 'epic_missing' && run.answer.step !== 'stories_start') await w.go();
+    assert.equal(await w.go(), false, 'the go is given once');
   });
   arrived(w);
   assert.equal(w.wakesOf('rev').length, 3, 'the map, the epic, and the epic after its fix');
@@ -68,16 +68,16 @@ test('two of Flo\'s runs at the same moment, each time: nobody is woken twice, n
   assert.deepEqual([w.wakesOf('archie').length, w.wakesOf('rev').length], [3, 3]);
 });
 
-test('a second go before the epic is there makes no second epic', async (t) => {
+test('a second go before the epic is there starts nobody', async (t) => {
   const w = await world(t);
   await w.go();
   let pressed = false;
-  await w.settle(async (run) => { if (!pressed && run.agent === 'flow') { pressed = true; assert.equal(await w.go(), true); } });
+  await w.settle(async (run) => { if (!pressed && run.agent === 'flow') { pressed = true; assert.equal(await w.go(), false); assert.equal(w.told.alreadyStarted, true); } });
   assert.equal(epics(w).length, 1);
   arrived(w);
 });
 
-test('a lost wake: a go soon after waits, a go after an hour wakes again, and it goes on from there', async (t) => {
+test('a lost wake: asked soon after, Flo waits; after an hour the portal starts her, and it goes on from there', async (t) => {
   for (const [lost, step] of [['rev', 'map_review'], ['archie', 'stories_missing']] as const) {
     const w = await world(t);
     let once = true;
@@ -85,13 +85,14 @@ test('a lost wake: a go soon after waits, a go after an hour wakes again, and it
     await w.go();
     await w.settle();
     assert.equal(w.runs.at(-1)!.answer.step, step);
-    await w.go();
-    await w.settle();
+    await w.askAgain();
     assert.deepEqual([w.runs.at(-1)!.answer.step, w.runs.at(-1)!.answer.do], [step, 'wait']);
-    assert.match(w.runs.at(-1)!.answer.why, /press Tell Flo to go\./);
-    w.github.ahead += 61 * 60;
-    await w.go();
-    await w.settle();
+    assert.match(w.runs.at(-1)!.answer.why, /that wake was lost, and the Product Portal wakes you again by itself\./);
+    const page = await w.page();
+    assert.match(page, new RegExp(`Work is going on\\.[^]*Flo asked ${lost === 'rev' ? 'Rev to review the map' : 'Archie to write the stories'}[^]*When nothing comes of it, the portal has Flo look again at`));
+    assert.doesNotMatch(page, /Tell Flo to go/);
+    const after = await w.goesOn();
+    assert.ok(after >= 57 && after <= 63, String(after));
     arrived(w);
   }
 });
@@ -119,8 +120,9 @@ test('a lost wake heals with nobody at the portal: it wakes Flo itself after an 
   }
 });
 
-test('the run Flo woke ends without its result: that agent is woken again within minutes, twice at most, and then the page says who acts', async (t) => {
-  for (const [token, lost, step] of [[true, 'archie', 'epic_missing'], [false, 'archie', 'epic_missing'], [true, 'rev', 'map_review']] as const) {
+test('the run Flo woke ends without its result: that agent is woken again within minutes, twice at most, and then the page says so and Flo asks again later', async (t) => {
+  // FAILED: the worker stopped, for example because the model ran out of room for its answer.
+  for (const [token, lost, step, state] of [[true, 'archie', 'epic_missing', 'DONE'], [true, 'archie', 'epic_missing', 'FAILED'], [false, 'archie', 'epic_missing', 'TIMED_OUT'], [true, 'rev', 'map_review', 'DONE']] as const) {
     const w = await ChainWorld.start({ watch: true, token }); // without a token it reads with the rights of who is signed in
     t.after(() => w.stop());
     const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString();
@@ -129,7 +131,7 @@ test('the run Flo woke ends without its result: that agent is woken again within
     w.agentRuns = rows;
     let ends = true;
     w.lose = (wake, by) => ends && wake.agent === lost && Boolean(rows.push({ runId: `woken-${rows.length}`, agentId: `127-${lost}`, state: 'WORKING', trigger: 'agent', actor: by, createdAt: now(), updatedAt: now() }));
-    const end = () => Object.assign(rows.at(-1)!, { state: 'DONE', updatedAt: now(), ...(token ? { result: { stopped: 'step_limit' } } : {}) });
+    const end = () => Object.assign(rows.at(-1)!, { state, updatedAt: now(), ...(token && state === 'DONE' ? { result: { stopped: 'step_limit' } } : {}) });
     await w.go();
     await w.settle();
     assert.equal(w.steps().at(-1), step);
@@ -145,16 +147,16 @@ test('the run Flo woke ends without its result: that agent is woken again within
     }
     end();
     // Without a token it takes what the factory said last of Flo's own run for ten minutes.
-    assert.equal(await w.minutes(token ? 5 : 11), true);
-    await w.settle();
+    const after = await w.goesOn();
+    assert.ok(after <= 27, String(after));
     const name = lost === 'rev' ? 'Rev' : 'Archie';
     assert.deepEqual([w.steps().at(-1), w.runs.at(-1)!.answer.do, rows.length], [`${step}-stuck`, 'tell_team', 3]);
-    assert.match(await w.page(), new RegExp(`This waits for a person</strong>[\\s\\S]*${name} was woken 3 times[^<]*\\.${token ? ' The last run used all the steps it is allowed before it was done\\.' : ''} Look at ${name}(&#39;|')s last runs in the factory, then, [\\s\\S]*id="flow-go"`));
-    for (const minutes of [5, 61, 300]) assert.equal(await w.minutes(minutes), false, 'nobody is woken for a person');
+    const page = await w.page();
+    assert.match(page, new RegExp(`Work is going on[^]*An agent did not manage this yet\\.</strong> Flo said: [^<]*${name} was woken 3 times[^<]*\\.${token && state === 'DONE' ? ' The last run used all the steps it is allowed before it was done\\.' : ''}`));
+    assert.doesNotMatch(page, /Tell Flo to go|This waits for a person/);
+    // With no person: Flo asks that agent again after a while, and the work goes on once it manages.
     ends = false;
-    w.github.ahead += lost === 'rev' ? 24 * 3600 : 0; // what GitHub holds counts for a day
-    await w.go();
-    await w.settle();
+    for (let n = 0; n < 8 && !w.wakesOf('cody').length; n++) await w.goesOn(25 * 60);
     arrived(w);
   }
 });
@@ -176,7 +178,7 @@ test('Cody ended and woke Flo, and her model gave no answer: the portal wakes he
     Object.assign(cody, { state: 'DONE', updatedAt: now() });
     w.agentRuns = [cody, row('f2', 'flow', 'run:127-cody:c1')];
     assert.equal(await w.minutes(2), false, 'it has just ended');
-    assert.match(await w.page(), /id="flow-missed"[^]*without looking at this map[^]*within a few minutes/);
+    assert.match(await w.page(), /id="flow-missed"[^]*before she had taken the next step[^]*The portal starts her again by itself at/);
     assert.equal(await w.minutes(1.5), true, 'the portal wakes her');
     await w.settle();
     assert.equal(w.steps().length, steps + 1, 'her tool looked');
@@ -202,112 +204,130 @@ test('a call the factory does not accept for a while is tried again, and it heal
   w.hook.secret = 'cannot be read now';
   assert.equal(await w.minutes(61), false);
   assert.equal(w.hook.calls.at(-1)!.status, 401);
-  assert.match(await w.page(), /The portal could not wake Flo by itself at .*It can be a short fault, so the portal tries again/);
+  assert.match(await w.page(), /The portal could not start Flo<\/strong> at .*It tries again at .*and the work then goes on/);
   w.hook.secret = secret;
-  assert.equal(await w.minutes(30), false);
-  assert.equal(await w.minutes(31), true);
+  assert.equal(await w.minutes(3), false);
+  assert.equal(await w.minutes(3), true);
   await w.settle();
   arrived(w);
-  assert.doesNotMatch(await w.page(), /could not wake Flo/);
+  assert.doesNotMatch(await w.page(), /could not start Flo/);
 });
 
-test('a person says go while a wake has no answer yet: Flo is started once, and the go finds that run', async (t) => {
+test('a wake has no answer yet: the portal sends the same call again, Flo is started once, and the page finds that run', async (t) => {
   const w = await lostReview(t);
   w.hook.mute = true;
   assert.equal(await w.minutes(61), true);
+  assert.match(await w.page(), /The portal is starting Flo since/);
   w.hook.mute = false;
-  assert.equal(await w.go(), false, 'no second run beside it');
-  assert.equal(w.hook.runs.size, 1);
+  await w.minutes(2);
+  assert.equal(w.hook.runs.size, 1, 'no second run beside it');
   assert.match(await w.page(), /Run id: <code>run-hook-1<\/code>/);
   await w.settle();
   arrived(w);
 });
 
-test('Flo starts slowly: a go meanwhile starts no second one and says so, and the run is found once the factory names it', async (t) => {
+test('Flo starts slowly: the page says so, no second run starts, and hers is found once the factory names it', async (t) => {
   const w = await lostReview(t);
   w.hook.starting = true;
   assert.equal(await w.minutes(61), true);
-  assert.equal(await w.go(), false);
-  assert.deepEqual([w.told.error, w.told.errors], ['flow_starting', ['Flo is being started. Look again in a moment.']]);
-  assert.match(await w.page(), /the factory has not answered yet\. Flo is being started\. Look again in a moment/);
+  await w.minutes(2);
+  assert.match(await w.page(), /The portal is starting Flo since .*The factory has not answered yet, and the portal goes on asking/);
   assert.equal(w.hook.calls.at(-1)!.status, 200, 'the same call, which the factory has already');
   w.hook.starting = false;
-  assert.equal(await w.minutes(2), false);
+  await w.minutes(2);
   assert.equal(w.hook.runs.size, 1);
   assert.match(await w.page(), /Run id: <code>run-hook-1<\/code>/);
   await w.settle();
   arrived(w);
 });
 
-test('the factory gives no usable answer for over an hour: the page says so, and a go works', async (t) => {
+test('the factory gives no usable answer for over an hour: the page says so, and the work goes on once it answers', async (t) => {
   const w = await lostReview(t);
   w.hook.fails = 503;
   assert.equal(await w.minutes(61), false);
-  assert.equal(await w.go(), false);
-  assert.equal(w.told.error, 'flow_starting', 'it may be a short fault');
   assert.equal(await w.minutes(61), false);
   const page = await w.page();
-  assert.match(page, /The factory has not said for over an hour whether it started Flo/);
-  assert.match(page, /id="flow-go"/);
-  assert.equal(await w.go(), true);
+  assert.match(page, /Work is going on\..*The factory has not answered yet, and the portal goes on asking/);
+  assert.doesNotMatch(page, /Tell Flo to go/);
+  w.hook.fails = 0;
+  await w.goesOn();
   assert.doesNotMatch(await w.page(), /flow-asked/);
-  await w.settle();
   arrived(w);
 });
 
-test('Flo said that a person decides while a story is being built: the page has her words and the button, and the go is accepted', async (t) => {
+test('Flo said that a person decides while a story is being built: the page has her words, and that the rest goes on', async (t) => {
   const w = await ChainWorld.start({ watch: true });
   t.after(() => w.stop());
   await w.go();
   await w.settle();
   arrived(w);
-  assert.equal(await w.go(), false, 'the work goes on');
-  const said = await w.step({ step: 'story_blocked', do: 'tell_team', why: 'The product owner has to choose.' });
-  assert.equal(said, 200);
+  assert.equal(await w.step({ step: 'story_blocked', do: 'tell_team', why: 'The product owner has to choose.' }), 200);
   const page = await w.page();
-  assert.match(page, /Flo said: The product owner has to choose\. Another story is being built meanwhile/);
-  assert.match(page, /<button type="submit" id="flow-go">/);
-  assert.equal(await w.go(), true);
+  assert.match(page, /Work is going on\..*One part waits for a person.*Flo said: The product owner has to choose\. The rest goes on meanwhile/);
+  assert.doesNotMatch(page, /Tell Flo to go/);
 });
 
-test('the portal cannot wake Flo: once the work of a map that has begun stands still, its page has the button', async (t) => {
+test('the factory cannot start Flo on the go: the go counts, and the portal starts her; a refusal of the person does not count', async (t) => {
+  const w = await world(t);
+  const go = () => w.post(`/api/products/widget-shop/maps/${MAP_ID}/go`);
+  await w.page(); // it asks the factory whether Flo's run has ended
+  w.answers.wakeStatus = 403;
+  const no = await go();
+  assert.deepEqual([no.status, /not allowed to start Flo/.test(no.body.flow?.failure)], [409, true], JSON.stringify(no.body));
+  assert.match(await w.page(), /id="flow-go">Tell Flo to go</);
+  w.answers.wakeStatus = 402;
+  assert.equal((await go()).status, 202);
+  const page = await w.page();
+  assert.doesNotMatch(page, /id="flow-go"/);
+  assert.match(page, /The factory could not start Flo at .*budget[^]*The portal starts her by itself at/);
+  assert.equal(await w.goesOn(), 3);
+  arrived(w);
+});
+
+test('the portal cannot wake Flo: the page says who lets it, and gives no button back', async (t) => {
   const w = await ChainWorld.start({ watch: true, hook: false, token: false });
   t.after(() => w.stop());
   await w.go();
   await w.settle();
   arrived(w);
-  const button = /<button type="submit" id="flow-go">/;
-  assert.equal(await w.minutes(30), false);
-  assert.doesNotMatch(await w.page(), button);
-  assert.equal(await w.go(), false);
-  assert.equal(await w.minutes(180), false);
-  const page = await w.page();
-  assert.match(page, /Nothing has moved on this map since .*This portal cannot wake Flo by itself/);
-  assert.match(page, button);
-  assert.equal(await w.go(), true);
+  for (const minutes of [30, 180]) {
+    assert.equal(await w.minutes(minutes), false);
+    const page = await w.page();
+    assert.match(page, /The portal cannot start Flo by itself yet\..*A fleet admin lets it, once, in <a href="[^"]*\/ui\/setup">fleet setup<\/a>/);
+    assert.doesNotMatch(page, /Tell Flo to go/);
+  }
 });
 
-test('a map that waits for a person wakes nobody, and its page says why and has the button', async (t) => {
+test('a map that waits for a person says for what, Flo looks by herself whether it is done, and then the work goes on', async (t) => {
   const w = await ChainWorld.start({ watch: true });
   t.after(() => w.stop());
   w.github.checks = () => [ACTION];
+  let fixed = false;
+  w.solve = () => (fixed ? { checks: 'fixed' } : { checks: 'person', needs: 'A fleet admin has to turn on "Let Thanos create and deploy" in fleet setup.' });
   await w.go();
   await w.settle();
   assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
-  for (let n = 0; n < 4; n++) assert.equal(await w.minutes(120), false);
   const page = await w.page();
-  assert.match(page, /id="flow-waits"><strong>This waits for a person<\/strong>/);
-  assert.match(page, /<button type="submit" id="flow-go">Tell Flo to go<\/button>/);
-  assert.equal(await w.go(), true, 'the person says go');
+  assert.match(page, /id="flow-waits"><strong>This waits for a person<\/strong>, since .*Flo said: .*A fleet admin has to turn on .*Open #\d+ on GitHub/);
+  assert.match(page, /Nothing has to be pressed here when it is done: the work then goes on by itself\. Flo looks again at/);
+  assert.doesNotMatch(page, /Tell Flo to go/);
+  const after = await w.goesOn();
+  assert.ok(after >= 15 && after <= 18, String(after));
+  assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
+  // The person does it, and presses nothing.
+  fixed = true;
+  w.github.checks = () => [PASSED];
+  await w.goesOn();
+  arrived(w);
 });
 
-test('the wake back to Flo is lost: the go takes the next step from what is there', async (t) => {
+test('the wake back to Flo is lost: the portal starts her, and she takes the next step from what is there', async (t) => {
   const w = await world(t);
   let left = 3;
   w.lose = (wake) => wake.agent === 'flow' && left > 0 && left-- > 0;
   await w.go();
   await w.settle();
-  for (let n = 0; n < 3; n++) { assert.equal(w.wakesOf('cody').length, 0); await w.go(); await w.settle(); }
+  for (let n = 0; n < 3; n++) { assert.equal(w.wakesOf('cody').length, 0); await w.goesOn(); }
   arrived(w);
 });
 
@@ -341,7 +361,7 @@ test('a build check that needs an action goes to Thanos, the checks run again, a
   assert.equal(w.wakesOf('rev').length, 3, 'Rev looked at the map once, at the commit whose checks passed');
 });
 
-test('a lost wake to Thanos, or back from him: a go after half an hour runs the checks again and goes on', async (t) => {
+test('a lost wake to Thanos, or back from him: the checks run again and it goes on by itself', async (t) => {
   for (const lost of ['thanos', 'flow']) {
     const w = await world(t);
     let repaired = false, once = true;
@@ -351,12 +371,9 @@ test('a lost wake to Thanos, or back from him: a go after half an hour runs the 
     w.lose = (wake) => (lost === 'thanos' ? wake.agent === 'thanos' : wake.agent === 'flow' && wake.message.startsWith('The checks')) && once && !(once = false);
     await w.go();
     await w.settle();
-    await w.go();
-    await w.settle();
+    await w.askAgain();
     assert.deepEqual([w.runs.at(-1)!.answer.step, w.runs.at(-1)!.answer.do], ['map_checks_failed', 'wait']);
-    w.github.ahead += 31 * 60;
-    await w.go();
-    await w.settle();
+    await w.goesOn();
     arrived(w);
     assert.equal(w.wakesOf('thanos').length, lost === 'thanos' ? 2 : 1);
     assert.deepEqual(forPerson(w), []);
@@ -369,7 +386,7 @@ test('checks that never pass end with a person after three tries in a day, howev
   await w.go();
   await w.settle();
   assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
-  for (let n = 0; n < 6; n++) { w.github.ahead += 31 * 60; await w.go(); await w.settle(); }
+  for (let n = 0; n < 6; n++) { w.github.ahead += 31 * 60; await w.askAgain(); }
   assert.equal(w.wakesOf('thanos').length, 3);
   assert.equal(w.github.said(mapPull(w).number, 'fleet-next-step').filter((c) => c.includes('checks_again')).length, 3);
   assert.equal(w.wakesOf('rev').length, 0);
@@ -445,14 +462,12 @@ test('an approved map that Rev sends back waits for the team; nobody changes it,
   assert.deepEqual([answer.step, answer.do, answer.posted], ['map_sent_back', 'tell_team', true]);
   assert.match(answer.why, /locked[\s\S]*Product Portal[\s\S]*merges this pull request/);
   assert.match(answer.why, /The second demo shows nothing/);
-  await w.go();
-  await w.settle();
+  await w.goesOn();
   assert.equal(w.runs.at(-1)!.answer.posted, false);
   assert.equal(w.github.said(answer.pr, 'fleet-next-step').filter((c) => c.includes('waits for a person')).length, 1);
   assert.equal(w.wakesOf('archie').length, 1, 'Archie only saved the epic');
   w.github.merge(answer.pr);
-  await w.go();
-  await w.settle();
+  await w.goesOn();
   arrived(w);
 });
 
@@ -485,8 +500,7 @@ test('an epic sent back by a review that did not know of the approval is reviewe
   // The same words again, and one more, are notes: they make no round fail.
   w.epicFindings = (prompt) => { asked = prompt; return [IN_THE_MAP, { severity: 'nit', section: 'Status', finding: 'Short.' }]; };
   w.lose = () => false;
-  await w.go();
-  await w.settle();
+  await w.goesOn();
   arrived(w);
   assert.equal(w.wakesOf('archie').length, 2, 'nobody changed the text');
   assert.ok(asked.includes(NOT_APPROVED.finding) && !asked.includes(IN_THE_MAP.finding), 'only the blocker is looked at again');
@@ -501,12 +515,10 @@ test('a blocker in the approved map itself is for the team, and their answer tha
   assert.deepEqual([answer.step, answer.do], ['epic_map_sent_back', 'tell_team']);
   assert.match(answer.why, /locked[\s\S]*changed map in the Product Portal[\s\S]*A criterion of the second demo/);
   assert.equal(w.wakesOf('archie').length, 2);
-  await w.go();
-  await w.settle();
+  await w.goesOn();
   assert.equal(w.runs.at(-1)!.answer.step, 'epic_map_sent_back', 'nobody answered yet');
   w.github.say(epics(w)[0]!.number, { login: 'pat', type: 'User' }, 'The map stays. The criterion is meant so.');
-  await w.go();
-  await w.settle();
+  await w.goesOn();
   arrived(w);
   assert.equal(w.wakesOf('archie').length, 2, 'the text was never the problem');
 });
