@@ -1193,10 +1193,13 @@ def _what_differs(have: str, want: str) -> str:
     return ", ".join(names[:6]) + (" and more" if len(names) > 6 else "") if names else "how it is written"
 
 
-def _blob(text: str) -> str:
-    """git's own name for a file with this text: a link to such a file has another. It proves nothing; the text itself is compared."""
-    raw = text.encode("utf-8")
-    return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+def _adds(patch: object) -> str:
+    """The text of a new file as the pull request shows it. For a link that is the place it points to, and not what can be read there."""
+    head, _, lines = str(patch or "").partition("\n")
+    if not head.startswith("@@ -0,0 +1"):
+        return ""
+    added = "\n".join(line[1:] for line in lines.split("\n") if line.startswith("+"))
+    return added if lines.endswith("\n\\ No newline at end of file") else added + "\n"
 
 
 def _offered_board(repo: str) -> tuple[str, str]:
@@ -1303,7 +1306,7 @@ def _merge_sdlc_pull(info: dict, repo: str, branch: str, url: str, text: str) ->
     got, have = _sdlc_on(repo, sha)
     if got != 200:
         raise GitHubError("github_failed", got, f"GitHub did not show {SDLC_PATH} of {url} (status {got})")
-    if have != text or files[0].get("sha") != _blob(text):
+    if have != text or _adds(files[0].get("patch")) != text:
         return person(f"its {SDLC_PATH} is not the one Flo writes, and she merges only that. This differs: {_what_differs(have, text)}. Read it first")
     failed, running, seen = _checks_on(repo, sha)
     if failed:

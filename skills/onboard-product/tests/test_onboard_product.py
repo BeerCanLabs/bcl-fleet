@@ -23,6 +23,12 @@ MARK = "0123456789abcdef01234567"
 CODE = "fleet-owner-acme-widgets-" + "ab" * 16
 
 
+def added(text):
+    """A new file as GitHub shows it in a pull request."""
+    lines = text.removesuffix("\n").split("\n")
+    return f"@@ -0,0 +1{f',{len(lines)}' if len(lines) > 1 else ''} @@\n" + "\n".join("+" + l for l in lines) + ("" if text.endswith("\n") else "\n\\ No newline at end of file")
+
+
 def ownership(code=CODE, issued="2026-12-27T10:00:00.000Z", expires="2026-12-28T10:00:00.000Z"):
     return {"code_sha256": hashlib.sha256(code.encode()).hexdigest(), "issued_at": issued, "expires_at": expires}
 
@@ -237,7 +243,7 @@ class FakeGitHub:
             repo, pull = m.group(1), self.pulls[m.group(1)][int(m.group(2)) - 1]
             sha = "e" * 40
             if m.group(3) == "/files":
-                return 200, self.pull.get("files", [{"filename": "sdlc.yaml", "status": "added", "sha": onboard_product._blob(self.files[(repo, pull["head"])][0])}])
+                return 200, self.pull.get("files", [{"filename": "sdlc.yaml", "status": "added", "patch": added(self.files[(repo, pull["head"])][0])}])
             if m.group(3) == "/merge":
                 if self.refuse_merge:
                     return self.refuse_merge.pop(0), {"message": "Not allowed"}
@@ -943,7 +949,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertRegex(self.board_setup()["boardSetup"]["reason"], r"This differs: [^.]*review\.reviewer_login.* and more\.")
         # A link to a file with the same text: what it points to can be changed later.
         self.gh.files[(repo, head)] = (ours, "b")
-        self.gh.pull = {"files": [{"filename": "sdlc.yaml", "status": "added", "sha": "0" * 40}]}
+        self.gh.pull = {"files": [{"filename": "sdlc.yaml", "status": "added", "patch": "@@ -0,0 +1 @@\n+docs/other.yaml\n\\ No newline at end of file"}]}
         self.assertIn("how it is written", self.board_setup()["boardSetup"]["reason"])
         self.gh.pull = {"files": None}
         del self.gh.pull["files"]
