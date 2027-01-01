@@ -18,6 +18,8 @@ import { isUnfinished } from './run-watch.ts';
  */
 export const QUIET_MS = 60 * 60_000;
 export const MOST_WAKES = 3;
+/** After the run that Flo waits for has ended, this long is enough for its answer to reach her. */
+export const ENDED_MS = 3 * 60_000;
 /** A map on which nothing has happened for this long is a person's to take up again. */
 export const OLD_MS = 7 * 24 * 60 * 60_000;
 /** After this many refusals in a row the portal asks this seldom. */
@@ -44,6 +46,8 @@ export interface MapFacts extends MapPlace {
   progress: string[];
   /** When something was heard that is no progress. */
   heard: string[];
+  /** When the run of the agent Flo waits for ended. Absent while it goes on, and when the portal cannot tell. */
+  ended?: string | undefined;
   /** The fleet's agents, by every name they go by, in lower case. Somebody else whom a story waits for is a person. */
   agents: ReadonlySet<string>;
   /** After how many minutes a story that is being built is looked at again. */
@@ -146,6 +150,8 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   if (asked) return as(now - time(asked.at) < SENDING_MS ? 'moving' : 'due');
   if (wakes.length >= MOST_WAKES) return as(idle >= quiet ? 'stopped' : 'moving');
   if (refused && now - time(refused.at) < (refused.times >= MANY_REFUSALS ? SLOW_MS : QUIET_MS)) return as('moving');
+  // Nobody is at work any more, so there is nothing to wait an hour for.
+  if (f.ended && Math.min(idle, now - time(f.ended)) >= ENDED_MS) return as('due');
   return as(idle >= quiet * 2 ** wakes.length ? 'due' : 'moving');
 }
 

@@ -86,6 +86,10 @@ class _Epic:
         self.failed = {"rev": review_failed} if review_failed else {}
         self.now = 0.0
         self.last: dict = {}  # the last wake for this map, as the portal knows it
+        self.ended: list = []  # the waits that are over, because the factory says that the agent's run has ended
+        self.out_of_steps: list = []  # those of them whose run had used all its steps
+        self.reason = ""  # why the last run of the agent that is asked now came to nothing, where that is known
+        self.waits: dict = {}  # whom the step waits for, as the portal is told
         self.turn: _Turn | None = None  # the turn this run has
         self.go = 0.0  # when a person last told Flo to go
         self._deploys: bool | None = None
@@ -139,20 +143,32 @@ class _Epic:
         `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken."""
         key, name = digest(about)[:32], agent.capitalize()
         asked = [at for at in self._said(on, step, key) if at > _now() - DAY]
-        left = int(asked[-1] + LONGER.get(step, LONGER.get(agent, AGAIN_SECONDS)) - _now()) if asked and asked[-1] > since else 0
+        over = self._over(agent, f"{step}:{on}:{key}")
+        left = 0 if over else int(asked[-1] + LONGER.get(step, LONGER.get(agent, AGAIN_SECONDS)) - _now()) if asked and asked[-1] > since else 0
         if left > 0 and not self.again:
             return {"do": "wait", "why": f"{name} was woken for this {max(int(_now() - asked[-1]), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
         if len(asked) >= MOST_WAKES:
-            return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why} Look at {name}'s last runs in the factory, then, {GO_AGAIN}."}
+            return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why}{self.reason} Look at {name}'s last runs in the factory, then, {GO_AGAIN}."}
         first()
         self._write(on, step, key, f"Flo wakes {name}: {why}")
+        self.waits.update(woken=True)
         return None
 
-    def _lately(self, step: str, agent: str) -> dict | None:
+    def _over(self, agent: str, ref: str) -> bool:
+        """Whether the run that this wait is for has ended. Not for Cody: after his run Rev still looks at what he made."""
+        self.waits = {} if agent == "cody" else {"agent": agent, "ref": ref, "woken": False}
+        self.reason = " The last run used all the steps it is allowed before it was done." if ref in self.out_of_steps else ""
+        return agent != "cody" and ref in self.ended
+
+    def _lately(self, step: str, agent: str, why: str) -> dict | None:
         """As `ask`, while there is no issue yet to write it on: the portal knows the last wake."""
         at = _time_of(self.last.get("at"))
-        left = int(at + LONGER.get(agent, AGAIN_SECONDS) - _now())
-        if self.again or self.last.get("step") != step or left <= 0:
+        left = 0 if self._over(agent, f"{step}:0:") else int(at + LONGER.get(agent, AGAIN_SECONDS) - _now())
+        same, times = self.last.get("step") == step, self.last.get("times")
+        if same and is_int(times) and times >= MOST_WAKES and (left <= 0 or self.again):
+            return {"do": "tell_team", "why": f"{agent.capitalize()} was woken {times} times and this did not change: {why}{self.reason} Look at {agent.capitalize()}'s last runs in the factory, then, {GO_AGAIN}."}
+        if self.again or not same or left <= 0:
+            self.waits.update(woken=True)
             return None
         return {"do": "wait", "why": f"{agent.capitalize()} was woken for this {max(int(_now() - at), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
 
@@ -161,7 +177,9 @@ class _Epic:
         failed = self.failed.get(agent, "")
         if failed:
             why = f"{why} {'The last review could not be held' if agent == 'rev' else 'The last try came to nothing'}: {failed}"
-        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0) if on else self._lately(step, agent)
+        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0) if on else self._lately(step, agent, why)
+        if instead and instead["do"] == "tell_team" and not on:
+            self.stop(f"{step}-stuck", "tell_team", instead["why"], **more)
         if instead and instead["do"] == "tell_team":
             self.tell(f"{step}-stuck", on, instead["key"], instead["why"], **more)
         if instead:
@@ -804,14 +822,14 @@ def _tell_portal(e: _Epic, found: dict) -> None:
     if found["do"] != "again":
         if e.turn:
             e.turn.rest()  # what is told now ends the turn, and nothing may take it again behind it
-        _say(e.ids, found["step"], found["do"], found["why"][:600])
+        _say(e.ids, found["step"], found["do"], found["why"][:600], e.waits if found["do"] in ("wait", "wake") else {})
         e.turn = None
     _end_turn(e)
 
 
-def _say(ids: dict, step: str, do: str, why: str = "") -> dict:
+def _say(ids: dict, step: str, do: str, why: str = "", waits: dict | None = None) -> dict:
     try:
-        status, got = fleet_portal.call("POST", f"/api/products/{ids['product']}/map-steps/{ids['map']}", {"step": step, "do": do, "why": why})
+        status, got = fleet_portal.call("POST", f"/api/products/{ids['product']}/map-steps/{ids['map']}", {"step": step, "do": do, "why": why, **({"waits": waits} if waits else {})})
     except fleet_portal.PortalError:
         return {}
     return rec(got) if status == 200 else {}
@@ -841,6 +859,7 @@ def _take_turn(e: _Epic) -> None:
         got = _say(e.ids, "turn:start", "turn")
         if got.get("turn") is not False:
             e.last = rec(got.get("last"))
+            e.ended, e.out_of_steps = (got[k] if isinstance(got.get(k), list) else [] for k in ("ended", "out_of_steps"))
             e.turn = _Turn(e.ids) if got.get("turn") is True else None
             return
         if _now() >= until:

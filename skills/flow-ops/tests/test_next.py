@@ -260,6 +260,18 @@ class NextTest(unittest.TestCase):
                 e.wake("epic_missing", "archie", 0, "", "the epic is not on GitHub yet.", "Write it.")
             self.assertEqual(got.exception.step["do"], want, (last, again))
 
+    def test_a_run_that_ended_is_no_reason_to_wait_and_after_three_a_person_looks(self):
+        now = 1_000_000.0
+        at = lambda minutes: datetime.fromtimestamp(now - 60 * minutes, timezone.utc).isoformat()  # noqa: E731
+        written = [("epic_review", flow_next.digest("text")[:32], now - 300)]
+        for agent, on, over, times, want, woken in (("archie", 0, True, 2, "wake", True), ("archie", 0, True, 3, "tell_team", False), ("archie", 0, False, 3, "wait", False), ("archie", 7, True, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, True, 0, "wait", None)):
+            e = flow_next._Epic(REPO, IDS, False, None)
+            e.last = {"step": "epic_review", "at": at(5), "times": times}
+            e.ended = [f"epic_review:{on}:{written[0][1] if on else ''}"] if over else []
+            with mock.patch.object(flow_next, "_now", return_value=now), mock.patch.object(e, "marks", return_value=written), mock.patch.object(e, "_write"), self.assertRaises(flow_next._Stop) as got:
+                e.wake("epic_review", agent, on, "text" if on else "", "it is not there.", "Do it.")
+            self.assertEqual((got.exception.step["do"], e.waits.get("woken")), (want, woken), (agent, on, over, times))
+
     def test_who_solves_a_check(self):
         for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):
             self.assertEqual(flow_checks.owner([check]), who, check)

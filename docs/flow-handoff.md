@@ -198,6 +198,11 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
   a demo's check or sign-off, Rev's review of the epic, and every call of an agent to the portal that names the map, its epic or one of its stories. While a story is being built it is `stories.check_after_minutes`,
   when that is longer. A portal without a token to read runs, as on the factory, cannot see whether a run is still going. It goes by what happens on the map and says so.
   It learns only that a run of Flo's is about to end, from the step that this run tells it.
+- **Within minutes when the awaited run has ended.** Flo's tool tells the portal with its step whom it waits for. At each run check the portal looks on the factory for the run that Flo's run woke
+  (`GET /api/v1/runs?agent=<agent>`, where `actor` names the run that woke it). When that run has ended and neither its helpers nor a run it woke still works, the portal wakes Flo three minutes later, and her tool
+  wakes that agent once more without waiting for the hour. After the third wake that changed nothing it says `tell_team`, and the map's page says who has to look at what, and that the run had no steps left when the factory says so (`result.stopped: "step_limit"`). This holds for Archie, Rev, Tessa and Thanos.
+  For Cody the two hours stay, because Rev still looks at his repair after his run. The portal reads with its token or, without one, with the rights of somebody of the team who is signed in
+  (the person who gave the go, else who looked at the product last). When nobody is, or the run is not found, it cannot tell, and the hour stays.
 - **Never** while the portal knows that a run of Flo's for the product is live, when all demos are done, when a later map took its place, when the stored map is not the one that
   was approved, or when only a person can go on: Flo's tool last said `tell_team` and no story is being built, or every demo that is left waits for somebody who is no agent of the fleet by name, role or id, or for a demo that does.
 - **Not after a week.** When nothing has happened on a map for 7 days, also before an upgrade, the portal wakes nobody for it. Its page has the go button.
@@ -232,7 +237,7 @@ with the rights of a signed-in person who may, and keeps its copy in `flow-hook.
 or presses **Let the portal wake Flo when work stands still** in fleet setup. A secret that the factory no longer accepts is made anew in the same way.
 Until it is set up, a lost wake waits for a person who presses the button, and fleet setup says so in "Lost work is picked up by itself".
 
-Code: `portal/src/fleet/lost-work.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
+Code: `portal/src/fleet/lost-work.ts`, `portal/src/fleet/awaited-runs.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
 
 ## Design
 
