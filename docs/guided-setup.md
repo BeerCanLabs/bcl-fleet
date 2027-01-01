@@ -135,8 +135,10 @@ fleet reaches GitHub only through each fleet agent's GitHub App, so the check re
 agent list and each fleet agent's installations (`GET /api/v1/keymaster/agents/<id>/github-app/installations`),
 with the signed-in fleet admin's own factory authorization. It reads only and never calls GitHub itself.
 
-- Every one of the six apps is installed on the organization, on all of its repos or on selected ones: "The fleet
-  can reach `<org>`", and the readiness item is **Ready**. Installing on selected repos is the design, not a gap: the
+- Every one of the six apps is installed on the organization, on selected repos: "The fleet
+  can reach `<org>`", and the readiness item is **Ready**. An app that is on all repos reaches it too, so the item stays Ready,
+  with a warning that names the app, and the list of what is left has an open step to limit it ([whats-left.md](whats-left.md)). When the factory
+  does not say which repos an app is on, the item says that it is not known. Installing on selected repos is the design, not a gap: the
   agents must not reach every repo in a large organization, so each product team enables its own repos for the apps
   during product onboarding (intent, Dale, December 23, 2026). An answer that does not say which organization an
   installation is on (an older answer listing repositories only, or an installation the factory could not read from
@@ -663,12 +665,12 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    `/ui/setup/github-repo/callback`, for the one GitHub sign-in of product teams ([github-repo-setup.md](github-repo-setup.md)).
 3. **Already there.** When the factory answers that the agent already has an app (`github_app_exists`), the
    Portal records the organization for that app (`POST .../github-app/installations` with `{ orgs: [org] }`) and
-   sends the admin to the app's install page, where they pick the repos.
+   sends the admin to the app's install page, where they choose "Only select repositories" and pick the repos.
 4. **GitHub's return.** GitHub sends the admin to `/ui/setup/github-app/callback?code&state`. The Portal accepts
    only a state this same session started in the last ten minutes, and only once. It hands `{ code, state }` to the
    factory's `POST /api/v1/keymaster/github-app/conversions`, which converts the code and stores the app id,
    private key and webhook secret in the Keymaster, answering with the app's id, slug and install page only. The
-   Portal records the organization for the app and sends the admin to the install page to pick the repos. Back on
+   Portal records the organization for the app and sends the admin to the install page to pick the repos, never all of them. Back on
    fleet setup, the readiness item and the list show the app installed with its permissions met.
 5. **Plain words.** A refusal or an error is shown in plain words with a way back to fleet setup, never with an
    internal code or HTTP text. The one-time code and the signed state are never logged, stored or shown; the

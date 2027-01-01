@@ -22,7 +22,7 @@ One row per fleet agent (Flo, Archie, Cody, Rev, Tessa and Thanos, and the UX De
 
 ## Who can approve an app install
 
-An organization owner installs the fleet's apps once. After that, an admin of a repo adds that repo to them, and no owner
+An organization owner installs the fleet's apps once, for selected repositories only. After that, an admin of a repo adds that repo to them, and no owner
 is needed for a new repo. The exception is an organization that turned off installs by repository admins: there an owner
 adds each repo. If GitHub will not let you approve, it offers to
 send a request to an organization owner.

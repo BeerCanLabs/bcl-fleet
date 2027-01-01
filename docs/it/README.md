@@ -8,7 +8,8 @@ Not for product teams.
    post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flo's app also needs
    Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
    first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
-   installation token from that app; nobody pastes a key into the portal. An organization owner installs each app once.
+   installation token from that app; nobody pastes a key into the portal. An organization owner installs each app once, with
+   **Only select repositories** and the repos the fleet works on, never **All repositories**.
    A new repo does not need an owner again ([below](#a-new-repo-does-not-need-an-organization-owner)).
 
 2. **Secrets manager.** Store each app's private key in your secrets manager. The harness reads it at runtime with
@@ -67,7 +68,9 @@ for repos the fleet creates and for repos that are there already.
   administers the organization's repos opens the links, or makes a person of the team an admin of the repo.
 - **The exception.** When the organization turned off "Allow repository admins to install GitHub Apps for their repositories",
   only an owner can add a repo. The fleet cannot work around that, and does not try to.
-- An app that is on all repos of the organization needs nothing.
+- Never put an app on all repositories of the organization: an agent could then change repos that have nothing to do with the fleet.
+  The fleet works that way too, so nothing stops, but fleet setup keeps an open step for it with the link to change it
+  ([whats-left.md](../whats-left.md)). Choose "Only select repositories" and keep every repo that a product has.
 
 ## Who can approve a GitHub App install
 

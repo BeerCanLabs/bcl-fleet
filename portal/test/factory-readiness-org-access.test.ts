@@ -50,7 +50,7 @@ async function check(apps: (id: string) => AppAnswer, org = 'widget-co') {
 }
 
 test('every fleet agent\'s app installed on the organization: Ready', async () => {
-  const item = await check(() => owners([{ org: 'other' }, { org: 'Widget-Co' }]));
+  const item = await check(() => owners([{ org: 'other' }, { org: 'Widget-Co', repositorySelection: 'selected' }]));
   assert.equal(item.id, 'github-org');
   assert.equal(item.label, 'Fleet can reach the GitHub organization widget-co');
   assert.equal(item.state, 'ready', item.detail);
@@ -120,11 +120,24 @@ test('an app installed on selected repos only reaches the organization: product 
   const item = await check((id) => owners([{ org: 'widget-co', repositorySelection: id === 'acme-cody' ? 'selected' : 'all' }]));
   assert.equal(item.state, 'ready', item.detail);
   assert.match(item.detail, /Each product team enables its own repos for them during product onboarding/);
+  // The others may use every repo of the organization: that is said, and stops nothing.
+  assert.match(item.detail, /Warning: Flo, Archie, Rev, Tessa and Thanos may use all repositories of widget-co\. A GitHub owner limits them: Choose "Only select repositories"/);
+});
+
+test('each app\'s row says whether it may use all repositories, with GitHub\'s page to change that', async () => {
+  const perms = { administration: 'write', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'write', statuses: 'write', metadata: 'read', workflows: 'write', actions: 'write', organization_projects: 'write', installation_repositories: 'write' };
+  const { fr, session } = reader((id) => owners([{ org: 'widget-co', repositorySelection: ({ 'acme-flow': 'all', 'acme-rev': undefined } as Record<string, string | undefined>)[id] ?? (id === 'acme-rev' ? undefined : 'selected'), permissions: perms, installationId: 77 } as Owner]));
+  const r = await fr.fleetAppRows(session, 'widget-co');
+  assert.ok('rows' in r);
+  const row = (role: string) => r.rows.find((x) => x.role === role)!;
+  assert.deepEqual([row('flow').state, row('flow').selection, row('flow').settingsUrl], ['installed', 'all', 'https://github.com/organizations/widget-co/settings/installations/77']);
+  assert.deepEqual([row('cody').selection, row('rev').selection], ['selected', undefined]);
 });
 
 test('an installation whose repository selection the factory did not report still reaches the organization', async () => {
   const item = await check(() => owners([{ org: 'widget-co', repositorySelection: undefined }]));
   assert.equal(item.state, 'ready', item.detail);
+  assert.match(item.detail, /Not known: whether Flo, .* and Thanos may use all repositories or only chosen ones, because the factory does not say\./);
 });
 
 test('the factory could not read the installation from GitHub: Not checked, with the reason', async () => {

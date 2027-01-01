@@ -13,6 +13,12 @@ export const TALK_MESSAGE_LIMIT = 2000;
 /** What Archie is given of a long talk: its end. */
 export const TALK_TURNS = 30;
 
+/** Said for him when he sent a map without a word. Whether it is another map is known only later. */
+const MAP_ONLY = 'Here is the changed map.';
+const SAME_MAP = 'Archie sent the map again, without a word about it.';
+/** What he answered, as far as it is true: a map he only sent again is no changed one. */
+const saidBy = (t: ArchieRevisionRecord): string => (t.answer === MAP_ONLY && !t.publishedRevision ? SAME_MAP : t.answer!);
+
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
 /**
@@ -24,14 +30,14 @@ export function talkAnswer(result: unknown): { answer: string; map?: Record<stri
   const said = blocks.findLast((b) => typeof b.answer === 'string' && b.answer.trim());
   const withMap = (b: Record<string, unknown> | undefined) => (b && (isObj(b.intentMap) || b.kind === 'epic-map') ? b : undefined);
   const map = withMap(said) ?? blocks.findLast(withMap);
-  const text = said ? (said.answer as string).trim() : map ? 'Here is the changed map.' : plainAnswer(result);
+  const text = said ? (said.answer as string).trim() : map ? MAP_ONLY : plainAnswer(result);
   if (!text || findSecrets(text).length) return null;
   return { answer: keptText(text, 4000, 'What Archie answered'), ...(map ? { map } : {}) };
 }
 
 /** The talk so far as Archie is given it. */
 export function talkFor(turns: ArchieRevisionRecord[]): Array<{ from: 'person' | 'archie'; text: string }> {
-  return turns.slice(-TALK_TURNS).flatMap((t) => [{ from: 'person' as const, text: t.said! }, ...(t.answer ? [{ from: 'archie' as const, text: t.answer }] : [])]);
+  return turns.slice(-TALK_TURNS).flatMap((t) => [{ from: 'person' as const, text: t.said! }, ...(t.answer ? [{ from: 'archie' as const, text: saidBy(t) }] : [])]);
 }
 
 export interface TalkMessage { from: 'person' | 'archie'; who?: string; text: string; at: string; revision?: number; href?: string; /** The portal's own word on what came of it. */ outcome?: string }
@@ -65,7 +71,7 @@ export function talkView(o: { productId: string; mapId: string; revision: number
     productId: o.productId, mapId: o.mapId, revision: o.revision, step, ...(note ? { note } : {}),
     messages: o.turns.flatMap((t) => [
       { from: 'person' as const, who: t.sentBy, text: t.said!, at: t.sentAt },
-      ...(t.answer ? [{ from: 'archie' as const, text: t.answer, at: t.updatedAt, ...(t.publishedRevision
+      ...(t.answer ? [{ from: 'archie' as const, text: saidBy(t), at: t.updatedAt, ...(t.publishedRevision
         ? { revision: t.publishedRevision, href: `/ui/products/${o.productId}/maps/${o.mapId}${t.publishedRevision === o.revision ? '' : `/revisions/${t.publishedRevision}`}` } : { outcome: 'This answer did not change the map.' }) }] : []),
     ]),
     actions: o.unconfirmed && step === 'failed' ? (o.unconfirmed.said === undefined ? [] : ['retry']) : step === 'ready' ? ['say'] : step === 'failed' ? ['say', 'retry'] : [],

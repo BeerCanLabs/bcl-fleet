@@ -216,6 +216,11 @@
       ul.appendChild(li);
     });
   }
+  // The portal's own pages have a button of their own. A page of the factory, such as the chat with Thanos, is opened also when the step is blocked.
+  function opensElsewhere(s) {
+    var link = s.link || '';
+    return /^https?:\/\/[^/]+\/\?view=/.test(link) || (s.state === 'next' && /^https?:/.test(link) && link.indexOf(location.origin + '/') !== 0);
+  }
   var STEP_WHO = { 'GitHub owner': 'an owner of the GitHub organization', 'fleet admin': 'a fleet admin' };
   async function openFleetStep(id) {
     clearAnswers();
@@ -224,7 +229,7 @@
     if (!s) return showReadiness();
     var now = s.why ? s.why + (s.waitSeconds ? ' Look again in ' + (s.waitSeconds < 60 ? s.waitSeconds + ' seconds.' : s.waitSeconds < 120 ? 'a minute.' : Math.round(s.waitSeconds / 60) + ' minutes.') : '') : s.state === 'later' ? 'An earlier step comes first.' : s.state === 'done' ? 'Done.' : (s.click || '');
     say(s.title + ': ' + s.state + '.\n' + now + (s.state === 'done' || s.state === 'working' ? '' : '\nWho does it: ' + (STEP_WHO[s.who] || s.who) + (s.ai === 'when told' ? ', or their AI when told to.' : '.')),
-      { cls: s.state === 'blocked' ? 'warn' : '', links: s.state === 'next' && /^https?:/.test(s.link || '') && s.link.indexOf(location.origin + '/') !== 0 ? [{ label: 'Open', url: s.link, away: true }] : [] });
+      { cls: s.state === 'blocked' ? 'warn' : '', links: opensElsewhere(s) ? [{ label: 'Open', url: s.link, away: true }] : [] });
     var key = stepKey(s);
     var list = [];
     if (key && NEXT_STEPS[key].go && s.state !== 'later' && s.state !== 'blocked' && s.state !== 'working') list.push({ label: (s.state === 'done' ? 'Look at it or change it' : 'Do it now'), cls: 'primary', go: NEXT_STEPS[key].go });
@@ -550,6 +555,8 @@
     }
     if (item.state === 'ready') {
       say('The fleet can reach ' + v + ': every fleet agent\'s GitHub App is installed there. Each product team enables its own repos for the apps during product onboarding.');
+      var wide = /Warning: .*/.exec(String(item.detail || ''));
+      if (wide) say(wide[0], { cls: 'warn' });
       return commitOrg(v);
     }
     var why = String(item.detail || '').replace(/^Not (checked|ready)( yet)?: /, '');
@@ -896,6 +903,7 @@
 
   // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
   // (map demos d8, d9, d10). Each is done in this chat.
+  var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   var SIGN_IN_LABEL = 'Set up the GitHub sign-in for product teams';
   var NEXT_STEPS = {
     'github-apps': {
@@ -931,6 +939,7 @@
       go: function () { return showSetupApproval(); },
     },
     install: { label: 'Next: install the fleet', text: '' },
+    wake: { label: FLOW_HOOK_LABEL, go: function () { return hasFlowHookAction() ? allowOnce('/portal-api/flow-hook') : openStep('flow-hook'); } },
     'sign-in': { label: SIGN_IN_LABEL, go: function () { return openStep('github-sign-in'); } },
   };
   // What a step of the list opens in this chat.
@@ -938,13 +947,13 @@
     var path = (s.call && s.call.path) || '';
     if (s.id === 'create-github-apps' || s.id === 'install-github-apps') return 'github-apps';
     if (s.id === 'choose-models') return path === '/portal-api/fleet-budget' ? 'budget' : 'model';
-    if (s.id === 'connect-cloud') return path === '/portal-api/fleet-test-product' ? 'testproduct' : path === '/portal-api/fleet-settings' ? 'config' : 'cloud';
-    return { 'install-fleet': 'install', 'choose-defaults': 'config', 'approve-setup': 'approve', 'github-sign-in': 'sign-in' }[s.id] || '';
+    if (s.id === 'connect-cloud') return path === '/portal-api/fleet-test-product' ? (ctx.fleetTestProduct ? 'finish-testproduct' : 'testproduct') : path === '/portal-api/fleet-settings' ? 'config' : 'cloud';
+    return { 'install-fleet': 'install', 'choose-defaults': 'config', 'approve-setup': 'approve', 'github-sign-in': 'sign-in', 'let-portal-wake-flo': 'wake' }[s.id] || '';
   }
   function nextSetupStep() {
     var next = (ctx.steps || []).filter(function (s) { return s.state === 'next'; })[0];
-    // The GitHub sign-in is the last step and the fleet works without it: pendingAgentAction leads to it, after what matters more.
-    if (next && next.id !== 'github-sign-in' && stepKey(next)) {
+    // The fleet works without these two, and they come last: pendingAgentAction leads to them, after what matters more.
+    if (next && next.id !== 'github-sign-in' && next.id !== 'let-portal-wake-flo' && stepKey(next)) {
       NEXT_STEPS.install.text = next.click || '';
       return stepKey(next);
     }
@@ -967,7 +976,6 @@
   function hasTeamsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'setup-approval' && r.canAllow; }); }
   function teamsMissing() { return hasTeamsAction() && (readinessItem('setup-approval') || {}).state !== 'ready'; }
   var TEAMS_LABEL = 'Give each product its own team';
-  var FLOW_HOOK_LABEL = 'Let the portal wake Flo when work stands still';
   function hasCodyAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'cody-workspace' && (r.needs || []).indexOf('repos') >= 0; }); }
   var letCodyWork = async function () {
     clearAnswers();
@@ -1209,7 +1217,7 @@
     if (!list.length && rows.every(function (x) { return x.state === 'installed'; })) {
       say('All six fleet agents\' GitHub Apps are installed on ' + org + ' with their minimum permissions.');
     } else if (list.length) {
-      say('Pick an agent to create or install its app. On GitHub, approve the app, then choose the repos it may use.');
+      say('Pick an agent to create or install its app. On GitHub, approve the app. Choose "Only select repositories" and pick the repos the fleet works on, never "All repositories".');
     }
     rows.forEach(function (row) { sayPermission(row.permission, r.body.githubOrigin); });
     var finished = rows.every(function (x) { return x.state === 'installed'; });

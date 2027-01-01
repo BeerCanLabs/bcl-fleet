@@ -24,7 +24,7 @@ Docs are split by audience. **Product teams never see the IT docs.**
 3. **Tech lead signs in**, sees the products they lead, and records the repos. A product can have
    several; the first is its main repo ([github-repo-setup.md](github-repo-setup.md)).
 4. **Portal generates an install link** that opens GitHub's install flow for the fleet's agent apps on that repo.
-   An organization owner installs each app once. After that an admin of a repo adds it to the apps, unless the
+   An organization owner installs each app once, for selected repositories only. After that an admin of a repo adds it to the apps, unless the
    organization turned that off; see "A new repo does not need an organization owner" in [it/README.md](it/README.md). The portal
    shows one link and one status per app, or does it with one GitHub authorization ([github-repo-setup.md](github-repo-setup.md)).
 5. **Portal validates access** and shows a **green check per agent identity**. For each app it checks that the app's

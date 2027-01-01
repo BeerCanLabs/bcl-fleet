@@ -365,6 +365,9 @@ export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSet
 
 export const listOf = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
+/** An agent's name, as the results of a sign-in have it. */
+export const appName = (role: string): string => (role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1));
+
 /** What is known of the apps where the factory does not show them to this person. */
 export interface KnownApps { links?: Record<string, string>; results?: ReadonlyArray<{ name: string; result: string }> }
 
@@ -374,7 +377,7 @@ export interface KnownApps { links?: Record<string, string>; results?: ReadonlyA
  */
 export async function appsOnRepo(inspector: InstallationInspector, repo: string, known: KnownApps = {}, github = githubWebOrigin()): Promise<AppOnRepo[]> {
   return Promise.all(FLEET_ROLES.map(async (role): Promise<AppOnRepo> => {
-    const name = role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1);
+    const name = appName(role);
     try {
       if ((await inspector.installation(role as FleetIdentity, repo)).installed) return { name, state: 'on' };
       const app = await inspector.appOn?.(role as FleetIdentity, repo.split('/')[0]!);

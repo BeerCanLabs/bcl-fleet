@@ -61,6 +61,7 @@ test('the GitHub Apps: only a person creates and installs them, and each one tha
   assert.match(create.click!, /for Rev and Thanos/);
   const install = at(fleet({ apps: rows('installed', { cody: { state: 'not-installed', installUrl: 'https://github.com/apps/x/installations/new' }, rev: { state: 'not-installed' } }) }), 'install-github-apps');
   assert.deepEqual([install.state, install.link], ['next', 'https://github.com/apps/x/installations/new']);
+  assert.match(install.click!, /^Choose acme\. Choose "Only select repositories" and pick the repos the fleet works on, never "All repositories"\. Then press Install\./);
   assert.match(install.click!, /This is Cody's app\. Then do the same for Rev/);
   const short = at(fleet({ apps: rows('installed', { flow: { state: 'missing-permissions', detail: 'Add Issues.' } }) }), 'install-github-apps');
   assert.deepEqual([short.state, short.click], ['next', 'Add Issues.']);
@@ -150,6 +151,25 @@ test('the GitHub sign-in of product teams: last, left out where the factory has 
   assert.equal(at(sign({ canAllow: true }, { approval: approval({ state: 'none' }) }), 'approve-setup').state, 'next');
 });
 
+test('apps that may use every repo: an open step for a GitHub owner, the last one, that holds up no other', () => {
+  assert.equal(fleet({ apps: rows('installed', { rev: { selection: 'selected' } }) }).some((s) => s.id === 'limit-github-apps'), false);
+  const wide = { apps: rows('installed', { flow: { selection: 'all', settingsUrl: 'https://github.com/organizations/acme/settings/installations/7' }, rev: { selection: 'all', settingsUrl: 'https://github.com/organizations/acme/settings/installations/8' } }) };
+  const steps = fleet(wide);
+  const s = steps.at(-1)!;
+  assert.deepEqual([s.id, s.state, s.who, s.ai, s.link], ['limit-github-apps', 'next', 'GitHub owner', 'person only', 'https://github.com/organizations/acme/settings/installations/7']);
+  assert.match(s.title, /Flo and Rev may use all repositories of acme/);
+  assert.match(s.click!, /Choose "Only select repositories".*\nThen the same for Rev: https:\/\/github\.com\/organizations\/acme\/settings\/installations\/8/);
+  assert.equal(at(steps, 'install-github-apps').state, 'done');
+  const more = fleet({ ...wide, readiness: [...READY, { id: 'github-sign-in', label: '', state: 'not-ready', detail: '', canAllow: true }] });
+  assert.deepEqual([at(more, 'github-sign-in').state, more.at(-1)!.state], ['next', 'later']);
+});
+
+test('letting the portal wake Flo is a step: the call when it can be set, else why not', () => {
+  const wake = (more: object) => at(fleet({ readiness: [...READY, { id: 'flow-hook', label: '', state: 'not-ready', detail: 'Not ready.', ...more }] }), 'let-portal-wake-flo');
+  assert.deepEqual([wake({ canAllow: true }).state, wake({ canAllow: true }).ai, wake({ canAllow: true }).call], ['next', 'when told', { method: 'POST', path: '/portal-api/flow-hook', body: { toldByPerson: '<what the person told you to approve, in their words>' } }]);
+  assert.deepEqual([wake({}).state, wake({}).why, wake({ state: 'ready' }).state, wake({ state: 'not-checked' }).state], ['blocked', 'Not ready.', 'done', 'blocked']);
+});
+
 test('approval: not given, paused, a product without a team, an old factory', () => {
   const of = (v: Partial<SetupApprovalView>) => at(fleet({ approval: approval(v) }), 'approve-setup');
   assert.deepEqual([of({ state: 'none' }).state, of({ state: 'none' }).call], ['next', { method: 'PUT', path: '/portal-api/setup-approval', body: { perDay: 20, toldByPerson: '<what the person told you to approve, in their words>' } }]);
@@ -188,6 +208,23 @@ test('a product: connected, then PRD, map and go, one after the other', () => {
   const go = at(product({ maps: [map({ approved: true }), map({ mapId: 'epic-2' })] }), 'tell-flo-to-go');
   assert.deepEqual([go.state, go.call!.path], ['next', '/api/products/widget-shop/maps/epic-1/go']);
   assert.deepEqual(Object.values(states(product({ maps: [map({ approved: true, go: true })] }))), Array(6).fill('done'));
+});
+
+test('a new product that Flo did not finish setting up: start her again with her reason, and nothing is told to go before', () => {
+  const made = { ...shop.product, kind: 'new' };
+  const maps = [map({ approved: true })];
+  const failed = product({ product: made, maps, setup: { state: 'failed', why: 'No board was created.' } });
+  const s = at(failed, 'add-agents');
+  assert.deepEqual([at(failed, 'connect-github').state, s.state, s.who, s.ai, s.call, at(failed, 'tell-flo-to-go').state], ['done', 'next', 'product team', 'may', { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } }, 'later']);
+  assert.match(s.click!, /No board was created\./);
+  const busy = product({ product: made, maps, setup: { state: 'working', why: 'Flo is setting it up.' }, github: { ...shop.github, floWorking: true } });
+  assert.deepEqual([at(busy, 'add-agents').state, at(busy, 'tell-flo-to-go').state], ['working', 'later']);
+  assert.match(at(product({ product: made, setup: { state: 'held', why: 'Flo has no budget left.' } }), 'add-agents').why!, /no budget left/);
+  assert.match(at(product({ product: made, setup: { state: 'failed', why: 'No board.' }, mayNotStart: 'Only a fleet admin may.' }), 'add-agents').why!, /No board\. To start her again: Only a fleet admin may\./);
+  // Before there is a repo: her reason is said where the repo is created, and a name that is taken is a question.
+  const none = { product: { ...made, repos: [] }, github: { ...shop.github, repos: [], create: { repo: 'acme/shop', visibility: 'private' } }, setup: { state: 'failed' as const, why: 'GitHub refused.' } };
+  assert.match(at(product(none as Partial<ProductFacts>), 'connect-github').click!, /^Flo did not create it: GitHub refused\. Press "Let Flo create it"/);
+  assert.equal(at(product({ ...none, question: { kind: 'exists', repo: 'acme/shop' } } as Partial<ProductFacts>), 'connect-github').call!.body.action, 'rename');
 });
 
 test('Flo is told to go only when the agents are on the repo', () => {

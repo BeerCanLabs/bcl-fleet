@@ -23,7 +23,7 @@ curl -s -X POST "$P/api/ai/token" -H 'content-type: application/json' -d '{"devi
 
 While the person has not decided, the answer is HTTP 400 with `error` `authorization_pending`. On `slow_down`, wait longer.
 `access_denied` means the person said no: stop. `expired_token`: start again, if the person still wants it. Then you get
-`access_token`, `person` and `ends_at`. Send the token with every call, and write it into no file, log or chat:
+`access_token`, `person` and `ends_at`. Send the token with every call, and write it into no log or chat:
 
 ```
 X-Portal-Agent-Token: <access_token>
@@ -32,6 +32,19 @@ X-Portal-Agent-Token: <access_token>
 (`Authorization: Bearer` works too, but a factory in front of the portal removes it.) You can do what the person can do, for at
 most 8 hours. The person can end it at any time. On 401 `ai_access_ended`, ask them before you sign in again. When you are
 done, end it: `POST /api/ai/end` with `{}`.
+
+Keep the token in the memory of one program or one shell. In a shell, take it from the answer into a variable without printing it,
+and give it to `curl` on its standard input, because other people on the computer can read a command line:
+
+```sh
+A=$(printf '{"device_code":"%s"}' "$D" | curl -s -X POST "$P/api/ai/token" -H 'content-type: application/json' -d @-)
+T=$(printf '%s' "$A" | jq -r '.access_token // empty'); printf '%s' "$A" | jq '{error, person, ends_at}'
+printf 'header = "X-Portal-Agent-Token: %s"\n' "$T" | curl -s -K - "$P/api/setup/status"
+```
+
+If each of your commands gets a new shell, a variable is gone with it. Then use a file in memory, never on a disk, that only you
+can read: on Linux `(umask 077; mktemp /dev/shm/portal.XXXXXX)`. Write the `header = ...` line into it, call with `curl -s -K <that
+file>`, and delete it when you end your access. Without such a place, do all of it in one program.
 
 ## 2. Ask what is left
 
@@ -45,7 +58,7 @@ Each answers `{"steps": [...]}` in order. Ask again after every step; do not kee
 | `state` | `done`. `next`: do this one. `later`: another one comes first. `working`: an agent is at it, so wait `waitSeconds` and ask again; `why` says what is going on. `blocked`: `why` says what has to change, and who changes it. |
 | `who` | Who does it. If that is not your person, tell them whom to ask. |
 | `call` | The exact call: `method`, `path` and `body`. Fill in each value that looks like `<this>` first. |
-| `link`, `click` | For a person: what to open and what to click there. |
+| `link`, `click` | For a person: what to open and what to click there. With a `call` as well, `click` may say what is wrong. |
 | `ai` | What you may do; see below. |
 
 ## 3. What you may do
@@ -63,11 +76,14 @@ answer, look at what is there before you send it again.
 
 ## 4. A product, from nothing
 
-1. `POST /portal-api/products`. A new product: `{"name":"Widget Shop","kind":"new","productId":"widget-shop","techLead":"user:pat"}`.
-   One with repos: `{"name":"Widget Shop","kind":"existing","repos":["owner/name"],"techLead":"user:pat"}`. The person is its
-   first team member. `product.productId` in the answer is its id.
+1. `POST /portal-api/products`. A new product: `{"name":"Widget Shop","kind":"new","productId":"widget-shop","techLead":"<person>"}`.
+   One with repos: `{"name":"Widget Shop","kind":"existing","repos":["owner/name"],"techLead":"<person>"}`. `<person>` is how the tech
+   lead signs in, exactly: for your own person it is `person` in the token answer, such as `user:pat.lee`. Anyone else must have
+   signed in to the portal once. The person is its first team member. `product.productId` in the answer is its id.
 2. Follow what is left. Connecting GitHub takes the person's clicks: for an existing repo, one of its admins adds Flo by a
-   link, then the person signs in to GitHub once. The portal adds the other agents from that sign-in.
+   link, then the person signs in to GitHub once. The portal adds the other agents from that sign-in. That sign-in is all:
+   no one-time code is needed when `repoQuestion` has `signIn`. When Flo did not finish setting a product up, a step gives her reason and
+   the call that starts her again.
 3. Send the PRD: `POST /portal-api/products/<id>/prd` with `{"prd":"<text>"}`. Or talk to Flo:
    `/portal-api/products/<id>/chat`. Archie then draws a map, which takes some minutes: `approve-map` is `working` until it is there.
 4. Read the map: `GET /api/products/<id>/maps`, then `GET /api/products/<id>/maps/<map>`. Show it to the person, with its `url`.

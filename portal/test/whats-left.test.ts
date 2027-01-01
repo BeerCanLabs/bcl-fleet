@@ -63,7 +63,7 @@ test('fleet setup: a fleet admin gets the list, guided setup shows the same one,
   const r = await w.call(w.ada, 'GET', '/api/setup/status');
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(Object.keys(r.json), ['steps']);
-  assert.deepEqual(r.json.steps.map((s: any) => s.id), ['install-fleet', 'create-github-apps', 'install-github-apps', 'choose-models', 'connect-cloud', 'choose-defaults', 'approve-setup']);
+  assert.deepEqual(r.json.steps.map((s: any) => s.id), ['install-fleet', 'create-github-apps', 'install-github-apps', 'choose-models', 'connect-cloud', 'choose-defaults', 'approve-setup', 'let-portal-wake-flo']);
   for (const s of r.json.steps) {
     assert.ok(s.call || (s.link && s.click), s.id);
     assert.equal(Boolean(s.why), s.state === 'blocked', `${s.id} ${s.state}`);
@@ -199,7 +199,8 @@ test('the cloud account with a keymaster: reference: what is missing, by its fie
 
   s = await now();
   assert.deepEqual([s.state, s.who], ['blocked', 'fleet admin']);
-  assert.match(s.why, /the portal can't try it, and no run has reported that it worked\. A fleet admin asks Thanos on the factory to create the environment test of fleet-test-product\..* costs money/);
+  assert.match(s.why, /the portal can't try it, and no run has reported that it worked\. A fleet admin opens "Talk to an agent" on the factory, chooses Thanos and writes: "Create the environment test of fleet-test-product\.".* costs money/);
+  assert.deepEqual([s.link, /^Write to Thanos there: "Create the environment test of fleet-test-product\."/.test(s.click)], [`${w.f.url}/?view=workbench&agent=acme-thanos`, true], s.click);
   assert.doesNotMatch(s.why, /did not deliver|refused|Not reachable/);
 
   const infra: InfraRecord = { product: T, environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: '', status: 'applying' };
@@ -270,4 +271,28 @@ test('the cloud account with a keymaster: reference: what is missing, by its fie
   assert.equal((await readEnvironment(w.stateDir, T))!.credentialChangedAt, env.credentialChangedAt);
   await writeInfra(w.stateDir, { ...infra, status: 'ready', appliedAt: new Date(Date.now() + 1_000).toISOString() });
   assert.equal((await now()).state, 'done');
+});
+
+test('the fleet\'s test product that Flo did not finish: start her again, even when the cloud account is fine, and it is running meanwhile', async (t) => {
+  const w = await world(t);
+  const T = 'fleet-test-product';
+  await w.registry.register({ name: 'Fleet test product', repos: [], kind: 'new', techLead: ADA, pm: ADA, owner: ADA, productId: T, fleetTest: true }, 5);
+  await w.registry.claimRepo(T, 'acme/fleet-test-product');
+  await writeEnvironment(w.stateDir, { product: T, cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'keymaster:thanos/aws-role', allowedFrom: ['203.0.113.7'] } as never);
+  await writeInfra(w.stateDir, { product: T, environment: 'test', cloud: 'aws', stack: 'database-website', resources: [], appliedAt: new Date().toISOString(), status: 'ready' });
+  await w.call(w.ada, 'PUT', '/portal-api/fleet-settings', { thanos: { deploys: 'yes' } });
+  const now = async () => step(await w.call({ ...w.ada, 'cache-control': 'no-cache' }, 'GET', '/api/setup/status'), 'connect-cloud');
+  assert.equal((await now()).state, 'done', 'nothing is known against it');
+  const run = { runId: '', startedBy: ADA, progress: 'Flo stopped.' };
+  await w.registry.recordFlowRun(T, { ...run, state: 'failed', failure: 'No board was created.' });
+  let s = await now();
+  assert.notEqual(s.state, 'done');
+  assert.deepEqual([s.call.method, s.call.path], ['POST', '/portal-api/fleet-test-product']);
+  assert.match(s.click, /No board was created\./);
+  await w.registry.recordFlowRun(T, { ...run, state: 'running' });
+  s = await now();
+  assert.deepEqual([s.state, s.why, s.waitSeconds], ['working', 'Flo is setting up Fleet test product now.', 60]);
+  await w.registry.recordNewProductSetup(T, { board: 'acme/projects/1', boardUrl: 'https://github.com/orgs/acme/projects/1', sdlcCommit: 'a'.repeat(40) });
+  await w.registry.recordFlowRun(T, { ...run, state: 'failed', failure: 'A later run about something else.' });
+  assert.equal((await now()).state, 'done', 'once it is set up, a later run does not count');
 });

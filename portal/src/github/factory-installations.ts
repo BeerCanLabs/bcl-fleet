@@ -19,7 +19,10 @@ const COMPANY_SLUG = /^[a-z0-9][a-z0-9-]{0,40}$/;
 export const FLEET_ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'] as const;
 
 /** Thrown when the factory's answer does not let the check say whether the app is installed. */
-export class UnconfirmedInstallation extends Error {}
+export class UnconfirmedInstallation extends Error {
+  /** The factory shows an agent's GitHub App to its admins only, and this person is none. That is no fault. */
+  adminOnly?: true;
+}
 
 export interface FactoryGitHubAppsOptions {
   factoryUrl: string;
@@ -149,7 +152,8 @@ function agentListed(list: Answer | null, id: string): boolean {
 function ownersOf(read: AppRead): Record<string, unknown>[] {
   const a = read.answer;
   if (!a) throw new UnconfirmedInstallation('the factory could not be reached');
-  if (a.status === 401 || a.status === 403) throw new UnconfirmedInstallation(`the factory refused to show ${read.agentId}'s GitHub App (HTTP ${a.status})`);
+  if (a.status === 403) throw Object.assign(new UnconfirmedInstallation(`the factory refused to show ${read.agentId}'s GitHub App (HTTP 403)`), { adminOnly: true as const });
+  if (a.status === 401) throw new UnconfirmedInstallation(`the factory refused to show ${read.agentId}'s GitHub App (HTTP ${a.status})`);
   if (a.status === 404) {
     if (read.guessed) throw new UnconfirmedInstallation(`the factory has no agent ${read.agentId}`);
     return [];

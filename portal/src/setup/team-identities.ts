@@ -31,9 +31,10 @@ export function unknownTeamIds(input: TeamIdsInput, known: Set<string>, seeded: 
   return out;
 }
 
-export function unknownTeamIdsMessage(ids: string[]): string {
+/** `you`: how the person who asks signs in, which is often the id that was meant. */
+export function unknownTeamIdsMessage(ids: string[], you?: string): string {
   const list = ids.map((id) => `"${id}"`).join(', ');
   return `${ids.length === 1 ? 'Team member' : 'Team members'} ${list} ${ids.length === 1 ? 'is not a factory identity' : 'are not factory identities'} the portal knows. `
-    + 'List each team member by their factory identity (for example user:dale.sackrider). '
+    + `List each team member by their factory identity${you ? `. Yours is "${you}". ` : ' (for example user:pat.lee). '}`
     + 'A person who is not known yet needs to sign in to the portal once.';
 }

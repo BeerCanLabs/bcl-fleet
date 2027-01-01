@@ -18,7 +18,8 @@ import { jurorsItem, jurorsNotChecked, type JurorsItem } from './juror-models.ts
 import { orgAccessLabel, orgAccessNotChecked, type ReadinessItem } from './guided.ts';
 import { readSideBySide, SIDE_BY_SIDE_ROLES } from '../../../access/side-by-side.ts';
 import { hasWorkspaces, readWorkspace } from '../../../access/workspace-policy.ts';
-import { permissionHelp, type PermissionHelp } from './app-permissions.ts';
+import { appPages, ONLY_SELECTED, permissionHelp, type PermissionHelp } from './app-permissions.ts';
+import { listOf as named } from './github-repo-setup.ts';
 import { agentWorkDetail, AGENT_WORK_LABEL, chatNotYetText } from '../../../access/factory-limits.ts';
 import { actionGaps, actionGapText, actionGrantsPath, WHO_APPROVES_ACTIONS } from '../../../access/action-grants.ts';
 import { companyFromHost } from '../../../fleet/company.ts';
@@ -133,6 +134,10 @@ export interface FleetAppRow {
   app?: string;
   /** What to change on the app, with links to GitHub. */
   permission?: PermissionHelp;
+  /** Which repos of the organization it may use. Left out when the factory does not say. */
+  selection?: 'all' | 'selected';
+  /** GitHub's page of the installation, where an owner changes that. */
+  settingsUrl?: string;
 }
 
 function appRow(r: AppRead, org: string, github: string): FleetAppRow {
@@ -158,10 +163,13 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const known = granted.filter((x): x is Record<string, string> => x !== undefined);
   const missing = missingAcross(r.role, known);
   const owner = installed[0]!;
+  const all = installed.find((o) => o.repositorySelection === 'all');
+  const settings = appPages(all ?? owner, org, github)?.accept;
+  const reach = { ...(all ? { selection: 'all' as const } : installed.every((o) => o.repositorySelection === 'selected') ? { selection: 'selected' as const } : {}), ...(settings ? { settingsUrl: settings } : {}) };
   const help = (h: PermissionHelp | null) => (h ? { permission: h } : {});
-  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
+  if (missing.length) return { ...base, state: 'missing-permissions', detail: `Its GitHub App is installed on ${org} but lacks ${missing.join(', ')}. ${HOW_TO_ADD_PERMISSIONS}.`, ...withLink, ...reach, ...help(permissionHelp('add', r.name, owner, org, missing, github)) };
   if (known.length !== granted.length) return unknown(`Its GitHub App is installed on ${org}, but the factory did not report its permissions.`);
-  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.`, ...withLink };
+  return { ...base, state: 'installed', detail: `Installed on ${org} with its minimum permissions.${all ? ` It may use all repositories of ${org}; an owner limits it to the fleet's.` : ''}`, ...withLink, ...reach };
 }
 
 export class FactoryReadiness {
@@ -428,7 +436,7 @@ export class FactoryReadiness {
    */
   private orgAccess(reads: AppRead[], org: string): ReadinessItem {
     const want = org.toLowerCase();
-    type Res = { name: string; id: string; result: 'reaches' | 'elsewhere' | 'no-app' | 'unknown'; reason: string };
+    type Res = { name: string; id: string; result: 'reaches' | 'elsewhere' | 'no-app' | 'unknown'; reason: string; selection?: 'all' | 'selected' };
     const results: Res[] = reads.map((r): Res => {
       const base = { name: r.name, id: r.id };
       if (r.ambiguous) return { ...base, result: 'unknown', reason: `the factory lists more than one agent that could be ${r.name} (${r.ambiguous.join(', ')})` };
@@ -450,9 +458,12 @@ export class FactoryReadiness {
           if (orgs.length !== live.length) return { ...base, result: 'unknown', reason: 'the factory did not name every organization its GitHub App is installed on' };
           return { ...base, result: 'elsewhere', reason: `its GitHub App is installed on ${[...new Set(orgs)].join(', ')}, not on ${org}` };
         }
-        // Installed on the organization is enough, on all repos or selected ones: by design each app covers only the repos
-        // a product team enables for it during product onboarding, never the whole organization by default.
-        if (here.some((o) => o.installed === true && typeof o.error !== 'string')) return { ...base, result: 'reaches', reason: '' };
+        // Installed is enough to reach it. An app that may use every repo is said, and stops nothing: a fleet works that way.
+        const on = here.filter((o) => o.installed === true && typeof o.error !== 'string');
+        if (on.length) {
+          const selection = on.some((o) => o.repositorySelection === 'all') ? 'all' as const : on.every((o) => o.repositorySelection === 'selected') ? 'selected' as const : undefined;
+          return { ...base, result: 'reaches', reason: '', ...(selection ? { selection } : {}) };
+        }
         if (here.every((o) => o.installed === false && (o.error === 'not_installed' || o.error === 'github_app_missing' || o.error === undefined))) {
           return { ...base, result: 'no-app', reason: `its GitHub App is not installed on ${org} yet` };
         }
@@ -467,8 +478,12 @@ export class FactoryReadiness {
     });
     const label = orgAccessLabel(org);
     const item = (state: ReadinessItem['state'], detail: string): ReadinessItem => ({ id: 'github-org', label, state, detail, gap: GITHUB_APPS_GAP });
+    const among = (is: Res['selection']) => results.filter((r) => r.result === 'reaches' && r.selection === is).map((r) => r.name);
+    const [every, unsaid] = [among('all'), among(undefined)];
+    const wide = `${every.length ? ` Warning: ${named(every)} may use all repositories of ${org}. A GitHub owner limits ${every.length === 1 ? 'it' : 'them'}: ${ONLY_SELECTED}` : ''}`
+      + `${unsaid.length ? ` Not known: whether ${named(unsaid)} may use all repositories or only chosen ones, because the factory does not say. A GitHub owner can look in the organization's settings, under GitHub Apps.` : ''}`;
     if (results.every((r) => r.result === 'reaches')) {
-      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on ${org}. Each product team enables its own repos for them during product onboarding.`);
+      return item('ready', `Ready: all six fleet agents' GitHub Apps are installed on ${org}. Each product team enables its own repos for them during product onboarding.${wide}`);
     }
     if (results.every((r) => r.result === 'no-app')) {
       return item('not-checked', `Not checked yet: I'll check that the fleet can reach ${org} once its GitHub Apps are installed.`);
@@ -478,7 +493,7 @@ export class FactoryReadiness {
     const failed = bad.some((r) => r.result === 'elsewhere');
     const text = groupedText(bad.map((r) => ({ name: r.name, id: r.id, word: '', reason: r.reason })));
     return item(failed ? 'not-ready' : 'not-checked',
-      `${failed ? 'Not ready' : 'Not checked'}: ${text}.${reach.length ? ` ${reach.map((r) => r.name).join(', ')} ${reach.length === 1 ? 'reaches' : 'reach'} ${org}.` : ''}`);
+      `${failed ? 'Not ready' : 'Not checked'}: ${text}.${reach.length ? ` ${reach.map((r) => r.name).join(', ')} ${reach.length === 1 ? 'reaches' : 'reach'} ${org}.` : ''}${wide}`);
   }
 
   private appsNotChecked(configuredApps: string, why: string): ReadinessItem {

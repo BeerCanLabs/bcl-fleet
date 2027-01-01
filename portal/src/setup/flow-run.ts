@@ -2,6 +2,7 @@
 // signed-in person's authorization. It never creates repos or boards itself, and it stores no secret.
 
 import { randomUUID } from 'node:crypto';
+import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../../access/interface.ts';
 import type { FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
 import type { NewProductDefaults } from './new-product.ts';
@@ -36,6 +37,19 @@ export function isOnboarded(p: Product): boolean {
 /** Whether a start sets up a brand-new product. Once it is set up, or when it is about a repo that was added, it is started like an existing one. */
 export function toOnboard(p: Product, prove = false): boolean {
   return p.kind === 'new' && !(p.repos.length && (isOnboarded(p) || (prove && p.reposToProve?.length)));
+}
+
+/**
+ * How Flo's setup of a brand-new product goes that is not set up yet, or null when nothing is known against it. Her last
+ * run may have ended without a board or sdlc.yaml although the repo is there. `held`: nothing comes of it by itself.
+ */
+export function onboardingOf(p: Product): { state: 'working' | 'held' | 'failed'; why: string } | null {
+  const r = p.flowRun;
+  if (!r || !toOnboard(p)) return null;
+  if (isHeldUp(r)) return { state: 'held', why: heldUpText(r, 'Flo') };
+  if (isUnfinished(r.state) || r.state === 'unknown') return { state: 'working', why: `Flo is setting up ${p.name} now.` };
+  if (r.state !== 'failed' && r.state !== 'lost') return null;
+  return { state: 'failed', why: r.failure || r.progress || 'Flo did not finish.' };
 }
 
 export interface MapHandoffInput {

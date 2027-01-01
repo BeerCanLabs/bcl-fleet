@@ -396,6 +396,13 @@ cases('a Flo who only says that it is proven, or that she used the repo, is not 
     const { product, repoQuestion } = await w.look();
     assert.deepEqual([product.repos, product.board, product.repoOwnership, repoQuestion.kind], [[], undefined, undefined, 'not-proven']);
   }
+  // Once the repo is the product's, no code can be asked for any more, so none is spoken of.
+  await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
+  await w.say('pat', { action: 'retry' });
+  const { flowRun } = await w.look();
+  assert.deepEqual([flowRun.state, (await w.say('pat', { action: 'code' })).status], ['failed', 409]);
+  assert.match(flowRun.failure, /nothing in it was changed\. Start Flo again; each step is safe to repeat\.$/);
+  assert.equal((await w.say('pat', { action: 'retry' })).status, 200);
 });
 
 cases('another repo name changes the repo everywhere and the product nowhere', ANY, async (w) => {

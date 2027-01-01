@@ -35,12 +35,14 @@ Both answer `{"steps": [...]}`, in the order to do them:
 |---|---|
 | `install-fleet` | The factory lists all six agents, what they may do is approved, and they can run. |
 | `create-github-apps` | Each agent has its GitHub App. A person clicks. |
-| `install-github-apps` | Each app is installed on the organization with the permissions it needs. A GitHub owner clicks. |
+| `install-github-apps` | Each app is installed on the organization with the permissions it needs. A GitHub owner clicks, and chooses "Only select repositories" with the repos the fleet works on, never "All repositories". GitHub wants at least one repo. |
 | `choose-models` | The fleet has a budget and each agent has a model. The call is for the budget first, when an agent waits for one. `blocked` while the factory offers no model to choose. |
 | `connect-cloud` | Thanos can use the cloud account of the fleet's test product. See below. |
 | `choose-defaults` | The fleet configuration misses nothing: company, GitHub organization, cloud and region. |
 | `approve-setup` | A fleet admin approved once that each product gets its own team ([factory-teams.md](factory-teams.md)), and it is not paused. |
-| `github-sign-in` | The factory lets product teams set up repos with one GitHub sign-in ([github-repo-setup.md](github-repo-setup.md), "Once for the factory"). First the call, then a person at GitHub. The fleet works without it, so it is last and holds up nothing. Left out where the factory does not offer it. |
+| `let-portal-wake-flo` | The portal may wake Flo when work stands still ([flow-handoff.md](flow-handoff.md), "Lost wakes"). Saving a product by someone who may do this sets it too. `blocked` when her webhook is not there yet: `factory fleet upgrade` sets it. |
+| `github-sign-in` | The factory lets product teams set up repos with one GitHub sign-in ([github-repo-setup.md](github-repo-setup.md), "Once for the factory"). First the call, then a person at GitHub. The fleet works without it, so it comes late and holds up nothing. Left out where the factory does not offer it. |
+| `limit-github-apps` | On the list only while an app may use **all** repositories of the organization. A GitHub owner limits it, with the link to each installation. The fleet works meanwhile, so it is the last step and holds up nothing. When the factory does not say which repos an app may use, the readiness list says that it is not known. |
 
 The GitHub organization is one of the defaults, and the apps are created on it. So on a new fleet `choose-defaults` can be
 next before `create-github-apps`.
@@ -51,12 +53,19 @@ next before `create-github-apps`.
 kept), what that record still misses, by the field of the call (`allowedFrom`, or `domain` and `hostedZone`), and whether Thanos may
 create and deploy. All of them are a fleet admin's calls; whoever runs the cloud account knows the account and the credential.
 
+Flo sets the test product up, with a repo, a board and `sdlc.yaml`. When she did not finish, the step is open with her reason and the
+call that starts her again, also when the cloud account is fine. While she is at it, the environment can be recorded already; then the step is
+`working` until she is done.
+
 Then the credential counts:
 
 - **`keymaster:` reference.** The factory gives it only to Thanos's own runs, so the portal can't try it, and says so. The step is
   done when Thanos has reported that he created the infrastructure of that environment. It is `working` while he reports that he is
-  at it. It is `blocked` when that failed, with his reason, and when no run has reported yet: then a fleet admin asks Thanos on
-  the factory to create the environment, which costs money in the cloud account. A deploy doesn't count, because the product's
+  at it. It is `blocked` when that failed, with his reason, and when no run has reported yet: then a fleet admin asks Thanos to
+  create the environment, which costs money in the cloud account. The step's `link` opens "Talk to an agent" on the factory with Thanos
+  chosen, and `click` has the sentence to send. There is no call of the portal for it: it is the factory's own
+  `POST /api/v1/agents/<company>-thanos/wake` with `{"input":{"message":"..."}}` and the person's own sign-in there, which an AI with only the
+  portal's token does not have. A deploy doesn't count, because the product's
   CI/CD job makes those with an identity of its own. After another account or credential is recorded, only a try that began later counts.
   When he could not use the credential and nothing was ever created, send the corrected account, region or credential with the
   same call. When some of it may exist, only the credential can change; for anything else Thanos destroys it first. A try that has not
@@ -99,7 +108,7 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 |---|---|
 | `register-product` | The product is there. |
 | `connect-github` | Each repo is connected to the product. |
-| `add-agents` | All six agents are on each repo. It names each repo where one is missing. |
+| `add-agents` | All six agents are on each repo, and Flo finished setting a new product up. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`; `working` while she runs. |
 | `send-prd` | A PRD or a chat reached Archie, or a map is there. |
 | `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |
@@ -108,6 +117,12 @@ For an existing repo, one of its admins first adds Flo by a link, then the perso
 the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
 ([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
 is why an open `add-agents` is for a person only.
+
+If Flo's run ended before she reported the repo that the sign-in created, `connect-github` has that same call instead.
+
+In the answers about a product, `repoQuestion` is what Flo still asks about its repo. With `signIn` in it, one GitHub sign-in on that page answers
+it; without, it takes a one-time code. `skillsUnread` on a run means that the factory did not say which version of its skills the
+agent has. The run goes on, and nobody has to do anything. Only when its answer can't be read does the portal say that old skills may be why.
 
 Only the product's team can do these. A fleet admin who is not on the team sees the list too; what would be next is then
 `blocked`, and `why` names who is on the team.
