@@ -1,6 +1,7 @@
 // Every page of the portal under a base path: each link, form, source and address its scripts call starts with it
 // (docs/portal-sign-in.md, "The Portal as a factory add-on service"). The test takes the pages from the portal's own list of
 // addresses and follows each link it finds, so a page or a panel that is new is looked at too.
+import { Script } from 'node:vm';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -92,6 +93,11 @@ function talked(w: World): void {
 }
 const example = () => JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/epic-40-engagement-loop.json', import.meta.url), 'utf8'));
 
+/** The scripts in a page that a browser cannot read. One wrong quote stops all of a script, and the page then waits for good. */
+const brokenScripts = (page: string) => [...page.matchAll(/<script(?![^>]*\b(?:src|type="application\/json"))[^>]*>([\s\S]*?)<\/script>/g)].flatMap((m) => {
+  try { new Script(m[1]!); return []; } catch (e) { return [`${(e as Error).message}: ${String((e as Error).stack).split('\n').slice(1, 2).join('').trim().slice(0, 160)}`]; }
+});
+
 /** Opens these pages and every one they link to, and looks at all their addresses. */
 async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>): Promise<Map<string, string>> {
   const pages = new Map<string, string>(), asked = new Set<string>(), wrong: string[] = [];
@@ -110,6 +116,7 @@ async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>): Prom
     if (!/html|javascript/.test(got.type)) continue;
     pages.set(to, got.text);
     wrong.push(...outside(got.text).map((a) => `${a} on ${to}`));
+    wrong.push(...brokenScripts(got.text).map((why) => `a script on ${to} does not run: ${why}`));
     for (const f of forms(got.text)) {
       if (!f.action.startsWith(BASE + '/') || !matchRoute(f.method, f.action.slice(BASE.length).split(/[?#]/)[0]!.split('/').filter(Boolean))) wrong.push(`the form ${f.method} ${f.action} on ${to}`);
     }
