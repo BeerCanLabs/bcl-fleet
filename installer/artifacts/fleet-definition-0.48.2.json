@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.48.2",
-  "bclFleetCommit": "0fbfaf1be8a12534520d57072661f721103b87f6",
+  "bclFleetCommit": "3730a6f759147f86d216869483c7188f037bb1f5",
   "roles": [
     {
       "role": "flow",
@@ -320,7 +320,7 @@
       "skills": [
         {
           "id": "intent-map",
-          "version": "3.20261231.5144803"
+          "version": "3.20261231.5144804"
         },
         {
           "id": "plan-ops",

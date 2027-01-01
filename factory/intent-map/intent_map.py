@@ -24,8 +24,21 @@ from render.svg import render_svg  # noqa: E402
 REFERENCES = sorted(p.stem for p in (HERE / "references").glob("*.md"))
 # The factory cuts a tool's answer at 20,000 characters without saying so.
 MAX_RESULT = 19_500
-# What an agent reads before it writes a map. visual-spec is for the renderer, and the portal draws the map.
-TO_READ = ["SKILL.md", "data-contract", "breakdown-rules", "classification", "lanes-phases-initiatives", "cold-read"]
+# What an agent reads before it writes a map. visual-spec is for the renderer, and a cold read needs another reader.
+TO_READ = ["SKILL.md", "data-contract", "breakdown-rules", "classification", "lanes-phases-initiatives"]
+START = """# Start here
+
+Your steps are few. Read all parts in one step, write the whole map, validate it once, correct every error together, then answer.
+Most maps that fail do so for these:
+- `"approval": {"required": true, "state": "proposed"}` is in every new epic map.
+- `phases` has one entry, with `phase` and `working`, for every phase number that a demo has.
+- `edges` has an entry for every demo that needs another one. A demo is at least one phase after each demo it needs.
+- Every demo has all the fields of the demos below.
+- The epic's title starts with a verb, is in sentence case, has at most 7 words and 50 characters, and lists nothing.
+
+A complete map that is valid. Take its form, not its content, and leave out what your map does not need:
+
+"""
 
 
 def _pieces(text: str, most: int) -> list[str]:
@@ -42,19 +55,27 @@ def _pieces(text: str, most: int) -> list[str]:
     return [*out, text]
 
 
+def _example() -> dict:
+    """The skill's own complete example, as it is before anyone approved it."""
+    data = json.loads((HERE / "examples" / "complete-handoff.json").read_text(encoding="utf-8"))
+    data.pop("cold_read", None)
+    return {**data, "version": 1, "approval": {"required": True, "state": "proposed"}}
+
+
 def _parts() -> list[str]:
-    """Everything in TO_READ, in order, in as few answers as fit."""
-    parts: list[str] = []
+    """The start and everything in TO_READ, in as few answers as fit. A short file goes where there is room."""
+    parts: list[str] = [START + json.dumps(_example(), ensure_ascii=False, separators=(",", ":"))]
     room = MAX_RESULT - 500  # for the line that heads each part
     for name in TO_READ:
         path = HERE / "SKILL.md" if name == "SKILL.md" else HERE / "references" / f"{name}.md"
         if not path.is_file():
             continue
         for piece in _pieces(f"# File: {name}\n\n" + path.read_text(encoding="utf-8"), room):
-            if parts and len(parts[-1]) + len(piece) + 2 <= room:
-                parts[-1] += "\n\n" + piece
-            else:
+            at = next((n for n, part in enumerate(parts) if len(part) + len(piece) + 2 <= room), None)
+            if at is None:
                 parts.append(piece)
+            else:
+                parts[at] += "\n\n" + piece
     return parts
 
 
