@@ -1,5 +1,5 @@
 id: review
-version: 0.9.16
+version: 0.9.17
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -8,8 +8,8 @@ needs:
   config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds, review.keep_threshold, review.max_retry_loops]
 tools:
   # What an agent calls. The pure steps of a round are plain code; Rev merges and counts with the tally skill.
-  review_run_round:      { inputs: { required: [repo, pr], optional: [config, config_version, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [posted, approved, kind, round, failed_attempts, kept, comment_url, already_reviewed, reason, why, not_green, wake_flow, next] } }
-  review_run_jurors:     { inputs: { required: [repo, pr], optional: [stage, previous_kept, voter_list, head_sha, config, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [round, parts, prior_send_backs, changed_files, previous_head_sha, changed_lines, seconds, reviews, ballots, not_green, why, comment, reason] } }
+  review_run_round:      { inputs: { required: [repo, pr], optional: [config, config_version, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [posted, approved, kind, round, failed_attempts, kept, merged_before, comment_url, already_reviewed, reason, why, not_green, wake_flow, next] } }
+  review_run_jurors:     { inputs: { required: [repo, pr], optional: [stage, previous_kept, voter_list, head_sha, config, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [round, parts, prior_send_backs, merged_before, changed_files, previous_head_sha, changed_lines, seconds, reviews, ballots, not_green, why, comment, reason] } }
   review_run_epic_round: { inputs: { required: [repo, epic], optional: [product_id, config, config_version, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started, posted], optional: [kind, round, failed_attempts, kept, open_questions, map, already_reviewed, recorded, record_reason, reason, why, comment_url, wake_flow, next] } }
   review_run_epic_jurors: { inputs: { required: [repo, epic], optional: [stage, map_text, previous_text, previous_map_text, previous_kept, voter_list, text_sha256, config, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started], optional: [round, parts, sections, prior_send_backs, changed_sections, seconds, reviews, ballots, why, reason] } }
   review_check_findings: { inputs: { required: [juror, round, reply], optional: [changed_files, changed_lines, previous_kept, epic_text, previous_text] }, outputs: { required: [ok, juror, findings, late_blockers] } }
@@ -113,6 +113,7 @@ rules:
   - after review_run_round or review_run_epic_round, wake Flo once with wake_agent and wake_flow of the answer as the message, unchanged. Do that also for already_reviewed when the wake came from her, for needs_split, and when the round answers ok false: then no review was held and nothing is on GitHub, so the work waits until she knows. For any other outcome with posted false wake her only when she handed you the pull request. When the wake is refused, say so in your answer
   - a pull request that changes nothing against its base gets no juror. review_run_round sends it back with one kept blocker that says what the story needs, and it counts as a failed attempt. review_run_jurors answers no_changes for it
   - on the pull request that only saves an intent map the team approved in the Product Portal, review_run_round counts everything below a blocker as a note and approves. The team decided what is in that map. Never send it back yourself, and never ask for a change of it
+  - merged_before in an answer names pull requests of the same story that are already merged. This one is a follow-up, for example a repair of a deploy. Judge only this change and its effect on the whole, and never call the story incomplete for what the earlier ones delivered. What is wrong in this change counts as always
   - a helper-ended wake for a round you already counted needs nothing; end the turn
   - run every round of an epic that is ready for review with review_run_epic_round and the product's id, and nothing else. epic_held means it reached the limit of failed attempts and waits for someone on the team to comment or to tell Flo to go; start nobody. needs_split means its text is too long for the jurors; tell Flo, who asks Archie to shorten or split it
   - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check: tell Flo, who has Cody run it again

@@ -20,6 +20,7 @@ from tests.fake_github import FakeGitHub
 from tests.test_attempts import DEV, PAGE, PR, REPO, REV, STRANGER, sha, verdict
 from tests.test_jurors import BEFORE, HEAD, repo
 from tests.test_jurors import run as vote_run
+from tests import test_jurors as jurors_test
 
 BUG = {"severity": "bug", "file": "src/a.py", "line": 5, "finding": "five is wrong"}
 COMMENTS, REVIEWS = f"/repos/{REPO}/issues/{PR}/comments", f"/repos/{REPO}/pulls/{PR}/reviews"
@@ -98,6 +99,16 @@ class RoundTest(unittest.TestCase):
         live = Live(repo())
         got, _ = run(live, juror([BUG], "drop"))
         self.assertEqual((got["outcome"], kinds(live)), ("approve", ["reviews", "comments"]))
+
+    def test_a_follow_up_says_so_in_the_report_and_a_bug_in_it_still_goes_back(self):
+        for findings, outcome in (([], "approve"), ([BUG], "send_back")):
+            live = Live(repo(**jurors_test.RoundTest().merged()))
+            got, factory = run(live, juror(findings))
+            self.assertEqual((got["outcome"], got["merged_before"]), (outcome, [{"pr": 41, "commit": sha(41)}]), got)
+            self.assertTrue(all("This pull request is a follow-up" in s["prompt"] for s in factory.started))
+            said = live.writes[-1][2]["body"]
+            self.assertIn("A follow-up to work on the same story that is already merged: #41 (", said)
+            self.assertEqual(parse_verdict(said)["outcome"], outcome)
 
     def reverted_app(self, first, second, vote="keep"):
         """Round 1 changes src/a.py and app.js and jurors find `first`; app.js is then reverted and they find `second`."""

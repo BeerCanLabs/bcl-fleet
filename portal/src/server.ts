@@ -177,6 +177,7 @@ import { aiMay, matchRoute } from './access-policy.ts';
 import { AgentCredentialError, AgentCredentials, agentCredentialsFromEnv } from './agent-credential.ts';
 import { AgentAssertions, AgentAssertionSettingsError, agentAssertionsFromEnv, installedFleetAgents, type FleetAgent } from './agent-assertion.ts';
 import { AgentRecords } from './setup/agent-records.ts';
+import { productCloud } from './setup/shared-env.ts';
 import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/comments.ts';
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { MapDrawError, skillPageScripts } from './maps/draw.ts';
@@ -1280,7 +1281,7 @@ export function createPortal(deps: PortalDeps) {
   const adminStore = deps.adminSettings ?? new InMemoryAdminSettingsStore();
   const stateDir = deps.fleetStateDir ?? fleetStateDir();
   const thanosSwitches = new ThanosSwitches(stateDir, adminStore, deps.configs, deps.thanosExec);
-  const agentRecords = new AgentRecords(stateDir, thanosSwitches, async (id) => (await deps.registry.list()).find((p) => p.productId === id)?.repos[0]);
+  const agentRecords = new AgentRecords(stateDir, thanosSwitches, async (id) => (await deps.registry.list()).find((p) => p.productId === id)?.repos[0], async () => { const p = await deps.registry.get(FLEET_TEST_PRODUCT_ID); return p?.fleetTest ? p.productId : undefined; });
   // An install from before the setting, and settings changed while the portal was stopped.
   void thanosSwitches.write().catch((err: Error) => console.error(`Thanos's setting: ${err.message}`));
   const knownPeople = deps.knownPeople ?? new InMemoryKnownPeopleStore();
@@ -2503,8 +2504,9 @@ export function createPortal(deps: PortalDeps) {
         // Under the name it has now: after a rename the repo of before is not this one.
         const made = 'create' in step && step.create && saved.repoSetups?.some((x) => x.createdNow && sameRepo(x.repo, step.plan.repos[0]!));
         const mayNotStart = setup?.state === 'failed' && !makesNoRepo(saved) ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
+        const cloud = await productCloud(stateDir, saved.productId, (await fleetTestProduct())?.productId, await thanosSwitches.answerFor(saved.productId));
         return productSteps({
-          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
+          ...(cloud ? { cloud } : {}), base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
           idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working', detail: againText(run).trim() } : { state: 'failed', detail: run.failure || run.progress },
         });
@@ -3016,7 +3018,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!admin) return send(res, 403, { error: 'forbidden', errors: ["only a fleet admin can see or set up Thanos's environment for a product"] });
           const productId = decodePathSegment(parts[2]);
           if (!(await deps.registry.get(productId))) return send(res, 404, { error: 'product_not_found' });
-          if (req.method === 'GET') return send(res, 200, await productEnvironmentView(stateDir, productId));
+          if (req.method === 'GET') return send(res, 200, await productEnvironmentView(stateDir, productId, (await fleetTestProduct())?.productId));
           if (req.method === 'PUT') {
             let bodyJson: unknown;
             try { bodyJson = await jsonBody(req); } catch (err) {

@@ -12,7 +12,7 @@ import { roleLimit } from './role-limit.ts';
 import { scrub } from './secrets.ts';
 import { assertMayCreate } from './switch.ts';
 import { awsPlannedResources, awsTemplate } from '../templates/aws.ts';
-import { gcpBackend, gcpPlannedResources, gcpTerraform } from '../templates/gcp.ts';
+import { connectorRange, gcpBackend, gcpPlannedResources, gcpTerraform } from '../templates/gcp.ts';
 
 export interface CredentialCheck {
   status: 'reachable' | 'not-reachable' | 'not-checked';
@@ -124,7 +124,20 @@ async function gcpOwned(stateDir: string, env: EnvironmentRecord, gcloud: Cli): 
   if (service) assertOwner('Cloud Run service ' + p, service.owner, env);
   // Without its state Terraform would report success and leave everything running.
   if (service && !bucket && !(await localState(stateDir, named))) throw new Error(`${env.product}/${env.environment} exists, but its Terraform state is neither in ${stateBucket(named)} nor on this machine; run this once on the machine that created it, which moves the state to the bucket`);
-  return withPeering(named, gcloud);
+  return withConnectorRange(await withPeering(named, gcloud), gcloud);
+}
+
+/** The connector keeps the range it has; a new one gets a range that no other product's connector has. What cannot be listed changes nothing. */
+async function withConnectorRange(env: EnvironmentRecord, gcloud: Cli): Promise<EnvironmentRecord> {
+  if (env.mainConnector) return env;
+  const r = await gcloud(['compute', 'networks', 'vpc-access', 'connectors', 'list', '--region', env.region, '--format=json']);
+  let found: Array<{ name?: string; ipCidrRange?: string; state?: string }> = [];
+  try { found = JSON.parse(r.stdout) as typeof found; } catch { /* there is none, or the service is still off */ }
+  if (r.code !== 0 || !Array.isArray(found)) return env;
+  const own = (x: { name?: string }) => x.name?.split('/').pop() === namesOf(env).connector;
+  const kept = found.find((x) => own(x) && x.ipCidrRange && x.state !== 'ERROR')?.ipCidrRange;
+  const range = kept ?? connectorRange(env, new Set(found.filter((x) => !own(x)).flatMap((x) => x.ipCidrRange ?? [])));
+  return range === connectorRange(env) ? env : { ...env, connectorRange: range };
 }
 
 /**
@@ -235,7 +248,8 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
     const c = await resolveCredentialAsync('gcp', env.credentialRef);
     // A plan creates nothing, so it goes on; apply stops there.
     try { env = await withPeering(env, gcloudCli(env, c, exec)); } catch (e) { notes.push(`${(e as Error).message}. The plan below assumes that there is none.`); }
-    if (env.sharedPeering) await writeTemplates(stateDir, env);
+    env = await withConnectorRange(env, gcloudCli(env, c, exec));
+    if (env.sharedPeering || env.connectorRange) await writeTemplates(stateDir, env);
   }
   const planned = gcpPlannedResources(env).map((r) => ({ action: 'create', ...r }));
   const dir = workDir(stateDir, env);
@@ -270,7 +284,7 @@ async function planned(stateDir: string, env: EnvironmentRecord, exec: Exec): Pr
     const m = /^\s*# (\S+) (will be created|will be updated in-place|must be replaced|will be destroyed)/.exec(line);
     if (m) {
       const [kind, name] = m[1]!.split('.');
-      changes.push({ action: m[2] === 'will be created' ? 'create' : m[2] === 'will be destroyed' ? 'delete' : 'change', kind: kind!, name: name ?? '' });
+      changes.push({ action: m[2] === 'will be created' ? 'create' : m[2] === 'will be destroyed' ? 'delete' : m[2] === 'must be replaced' ? 'replace' : 'change', kind: kind!, name: name ?? '' });
     }
   }
   return { ...base, method: 'terraform plan (dry run; nothing created)', changes, templateFile, notes, failed: invalid };

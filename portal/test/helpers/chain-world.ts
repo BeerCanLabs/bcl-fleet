@@ -1,7 +1,9 @@
 // The way from a person's go to the first story, with everything real but GitHub, the factory and the models: the portal's
 // server, the skills' tools, and agents that do only what a tool's answer or a message says. A wake is a message in a queue.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { InMemoryConfigStore } from '../../src/config/store.ts';
@@ -19,6 +21,10 @@ import type { TeamsFactory } from './teams-factory.ts';
 import { saveWithProvenRepo } from './proven-repo.ts';
 import { skillTool } from './skill-tool.ts';
 import { wokenWith } from './woken-with.ts';
+import { InMemoryAdminSettingsStore } from '../../src/admin/store.ts';
+import { saveProductEnvironment } from '../../src/setup/thanos-env.ts';
+import { jobFile } from '../../../thanos/src/cicd-job.ts';
+import { infraPath, writeJson } from '../../../thanos/src/record.ts';
 
 type Json = Record<string, any>;
 export interface Wake { agent: string; message: string; /** The factory's id of a run the portal started. */ runId?: string }
@@ -73,6 +79,15 @@ export class ChainWorld {
   /** What Thanos finds after a merge, and what Tessa finds where it is deployed. */
   deploy: (data: Json) => Json = (data) => ({ outcome: 'deployed', sha: data.commit });
   tested: (data: Json) => 'pass' | 'fail' | Json = () => 'pass';
+  /** What Thanos says when he is asked for the place to deploy. By default he makes it. */
+  setUp: (data: Json) => Json = () => ({ outcome: 'ready' });
+  readonly stateDir = mkdtempSync(join(tmpdir(), 'chain-'));
+  /** What the job that creates leaves with the portal. */
+  async cloudIsThere(): Promise<void> {
+    const about = { product: PRODUCT, environment: 'test', cloud: 'gcp' };
+    await writeJson(infraPath(this.stateDir, PRODUCT, 'test'), { ...about, stack: 'database-website', resources: [], appliedAt: '2027-01-01T10:00:00.000Z', status: 'ready' });
+    await writeJson(jobFile(this.stateDir, PRODUCT), { ...about, branch: 'main', createdAt: '2027-01-01T10:10:00.000Z' });
+  }
   /** What each juror finds in the pull request of a story. */
   storyFindings: (prompt: string) => Json[] = () => [];
   /** How long flow_ops_next_step waits for checks. */
@@ -91,7 +106,7 @@ export class ChainWorld {
   private check?: () => void;
 
   /** `watch`: the portal checks runs, and wakes Flo when work stands still. `hook`: it can wake her. `token`: it can read runs. */
-  static async start({ watch = false, hook = watch, token = true, deploys = true, teams, admin = false }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; teams?: TeamsFactory; admin?: boolean } = {}): Promise<ChainWorld> {
+  static async start({ watch = false, hook = watch, token = true, deploys = true, cloud = true, teams, admin = false }: { watch?: boolean; hook?: boolean; token?: boolean; deploys?: boolean; /** What the product runs on is there already. */ cloud?: boolean; teams?: TeamsFactory; admin?: boolean } = {}): Promise<ChainWorld> {
     const w = new ChainWorld();
     await w.github.start();
     w.factory = await fakeFactory({ flowHook: hook, ...(teams ? { teams } : {}) });
@@ -109,8 +124,12 @@ export class ChainWorld {
     const registry = new InMemoryProductRegistry();
     const configs = new InMemoryConfigStore();
     if (!deploys) await configs.put(PRODUCT, { deploy: { enabled: false } } as never, 'user:pat.po');
+    const settings = new InMemoryAdminSettingsStore();
+    await settings.put({ thanos: { deploys: 'yes' } } as never, 'user:boss');
+    await saveProductEnvironment(w.stateDir, PRODUCT, { cloud: 'gcp', account: 'example-products', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default', projectNumber: '123456789012' });
+    if (cloud) await w.cloudIsThere();
     const app = createPortal({
-      registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
+      fleetStateDir: w.stateDir, adminSettings: settings, registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
       ...(teams ? { addonName: 'fleet' } : {}),
       ...(watch ? { runChecks: {
@@ -233,6 +252,15 @@ export class ChainWorld {
     if (wake.agent === 'archie') await this.archie(run, round, data);
     if (wake.agent === 'rev') await this.rev(run, round, data);
     if (['build-story', 'fix-story'].includes(data.task)) return this.coder(run, data);
+    if (data.type === 'deploy-setup') {
+      const [sheet] = await round(['rules', 'rules_sheet', { agent: wake.agent, event: data.type }]);
+      assert.match(sheet!.text, /always wake Flo/i, 'the rules say what to do with the event');
+      run.answer = this.setUp(data);
+      if (run.answer.outcome === 'ready') await this.cloudIsThere();
+      run.rounds += 2;
+      this.wake('flow', `Thanos is done: ${JSON.stringify({ ...data, type: 'deploy-ready', agent: 'thanos', ...run.answer })}`);
+      return run;
+    }
     if (data.type === 'story-merged' || data.type === 'story-deployed') { await this.afterMerge(run, round, data); return run; }
     if (wake.agent === 'thanos' || wake.agent === 'cody') await this.solver(run, round, data);
     run.rounds++; // the last one, in which the agent says what it did

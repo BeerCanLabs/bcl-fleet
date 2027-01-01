@@ -17,11 +17,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## aws-deploy
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
 - Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
-- GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
+- GitHub permissions the tools need: `actions: write`, `checks: read`, `contents: read`, `metadata: read`, `statuses: read`
 
 ## board-ops
 
@@ -31,11 +31,11 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## cloud-deploy
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/actions/artifacts/{}/zip`, `GET /repos/{}/actions/runs/{}`, `GET /repos/{}/actions/runs/{}/artifacts`, `GET /repos/{}/actions/workflows/{}/runs`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/Dockerfile`
 - GitHub writes: `POST /repos/{}/actions/workflows/{}/dispatches`
 - Product Portal, tools: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`
 - Product Portal, commands: `DELETE /api/agent/products/{}/infrastructure/{}`, `GET /api/agent/products/{}/environment`, `GET /api/agent/products/{}/results`, `PUT /api/agent/products/{}/cicd-job`, `PUT /api/agent/products/{}/deployments/{}`, `PUT /api/agent/products/{}/infrastructure/{}`, `PUT /api/agent/products/{}/previews`, `PUT /api/agent/products/{}/turns/{}`
-- GitHub permissions the tools need: `actions: write`, `contents: read`, `metadata: read`
+- GitHub permissions the tools need: `actions: write`, `checks: read`, `contents: read`, `metadata: read`, `statuses: read`
 
 ## epic-map
 

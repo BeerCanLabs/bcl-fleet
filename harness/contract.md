@@ -23,6 +23,8 @@ Every wake carries exactly one event (`schemas/event.schema.json`). No polling, 
 | `coder-ended` | Flo | A run of Cody ends, whatever its outcome. The event names the `repo`, the story (`issue`) and the run (`payload.run`). Flo asks which stories may start and checks at once whether this story waits for something or its run was lost (process/workflow.md, step 7). With a harness that does not send it, a story whose run was lost is checked at Flo's next event, or a person on the product gives its place back in the portal |
 | `check-completed` | Flo | Required CI finishes on a head |
 | `review-outcome` | Flo | Rev posts a verdict. Flo wakes Cody for a send-back, once the round and the budget allow it |
+| `deploy-setup` | Thanos | Flo asks for what the product's first deploy needs. The event has `repo`, `epic`, `product_id` and `map_id` |
+| `deploy-ready` | Flo | Thanos's answer to `deploy-setup`: `outcome` is `ready`, `no-deploy`, `person` or `failed`, with `needs` ([docs/flow-handoff.md](../docs/flow-handoff.md#the-first-deploy)) |
 | `story-merged` | Thanos | Flo merged a story of an approved map. The event has `repo`, `story`, `pr`, `commit`, `epic`, `product_id` and `map_id`. He waits until that commit is deployed |
 | `story-deploy` | Flo | Thanos's answer to `story-merged`: `outcome` is `deployed` (with `sha`), `no-deploy`, `cody`, `person` or `failed`, with `needs` ([docs/flow-handoff.md](../docs/flow-handoff.md#from-the-first-story-to-done)) |
 | `story-deployed` | Tessa | The merged story is deployed. The event of `story-merged`, with `sha`, the version that runs. She tests it there |

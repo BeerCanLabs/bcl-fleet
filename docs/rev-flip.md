@@ -56,6 +56,9 @@ Reference implementation of the round: `skills/review/` and `skills/tally/`.
     `rule`, `change` and `safe_placeholder` when the juror names them ([process/review-loop.md](../process/review-loop.md)).
     Severity is `blocker`, `bug`, `nit`, or `owner-decision`. Jurors
    run in parallel, read-only, with a token that cannot approve. Rev makes no findings of its own.
+   **A follow-up.** When an earlier pull request of the same story is merged into the default branch and Flo wrote on it that it needs a repair, jurors and
+   voters are told so, with its number and commit. They judge this change and its effect on the whole. What the earlier one
+   delivered is not missing. What is wrong in this change, or what it breaks, counts as always. The report says it too.
 4. **Empty pass 1.** If every usable review returned no findings, the round is clean and no vote runs.
 5. **Merge.** Rev groups findings that describe the same problem. Code checks that every original finding is in
    exactly one merged finding and that no merged finding lacks a source. Findings merge on

@@ -42,6 +42,7 @@ const ACTIONS: Record<string, Action> = {
   'preview-sweep': { args: ['preview', 'sweep'], real: true, pulls: true },
   'preview-list': { args: ['preview', 'list'] },
   'cicd-create': { args: ['cicd', '--create'], takes: ['branch', 'wake', 'githubApp'], real: true, repo: true },
+  'cicd-build': { args: ['cicd', '--build'], needs: ['sha'], real: true },
   'cicd-status': { args: ['cicd', '--status'] },
   'switch-push': { args: ['switch', 'push'] },
 };
@@ -182,7 +183,7 @@ export async function runRequest(text: string | undefined, o: { repo?: string; s
   // `before` tells Thanos whether the portal still has what this job started from, so nothing newer is written over.
   const { infrastructure = null, deployment = null, cicdJob = null, previews = {} } = request.records;
   const each = Object.fromEntries(Object.entries(previews).map(([k, p]) => [k, { infrastructure: p.infrastructure ?? null, deployment: p.deployment ?? null }]));
-  const about = { action: request.action, product: request.product, environment: request.records.environment.environment, account: request.records.environment.account, before: { infrastructure, deployment, cicdJob, ...(request.pulls ? { previews: each } : {}) } };
+  const about = { action: request.action, product: request.product, environment: request.records.environment.environment, account: request.records.environment.account, region: request.records.environment.region, before: { infrastructure, deployment, cicdJob, ...(request.pulls ? { previews: each } : {}) } };
   // In place before anything starts, so a job that is stopped halfway does not look finished.
   save({ ok: false, ...about, reason: 'the job stopped before the command ended' });
   await writeRecords(o.stateDir, request);

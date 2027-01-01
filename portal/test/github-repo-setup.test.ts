@@ -1307,7 +1307,7 @@ const stepsOf = async (w: World) => {
   const r = await w.send('pat', 'GET', '/api/products/widget-shop/enablement');
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(Object.keys(r.json), ['steps']);
-  assert.deepEqual(r.json.steps.map((s: any) => s.id), ['register-product', 'connect-github', 'add-agents', 'send-prd', 'approve-map', 'tell-flo-to-go']);
+  assert.deepEqual(r.json.steps.map((s: any) => s.id), ['register-product', 'connect-github', 'add-agents', 'have-a-cloud', 'send-prd', 'approve-map', 'tell-flo-to-go']);
   for (const s of r.json.steps) {
     if (s.state === 'done' || s.state === 'working') assert.deepEqual([s.call, s.link, s.click], [undefined, undefined, undefined], `${s.id} has nothing to do`);
     else assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);

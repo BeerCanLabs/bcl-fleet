@@ -89,7 +89,7 @@ test('an AI that has only the public repo signs in, does what is next, and is st
   const made = await tool('register_product', { name: 'Widget Shop', kind: 'existing', repos: ['example-org/widget-shop'], techLead: ADA });
   assert.equal(made.product?.productId, 'widget-shop', JSON.stringify(made));
   const steps = (await tool('product_what_is_left', { product: 'widget-shop' })).steps;
-  assert.deepEqual([steps[0].id, steps[0].state, steps.length], ['register-product', 'done', 6]);
+  assert.deepEqual([steps[0].id, steps[0].state, steps.length], ['register-product', 'done', 7]);
   const github = steps.find((s: any) => s.id === 'connect-github');
   assert.equal(github.ai, 'person only');
   assert.equal((await call('GET', '/ui/products/widget-shop/github')).json.error, 'person_only');

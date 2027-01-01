@@ -6,11 +6,18 @@ import { namesOf, type EnvironmentRecord } from '../src/record.ts';
 import { createHash } from 'node:crypto';
 import { PROTECTED_BACKUP_DAYS, type PlannedResource } from './aws.ts';
 
-/** A /28 for this product environment's Serverless VPC Access connector, derived from its name (10.43.x.y). */
-export function connectorRange(env: EnvironmentRecord): string {
+/**
+ * A /28 for this product environment's Serverless VPC Access connector, derived from its name (10.43.x.y). Two names can give one
+ * range, and Google refuses the second connector: `taken` are those of others, and the next free one is used.
+ */
+export function connectorRange(env: EnvironmentRecord, taken: ReadonlySet<string> = new Set()): string {
+  if (env.connectorRange) return env.connectorRange;
   const h = createHash('sha256').update(namesOf(env).prefix).digest();
-  const n = h.readUInt16BE(0) % 4096; // 4096 /28 blocks in a /16
-  return `10.43.${Math.floor(n / 16)}.${(n % 16) * 16}/28`;
+  const at = (n: number) => `10.43.${Math.floor(n / 16)}.${(n % 16) * 16}/28`;
+  const first = h.readUInt16BE(0) % 4096; // 4096 /28 blocks in a /16
+  let n = first;
+  while (taken.has(at(n)) && (n + 1) % 4096 !== first) n = (n + 1) % 4096;
+  return at(n);
 }
 
 const APIS = ['compute', 'servicenetworking', 'vpcaccess', 'sqladmin', 'secretmanager', 'artifactregistry', 'run', 'storage'];

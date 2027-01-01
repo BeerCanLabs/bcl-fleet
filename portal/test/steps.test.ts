@@ -340,3 +340,18 @@ test('Flo\'s open pull request with the board: a person merges it, or her checks
     assert.match(s.click!, said);
   }
 });
+
+test('where the product deploys: nothing of it is the team\'s to do, and it holds up no other step', () => {
+  const of = (cloud: ProductFacts['cloud']) => product({ ...(cloud ? { cloud } : {}) });
+  const step = (cloud: ProductFacts['cloud']) => at(of(cloud), 'have-a-cloud');
+  assert.equal(step(undefined), undefined, 'the fleet does not deploy it');
+  assert.deepEqual([step({ state: 'there' }).state, step({ state: 'waits' }).state], ['done', 'done']);
+  assert.match(step({ state: 'waits' }).title, /Thanos creates it himself while the first story is built/);
+  const none = step({ state: 'missing', why: 'A fleet admin connects a cloud once.' });
+  assert.deepEqual([none.state, none.who, none.ai, none.why, none.link], ['blocked', 'fleet admin', 'person only', 'A fleet admin connects a cloud once.', 'https://f.example/fleet/ui/setup']);
+  assert.match(none.click!, /once, not for each product/);
+  assert.match(step({ state: 'failed', why: 'Permission denied.' }).why!, /could not finish creating it: Permission denied\./);
+  assert.match(step({ state: 'removed' }).why!, /does not create it again by himself/);
+  const without = states(of(undefined)), { 'have-a-cloud': _it, ...others } = states(of({ state: 'missing', why: 'x.' }));
+  assert.deepEqual(others, without);
+});

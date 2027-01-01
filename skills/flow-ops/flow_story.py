@@ -245,6 +245,8 @@ def _review(e, s: dict, pr: int, heard: dict, merge, sync) -> None:
         outcome, url = text(last.get("outcome")), text(last.get("url"))
         if outcome in ("send_back", "close_rethink"):
             _stopped(e, s, pr, sync)
+        if outcome == "approve" and e.no_deploy_yet and flow_next._checks(pull, settings["required_checks"])[0] == "green":
+            e.stop("story_waits_for_cloud", "wait", f"Pull request #{pr} of story #{n} is ready. It is merged when the place to deploy it and the CI/CD job are there.", story=n)
         done = merge(e.repo, pr, e.limit)
         if done["merged"]:
             e.did.append(f"merged pull request #{pr} of story #{n}")
@@ -328,7 +330,8 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             known = was.split(" ")[-1] if was and not was.endswith(" -") else commit
             there = f"{commit} {'-' if outcome == 'no-deploy' else sha if re.fullmatch(r'[0-9a-f]{40}', sha) else known}"
         # The same result can come twice. Tessa tests again when another version runs there now, or when it was deployed because she had found that it was gone.
-        asked = [st for st, key, _ in marks if st in ("story_deploy", "story_test") and key == digest(commit)[:32]]
+        asked = [st for st, key, _ in marks if (st, key) in (("story_deploy", digest(commit)[:32]), ("story_test", digest(there)[:32]))]
+        # She is asked for a version, so one she was not yet asked for, as when Flo's last run broke off here, is asked for now.
         anew = by == "thanos" and bool(was) and (there != was or asked[-1:] == ["story_deploy"])
         if there != was:
             e._write(pr, DEPLOYED, there, "Thanos deployed this version." if outcome == "deployed" else "This product is not deployed, so the story is done with its merge and green checks.")
@@ -343,7 +346,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
                    f"Story #{n} of {e.repo} is merged. Call thanos_wait_deployed with this data: it waits until the product's CI/CD job has deployed it. {json.dumps({'type': 'story-merged', **_data(e, s, pr=pr, commit=commit)})} Then wake Flo with its wake_flow, unchanged.", story=n)
         if not there.endswith(" -"):
             e.failed = {"tessa": needs or "the checks did not run"} if by == "tessa" else {"tessa": "the version had to be deployed again" if there == was else "another version is deployed now"} if anew else {}
-            e.wake("story_test", "tessa", pr, commit, f"story #{n} is deployed and has to be tested there.",
+            e.wake("story_test", "tessa", pr, there, f"story #{n} is deployed and has to be tested there.",
                    f"Test story #{n} of {e.repo} where it is deployed. Call tessa_test_story with this data: it runs the checks, waits for them and posts the result. {json.dumps({'type': 'story-deployed', **_data(e, s, pr=pr, commit=commit, sha=there.split(' ')[1])})} Then wake Flo with its wake_flow, unchanged.", story=n)
     _finish(e, n, "done")
     if read_issue(e.repo, n).get("state") == "open":
@@ -464,23 +467,29 @@ def close_done(e, issue: dict, shape: dict, stories: list[dict], green: set[str]
                 phases[int(about["phase"])] = one
         if len(batch) < 100:
             break
+    unread = None
     for phase, one in sorted(phases.items()):
         mine, n, said = [s for s in stories if place.get(s["demo"]) == phase], int(one["number"]), text(one.get("body"))
         # A phase that a changed map no longer has is over with the epic.
         done = every or (phase in place.values() and all(s["done"] for s in mine) and all(d in green for d, p in place.items() if p == phase))
         now = _phase_text(said, done, [s["number"] for s in mine if s["done"]])
-        if done and one.get("state") == "open":
-            try:
-                fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/close-phase", {"phase": n})
-            except fleet_portal.PortalError:
-                pass  # its budget then counts small work until the next phase starts
-            _change(e.repo, n, {"body": now, "state": "closed"})
-        elif not done and phase in place.values() and one.get("state") != "open" and re.search(r"\*\*Status:\*\*[ \t]*Done\b", said):
-            _change(e.repo, n, {"body": now, "state": "open"})
-        else:
-            continue
-        e.did.append(f"{'closed' if done else 'opened'} the phase issue #{n}{'' if done else ' again'}")
-        _card(e, n, "done" if done else "in_progress")
+        try:
+            if done and one.get("state") == "open":
+                try:
+                    fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/close-phase", {"phase": n})
+                except fleet_portal.PortalError:
+                    pass  # its budget then counts small work until the next phase starts
+                _change(e.repo, n, {"body": now, "state": "closed"})
+            elif not done and phase in place.values() and one.get("state") != "open" and re.search(r"\*\*Status:\*\*[ \t]*Done\b", said):
+                _change(e.repo, n, {"body": now, "state": "open"})
+            else:
+                continue
+            e.did.append(f"{'closed' if done else 'opened'} the phase issue #{n}{'' if done else ' again'}")
+            _card(e, n, "done" if done else "in_progress")
+        except GateReadError as err:
+            unread = err  # the next look does it; a phase issue holds up no story
+    if unread and every:
+        raise unread
     if every and issue.get("state") == "open":
         key = digest(text(e.ids["map"]))[:32]
         if (EPIC_DONE, key) not in {(st, k) for st, k, _ in e.marks(e.number)}:

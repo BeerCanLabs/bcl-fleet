@@ -88,7 +88,7 @@ gcloud builds connections add-iam-policy-binding bcl-fleet --region "$REGION" --
 
 Authorize with a GitHub account of the team, not of one person, that may administer the organization's repositories. Install the app for **all repositories**, or only for the products'
 repositories. With all, Thanos's jobs can link and build any repository of the organization, and perhaps read its code. With chosen ones they reach
-no others, but somebody adds each new product's repository to the app. Run `describe` again: it must say `COMPLETE`. From then on Thanos links each
+no others, but somebody adds each new product's repository to the app, and until then Thanos cannot deploy it. Choose all when new products should need nobody. Run `describe` again: it must say `COMPLETE`. From then on Thanos links each
 product's repository himself. Do this once for each region the products use. The name `bcl-fleet` is fixed.
 
 ## 6. Check it

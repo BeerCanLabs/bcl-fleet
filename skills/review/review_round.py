@@ -329,6 +329,10 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     said = with_carry(result["report"], carry)
     if notes_only and result["outcome"] == "approve":
         said = said.replace("\n### Pass 1", "\nThe product team approved this map, so what the jurors found is a note for the team and holds nothing up.\n\n### Pass 1", 1)
+    before_this = first.get("merged_before") or []
+    if before_this:
+        named = ", ".join(f"#{m['pr']} ({m['commit'][:12]})" for m in before_this[-5:])
+        said = said.replace("\n### Pass 1", f"\nA follow-up to work on the same story that is already merged: {named}. The round judged this change and its effect, not the whole story again.\n\n### Pass 1", 1)
     now = _open(repo, pr, head, pull["base"])
     approved = result["outcome"] == "approve"
     # Another run may have finished this round meanwhile. Its verdict stands, unless this one kept what that one let pass.
@@ -340,4 +344,4 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         _approve(now, head, said)
     return {"outcome": result["outcome"], "kind": result["kind"], "head_sha": head, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "approved": approved, "posted": True,
             "kept": [{k: i[k] for k in ("id", "severity", "file", "line", "finding") if k in i} for i in result["kept"]], **({"reason": result["reason"]} if result.get("reason") else {}),
-            **comment(repo, pr, said)}
+            **({"merged_before": before_this} if before_this else {}), **comment(repo, pr, said)}

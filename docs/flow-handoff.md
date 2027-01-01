@@ -109,6 +109,7 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 | a demo has no story, or the epic does not list one | Flo wakes Archie, with the demos or stories |
 | the epic's current text has no clean review in the portal | Flo wakes Rev; when Rev sent it back, Archie with the findings |
 | a story is not Ready | Flo wakes Archie with the errors |
+| the product deploys and has no CI/CD job yet | Flo wakes Thanos to make it, beside everything else ([The first deploy](#the-first-deploy)) |
 | stories may start | the tool opens the phase issue and takes their places; Flo wakes Cody for each |
 | a story is being built | see [From the first story to done](#from-the-first-story-to-done); this is looked at first |
 
@@ -134,7 +135,7 @@ the story standing.
 | a pull request that is ready | Flo wakes Rev, whose tool waits up to 20 minutes for its checks |
 | a check failed, none runs, Rev sent it back, or its branch is behind | Flo wakes Cody with the findings, within the story's budget of rounds and as often as `max_retry_loops` allows |
 | Rev approved and the checks are green | the tool merges through the merge gate |
-| merged | Flo wakes Thanos; `thanos_wait_deployed` waits up to 25 minutes for the product's CI/CD job |
+| merged | Flo wakes Thanos; `thanos_wait_deployed` waits up to 25 minutes for the product's CI/CD job. When the product's infrastructure or job is not there, it makes them first, up to 35 minutes in all |
 | the deploy failed, or there is no Dockerfile | the story is opened again, and Cody repairs it in a new pull request; what only a person can repair is said to the team |
 | deployed | Flo wakes Tessa; `tessa_test_story` runs the checks and posts the result on the merged pull request |
 | the product is not deployed by the fleet | the story is done with its merge and green checks |
@@ -147,6 +148,18 @@ A story that is stopped or waits for a person holds up no other one, and the map
 that, she gets the time of the go (`go_at`), writes it on the story or pull request once, and what was asked and counted before is settled. So a story or epic that stopped for its failed attempts starts again with a fresh count. Every wake is written on the issue or pull request first, so asking twice wakes nobody twice.
 
 Tests: `portal/test/approved-map-stories.test.ts`, and those of `tessa_test_story` and `thanos_wait_deployed` in their skills.
+
+### The first deploy
+
+A CI/CD job starts at a push, so a story merged before there is one is not deployed by it. So at the first look after the go, Flo wakes Thanos with `deploy-setup`
+when the portal says that the product has no infrastructure or no job (`setup` in `GET /api/agent/products/<id>/environment`). He makes both while the
+first story is built ([thanos-environments.md](thanos-environments.md), section 4e), and wakes her.
+
+- Until they are there a pull request that is ready to merge waits (`story_waits_for_cloud`). Building and reviews go on.
+- His run is taken as lost after 40 minutes, or when the factory says that it ended. He is woken at most three times in a day.
+- What only a person can settle is said once on the epic and on the map's page. Their go wakes him again. When no cloud is connected, he is not woken;
+  it goes on at the next look after a fleet admin connected one.
+- Code: `skills/flow-ops/flow_cloud.py`.
 
 ### Every way it can stop
 
@@ -175,6 +188,7 @@ told only what is theirs, or what an agent did not solve in three tries in a day
 | a story's run was lost (`story_retry`, `story_lost`) | Cody, once more; then a person | wakes him with what stopped him; then tells the team what it was, and their go starts the story again |
 | a story used up its rounds or failed too often (`story_held`, `story_stopped`), or Rev asks for a decision (`story_needs_a_person`) | product team | tells them on the pull request; the other stories go on |
 | a merged story cannot be deployed for want of a permission, a credential or quota (`story_deploy`) | the one it names | tells them in Thanos's words |
+| no cloud is connected, the environment was removed, or Thanos could not make the place to deploy (`cloud_missing`, `cloud_removed`, `cloud_needs_a_person`) | a fleet admin, or the one it names | tells them on the epic; stories are built and not merged |
 | a story is `blocked` | a person | says it; the other stories go on |
 | every story that may start runs (`stories_running`) | nobody | Cody's end wakes her |
 | every story and demo is done (`stories_done`) | nobody | she has closed the phase issues and the epic; a demo that is not right, a new story or a changed map opens them again |
@@ -189,7 +203,7 @@ merge gate decides as always. This happens at most three times in a day for a pu
 
 **A repair by Cody** has a pull request of its own. He reports it like any story, and Flo's tool finds it by the issue it closes, also when he did not. When `flow_ops_merge` merges it, its answer has `next`: Flo goes on with the epic that waited.
 
-**Lost wakes.** A wake that was not answered counts as lost after an hour, because Rev and Archie can work that long (Thanos: 30 minutes; Cody: two hours, because his repair is reviewed and merged first). Any wake
+**Lost wakes.** A wake that was not answered counts as lost after an hour, because Rev and Archie can work that long (Thanos: 40 minutes; Cody: two hours, because his repair is reviewed and merged first). Any wake
 or go after that starts the checks again, or wakes that agent once more, with no decision by a person.
 
 When an agent's run ends, crashes or is lost without waking Flo, **the portal wakes her again by itself**. At the end of each run check
