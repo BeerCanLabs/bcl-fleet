@@ -217,7 +217,7 @@ test('Flo found whom to wake and her run ended before she sent the wake: that wa
   assert.equal(turns.endedAt('m', START + 6 * 60_000), undefined);
   for (const state of ['FAILED', 'TIMED_OUT']) assert.deepEqual((await awaited([{ ...hers, state }])).ended, [at(2)], state);
   // One of two wakes was sent, and that run is over.
-  assert.deepEqual((await awaited([hers, run('r1', 'rev', 2, 3, by('flow', 'f1'))], { refs: ['a', 'b'] })).ended, [at(2), at(2)]);
+  assert.deepEqual((await awaited([hers, run('r1', 'rev', 2, 3, by('flow', 'f1'))], { refs: ['a', 'b'] })).ended, [at(3), at(3)]);
   // Rev is busy for another product's team: that is not this wake.
   assert.deepEqual((await awaited([hers, run('r9', 'rev', 2, null, { teamId: 'b' })], { teamId: 'a' })).ended, [at(2)]);
 });
@@ -235,6 +235,23 @@ test('a wake that may have been sent, or may still be sent, is left alone', asyn
   for (const [name, rows, o] of cases) assert.ok((await awaited(rows, o)).ended.every((e) => e === undefined), name);
 });
 
+test('a wake that went into a run of somebody else\'s, and one of two that was not sent, wait until that run\'s end is a while old', async () => {
+  const hers = run('f1', 'flow', 0, 2);
+  // Flo's wake joined Rev's live run r0, which ends at minute 20 and wakes her as f2.
+  const joined = [hers, run('r0', 'rev', 0, 20, { actor: 'user:pat.po' })];
+  const f2 = run('f2', 'flow', 20, null, by('rev', 'r0'));
+  for (const [rows, o] of [
+    [[...joined, f2], { now: 20.2 }], [joined, { now: 20.2 }], [[...joined, f2], { now: 30 }],
+    [[hers, run('r1', 'rev', 2, 20, by('flow', 'f1'))], { now: 20.1, refs: ['a', 'b'] }],
+    [[...joined, run('j1', 'juror', 19, null, { parentRunId: 'r0' })], { now: 30 }],
+  ] as Array<[Row[], Parameters<typeof awaited>[1]]>) assert.ok((await awaited(rows, o)).ended.every((e) => e === undefined), JSON.stringify([rows, o]));
+  // Then the end counts from the later run, so the three minutes for its word to reach her start there.
+  assert.deepEqual((await awaited(joined, { now: 22 })).ended, [at(20)]);
+  assert.deepEqual((await awaited([hers, run('r1', 'rev', 2, 20, by('flow', 'f1'))], { now: 22, refs: ['a', 'b'] })).ended, [at(20), at(20)]);
+  // A run of Flo's for another product's team does not hold it up.
+  assert.deepEqual((await awaited([hers, { ...f2, teamId: 'b' }], { teamId: 'a' })).ended, [at(2)]);
+});
+
 test('what a run caused is indexed by the same rule as it is asked', () => {
   for (const row of [{ parentRunId: 'a' }, { actor: 'run:acme-flow:a' }, { actor: 'run:acme-flow:x:a' }, { actor: 'user:a' }, { actor: 'run:a' }, {}] as Row[]) {
     for (const id of ['a', 'x:a', 'acme-flow:a', 'x', 'undefined']) assert.equal(causesOf(row).has(id), causedBy(row, id), `${JSON.stringify(row)} ${id}`);
@@ -246,5 +263,5 @@ test('thousands of runs are gone through without going through all of them again
   for (let n = 0; n < 20_000; n++) chain.push(run(`c${n}`, 'cody', 1, 2, by('flow', `f${n}`)), run(`f${n + 1}`, 'flow', 2, 3, by('cody', `c${n}`)));
   const began = Date.now();
   assert.deepEqual(await look(chain, { flowRun: 'f0', looked: {}, stepAt: undefined }), { kind: 'empty', at: at(3) });
-  assert.ok(Date.now() - began < 20_000, `${Date.now() - began}ms`);
+  assert.ok(Date.now() - began < 5_000, `${Date.now() - began}ms`);
 });

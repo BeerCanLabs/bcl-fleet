@@ -50,14 +50,22 @@ export async function lookAtAwaited(o: { turns: FlowTurns; map: string; now: num
 }
 
 /**
- * When Flo's run ended, if a wake of `agent` that it did not send is surely not there: her own list says that the run is over, by itself and a while ago,
- * and the agent has no live run for this product that the wake could have gone into. Else undefined.
+ * Since when nothing is going to come of a wake of `agent` that Flo's run did not send: the latest of her run's end and the ends of the agent's runs
+ * for this product, because the wake may have gone into one of those, which then told her. Undefined while her run is not over by itself, while she or
+ * the agent is live for this product, and until a while after that latest end.
  */
 async function unsentSince(o: { now: number; teamId?: string | undefined; agentId: (role: string) => string; read: (path: string) => Promise<FactoryAnswer | null> }, run: string, agent: string, active: Row[]): Promise<number | undefined> {
-  if (active.some((r) => r.agentId === agent && !(o.teamId && r.teamId && r.teamId !== o.teamId))) return undefined;
-  const flow = o.agentId('flow'), hers = rows(await o.read(`/api/v1/runs?agent=${encodeURIComponent(flow)}`))?.find((r) => r.agentId === flow && r.runId === run);
+  const ours = (r: Row) => !(o.teamId && r.teamId && r.teamId !== o.teamId);
+  const flow = o.agentId('flow'), listOf = async (id: string) => rows(await o.read(`/api/v1/runs?agent=${encodeURIComponent(id)}`))?.filter((r) => r.agentId === id);
+  const hers = await listOf(flow), its = (await listOf(agent))?.filter(ours);
+  if (!hers || !its || [...active, ...hers, ...its].some((r) => (r.agentId === flow || r.agentId === agent) && goesOn(r) && ours(r))) return undefined;
+  // A helper of one of its runs still works, so it is woken again.
+  if (its.some((run) => active.some((r) => causedBy(r, String(run.runId))))) return undefined;
   // One that a person stopped is no reason to wake anybody.
-  if (!hers || !['DONE', 'FAILED', 'TIMED_OUT'].includes(String(hers.state))) return undefined;
-  const at = Date.parse(String(hers.updatedAt));
-  return o.now - at >= LOOK_MS ? at : undefined;
+  const mine = hers.find((r) => r.runId === run);
+  if (!mine || !['DONE', 'FAILED', 'TIMED_OUT'].includes(String(mine.state))) return undefined;
+  const ended = Date.parse(String(mine.updatedAt));
+  if (!ended) return undefined;
+  const latest = Math.max(ended, ...its.map((r) => Date.parse(String(r.updatedAt)) || 0));
+  return o.now - latest >= LOOK_MS ? latest : undefined;
 }

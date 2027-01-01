@@ -22,7 +22,7 @@ import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
 import { RunCostStore } from '../src/stories/run-costs.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
-import { writeDeployment, type DeploymentRecord } from '../../thanos/src/record.ts';
+import { writeDeployment, writeInfra, type DeploymentRecord, type InfraRecord } from '../../thanos/src/record.ts';
 import { saveProductEnvironment } from '../src/setup/thanos-env.ts';
 
 const COMMIT = 'c'.repeat(40);
@@ -150,6 +150,8 @@ test('the demos page says where to open the running product, when a deployment w
     assert.ok(shown.indexOf('id="running"') < shown.indexOf('id="demos"'), 'at the top');
     await deployed('https://shop.example.test/?x=1&y=2');
     assert.match(await page(), /href="https:\/\/shop\.example\.test\/\?x=1&amp;y=2"/);
+    await writeInfra(stateDir, { product: 'shop', environment: 'test', cloud: 'aws', stack: 's', resources: [], appliedAt: '', status: 'failed', nothingMade: true } as unknown as InfraRecord);
+    await silent('nothing was ever made there');
     assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${MAP}`)).status, 404, 'no more people see it than saw the demos');
   } finally { p.close(); }
 });

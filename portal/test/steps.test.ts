@@ -281,9 +281,12 @@ test('a PRD sent again that did not become a map is said, whatever older map is 
   const idea = { state: 'failed' as const, detail: 'Archie stopped.' };
   const waits = product({ idea, maps: [map()] });
   const prd = at(waits, 'send-prd'), approve = at(waits, 'approve-map');
-  assert.deepEqual([prd.state, prd.title, prd.call!.path], ['next', 'The newest PRD did not become a map: Archie stopped.', '/portal-api/products/widget-shop/prd']);
+  assert.deepEqual([prd.state, prd.title, prd.call!.path], ['later', 'The newest PRD did not become a map: Archie stopped.', '/portal-api/products/widget-shop/prd']);
   assert.match(prd.click!, /from an earlier PRD/);
-  assert.deepEqual([approve.state, approve.title], ['later', 'Approve the map of an earlier PRD: Checkout']);
+  assert.deepEqual([approve.state, approve.title, approve.call!.path], ['next', 'Approve the map of an earlier PRD: Checkout', '/api/products/widget-shop/maps/epic-1/approve']);
+  assert.match(approve.click!, /from an earlier PRD/);
+  // While Archie works on that map there is nothing to approve, and the PRD is next.
+  assert.equal(at(product({ idea, maps: [map({ archie: 'Archie is working.' })] }), 'send-prd').state, 'next');
   assert.match(approve.click!, /^The newest PRD did not become a map\./);
   // What was approved and not started still goes first.
   for (const maps of [[map({ approved: true })], [map({ approved: true }), map({ mapId: 'epic-2' })]]) {

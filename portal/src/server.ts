@@ -133,7 +133,7 @@ import {
   cloudPrefill, FLEET_TEST_PRODUCT_ID, FLEET_TEST_PRODUCT_NAME, fleetStateDir, fleetTestProductReadiness, productEnvironmentView,
   saveProductEnvironment,
 } from './setup/thanos-env.ts';
-import type { EnvironmentRecord } from '../../thanos/src/record.ts';
+import { infraMayExist, readInfra, type EnvironmentRecord } from '../../thanos/src/record.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
 import type { Exec } from '../../thanos/src/exec.ts';
 import { allowSignIn, signInItem, type SignInSetup } from './setup/github-sign-in.ts';
@@ -1480,7 +1480,10 @@ export function createPortal(deps: PortalDeps) {
     try {
       // The fleet's test product, whose environment others share: only a product marked fleetTest counts.
       const fleet = (await deps.registry.get(FLEET_TEST_PRODUCT_ID))?.fleetTest ? FLEET_TEST_PRODUCT_ID : undefined;
-      const said = (await productEnvironmentView(stateDir, productId, fleet)).deployment?.url;
+      const recorded = (await productEnvironmentView(stateDir, productId, fleet)).deployment;
+      // No record of the infrastructure says nothing; one that says that nothing was made does.
+      const infra = recorded?.url ? await readInfra(stateDir, productId, recorded.environment) : undefined;
+      const said = infra && !infraMayExist(infra) ? null : recorded?.url;
       const at = said ? new URL(said) : null;
       return at && /^https?:$/.test(at.protocol) && !at.username && !at.password ? at.href : undefined;
     } catch (e) {
@@ -1630,7 +1633,7 @@ export function createPortal(deps: PortalDeps) {
   const runsReader = async (productId: string, lock: MapLock, reads: Map<string, Promise<FactoryAnswer | null>>) => {
     if (!factoryUrl || !isFactoryFlowRunner(flowRunner)) return null;
     const product = serviceToken?.() ? null : await deps.registry.get(productId);
-    const auth = serviceToken?.() ? SERVICE_READER : product && rightsFor(product, lock.flow.startedBy);
+    const auth = serviceToken?.() ? SERVICE_READER : product && (rightsFor(product, lock.flow.startedBy) ?? demoViewer(product));
     const client = new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt });
     const grant = auth && client.readerGrant(auth);
     return grant ? { agentId: (role: string) => flowRunner.flowAgentId.replace(/flow$/, role), read: (path: string) => {
@@ -1747,6 +1750,12 @@ export function createPortal(deps: PortalDeps) {
   const again = Boolean(archieRunner && factoryUrl && deps.runChecks && deps.runChecks.intervalMs > 0);
   /** Who of a team looked at a product last, in memory: the checks can start Archie again with that person's rights. */
   const lookedAt = new Map<string, string>();
+  /** Who of a team looked at a product's demos last. Only for reading runs and what they cost: such a look starts nothing. */
+  const demoViewers = new Map<string, string>();
+  const demoViewer = (product: Product): FlowRunAuthorization | null => {
+    const s = sessions.get(demoViewers.get(product.productId) ?? '');
+    return s?.factoryGrant && isProductMember(product, s.principal) ? { principal: s.principal, sessionId: s.id } : null;
+  };
   const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) => {
     lookedAt.set(run.productId, session.id);
     return refreshArchieRun({ view: true, again, run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
@@ -1978,8 +1987,6 @@ export function createPortal(deps: PortalDeps) {
   });
   // What runs cost, from the factory's ledger (docs/flow-handoff.md, section 7).
   const costReader = factoryUrl && serviceToken ? new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt }) : null;
-  /** Who of a team last saw what a product's runs cost, on its demos. Only for reading costs: such a look starts nothing. */
-  const costViewers = new Map<string, string>();
   /** Whose rights the ledger is read with: the portal's own token, else the sign-ins of the products' teams. What is read is only stored, each run for its own product. */
   const costReaders = async function* (): AsyncGenerator<FlowRunAuthorization> {
     if (serviceToken?.()) return yield SERVICE_READER;
@@ -1990,8 +1997,8 @@ export function createPortal(deps: PortalDeps) {
         const auth = rightsFor(product!, id);
         if (auth && !tried.has(auth.sessionId)) { tried.add(auth.sessionId); yield auth; }
       }
-      const viewer = product && sessions.get(costViewers.get(productId) ?? '');
-      if (product && viewer?.factoryGrant && isProductMember(product, viewer.principal) && !tried.has(viewer.id)) { tried.add(viewer.id); yield { principal: viewer.principal, sessionId: viewer.id }; }
+      const viewer = product && demoViewer(product);
+      if (viewer && !tried.has(viewer.sessionId)) { tried.add(viewer.sessionId); yield viewer; }
     }
   };
   const factoryCosts = costReader && deps.factoryCosts?.agents.size ? new FactoryCosts({
@@ -3431,7 +3438,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const product = await deps.registry.get(parts[2] ?? '');
         const maps = product ? approvedMaps(product.productId) : [];
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
-        if (product && session && mayActForTeam(who, product.team)) costViewers.set(product.productId, session.id);
+        if (product && session && mayActForTeam(who, product.team)) demoViewers.set(product.productId, session.id);
         const runningAt = product ? await runningAddress(product.productId) : undefined;
         const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
           method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map: parts[3] ?? '', maps, who, body: () => body(req),
