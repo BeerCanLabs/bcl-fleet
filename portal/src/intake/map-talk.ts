@@ -5,6 +5,7 @@ import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import { findSecrets } from '../secrets/detect.ts';
 import { keptText } from '../secrets/kept.ts';
 import { isLong } from '../setup/wake-message.ts';
+import { againText } from './again.ts';
 import type { ArchieRevisionRecord } from './archie-revisions.ts';
 import { jsonBlocks, resultTexts } from './archie-result.ts';
 import { plainAnswer, whyEnded } from './idea-chat.ts';
@@ -61,7 +62,7 @@ export function talkView(o: { productId: string; mapId: string; revision: number
   const last = o.turns.at(-1);
   const step = o.locked ? 'closed' : o.busy ? 'archie' : o.unconfirmed ? 'failed' : last && last.state !== 'succeeded' ? 'failed' : 'ready';
   const note = step === 'closed' ? 'This map is approved, so it does not change any more.'
-    : step === 'archie' ? (o.busy!.said === undefined ? 'Archie is revising this map from the comments that were sent. Write to him when that is done.' : 'Archie is reading your message. His answer comes here by itself.')
+    : step === 'archie' ? (o.busy!.said === undefined ? 'Archie is revising this map from the comments that were sent. Write to him when that is done.' : 'Archie is reading your message. His answer comes here by itself.') + againText(o.busy!)
       : o.unconfirmed ? unconfirmedProblem(o.unconfirmed)
       : step === 'failed' ? talkProblem(last!)
         : o.heldUp ? `${heldUpText(o.heldUp, 'Archie')} You can send the comments again, or write to him here.`

@@ -41,6 +41,8 @@ export interface SessionStore {
   get(id: string): PortalSession | null;
   /** False when its file in the data folder could not be deleted. */
   delete(id: string): boolean | void;
+  /** A session of this person that is open now and holds a factory authorization, the one used last. It is not used by this. */
+  signedIn?(principal: string): PortalSession | null;
   /** Records that the person used the session, which starts its idle time again. */
   touch?(id: string): void;
   /** As `get`, for the person's browser: a session that only their AI still uses has ended there. */
@@ -216,6 +218,11 @@ export class MemorySessionStore implements SessionStore {
     if (!entry) return null;
     if (this.ended(entry)) { this.end(id); return null; }
     return entry.session;
+  }
+
+  signedIn(principal: string): PortalSession | null {
+    const own = [...this.sessions.values()].filter((e) => e.session.principal === principal && e.session.factoryGrant && !e.unconfirmed).sort((a, b) => b.usedAt - a.usedAt);
+    return own.find((e) => !this.ended(e))?.session ?? null;
   }
 
   forBrowser(id: string): PortalSession | null {

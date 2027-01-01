@@ -286,7 +286,7 @@ export interface ProductFacts {
   /** The question Flo has where the one GitHub sign-in is not offered. */
   question: RepoQuestion | null;
   /** The last PRD or idea sent to Archie: none, he works on it, it did not work out, or its map is there. */
-  idea: { state: 'none' | 'working' | 'failed'; detail?: string } | { state: 'drawn' };
+  idea: { state: 'none' | 'working' | 'failed'; /** What went wrong, or that this is a later try. */ detail?: string } | { state: 'drawn' };
   /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
   maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean; /** The repo it names, when that is none of the product's. */ strangeRepo?: string; /** Archie answers a message about it or revises it now: what he is at. */ archie?: string }>;
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
@@ -429,7 +429,7 @@ export function productSteps(f: ProductFacts): Step[] {
     }
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
     if (approved.length) return { ...step, ...call, state: 'done' };
-    if (f.idea.state === 'working') return { ...step, ...call, ...working('Archie is drawing the map. That takes some minutes.', AGENT_WAIT) };
+    if (f.idea.state === 'working') return { ...step, ...call, ...working(`Archie is drawing the map. That takes some minutes.${f.idea.detail ? ` ${f.idea.detail}` : ''}`, AGENT_WAIT) };
     return { ...step, ...call, state: 'open' };
   };
   const go = (): Draft => {

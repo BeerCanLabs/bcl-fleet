@@ -4,6 +4,7 @@
 
 import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { hashEpicMap } from '../approval/content.ts';
+import { gaveUp, OUT_OF_STEPS } from './again.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 type Obj = Record<string, unknown>;
@@ -193,7 +194,7 @@ export function intentMapFromResult(result: unknown, known?: KnownMaps): ArchieI
     if (isObj(c.intentMap)) { block = c.intentMap; break; }
     if (c.kind === 'epic-map' || c.kind === 'initiative-map') { block = c; break; }
   }
-  if (!block) throw new IntentMapResultError('the result holds no intent map JSON block');
+  if (!block) throw new IntentMapResultError(resultTexts(result).some(gaveUp) ? OUT_OF_STEPS : 'the result holds no intent map JSON block');
 
   let initiative: Obj | null = null;
   let epicMaps: Obj[] = [];

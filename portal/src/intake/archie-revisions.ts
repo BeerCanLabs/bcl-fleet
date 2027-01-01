@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { isHeldUp, isUnfinished, sameRun, type RunWatch } from '../fleet/run-watch.ts';
+import type { Again } from './again.ts';
 import type { ArchieRunRecord, ArchieRunState } from './factory-archie.ts';
 import type { ArchieEpicMap, ArchieIntentMap } from './archie-result.ts';
 import { epicIdOf, epicNumberIn } from './archie-result.ts';
@@ -41,6 +42,8 @@ export interface ArchieRevisionRecord {
   skillsUnread?: true;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
+  /** The portal starts him again by itself (again.ts). */
+  again?: Again;
 }
 
 export class ArchieRevisionStore {
@@ -168,6 +171,7 @@ export function publicArchieRevision(r: ArchieRevisionRecord) {
     ...(r.failure ? { failure: r.failure } : {}),
     ...(r.publishedRevision ? { publishedRevision: r.publishedRevision } : {}),
     ...(r.intentMap ? { intentMap: r.intentMap } : {}),
+    ...(r.again ? { try: r.again.try } : {}),
     sentAt: r.sentAt,
     updatedAt: r.updatedAt,
   };

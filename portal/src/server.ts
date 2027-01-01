@@ -39,7 +39,8 @@ import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
 import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
-import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
+import { againText, gaveUp, orAgain, OUT_OF_STEPS, waitsForStart, type Again } from './intake/again.ts';
+import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord, type ArchieStartResult, type LaterTry } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
 import { endedWithoutWork, heldUpText, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
@@ -49,7 +50,7 @@ import { FlowTurns } from './stories/flow-turns.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, saidBy } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, resultTexts, saidBy } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage, repoSetupPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -822,8 +823,11 @@ async function refreshArchieRunOnce(opts: {
   productName: string;
   /** A page view: what it learns about a run that is still going is noted, not stored. */
   view?: boolean;
+  /** The portal starts him again by itself after a run that failed (intake/again.ts). */
+  again: boolean;
 }): Promise<ArchieRunRecord> {
   if (opts.run.runner !== 'factory' || !opts.runner) return opts.run;
+  if (waitsForStart(opts.run)) return opts.again ? opts.run : opts.runs.put(notAgain(opts.run));
   if (!isUnfinished(opts.run.state) && opts.run.state !== 'unknown') return opts.run;
   const seen = await opts.runner.watchRun(opts.run, opts.auth);
   const run = seen.run;
@@ -837,6 +841,7 @@ async function refreshArchieRunOnce(opts: {
   }
   const id = run.runId;
   let next: ArchieRunRecord = run;
+  let wrong = '';
   if (read.state === 'DONE') {
     try {
       const approved = opts.locks.list(run.productId).flatMap((l) => {
@@ -911,6 +916,7 @@ async function refreshArchieRunOnce(opts: {
       const reason = err instanceof IntentMapResultError || err instanceof DraftError
         ? (err instanceof IntentMapResultError ? err.reason : err.errors.join('; '))
         : 'the result could not be read';
+      if (err instanceof IntentMapResultError || err instanceof DraftError) wrong = reason;
       next = {
         ...run,
         state: 'failed',
@@ -921,12 +927,24 @@ async function refreshArchieRunOnce(opts: {
   } else if (ARCHIE_END_FAILED.has(read.state)) {
     const err = read.error ? ' ' + read.error.replace(/[.]?$/, '.') : '';
     next = { ...run, state: 'failed', progress: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err, failure: 'Archie\'s run ' + id + ' in the factory ended ' + read.state + '.' + err };
+    wrong = endedBadly(read.state, err);
   }
+  if (wrong) next = orAgain(next, wrong, opts.again);
   // A page view asks how the run is going; an answer that says nothing new writes nothing.
   if (isDeepStrictEqual(next, run)) return run;
   const saved = opts.runs.put(next);
   opts.intake.setArchieReply(run.sessionId, archieReplyText(saved, run.productId));
   return saved;
+}
+
+/** Why he is started again after a run with this end. Not after one that a person ended, or that a start cannot change. */
+const endedBadly = (state: string, why: string): string => (['FAILED', 'TIMED_OUT', 'HEARTBEAT_LOST'].includes(state) ? `the run ended ${state}.${why}` : '');
+
+/** A new start was due, and is not made: a person has to ask for it. */
+function notAgain<T extends ArchieRunRecord | ArchieRevisionRecord>(run: T, why = ''): T {
+  const { again, ...rest } = run;
+  const text = `Archie did not get it done: ${again!.wrong.replace(/[.]?$/, '.')}${why ? ` ${why}` : ''}`;
+  return { ...rest, state: 'failed', progress: text, failure: text } as unknown as T;
 }
 
 /** Refresh one unfinished revision request; when Archie finished, store the revised map (section 6). */
@@ -941,6 +959,7 @@ async function refreshArchieRevision(opts: {
   locks: MapLockStore;
   comments: MapCommentStore;
   view?: boolean;
+  again: boolean;
 }): Promise<ArchieRevisionRecord> {
   const earlier = archieRevisionRefreshInFlight.get(opts.record.id);
   if (earlier) await earlier.catch(() => null);
@@ -964,8 +983,10 @@ async function refreshArchieRevisionOnce(opts: {
   comments: MapCommentStore;
   /** As for refreshArchieRun. */
   view?: boolean;
+  again: boolean;
 }): Promise<ArchieRevisionRecord> {
   if (!opts.runner || (!revisionPending(opts.record) && opts.record.state !== 'unknown')) return opts.record;
+  if (waitsForStart(opts.record)) return opts.again ? opts.record : opts.store.put(notAgain(opts.record));
   const seen = await opts.runner.watchRun(opts.record, opts.auth);
   const record = seen.run;
   const id = record.runId;
@@ -992,6 +1013,7 @@ async function refreshArchieRevisionOnce(opts: {
     return opts.view && !viewStores(opts.record, record) ? opts.store.note(record) : opts.store.put(record);
   }
   let next: ArchieRevisionRecord = record;
+  let wrong = '';
   if (read.state === 'DONE') {
     const notApplied = (why: string): ArchieRevisionRecord => ({
       ...record,
@@ -1002,13 +1024,14 @@ async function refreshArchieRevisionOnce(opts: {
     try {
       const stored = opts.revisions.stored(record.productId, record.mapId);
       const said = talk ? talkAnswer(read.result) : null;
-      if (talk && !said) throw new IntentMapResultError('it holds no answer the portal can read');
+      if (talk && !said) throw new IntentMapResultError(resultTexts(read.result).some(gaveUp) ? OUT_OF_STEPS : 'it holds no answer the portal can read');
       // A question is answered in words; only a changed map is a new revision.
       if (said && !said.map) return opts.store.put({ ...record, state: 'succeeded', answer: said.answer, progress: `Archie answered (run ${id}).` });
       const map = intentMapFromResult(said ? said.map : read.result);
       const revised = revisedEpicFor(map, record.mapId, stored.find((r) => r.revision === record.fromRevision)?.data ?? stored.at(-1)?.data);
       const currentRevision = stored.at(-1)?.revision ?? record.fromRevision;
       if (!revised) {
+        wrong = `the answer holds no map of ${record.mapId}, the epic that was asked about`;
         next = {
           ...record,
           state: 'failed',
@@ -1041,6 +1064,7 @@ async function refreshArchieRevisionOnce(opts: {
       }
     } catch (err) {
       const reason = err instanceof IntentMapResultError ? err.reason : 'the result could not be read';
+      if (err instanceof IntentMapResultError) wrong = reason;
       next = {
         ...record,
         state: 'failed',
@@ -1056,7 +1080,9 @@ async function refreshArchieRevisionOnce(opts: {
       progress: `Archie's run ${id} in the factory ended ${read.state}.` + err,
       failure: `Archie's run ${id} in the factory ended ${read.state}.` + err + again,
     };
+    wrong = endedBadly(read.state, err);
   }
+  if (wrong) next = orAgain(next, wrong, opts.again);
   return isDeepStrictEqual(next, record) ? record : opts.store.put(next);
 }
 
@@ -1664,12 +1690,100 @@ export function createPortal(deps: PortalDeps) {
       ...(deps.intentMapUpdater ? { intentMapUpdater: deps.intentMapUpdater } : {}),
     })
     : null);
-  const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) =>
-    refreshArchieRun({ view: true, run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
+  // Only where the run checks run, because they start him: a page that is looked at starts nothing.
+  const again = Boolean(archieRunner && factoryUrl && deps.runChecks && deps.runChecks.intervalMs > 0);
+  /** Who of a team looked at a product last, in memory: the checks can start Archie again with that person's rights. */
+  const lookedAt = new Map<string, string>();
+  const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) => {
+    lookedAt.set(run.productId, session.id);
+    return refreshArchieRun({ view: true, again, run, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, intake, drafts, runs: archieRuns, revisions, locks, productName });
+  };
   const refreshMapArchieRevisions = async (productId: string, mapId: string, session: { principal: string; id: string }, view = false) => {
     if (!archieRunner) return;
+    lookedAt.set(productId, session.id);
     for (const record of archieRevisions.listForMap(productId, mapId)) {
-      if (revisionPending(record) || record.state === 'unknown') await refreshArchieRevision({ view, record, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, store: archieRevisions, revisions, locks, comments });
+      if (revisionPending(record) || record.state === 'unknown') await refreshArchieRevision({ view, again, record, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, store: archieRevisions, revisions, locks, comments });
+    }
+  };
+  /**
+   * Whose rights Archie is started or read with when nobody asks now: the person who gave him the work, while signed in, else
+   * who of the team looked at the product last.
+   */
+  const rightsFor = (product: Product, first: string): FlowRunAuthorization | null => {
+    const s = [sessions.signedIn?.(first), sessions.get(lookedAt.get(product.productId) ?? '')].find((x) => x?.factoryGrant && isProductMember(product, x.principal));
+    return s ? { principal: s.principal, sessionId: s.id } : null;
+  };
+  /** One start at a time for each map, whoever asks for it. */
+  const aloneOnMap = async (key: string): Promise<() => void> => {
+    while (archieSendInFlight.has(key)) await archieSendInFlight.get(key)!.catch(() => null);
+    let release = () => {};
+    const mine = new Promise<void>((resolve) => { release = resolve; });
+    archieSendInFlight.set(key, mine);
+    return () => { if (archieSendInFlight.get(key) === mine) archieSendInFlight.delete(key); release(); };
+  };
+  /** The record after a later try was asked for; null while nothing was started and it can still work in a moment. */
+  const afterStart = <T extends ArchieRunRecord | ArchieRevisionRecord>(run: T, started: ArchieStartResult): T | null => {
+    const { agentId, later, ...fields } = started;
+    if (later) return null;
+    if (started.state === 'failed' && !started.runId) return notAgain(run, started.failure ?? started.progress);
+    const { waits: _w, ...note } = run.again!;
+    const next = { ...run, ...fields, again: note, archieAgentId: agentId ?? run.archieAgentId };
+    return { ...next, progress: next.progress + againText(next) };
+  };
+  const tryOf = (id: string, note: Again, by: string): LaterTry => ({ note, by, key: `again-${createHash('sha256').update(`${id}:${note.after}`).digest('hex').slice(0, 32)}` });
+  const prdAgain = async (product: Product, sessionId: string): Promise<void> => {
+    const run = archieRuns.get(sessionId);
+    if (!run || !waitsForStart(run)) return;
+    const store = (next: ArchieRunRecord) => { const saved = archieRuns.put(next); intake.setArchieReply(saved.sessionId, archieReplyText(saved, saved.productId)); };
+    const prd = intake.get(sessionId)?.prd;
+    if (!prd || archieRuns.latestForProduct(product.productId)?.sessionId !== sessionId) return store(notAgain(run, 'Another PRD was sent since.'));
+    const authorization = rightsFor(product, run.submittedBy);
+    if (!authorization) return;
+    const started = await archieRunner!.start({ product, prd, authorization, later: tryOf(sessionId, run.again!, run.submittedBy) });
+    const now = archieRuns.get(sessionId);
+    const next = now && waitsForStart(now) ? afterStart(now, started) : null;
+    if (next) store(next);
+  };
+  const mapAgain = async (product: Product, id: string): Promise<void> => {
+    const before = archieRevisions.get(id);
+    if (!before || !waitsForStart(before)) return;
+    const { productId, mapId } = before, release = await aloneOnMap(`${productId}::${mapId}`);
+    try {
+      const run = archieRevisions.get(id);
+      if (!run || !waitsForStart(run)) return;
+      const current = revisions.stored(productId, mapId).at(-1);
+      if (locks.isLocked(productId, mapId)) return void archieRevisions.put(notAgain(run, 'The map is approved by now, so it stays as it is.'));
+      if (!current || current.revision !== run.fromRevision) return void archieRevisions.put(notAgain(run, 'There is a newer revision of the map by now.'));
+      const authorization = rightsFor(product, run.sentBy);
+      if (!authorization) return;
+      const on = { product, mapId, revision: current.revision, map: current.data, authorization, later: tryOf(id, run.again!, run.sentBy) };
+      const turns = archieRevisions.talk(productId, mapId);
+      const started = run.said === undefined ? await archieRunner!.startRevision({ ...on, comments: comments.byIds(productId, run.commentIds) })
+        : await archieRunner!.startTalk({ ...on, id, summary: confirmedFor(productId, mapId), chat: talkFor(turns.slice(0, turns.findIndex((t) => t.id === id) + 1)) });
+      const now = archieRevisions.get(id);
+      const next = now && waitsForStart(now) ? afterStart(now, started) : null;
+      if (next) archieRevisions.put(next);
+    } finally { release(); }
+  };
+  /**
+   * Archie's runs that ended without what was asked for are started again (intake/again.ts). Without a service credential the
+   * checks cannot read his runs, so they are read here with the rights of the person they are for, while that one is signed in.
+   */
+  const archieAgain = async (): Promise<void> => {
+    for (const productId of await deps.registry.listIds()) {
+      try {
+        const work = [
+          ...archieRuns.listForProduct(productId).filter((r) => r.runner === 'factory').map((run) => ({ run, by: run.submittedBy, read: (auth: FlowRunAuthorization) => refreshArchieRun({ run, runner: archieRunner, auth, intake, drafts, runs: archieRuns, revisions, locks, productName: productId, again }) as Promise<unknown>, start: (p: Product) => prdAgain(p, run.sessionId) })),
+          ...archieRevisions.listForProduct(productId).map((run) => ({ run, by: run.sentBy, read: (auth: FlowRunAuthorization) => refreshArchieRevision({ record: run, runner: archieRunner, auth, store: archieRevisions, revisions, locks, comments, again }) as Promise<unknown>, start: (p: Product) => mapAgain(p, run.id) })),
+        ].filter(({ run }) => isUnfinished(run.state) || run.state === 'unknown');
+        const product = work.length ? await deps.registry.get(productId) : null;
+        if (!product) continue;
+        for (const w of work) {
+          const auth = waitsForStart(w.run) || serviceToken?.() ? null : rightsFor(product, w.by);
+          if (auth) await w.read(auth);
+          await w.start(product);
+        }
+      } catch (e) { console.log(`Archie: what he has to do again for ${productId} could not be started (${e instanceof Error ? e.message : String(e)})`); }
     }
   };
   /** The revision of an epic map that counts: the approved one, or the latest. */
@@ -1680,7 +1794,7 @@ export function createPortal(deps: PortalDeps) {
   /** What Archie is at on this map, or may be; empty when it waits for the team. */
   const archieAt = (productId: string, mapId: string): string => {
     const at = archieRunner && archieRevisions.busy(productId, mapId);
-    if (at) return `Archie is working on ${at.said === undefined ? 'the comments' : 'a message'} about this map. That takes some minutes, and can bring a new revision. Do not send it again.`;
+    if (at) return `Archie is working on ${at.said === undefined ? 'the comments' : 'a message'} about this map. That takes some minutes, and can bring a new revision. Do not send it again.${againText(at)}`;
     return archieRunner && archieRevisions.unconfirmed(productId, mapId, clockNow()) ? 'The factory has not said yet whether Archie started on what was sent about this map. Do not send it again; ask again in a moment.' : '';
   };
   /** The talk with Archie on an epic map, as it is stored now. */
@@ -1704,6 +1818,7 @@ export function createPortal(deps: PortalDeps) {
     /** The team starts a new idea: what a held-up run of the old one brings later is not used. */
     leaveArchie: (sessionId) => {
       const run = archieRuns.get(sessionId);
+      if (run && waitsForStart(run)) return void archieRuns.put(notAgain(run, 'The team started a new idea.'));
       if (!run || !isHeldUp(run)) return;
       const why = `Archie's run ${run.runId} was held up, and the team started a new idea.`;
       archieRuns.put({ ...run, state: 'failed', progress: why, failure: why });
@@ -1790,9 +1905,9 @@ export function createPortal(deps: PortalDeps) {
     registry: deps.registry, locks, archieRuns, archieRevisions,
     flow: isFactoryFlowRunner(flowRunner) ? flowRunner : null,
     archie: archieRunner,
-    finishRun: (run) => refreshArchieRun({ run, runner: archieRunner, auth: SERVICE_READER, intake, drafts, runs: archieRuns, revisions, locks, productName: run.productId }),
+    finishRun: (run) => refreshArchieRun({ again, run, runner: archieRunner, auth: SERVICE_READER, intake, drafts, runs: archieRuns, revisions, locks, productName: run.productId }),
     ...(ideas ? { ideas: { store: ideaChats, read: (productId: string) => ideas.refresh(productId, SERVICE_READER, 'check') } } : {}),
-    finishRevision: (record) => refreshArchieRevision({ record, runner: archieRunner, auth: SERVICE_READER, store: archieRevisions, revisions, locks, comments }),
+    finishRevision: (record) => refreshArchieRevision({ again, record, runner: archieRunner, auth: SERVICE_READER, store: archieRevisions, revisions, locks, comments }),
   });
   // What runs cost, from the factory's ledger (docs/flow-handoff.md, section 7).
   const costReader = factoryUrl && serviceToken ? new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt }) : null;
@@ -2339,7 +2454,7 @@ export function createPortal(deps: PortalDeps) {
         return productSteps({
           base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
-          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
+          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working', detail: againText(run).trim() } : { state: 'failed', detail: run.failure || run.progress },
         });
       };
 
@@ -4063,7 +4178,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             await refreshMapArchieRevisions(id, mapId, session);
             const latestRequest = archieRevisions.busy(id, mapId);
             if (latestRequest)
-              return send(res, 409, { error: 'revision_in_progress', errors: [latestRequest.said !== undefined ? 'Archie is answering a message on this map. Comment again when he has answered.' : `Archie is revising this map from earlier comments (run ${latestRequest.runId}). Comment again when that revision is done.`] });
+              return send(res, 409, { error: 'revision_in_progress', errors: [latestRequest.said !== undefined ? 'Archie is answering a message on this map. Comment again when he has answered.' : `Archie is revising this map from earlier comments${latestRequest.runId ? ` (run ${latestRequest.runId})` : ''}. Comment again when that revision is done.`] });
           }
           if (catalog.map.kind === 'epic-map' && currentRevision !== revisions.current(id, mapId, catalog.data).revision)
             return send(res, 409, { error: 'comment_invalid', errors: ['comment on the current epic map revision'] });
@@ -4316,9 +4431,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (req.method === 'GET') return send(res, 200, talkNow(product, mapId));
         const input = (await jsonBody(req)) as { action?: string; message?: unknown };
         const sendKey = `${id}::${mapId}`;
-        while (archieSendInFlight.has(sendKey)) await archieSendInFlight.get(sendKey);
-        let releaseSend = () => {};
-        archieSendInFlight.set(sendKey, new Promise<void>((resolve) => { releaseSend = resolve; }));
+        const releaseSend = await aloneOnMap(sendKey);
         try {
           const no = (status: number, error: string, why: string) => send(res, status, { error, errors: [why], talk: talkNow(product, mapId) });
           const view = talkNow(product, mapId);
@@ -4338,7 +4451,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           revisions.keep(id);
           const now = new Date(clockNow()).toISOString();
           archieRevisions.leaveHeldUp(id, mapId);
-          const { failure: _f, watch: _w, skillsUnread: _s, ...before } = input.action === 'retry' ? again! : {
+          const { failure: _f, watch: _w, skillsUnread: _s, again: _a, ...before } = input.action === 'retry' ? again! : {
             id: archieRevisions.newId(), productId: id, mapId, sentBy: actor, said, commentIds: [], archieAgentId: archieRunner.archieAgentId, sentAt: now,
           } as unknown as ArchieRevisionRecord;
           // Kept before Archie is asked, so that no message is lost when the portal stops now.
@@ -4353,7 +4466,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           archieRevisions.put({ ...asked, ...run, archieAgentId: agentId ?? asked.archieAgentId, ...(teamId ? { teamId } : {}) });
           return send(res, 200, talkNow(product, mapId));
         } finally {
-          archieSendInFlight.delete(sendKey);
           releaseSend();
         }
       }
@@ -4380,17 +4492,14 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!open().pending.length) return none();
           // Two sends that arrive together start Archie once.
           const sendKey = `${id}::${mapId}`;
-          const earlierSend = archieSendInFlight.get(sendKey);
-          if (earlierSend) await earlierSend.catch(() => null);
-          let releaseSend = () => {};
-          archieSendInFlight.set(sendKey, new Promise<void>((resolve) => { releaseSend = resolve; }));
+          const releaseSend = await aloneOnMap(sendKey);
           try {
             await refreshMapArchieRevisions(id, mapId, session);
             const latest = archieRevisions.busy(id, mapId);
             if (latest)
               return send(res, 409, {
                 error: 'revision_in_progress',
-                errors: [latest.said !== undefined ? 'Archie is answering a message on this map. Send the comments when he has answered.' : `Archie is already revising this map from earlier comments (run ${latest.runId}). Wait for that revision before you send more comments.`],
+                errors: [latest.said !== undefined ? 'Archie is answering a message on this map. Send the comments when he has answered.' : `Archie is already revising this map from earlier comments${latest.runId ? ` (run ${latest.runId})` : ''}. Wait for that revision before you send more comments.`],
                 archieRevision: publicArchieRevision(latest),
               });
             const held = archieRevisions.unconfirmed(id, mapId, clockNow());
@@ -4443,7 +4552,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               href,
             });
           } finally {
-            if (archieSendInFlight.get(sendKey)) archieSendInFlight.delete(sendKey);
             releaseSend();
           }
         }
@@ -4799,6 +4907,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
     const checks = new RunReconciler({
       runs: trackedRuns,
       ...(factoryCosts ? { costs: () => factoryCosts.check() } : {}),
+      ...(again ? { archie: archieAgain } : {}),
       ...(lostWork ? { lostWork: () => lostWork.check() } : {}),
       ...(flowHook ? { boards: lookAtBoards } : {}),
       ...(deps.runChecks.clock ? { clock: deps.runChecks.clock } : {}),

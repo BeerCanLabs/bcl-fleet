@@ -57,7 +57,8 @@ The portal is an OAuth 2.1 public client of the factory, using the authorization
 6. Only a `200` from whoami with a non-empty `actor` creates a portal session. The session's
    principal is that `actor` (for example `user:dale.sackrider`). The portal keeps
    the person's factory access token and refresh token with their session, in memory on the server, to read
-   and start things in the factory as that person ([flow-handoff.md](flow-handoff.md)). They are never sent
+   and start things in the factory as that person ([flow-handoff.md](flow-handoff.md)). While that person is signed in, the portal also uses
+   them to have Archie do work again that failed ([archie-intent-map.md](archie-intent-map.md), section 12). They are never sent
    to the browser, written to disk or logged, and they are dropped when the session ends.
    After sign-in the portal returns only to a page on the portal itself. A return path that a
    browser would read as another site, such as one starting with `/\\` or containing a backslash,
