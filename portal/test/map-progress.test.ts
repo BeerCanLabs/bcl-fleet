@@ -11,6 +11,7 @@ import { AgentCredentials } from '../src/agent-credential.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { DraftStore } from '../src/intake/drafts.ts';
 import { MapLockStore } from '../src/maps/lock.ts';
+import { withProgress } from '../src/maps/page.ts';
 import type { DemoProgress, MapProgress } from '../src/maps/progress.ts';
 import { MapProgressStore } from '../src/maps/progress-store.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
@@ -43,6 +44,9 @@ function map() {
   Object.assign(d1.actions[0], { execution: 'SYSTEM', user_facing: false });
   Object.assign(d2.actions[0], { execution: 'USER_FACING', user_facing: true });
   m.demos = [d1, d2, d3];
+  [d1.phase, d2.phase, d3.phase] = [1, 2, 1];
+  [d2.demo, d3.demo] = [3, 2];
+  m.phases = m.phases.slice(0, 2);
   m.edges = [{ from: 'd1', to: 'd2', label: 'delivers', intent: 'Retries need a delivery that works first' }];
   return m;
 }
@@ -308,7 +312,12 @@ test('it is all there after a restart, looking writes nothing, and the approved 
     assert.equal((await p.see('d2')).state, 'done');
     const list = await p.as('pat.po', 'GET', '/ui/products/shop/maps');
     assert.match(list.text, /2 of 3 demos done/);
-    assert.match((await p.as('pat.po', 'GET', `/ui/products/shop/maps/${MAP}`)).text, /id="map-progress".*2 of 3 demos done/s);
+    const shown = (await p.as('pat.po', 'GET', `/ui/products/shop/maps/${MAP}`)).text;
+    assert.match(shown, /id="map-progress".*2 of 3 demos done/s);
+    // The map itself shows it too: a check on each done demo, and who signed it off.
+    assert.equal(shown.match(/data-completed="true"/g)?.length, 2);
+    assert.match(shown, /"sign_off": ?\{[^}]*"note": ?"Fine\."/);
+    assert.ok(!(await p.as('pat.po', 'GET', '/ui/products/shop/maps')).text.includes('data-completed'));
     const page = await fetch(p.base + `/ui/demos/shop/${MAP}`, { headers: { cookie: await sessionCookieFor(p.base, 'pat.po') } });
     const [script] = inlineScripts(await page.text());
     const hash = createHash('sha256').update(script!, 'utf8').digest('base64');
@@ -435,6 +444,22 @@ test('a demo that only shows what others built is checked after them, and again 
     await p.check('d1');
     assert.deepEqual([(await p.see('d2')).state, (await p.see('d2')).to_check], ['in_progress', true]);
   } finally { p.close(); }
+});
+
+test('the map is drawn with what the portal knows of its demos, never with what the map says of them', () => {
+  const data = map();
+  data.demos[0].completed = true;
+  data.demos[0].sign_off = { by: 'Archie', at: '2026-10-01' };
+  const before = structuredClone(data);
+  const at = '2027-01-01T10:00:00.000Z';
+  const demo = (id: string, more: Partial<DemoProgress>): DemoProgress => ({ demo: id, name: id, interactive: true, state: 'not_started', stories: [], ...more });
+  const ids: string[] = data.demos.map((d: Body) => d.id);
+  const shown = withProgress(data, { map: MAP, revision: 1, done: 0, total: 3, demos: [demo(ids[0]!, {}), demo(ids[1]!, { state: 'waiting', waiting_on: 'your team', reason: 'Ready to try.', since: at }), demo(ids[2]!, { state: 'in_progress', since: at })] }) as Body;
+  assert.deepEqual(shown.demos.map((d: Body) => [d.completed, d.sign_off, d.progress]), [
+    [undefined, undefined, undefined], [undefined, undefined, { state: 'waiting', waiting_on: 'your team', reason: 'Ready to try.', since: at }], [undefined, undefined, { state: 'in_progress', since: at }],
+  ]);
+  assert.deepEqual(data, before);
+  assert.equal(withProgress(data, undefined), data);
 });
 
 test('a demo that was tried and is not right goes back to work, and nobody is asked to try it until it was checked again', async () => {

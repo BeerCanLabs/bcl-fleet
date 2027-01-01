@@ -486,6 +486,8 @@ another drawing of it.
   approval, Flo's panels and the comments. Each part stands between `<!--portal-->` and `<!--/portal-->`. Without them
   the page is byte for byte what `cli/map.py render <map> --format html --theme default --out <page>` writes
   (`portal/test/map-page.test.ts`), also when the portal is served under a base path: only its own parts get the path.
+- An approved map is drawn with what its demos have come to ([map-progress.md](map-progress.md)): a green check on a done demo, with who signed it off, and a sign on one that is being built or waits.
+  `withProgress` in `portal/src/maps/page.ts` adds that for drawing only. The stored map stays as it was approved.
 - A comment is about the epic, a demo, a slice or a dependency, as before. Select it on the map, or choose it in the
   comments section under the map. A demo's comments are also at the end of the skill's own panel for it.
 - The renderer gets the map on its input and none of the portal's settings. It has 15 seconds, and the last 40 pages
