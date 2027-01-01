@@ -7,7 +7,7 @@
 // What a person may do is never written down.
 
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeDataFileSync } from './data-folder-write.ts';
 import { fileLock } from './file-lock.ts';
@@ -48,6 +48,8 @@ function unseal(secret: string, sealed: unknown, about: string): string {
 export class SignInFolder {
   private readonly dir: string;
   private readonly at: string;
+  /** What this portal ended, by path, and when. It is never read again, also when its file could not be deleted or came back. */
+  private readonly ended = new Map<string, number>();
 
   /** `factoryUrl`: a sign-in at one factory is none at another. */
   constructor(dir: string, factoryUrl = '') {
@@ -56,21 +58,31 @@ export class SignInFolder {
   }
 
   private path(kind: 's' | 'a', ref: string): string { return join(this.dir, `${kind}-${ref}.json`); }
-  private remove(path: string): void { try { unlinkSync(path); } catch { /* already gone */ } }
+  /** False when it is still there. */
+  private remove(path: string): boolean { try { unlinkSync(path); return true; } catch (err) { return isMissing(err); } }
+  private drop(path: string): boolean {
+    this.ended.set(path, Date.now());
+    return this.remove(path);
+  }
 
-  /** What is in a file, or null when there is none. One that makes no sense is removed: it counts as signed out. */
-  private read(kind: 's' | 'a', ref: string): Record<string, unknown> | null {
+  /**
+   * What is in a file; null when there is none, undefined when it cannot be read now. One that makes no sense is removed:
+   * it counts as signed out.
+   */
+  private read(kind: 's' | 'a', ref: string): Record<string, unknown> | null | undefined {
+    if (this.ended.has(this.path(kind, ref))) return null;
     let text: string;
-    try { text = readFileSync(this.path(kind, ref), 'utf8'); } catch { return null; }
+    try { text = readFileSync(this.path(kind, ref), 'utf8'); } catch (err) { return isMissing(err) ? null : undefined; }
     try {
       const v = JSON.parse(text) as Record<string, unknown>;
       if (v && v.v === 1 && same(ref, v.ref)) return v;
     } catch { /* not ours */ }
-    this.remove(this.path(kind, ref));
+    this.drop(this.path(kind, ref));
     return null;
   }
 
   private write(kind: 's' | 'a', ref: string, v: object): boolean {
+    if (this.ended.has(this.path(kind, ref))) return false;
     try {
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       writeDataFileSync(this.path(kind, ref), JSON.stringify({ v: 1, ref, ...v }), undefined, 0o600);
@@ -84,19 +96,60 @@ export class SignInFolder {
 
   /** False only when it is certainly not there: a disk that fails for a moment signs nobody out. */
   hasSession(ref: string): boolean {
+    if (this.ended.has(this.path('s', ref))) return false;
     try { statSync(this.path('s', ref)); return true; } catch (err) { return !isMissing(err); }
   }
-  dropSession(ref: string): void { this.remove(this.path('s', ref)); }
+
+  /**
+   * Ends it, in every portal on the folder. Only who holds the lock writes the file. When another portal holds it now, a mark
+   * beside the file tells it to delete what it is about to write. False when the file could not be deleted.
+   */
+  dropSession(ref: string): boolean {
+    if (!this.hasSession(ref)) return this.drop(this.path('s', ref));
+    let release: (() => void) | null = null;
+    try { release = fileLock(this.lockPath(ref), 0, LOCK_STALE_MS); } catch { /* the folder takes no lock */ }
+    try {
+      if (!release) try { writeFileSync(this.endedMark(ref), '', { mode: 0o600 }); } catch { /* then it takes no new file either */ }
+      return this.drop(this.path('s', ref));
+    } finally { release?.(); }
+  }
+  private endedMark(ref: string): string { return `${this.path('s', ref)}.ended`; }
+
+  /** Only with the lock, except for a new session. The mark is looked at after the write, so one of the two always deletes the file. */
+  private writeSession(ref: string, v: object): boolean {
+    if (!this.write('s', ref, v)) return false;
+    if (!existsSync(this.endedMark(ref))) return true;
+    this.drop(this.path('s', ref));
+    return false;
+  }
+
+  /** Whose session it is, to count them: nothing that says the same about two sessions of one person. */
+  private who(ref: string, principal: string): string { return refOf(JSON.stringify([ref, principal])); }
 
   /** False when it could not be written: then the session lives only as long as this portal. */
   saveSession(id: string, s: KeptSession): boolean {
     const ref = refOf(id), { startedAt, usedAt, ...secret } = s;
-    return this.write('s', ref, { startedAt, usedAt, sealed: seal(id, JSON.stringify(secret), this.aboutSession(ref, startedAt)) });
+    return this.writeSession(ref, { startedAt, usedAt, who: this.who(ref, s.principal), sealed: seal(id, JSON.stringify(secret), this.aboutSession(ref, startedAt)) });
   }
 
-  openSession(id: string): KeptSession | null {
+  /** A person's sessions, also those nobody has come back to since the portal started. */
+  sessionsOf(principal: string): Array<{ ref: string; usedAt: number }> {
+    return (this.names('s') ?? []).flatMap((ref) => {
+      const v = this.read('s', ref);
+      return v && same(this.who(ref, principal), v.who) ? [{ ref, usedAt: isTime(v.usedAt) ? v.usedAt : 0 }] : [];
+    });
+  }
+
+  /** Ends a session this portal has not open, and the AIs under it. */
+  endUnopened(ref: string): void {
+    for (const ai of this.aiRefs() ?? []) if (this.readAi(ai)?.session === ref) this.dropAi(ai);
+    this.dropSession(ref);
+  }
+
+  /** Undefined when it cannot be read now: that signs nobody out. */
+  openSession(id: string): KeptSession | null | undefined {
     const ref = refOf(id), v = this.read('s', ref);
-    if (!v) return null;
+    if (!v) return v;
     try {
       const secret = JSON.parse(unseal(id, v.sealed, this.aboutSession(ref, v.startedAt))) as Omit<KeptSession, 'startedAt' | 'usedAt'>;
       if (isTime(v.startedAt) && isTime(v.usedAt) && typeof secret.principal === 'string') return { ...secret, startedAt: v.startedAt, usedAt: v.usedAt };
@@ -118,7 +171,7 @@ export class SignInFolder {
     if (!release) return false;
     try {
       const v = this.read('s', ref);
-      return Boolean(v && this.write('s', ref, { ...v, usedAt: Math.max(at, isTime(v.usedAt) ? v.usedAt : 0) }));
+      return Boolean(v && this.writeSession(ref, { ...v, usedAt: Math.max(at, isTime(v.usedAt) ? v.usedAt : 0) }));
     } finally { release(); }
   }
 
@@ -148,17 +201,19 @@ export class SignInFolder {
     return this.write('a', ref, { ...kept, sealed: seal(token, sessionId, this.aboutAi(ref, kept)) });
   }
 
-  readAi(ref: string): KeptAi | null {
-    const v = this.read('a', ref);
+  readAi(ref: string): KeptAi | null { return this.aiIn(ref, this.read('a', ref)); }
+
+  private aiIn(ref: string, v: Record<string, unknown> | null | undefined): KeptAi | null {
     if (!v) return null;
     if ([v.id, v.person, v.name].every((x) => typeof x === 'string') && isTime(v.startedAt) && isTime(v.endsAt) && isRef(v.session)) return v as unknown as KeptAi;
     this.dropAi(ref);
     return null;
   }
 
-  /** The session an AI acts under, for whoever has its token. */
-  sessionOf(token: string): string | null {
-    const ref = refOf(token), v = this.read('a', ref), a = v && this.readAi(ref);
+  /** The session an AI acts under, for whoever has its token. Undefined when it cannot be read now. */
+  sessionOf(token: string): string | null | undefined {
+    const ref = refOf(token), v = this.read('a', ref), a = this.aiIn(ref, v);
+    if (v === undefined) return undefined;
     if (!v || !a) return null;
     try {
       const id = unseal(token, v.sealed, this.aboutAi(ref, a));
@@ -168,11 +223,12 @@ export class SignInFolder {
     return null;
   }
 
-  dropAi(ref: string): void { this.remove(this.path('a', ref)); }
+  /** False when its file could not be deleted. This portal does not read it again, and tries again every minute. */
+  dropAi(ref: string): boolean { return this.drop(this.path('a', ref)); }
 
   /** Null when the folder cannot be read now. */
   private names(kind: 's' | 'a'): string[] | null {
-    try { return readdirSync(this.dir).flatMap((n) => (n.startsWith(`${kind}-`) && n.endsWith('.json') && isRef(n.slice(2, -5)) ? [n.slice(2, -5)] : [])); } catch (err) { return isMissing(err) ? [] : null; }
+    try { return readdirSync(this.dir).flatMap((n) => (n.startsWith(`${kind}-`) && n.endsWith('.json') && isRef(n.slice(2, -5)) && !this.ended.has(join(this.dir, n)) ? [n.slice(2, -5)] : [])); } catch (err) { return isMissing(err) ? [] : null; }
   }
   aiRefs(): string[] | null { return this.names('a'); }
 
@@ -192,9 +248,10 @@ export class SignInFolder {
       const v = this.read('s', ref);
       if (v && (!isTime(v.startedAt) || !isTime(v.usedAt) || (over(v.startedAt, v.usedAt, 0) && over(v.startedAt, v.usedAt, this.heldUntil(ref))))) this.dropSession(ref);
     }
-    // Of a portal that stopped.
+    for (const [path, at] of this.ended) if (this.remove(path) && Date.now() - at > 10 * LOCK_STALE_MS) this.ended.delete(path);
+    // Of a portal that stopped, or of a session that ended while another portal wrote it.
     try {
-      for (const n of readdirSync(this.dir)) if (n.endsWith('.lock') && Date.now() - statSync(join(this.dir, n)).mtimeMs > 10 * LOCK_STALE_MS) this.remove(join(this.dir, n));
+      for (const n of readdirSync(this.dir)) if (/\.(lock|ended)$/.test(n) && Date.now() - statSync(join(this.dir, n)).mtimeMs > 10 * LOCK_STALE_MS) this.remove(join(this.dir, n));
     } catch { /* gone meanwhile */ }
   }
 }

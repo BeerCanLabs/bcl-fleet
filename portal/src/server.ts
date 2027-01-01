@@ -603,6 +603,8 @@ function safeReturnTo(value: string | null): string {
 }
 /** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
 const AI_CHECK_MS = 5 * 60_000;
+/** A sign-in was ended, and its file is still in the data folder. */
+const NOT_DELETED = 'It has ended, and this portal does not accept it any more. But its file in the portal\'s data folder could not be deleted, so it could work again after a restart of the portal. The portal tries again every minute. Tell a fleet admin: the folder "sign-ins" has to be writable.';
 const ADMIN_NOT_KNOWN = 'The Agent Factory could not be asked whether you are a fleet admin, so nothing was done. It may be restarting. Try again in a moment.';
 const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
 /** Every JSON answer to somebody who is not signed in. An AI that has only the portal's address learns from it how to go on. */
@@ -1457,11 +1459,14 @@ export function createPortal(deps: PortalDeps) {
     return demoRecords.get(productId).links.some((l) => l.map === mapId && begun.has(l.story));
   };
   const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || (p.flowRun.state === 'unknown' && !neverConfirmed(p.flowRun))));
+  /** Agents have built on it. */
+  const built = (p: Product): boolean => locks.list(p.productId).some((l) => workBegun(p.productId, l.mapId)) || progressNow(p.productId).some((m) => m.done > 0);
+  /** Flo was told to go on it, or agents have built on it: what became of a later start of her does not hold it up. */
+  const atWork = (p: Product): boolean => locks.list(p.productId).some((l) => l.flow.runId) || built(p);
   /** How Flo's setup of a product goes (setup/flow-run.ts), with what the portal knows about the work on it. */
-  const setupOf = (p: Product) => onboardingOf(p, locks.list(p.productId).some((l) => workBegun(p.productId, l.mapId)) || progressNow(p.productId).some((m) => m.done > 0), boardWanted(p));
+  const setupOf = (p: Product, begun = built(p)) => onboardingOf(p, begun, boardWanted(p));
   /** An existing product without a known board, which the agents have not started on: Flo would stop at its first story. One she was told to go on is left alone. */
-  const boardWanted = (p: Product): boolean => isFactoryFlowRunner(flowRunner) && p.kind !== 'new' && !p.board
-    && !locks.list(p.productId).some((l) => l.flow.runId || workBegun(p.productId, l.mapId)) && !progressNow(p.productId).some((m) => m.done > 0);
+  const boardWanted = (p: Product): boolean => isFactoryFlowRunner(flowRunner) && p.kind !== 'new' && !p.board && !atWork(p);
   /** The main repo of such a product, where she looks for the board or adds it. */
   const boardFor = (p: Product): string | undefined => (boardWanted(p) ? mainRepoWaited(p) ?? p.repos[0] : undefined);
   /** A start of Flo on it creates no repo and protects none, so the company's answer to who may does not matter. */
@@ -1486,8 +1491,8 @@ export function createPortal(deps: PortalDeps) {
     if (p.kind !== 'new' && !boardWanted(p)) return '';
     const setup = setupOf(p);
     if (!setup && p.kind !== 'new' && p.repos.length && !p.flowRun) return `Flo was not started on ${p.name} yet, so no board is known for it. Start her first, on the product's page.`;
-    // A map she started on before is not held up by something that only the record misses.
-    if (!setup || (setup.unsure && locks.list(p.productId).some((l) => l.flow.runId))) return '';
+    if (!setup) return '';
+    if (setup.state !== 'working' && atWork(p)) return '';
     if (setup.state === 'working') return `${setup.why} Tell her to go when she is done.`;
     if (setup.pull) return `${p.name} has no board yet. ${setup.why} Tell her to go once it is merged.`;
     return `Flo did not finish setting ${p.name} up: ${setup.why} ${setup.state === 'held' ? 'That has to be put right first.' : 'Start her again first, on the product\'s page.'}`;
@@ -2278,7 +2283,7 @@ export function createPortal(deps: PortalDeps) {
         const org = GITHUB_ORG_RE.test(settings.new_product.github_org) ? settings.new_product.github_org : '';
         const found = await fleetTestProduct();
         const test = found && await onPage(withFreshFlowRun(found, signedIn), found);
-        const setup = test && setupOf(test);
+        const setup = test && setupOf(test, atWork(test));
         const [agents, apps, approval, environment, toApprove] = await Promise.all([
           factoryReadiness ? factoryReadiness.fleetAgents(signedIn) : null,
           factoryReadiness && org ? factoryReadiness.fleetAppRows(signedIn, org) : null,
@@ -2310,7 +2315,7 @@ export function createPortal(deps: PortalDeps) {
           const lock = locks.get(saved.productId, mapId);
           return { mapId, title: map.title, revision: lock?.revision ?? revisions.current(saved.productId, mapId, data).revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)), ...(strangeRepo(saved, revisions.current(saved.productId, mapId, data).data) ? { strangeRepo: strangeRepo(saved, revisions.current(saved.productId, mapId, data).data) } : {}) };
         }));
-        const setup = setupOf(saved);
+        const setup = setupOf(saved, atWork(saved));
         // Under the name it has now: after a rename the repo of before is not this one.
         const made = 'create' in step && step.create && saved.repoSetups?.some((x) => x.createdNow && sameRepo(x.repo, step.plan.repos[0]!));
         const mayNotStart = setup?.state === 'failed' && !makesNoRepo(saved) ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
@@ -2446,7 +2451,8 @@ export function createPortal(deps: PortalDeps) {
       if (url.pathname === '/api/ai/end' && session) {
         // An AI ends only itself; the person ends one, or all of them.
         const { id } = await jsonBody(req) as { id?: unknown };
-        return send(res, 200, { ended: aiAccess.end(session.principal, ai ? ai.id : typeof id === 'string' ? id : undefined) });
+        const done = aiAccess.end(session.principal, ai ? ai.id : typeof id === 'string' ? id : undefined);
+        return send(res, 200, { ended: done.ended, ...(done.notDeleted ? { notDeleted: done.notDeleted, message: NOT_DELETED } : {}) });
       }
       if ((url.pathname === AI_PAGE_PATH || url.pathname.startsWith(`${AI_PAGE_PATH}/`)) && session) {
         const person = { company: settings.company_name, principal: session.principal, isAdmin: admin };
@@ -2464,7 +2470,7 @@ export function createPortal(deps: PortalDeps) {
           return typeof asked === 'string' ? notThere(asked) : html(res, 200, askPage({ ...person, asked, endsAt: Math.min(Date.now() + AI_ACCESS_MS, sessionEndsAt) }));
         }
         if (url.pathname === `${AI_PAGE_PATH}/end`) {
-          aiAccess.end(session.principal, form.get('id') || undefined);
+          if (aiAccess.end(session.principal, form.get('id') || undefined).notDeleted) return yours(500, false, NOT_DELETED);
           return redirect(res, safeReturnTo(form.get('back')));
         }
         const decision = form.get('decision');
@@ -2537,8 +2543,10 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'POST' && url.pathname === '/auth/logout') {
         if (session) {
           // Every AI of this person, also one they let in from another browser.
-          aiAccess.end(session.principal);
+          const left = aiAccess.end(session.principal).notDeleted;
+          const deleted = sessions.delete(session.id) !== false;
           await endSession(session);
+          if (left || !deleted) return sendHtml(res, 500, signInPage('/', `You are signed out. ${NOT_DELETED}`), { 'set-cookie': clearSessionCookie() });
         }
         return redirect(res, '/auth/login', { 'set-cookie': clearSessionCookie() });
       }
@@ -3025,7 +3033,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (input.action === 'code' || input.action === 'check') {
               if (!question || (saved.kind === 'new' && working)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
               if (question.kind === 'claimed' || await claimedByOther(question.repo)) return no(409, 'repo_claimed', repoClaimedText(question.repo));
-              if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal) } });
+              if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal, boardFor(saved) === question.repo) } });
               if (working) return no(409, 'flow_running', 'Flo is still working on this product. Check again when she is done.');
               if (busy) return no(409, 'flow_running', REPO_BUSY);
               if (!provenCheck(saved, question.repo) && !repoOwnership.open(saved.productId, question.repo, session.principal)) {
@@ -3399,10 +3407,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             // GitHub's side is done. What fails from here on is said next to it, and does not hide it.
             if (result || (finish.kind === 'problem' && finish.used)) {
               const createdNow = result?.createdNow ?? (finish.kind === 'problem' ? finish.createdNow : undefined);
+              // The page the person came from, and what is left, said it.
+              const before = await deps.registry.get(productId);
+              const toldBoard = Boolean(before && sameRepo(boardFor(before), repo));
               try {
                 await deps.registry.recordRepo(productId, { repoSetup: {
                   repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(),
-                  ...(createdNow === undefined ? {} : { createdNow }), ...(finish.kind === 'problem' ? { refused: finish.used } : {}), apps: result?.apps ?? [],
+                  ...(createdNow === undefined ? {} : { createdNow }), ...(finish.kind === 'problem' ? { refused: finish.used } : {}), ...(toldBoard ? { toldBoard: true as const } : {}), apps: result?.apps ?? [],
                 } });
               } catch (err) { logError(req, err); outcome.notKept = true; }
             }

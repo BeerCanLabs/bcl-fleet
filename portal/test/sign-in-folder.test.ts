@@ -4,7 +4,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, type FactoryGrant } from '../src/session.ts';
 import { renewFactoryGrant } from '../src/setup/factory-client.ts';
-import { SignInFolder } from '../src/sign-in-folder.ts';
+import { refOf, SignInFolder } from '../src/sign-in-folder.ts';
 import { freePort } from './helpers/free-port.ts';
 import { peopleFactory } from './helpers/people-factory.ts';
 
@@ -264,3 +264,114 @@ test('the portal process itself keeps them', async (t) => {
   p.kill('SIGTERM');
   await once(p, 'exit');
 });
+
+// ---- A file that cannot be deleted, and portals that are at it at the same time.
+
+/** A file that `unlink` refuses, also for root: a folder is in its place while `during` runs. */
+async function undeletable<T>(path: string, during: () => T | Promise<T>): Promise<T> {
+  const was = readFileSync(path);
+  rmSync(path);
+  mkdirSync(path);
+  try { return await during(); } finally { rmSync(path, { recursive: true, force: true }); writeFileSync(path, was); }
+}
+
+test('End now ends it also when its file cannot be deleted, and says so', async (t) => {
+  const w = await world(t), cookie = await w.signIn(ADA);
+  const token = await w.letIn(cookie), ai = { 'x-portal-agent-token': token };
+  await w.letIn(cookie);
+  await w.start();
+  assert.equal((await w.call(ai, 'GET', '/api/ai/access')).status, 200);
+  const path = join(w.dir, `a-${refOf(token)}.json`);
+  const said = await undeletable(path, () => w.call(ai, 'POST', '/api/ai/end', {}));
+  assert.deepEqual([said.status, said.json.ended, said.json.notDeleted], [200, 1, 1]);
+  assert.match(said.json.message, /does not accept it any more\. But its file .* could not be deleted, so it could work again after a restart/);
+  // Its file is there again, whole. Nobody gets in with it, now or when the portal looks at the folder again.
+  assert.equal((await w.call(ai, 'GET', '/api/ai/access')).status, 401);
+  await new Promise((r) => setTimeout(r, 1_100));
+  assert.equal((await w.call(ai, 'GET', '/api/ai/access')).status, 401);
+  const acting = (await w.call({ cookie }, 'GET', '/api/ai/access')).json.acting;
+  assert.equal(acting.length, 1, 'the other one goes on');
+  // The same on the page, and at sign-out.
+  const other = join(w.dir, files(w.dir, 'a-').find((n) => n !== `a-${refOf(token)}.json`)!);
+  const page = await undeletable(other, () => w.call({ cookie }, 'POST', '/ui/ai/end', new URLSearchParams({ id: acting[0].id, back: '/ui/ai' })));
+  assert.equal(page.status, 500);
+  assert.match(page.text, /role="alert">It has ended.*could not be deleted/);
+  const session = join(w.dir, files(w.dir, 's-')[0]!);
+  const out = await undeletable(session, () => w.call({ cookie }, 'POST', '/auth/logout'));
+  assert.equal(out.status, 500);
+  assert.match(out.text, /You are signed out\. .*could not be deleted/);
+  assert.equal((await w.call({ cookie }, 'GET', '/portal-api/products')).status, 401, 'its file is there, and it is signed out');
+});
+
+test('what could not be deleted is deleted a minute later', async (t) => {
+  const dir = folder(t), clock = { now: Date.now() }, a = portal(dir, clock), s = a.sessions.create('user:one', grant(1)), token = a.letIn(s);
+  const done = await undeletable(join(dir, `a-${refOf(token)}.json`), () => a.desk.end('user:one'));
+  assert.deepEqual([done, a.desk.find(token), files(dir, 'a-').length], [{ ended: 1, notDeleted: 1 }, null, 1]);
+  clock.now += MIN;
+  assert.ok(a.sessions.get(s.id));
+  assert.equal(files(dir, 'a-').length, 0);
+});
+
+test('a session that ends while another portal writes its file stays ended', (t) => {
+  const dir = folder(t), clock = { now: Date.now() }, a = portal(dir, clock), s = a.sessions.create('user:one', grant(1)), ref = refOf(s.id);
+  // The other portal has read the file, and writes it after this one has ended the session.
+  const other = new SignInFolder(dir, 'http://f.test'), inside = other as unknown as { write(kind: string, ref: string, v: object): boolean };
+  const write = inside.write;
+  inside.write = function (...args) {
+    a.sessions.delete(s.id);
+    assert.deepEqual(files(dir), []);
+    return write.apply(this, args);
+  };
+  assert.equal(other.used(ref, clock.now + MIN), false);
+  assert.deepEqual(files(dir), []);
+  assert.equal(portal(dir, clock).sessions.get(s.id), null);
+});
+
+test('a person keeps at most ten sessions, those from before a restart included; the least recently used ends first', (t) => {
+  const dir = folder(t), clock = { now: Date.now() }, a = portal(dir, clock);
+  const first = a.sessions.create('user:one', grant(0)), token = a.letIn(first), ids = [first.id];
+  for (let i = 1; i < 10; i += 1) { clock.now += 1_000; ids.push(a.sessions.create('user:one', grant(i)).id); }
+  const other = a.sessions.create('user:two', grant(20));
+  for (const n of files(dir, 's-')) assert.ok(!readFileSync(join(dir, n), 'utf8').includes('user:'), 'whose it is, is not there to read');
+  const b = portal(dir, clock);
+  clock.now += 1_000;
+  assert.ok(b.sessions.get(ids[1]!));
+  b.sessions.touch(ids[1]!);
+  clock.now += 1_000;
+  const one = b.sessions.create('user:one', grant(11)), two = b.sessions.create('user:one', grant(12));
+  assert.equal(files(dir, 's-').length, 11);
+  assert.deepEqual(ids.map((id) => Boolean(b.sessions.get(id))), [false, true, false, ...Array<boolean>(7).fill(true)]);
+  assert.ok(b.sessions.get(one.id) && b.sessions.get(two.id) && b.sessions.get(other.id));
+  assert.deepEqual([b.desk.find(token), files(dir, 'a-')], [null, []], 'and the AI under it');
+});
+
+test('a file that cannot be read for a moment signs nobody out', async (t) => {
+  const dir = folder(t), f = tokens(), a = portal(dir), s = a.sessions.create('user:one', grant(1)), token = a.letIn(s);
+  const renew = () => renewFactoryGrant({ sessions: a.sessions, fetch: f.fetchImpl }, s.id, a.sessions.get(s.id)!.factoryGrant!);
+  const path = join(dir, `s-${refOf(s.id)}.json`);
+  assert.equal(await undeletable(path, renew), 'unknown');
+  assert.deepEqual([f.state.used, Boolean(a.sessions.get(s.id))], [[], true]);
+  assert.equal((await renew() as FactoryGrant).accessToken, 'at-2');
+  // The same after a restart, for the person and for the AI.
+  const b = portal(dir);
+  assert.equal(await undeletable(path, () => b.sessions.get(s.id)), null);
+  assert.equal(b.sessions.get(s.id)?.principal, 'user:one');
+  assert.ok(b.desk.list('user:one').length);
+  assert.equal(await undeletable(join(dir, `a-${refOf(token)}.json`), () => b.desk.find(token)), null);
+  assert.equal(b.desk.find(token)?.sessionId, s.id);
+});
+
+for (const where of ['in this portal', 'in this portal, without a folder', 'in another portal']) {
+  test(`a sign-out ${where} while the authorization is renewed: the new one is revoked too`, async (t) => {
+    const dir = folder(t), f = tokens(), revoked: string[] = [];
+    const a = where.endsWith('folder') ? { sessions: new MemorySessionStore() } : portal(dir), b = portal(dir);
+    a.sessions.onEnd = (s) => { revoked.push(s.factoryGrant!.accessToken); };
+    const s = a.sessions.create('user:one', grant(1));
+    const renewing = renewFactoryGrant({ sessions: a.sessions, fetch: f.fetchImpl }, s.id, s.factoryGrant!);
+    await new Promise((r) => setTimeout(r, 10));
+    (where.endsWith('another portal') ? b : a).sessions.delete(s.id);
+    assert.equal(await renewing, 'refused', 'nobody works on with it');
+    assert.deepEqual([revoked, a.sessions.get(s.id)], [['at-2'], null]);
+    if (!where.endsWith('folder')) assert.deepEqual(files(dir), []);
+  });
+}

@@ -80,25 +80,17 @@ function productContext(p: Product): Record<string, unknown> {
  */
 export const SDLC_BOARD_PLACEHOLDER = '__board__';
 
-/** The same for the base branch of a repo that was there before: only GitHub knows what its default branch is called. */
-export const SDLC_BRANCH_PLACEHOLDER = '__default_branch__';
-
 /**
- * What Flo's find_or_make_board needs for an existing product, each value as the tool takes it. Without `title` she makes no board and only
- * reads what sdlc.yaml names: the backlog tool is Jira.
+ * What Flo's find_or_make_board needs for an existing product, each value as the tool takes it. The tool writes the file itself:
+ * only the product's id, name and people come from here. Without `title` she makes no board and only reads what sdlc.yaml names: the backlog tool is Jira.
  */
-export function boardSetupInput(p: Product, repo: string, defaults: NewProductDefaults): { repo: string; title?: string; columns?: string[]; template_project?: string; content?: string; message?: string } {
+export function boardSetupInput(p: Product, repo: string, defaults: NewProductDefaults): { repo: string; title?: string; columns?: string[]; template_project?: string; product?: { scope_id: string; name: string; pm: string; tech_lead: string } } {
   // The fleet configuration need not hold what only a new repo needs.
   const plan = planNewProduct({ ...defaults, github_org: repo.split('/')[0]!, repo_name_rule: '{scope_id}', board_title_rule: /\{scope_id\}|\{name\}/.test(defaults.board_title_rule ?? '') ? defaults.board_title_rule : '{name}' }, { name: p.name, scope_id: p.productId });
   if (!plan.configured) return { repo };
   return {
     repo, title: plan.boardTitle!, columns: plan.boardColumns ?? [], ...(plan.boardTemplate ? { template_project: plan.boardTemplate } : {}),
-    content: buildSdlcYaml({
-      // The fleet's checks are those of a repo Flo makes. Here the gate goes by whatever checks run.
-      repo, baseBranch: SDLC_BRANCH_PLACEHOLDER, requiredChecks: [], board: SDLC_BOARD_PLACEHOLDER, existing: true,
-      scopeId: p.productId, name: p.name, pm: p.pm, techLead: p.techLead, purpose: p.purpose,
-    }),
-    message: `Add sdlc.yaml for ${p.name}`,
+    product: { scope_id: p.productId, name: p.name, pm: p.pm, tech_lead: p.techLead },
   };
 }
 
@@ -246,7 +238,7 @@ function boardReport(v: unknown): BoardSetupReport | undefined {
   return { repo, state, ...Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) };
 }
 
-/** What lets Flo's tool work on a repo of the product. She merges only where an admin of it connected the product. */
+/** What lets Flo's tool work on a repo of the product. She merges only where an admin of it connected the product and was told about the file before. */
 const registered = (p: Product, repo: string) => ({ registered: true, ...(adminConnected(p, repo) ? { admin_connected: true } : {}) });
 
 /** What wakes Flo to look again at her pull request with sdlc.yaml: the same as when the product was saved, and nothing else. */
@@ -538,7 +530,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const jobs = yes || asked ? jobsFor(p, main, asked && sameRepo(main, asked) ? ownership : p.repos.length ? undefined : ownership) : undefined;
     // In the main repo, once it is the team's or is shown to be in this run.
     const askBoard = input.askBoard && !onboarding && p.kind !== 'new' && !p.board && main && (p.repos.some((r) => sameRepo(r, main)) || sameRepo(asked, main));
-    const board = askBoard ? { payload: { boardSetup: { ...boardSetupInput(p, main, input.defaults), ...(p.repos.some((r) => sameRepo(r, main)) ? registered(p, main) : { ownership }) } }, mark: { boardFor: p.productId } } : undefined;
+    const board = askBoard ? { payload: { boardSetup: { ...boardSetupInput(p, main, input.defaults), ...(p.repos.some((r) => sameRepo(r, main)) ? registered(p, main) : { ownership, ...(this.ownership.told(ownership) ? { admin_connected: true } : {}) }) } }, mark: { boardFor: p.productId } } : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',

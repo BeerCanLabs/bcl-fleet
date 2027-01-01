@@ -17,7 +17,9 @@ import { AGENT_HEADER, AgentCredentials } from '../src/agent-credential.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { FileProductRegistry, InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
 import { runLimits } from '../src/fleet/run-watch.ts';
+import { parse } from 'yaml';
 import { MemorySessionStore } from '../src/session.ts';
+import { buildSdlcYaml } from '../src/setup/sdlc-yaml.ts';
 import { LOOKS, boardConsent, dueLook, nextLook } from '../src/setup/board-looks.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { LocalFlowRunner } from '../src/setup/flow-run.ts';
@@ -48,7 +50,9 @@ def request(method, path, body=None, org=None):
         if "issues(first" in q:
             return 200, {"data": {"repository": {"issues": {"nodes": hub["issues"].get(v["o"] + "/" + v["n"], []), "pageInfo": {}}}}}
         if q.startswith("query($o:String!,$n:String!){repository"):
-            return 200, {"data": {"repository": {"id": "R", "projectsV2": {"nodes": []}}}}
+            return 200, {"data": {"repository": {"id": "R", "projectsV2": {"nodes": [{"id": "P", "number": 7, "title": t, "url": "https://github.com/orgs/acme/projects/7", "items": {"totalCount": 0}} for t in hub["boards"]]}}}}
+        if q == skill.WHOAMI:
+            return 200, {"data": {"viewer": {"login": "acme-flow[bot]"}}}
         if "organization(login:$l){id}" in q:
             return 200, {"data": {"organization": {"id": "O"}}}
         if "createProjectV2" in q:
@@ -98,18 +102,18 @@ def request(method, path, body=None, org=None):
     if rest.startswith("pulls/"):
         pull = hub["pulls"][full][int(parts[5]) - 9]
         if rest.endswith("/files"):
-            return 200, [{"filename": "sdlc.yaml", "status": "added"}]
+            return 200, [{"filename": "sdlc.yaml", "status": "added", "sha": skill._blob(hub["offeredSdlc"])}]
         if rest.endswith("/merge"):
             hub["sdlc"][full] = hub["offeredSdlc"]
             pull["state"] = "closed"
             return 200, {"merged": True, "sha": "e" * 40}
-        return 200, {"state": pull["state"], "mergeable_state": "blocked" if hub.get("protected") else "clean", "commits": 1, "user": {"type": "Bot"}, "created_at": "2020-01-01T00:00:00Z",
+        return 200, {"state": pull["state"], "mergeable_state": "blocked" if hub.get("protected") else "clean", "commits": 1, "user": {"type": "Bot", "login": "acme-flow[bot]"}, "created_at": "2020-01-01T00:00:00Z",
                      "head": {"ref": pull["head"], "sha": "d" * 40, "repo": {"full_name": full}}, "base": {"ref": "main"}}
     if rest.endswith("/check-runs"):
         return 200, {"total_count": 0, "check_runs": []}
     if rest.endswith("/status"):
         return 200, {"statuses": []}
-    if rest == "contents/sdlc.yaml" and method == "GET" and "ref=fleet" in path and hub.get("offeredSdlc"):
+    if rest == "contents/sdlc.yaml" and method == "GET" and ("ref=fleet" in path or "ref=" + "d" * 40 in path) and hub.get("offeredSdlc"):
         return 200, {"sha": "b", "content": skill.base64.b64encode(hub["offeredSdlc"].encode()).decode()}
     if rest == "contents/sdlc.yaml" and method == "GET" and "ref=main" in path and full in hub["sdlc"]:
         return 200, {"sha": "b", "content": skill.base64.b64encode(hub["sdlc"][full].encode()).decode()}
@@ -575,8 +579,16 @@ cases('an existing product gets a board and sdlc.yaml: Flo merges her own pull r
   const seen = await w.look('old-shop');
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
   assert.deepEqual([seen.product.repos, seen.product.board, seen.product.boardUrl, seen.product.sdlcCommit, seen.product.boardPull, w.hub.boards], [['acme/old-shop'], 'acme/projects/7', 'https://github.com/orgs/acme/projects/7', 'e'.repeat(40), undefined, ['Old Shop']]);
-  assert.match(w.hub.sdlc['acme/old-shop']!, /^# SDLC config for acme\/old-shop, written by Flo\. [\s\S]*\nbase_branch: main\nrequired_checks: \[\]\n[\s\S]*\n {2}project: acme\/projects\/7\n/);
+  assert.match(w.hub.sdlc['acme/old-shop']!, /^# SDLC config for acme\/old-shop, written by Flo\. [\s\S]*\nbase_branch: "main"\nrequired_checks: \[\]\n[\s\S]*\n {2}project: acme\/projects\/7\n/);
   assert.deepEqual([w.hub.files, w.hub.pulls['acme/old-shop']!.filter((p: any) => p.state === 'closed').length], [{}, 1], 'by a pull request, not straight on the default branch');
+});
+
+test('the sdlc.yaml her tool writes for a repo that was there is the one of a new repo, without required checks', () => {
+  const at = { repo: 'acme/old-shop', branch: 'yes', board: 'acme/projects/7', product: { scope_id: 'old-shop', name: 'Old: "Shop" #1', pm: 'user:pat', tech_lead: 'user:lee' } };
+  const text = execFileSync('python3', ['-Bc', 'import json, sys\nsys.path.insert(0, sys.argv[1])\nimport onboard_product as s\ng = json.load(sys.stdin)\nprint(s._sdlc_text(g["repo"], g["branch"], g["board"], g["product"], "npm test"), end="")', SKILL], { input: JSON.stringify(at), encoding: 'utf8' });
+  const ours = parse(buildSdlcYaml({ repo: at.repo, baseBranch: at.branch, board: at.board, scopeId: 'old-shop', name: at.product.name, pm: 'user:pat', techLead: 'user:lee' }));
+  assert.deepEqual(parse(text), { ...ours, test_command: 'npm test' });
+  assert.deepEqual(parse(text, { version: '1.1' }).base_branch, 'yes', 'a name, also for what reads older YAML');
 });
 
 test('a repo whose rules ask for a person: once that person merged, the portal notices by itself, and nobody starts Flo again', async () => {

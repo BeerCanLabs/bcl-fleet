@@ -106,6 +106,8 @@ export interface RepoOwnershipRecord {
   expiresAt: string;
   /** `write` when that login may write to the repo but is not an admin of it. Then it is no proof for changing the repo. */
   permission?: 'write';
+  /** See RepoSetupRecord. */
+  toldBoard?: true;
 }
 
 /** Who had the product's repo created, or the fleet's GitHub Apps added to it, with their own GitHub authorization, and what came of it. */
@@ -120,6 +122,8 @@ export interface RepoSetupRecord {
   createdNow?: boolean;
   /** Why it did not work: a code of docs/github-repo-setup.md, `no_answer`, `answer_unclear` or `unknown`. */
   refused?: string;
+  /** What Flo does in this repo for the product's board was said before (setup/board-looks.ts, boardConsent). Connections from before that text do not have it. */
+  toldBoard?: true;
   apps: Array<{ name: string; result: string }>;
 }
 
@@ -249,11 +253,14 @@ export function mainRepoWaited(p: Product): string | undefined {
   return p.mainRepo ?? (p.repos.length ? undefined : p.reposToProve?.[0]);
 }
 
-/** An admin of the repo connected it to the product, by signing in to GitHub or with the one-time code. GitHub lets nobody else do the first. */
+/**
+ * An admin of the repo connected it to the product, by signing in to GitHub or with the one-time code, after being told that Flo adds sdlc.yaml
+ * there: that is the yes for her merge. GitHub lets nobody else do the first.
+ */
 export function adminConnected(p: Product, repo: string): boolean {
-  const same = isRepo(repo);
-  if (p.repoOwnership && same(p.repoOwnership.repo)) return p.repoOwnership.permission !== 'write';
-  return Boolean(p.repoSetups?.some((s) => same(s.repo) && !s.refused && s.createdNow !== undefined));
+  const same = isRepo(repo), proof = p.repoOwnership;
+  return Boolean((proof?.toldBoard && same(proof.repo) && proof.permission !== 'write')
+    || p.repoSetups?.some((s) => s.toldBoard && same(s.repo) && !s.refused && s.createdNow !== undefined));
 }
 
 /** Whether the default branch of one of the product's repos is protected, as last reported. Null: nobody has said so. */

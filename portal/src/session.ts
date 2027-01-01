@@ -39,7 +39,8 @@ export interface SessionStore {
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession;
   /** The session, or null when there is none or it has ended. Reading it does not keep it alive. */
   get(id: string): PortalSession | null;
-  delete(id: string): void;
+  /** False when its file in the data folder could not be deleted. */
+  delete(id: string): boolean | void;
   /** Records that the person used the session, which starts its idle time again. */
   touch?(id: string): void;
   /** As `get`, for the person's browser: a session that only their AI still uses has ended there. */
@@ -184,8 +185,13 @@ export class MemorySessionStore implements SessionStore {
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession {
     this.sweep();
     const byUse = [...this.sessions.entries()].sort((a, b) => a[1].usedAt - b[1].usedAt);
-    const own = byUse.filter(([, e]) => e.session.principal === principal);
-    for (const [id] of own.slice(0, Math.max(0, own.length - this.limits.maxPerPerson + 1))) this.end(id);
+    const open = new Set(byUse.map(([, e]) => e.ref));
+    const own: Array<{ usedAt: number; end: () => void }> = [
+      ...byUse.filter(([, e]) => e.session.principal === principal).map(([id, e]) => ({ usedAt: e.usedAt, end: () => this.end(id) })),
+      // From before a restart, or of another portal on the folder.
+      ...(this.keep?.sessionsOf(principal) ?? []).filter((s) => !open.has(s.ref)).map((s) => ({ usedAt: s.usedAt, end: () => this.keep!.endUnopened(s.ref) })),
+    ].sort((a, b) => a.usedAt - b.usedAt);
+    for (const s of own.slice(0, Math.max(0, own.length - this.limits.maxPerPerson + 1))) s.end();
     for (const [id] of byUse) {
       if (this.sessions.size < this.limits.max) break;
       this.end(id);
@@ -235,9 +241,9 @@ export class MemorySessionStore implements SessionStore {
     return entry ? entry.startedAt + this.limits.absoluteMs : 0;
   }
 
-  delete(id: string): void {
+  delete(id: string): boolean {
     this.sessions.delete(id);
-    this.keep?.dropSession(refOf(id));
+    return this.keep?.dropSession(refOf(id)) ?? true;
   }
 
   unconfirmed(id: string): boolean { return Boolean(this.sessions.get(id)?.unconfirmed); }
@@ -254,13 +260,27 @@ export class MemorySessionStore implements SessionStore {
 
   private async renew(id: string, used: FactoryGrant, ask: (grant: FactoryGrant) => Promise<Renewed>): Promise<Renewed> {
     const entry = this.sessions.get(id);
-    if (!entry?.kept) return ask(used);
+    if (!entry) return 'refused';
+    /** Ended while the factory was asked: signed out here, or in another portal on the folder. */
+    const over = () => this.sessions.get(id) !== entry || Boolean(entry.kept && !this.keep!.hasSession(entry.ref));
+    /** It does not come back, and the authorization that arrived too late is revoked like that of any session that ends. */
+    const tooLate = (late: FactoryGrant): Renewed => {
+      entry.session.factoryGrant = late;
+      this.delete(id);
+      this.onEnd?.(entry.session);
+      return 'refused';
+    };
+    if (!entry.kept) {
+      const got = await ask(used);
+      return typeof got !== 'string' && over() ? tooLate(got) : got;
+    }
     const release = await this.keep!.lock(entry.ref);
     if (!release) return 'unknown';
     try {
       // Another portal may have renewed it, or ended the session, before this one had its turn. The factory takes a
       // refresh token once: a second use counts as theft there and ends the sign-in.
       const now = this.keep!.openSession(id);
+      if (now === undefined) return 'unknown';
       if (!now?.grant) return 'refused';
       if (now.grant.accessToken !== used.accessToken) return entry.session.factoryGrant = now.grant;
       if (release === 'broken') {
@@ -272,9 +292,9 @@ export class MemorySessionStore implements SessionStore {
       if (got === 'unknown') return got;
       if (got !== 'refused') {
         entry.session.factoryGrant = got;
-        // Ended meanwhile: it does not come back.
-        if (!entry.kept || !this.keep!.hasSession(entry.ref)) return got;
-        if (this.keep!.saveSession(id, { ...this.forFolder(entry), usedAt: Math.max(entry.usedAt, now.usedAt) })) return got;
+        if (over()) return tooLate(got);
+        if (!entry.kept || this.keep!.saveSession(id, { ...this.forFolder(entry), usedAt: Math.max(entry.usedAt, now.usedAt) })) return got;
+        if (over()) return tooLate(got);
       }
       // Refused, or the new one could not be written: what the folder has is worth nothing any more.
       this.keep!.dropSession(entry.ref);

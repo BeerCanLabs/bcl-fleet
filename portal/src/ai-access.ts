@@ -233,7 +233,10 @@ export class AiAccessDesk {
     if (!a) return null;
     if (this.now() >= a.endsAt) { this.drop(a.id); return null; }
     if (!a.sessionId) {
-      a.sessionId = this.keep?.sessionOf(token) ?? '';
+      const under = this.keep?.sessionOf(token);
+      // It cannot be read now: no access with this request, and the next one may have it.
+      if (under === undefined && this.keep) return null;
+      a.sessionId = under ?? '';
       if (!a.sessionId) { this.drop(a.id); return null; }
       this.hold(a.sessionId);
     }
@@ -258,12 +261,14 @@ export class AiAccessDesk {
     return [...this.access.values()].filter((a) => a.person === person && now < a.endsAt).sort((a, b) => a.startedAt - b.startedAt).map((a) => this.view(a));
   }
 
-  /** Ends one AI of this person, or all of them. Returns how many. */
-  end(person: string, id?: string): number {
+  /**
+   * Ends one AI of this person, or all of them: how many, and for how many the file could not be deleted. Those have no access
+   * to this portal any more, but would have it again after a restart if the file is still there then.
+   */
+  end(person: string, id?: string): { ended: number; notDeleted: number } {
     this.refreshFromFolder(true);
     const own = [...this.access.values()].filter((a) => a.person === person && (!id || a.id === id));
-    for (const a of own) this.drop(a.id);
-    return own.length;
+    return { ended: own.length, notDeleted: own.filter((a) => !this.drop(a.id)).length };
   }
 
   /** The person's session ended, and with it their rights. */
@@ -273,13 +278,15 @@ export class AiAccessDesk {
     for (const a of [...this.access.values()]) if (a.session === session) this.drop(a.id);
   }
 
-  private drop(id: string): void {
+  /** False when its file could not be deleted. */
+  private drop(id: string): boolean {
     const a = this.access.get(id);
-    if (!a) return;
+    if (!a) return true;
     this.access.delete(id);
     if (a.token) this.byToken.delete(a.token);
-    if (a.kept) this.keep?.dropAi(a.token!);
+    const gone = !a.kept || this.keep!.dropAi(a.token!);
     if (a.sessionId) this.hold(a.sessionId);
+    return gone;
   }
 
   private hold(sessionId: string): void {

@@ -90,7 +90,7 @@ ISSUES_TOO = ("review",)
 #: The same for the named GraphQL operations.
 GRAPHQL = {
     "repository.issues": {"issues": "read"}, "repository.projectsV2": {"organization_projects": "read"},
-    "organization.id": {"metadata": "read"}, "organization.projectV2": {"organization_projects": "read"},
+    "organization.id": {"metadata": "read"}, "viewer.login": {"metadata": "read"}, "organization.projectV2": {"organization_projects": "read"},
     "organization.projectsV2": {"organization_projects": "read"}, "node.ProjectV2": {"organization_projects": "read"},
     "createProjectV2": {"organization_projects": "write"}, "copyProjectV2": {"organization_projects": "write"},
     "linkProjectV2ToRepository": {"organization_projects": "write"}, "updateProjectV2Field": {"organization_projects": "write"},

@@ -361,9 +361,9 @@ test('the board of an existing product: asked for while none is known, recorded 
     return { s, product, input: s.fake.wakes[0]!.input };
   };
   const { input } = await wake({ ...DEFAULTS, board_template_project: 'example-org/projects/2' });
-  assert.deepEqual(Object.keys(input.boardSetup), ['repo', 'title', 'columns', 'template_project', 'content', 'message', 'registered']);
+  assert.deepEqual(Object.keys(input.boardSetup), ['repo', 'title', 'columns', 'template_project', 'product', 'registered']);
   assert.match(ONBOARD_SKILL, /call find_or_make_board with everything boardSetup holds, each value unchanged/);
-  assert.match(input.boardSetup.content, /base_branch: __default_branch__[\s\S]*project: __board__/);
+  assert.deepEqual(input.boardSetup.product, { scope_id: 'widget-shop', name: 'Widget Shop', pm: 'user:pat.po', tech_lead: 'user:pat.po' });
   assert.ok(input.branchCheck && input.fleetWorkflows, 'the rest of what she looks at stays');
   // What only a new repo needs may be missing in the fleet configuration. With Jira she only reads.
   assert.equal((await wake({})).input.boardSetup.title, 'Widget Shop');
@@ -409,11 +409,14 @@ test('the board of an existing product: asked for while none is known, recorded 
 test('Flo may merge sdlc.yaml only where an admin of the repo connected the product', async () => {
   const s = await setup();
   const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
-  const proof = { repo: SHOP, provenBy: 'user:pat', githubLogin: 'pat', issue: 1, provenAt: 'x', codeSha256: 'x', issuedAt: 'x', expiresAt: 'x' };
-  const setUp = { repo: SHOP, by: 'user:pat', at: 'x', createdNow: false, apps: [] };
+  const proof = { repo: SHOP, provenBy: 'user:pat', githubLogin: 'pat', issue: 1, provenAt: 'x', codeSha256: 'x', issuedAt: 'x', expiresAt: 'x', toldBoard: true as const };
+  const setUp = { repo: SHOP, by: 'user:pat', at: 'x', createdNow: false, apps: [], toldBoard: true as const };
+  // From before the portal said what Flo does in the repo: a person merges.
+  const { toldBoard: _, ...oldProof } = proof, { toldBoard: __, ...oldSetUp } = setUp;
   for (const [more, may] of [
     [{}, undefined], [{ repoOwnership: proof }, true], [{ repoOwnership: { ...proof, permission: 'write' } }, undefined],
     [{ repoSetups: [setUp] }, true], [{ repoSetups: [{ ...setUp, refused: 'not_repo_admin' }] }, undefined], [{ repoSetups: [{ ...setUp, repo: 'example-org/else' }] }, undefined],
+    [{ repoOwnership: oldProof }, undefined], [{ repoSetups: [oldSetUp] }, undefined], [{ repoOwnership: oldProof, repoSetups: [oldSetUp, setUp] }, true],
   ] as const) {
     await s.runner.start({ product: { ...product, ...more } as Product, authorization: s.auth, defaults: DEFAULTS, askBoard: true });
     assert.equal(s.fake.wakes.at(-1)!.input.boardSetup.admin_connected, may, JSON.stringify(more));

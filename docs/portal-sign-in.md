@@ -93,17 +93,22 @@ People stay signed in, and an AI they let in goes on, when the portal starts aga
 folder `sign-ins` holds one file for each session and one for each AI, readable only by the portal's own user (0600):
 
 - **What is in it.** When it began, when it was last used and when it ends; for an AI also its name and its person. The
-  session's cookie and the AI's token are there only as SHA-256 hashes. The person's factory authorization is encrypted
+  session's cookie and the AI's token are there only as SHA-256 hashes. Whose session it is, is there as a hash that differs for
+  each session, so that the limit of 10 for one person also counts the sessions from before a restart. The person's factory authorization is encrypted
   (AES-256-GCM) with a key made from the cookie, and the cookie for an AI with a key made from its token. Those keys are in the
   browser and with the AI, never in the folder, so a copy of the folder signs nobody in. The factory gives an add-on no secret of its
   own, and none is needed. Who can read the portal's memory, or a request on its way, can still read them.
 - **What is not.** What a person may do. The first request after a restart asks the factory again who they are.
 - **When it goes.** With the sign-in: at sign-out, **End now**, a refused renewal, or when the time is up. A file that cannot be
-  read, was changed, or is of another factory counts as signed out. What nobody comes back for is removed within about a minute
+  makes no sense, was changed, or is of another factory counts as signed out. A disk that cannot be read for a moment signs nobody
+  out. If a file cannot be deleted, this portal still does not accept it any more, tries again every minute, and says so: `POST
+  /api/ai/end` answers with `notDeleted` and a `message`, and the page shows the same, because a restart could bring that sign-in
+  back. What nobody comes back for is removed within about a minute
   of its end; the factory is then not told, as the portal cannot read the authorization without the cookie.
 - **Two portals at once.** The factory stops the old portal before it starts the new one. Should two run on one folder, only one at
   a time renews an authorization: it takes a lock, reads the file again and uses what the other one wrote, because the
-  factory takes a second use of a refresh token for theft. A portal that stops waits for a renewal on its way. Each looks at
+  factory takes a second use of a refresh token for theft. A portal that stops waits for a renewal on its way. What one portal
+  ends stays ended, also while the other one is writing the file, and an authorization that arrives after the sign-out is revoked. Each looks at
   most one second later whether the other ended a session. Only a portal killed between the factory's answer and the write loses
   that one sign-in.
 

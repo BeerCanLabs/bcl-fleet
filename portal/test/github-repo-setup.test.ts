@@ -219,6 +219,7 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   const p = (await w.registry.get('widget-shop'))!;
   assert.deepEqual([p.repos, p.reposToProve ?? []], [['acme/old-shop'], []]);
   assert.equal(w.wakes.length, 1);
+  assert.deepEqual([p.repoSetups![0]!.toldBoard, w.wakes[0]!.boardSetup.admin_connected], [true, true], 'the page said what Flo adds to the repo');
   assert.match((await w.page()).text, /acme\/old-shop<\/strong>: All six agents are on it\./);
 });
 
@@ -1414,6 +1415,46 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
   assert.deepEqual([s['add-agents'].state, s['tell-flo-to-go'].state], ['done', 'done']);
   w.locks.setFlow('widget-shop', 'epic-40', { ...lock.flow, runId: 'run-3', state: 'failed', progress: 'x' });
   assert.equal((await go()).status, 200);
+});
+
+withWorld('a new product at work is not held up by a later start of Flo that came to nothing', { offers: true }, async (w) => {
+  // From before the portal recorded a board: the agents are on its repo, and Flo was told to go on its first map.
+  const map = w.drafts.current('widget-shop')!.maps[0]!.json as { epic: object };
+  w.drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'x', prdTitle: 'PRD', runId: 'r', epics: [{ epicNumber: 40, json: map }, { epicNumber: 50, json: { ...map, epic: { ...map.epic, id: 'EPIC-50', title: 'The second map' } } }] } as never);
+  await withApprovedMap(w);
+  for (const on of Object.values(w.installed)) on!.push('acme/widget-shop');
+  const go = (map: string) => w.send('pat', 'POST', `/api/products/widget-shop/maps/${map}/go`, '{}');
+  const { flow } = w.locks.get('widget-shop', 'epic-40')!;
+  const stalled = { ...flow, runId: 'run-3', state: 'failed' as const, progress: 'x' };
+  const second = async () => {
+    w.locks.setFlow('widget-shop', 'epic-50', { ...flow, runId: '' });
+    return go('epic-50');
+  };
+  const approved = await w.send('pat', 'POST', '/api/products/widget-shop/maps/epic-50/approve', '{"revision":1}');
+  assert.equal(approved.status, 201, approved.text);
+  w.locks.setFlow('widget-shop', 'epic-40', stalled);
+  // "Start Flo again": while she is at it, no go.
+  await w.registry.recordFlowRun('widget-shop', failed());
+  const again = await w.send('pat', RETRY.method, RETRY.path, JSON.stringify(RETRY.body));
+  assert.equal(again.status, 200, again.text);
+  for (const no of [await go('epic-40'), await second()]) assert.deepEqual([no.status, no.json.error, /Tell her to go when she is done/.test(no.text)], [409, 'product_not_set_up', true], no.text);
+  for (const [how, run] of Object.entries({
+    failed: failed(),
+    // A lost run is asked about again, and this factory says that every run is going, so that one has no id.
+    lost: failed({ state: 'lost', failure: 'The factory does not know her run any more.' }),
+    unconfirmed: failed({ state: 'unknown', failure: undefined, startedAt: '2026-01-01T00:00:00.000Z' }),
+    'held up': failed({ state: 'stuck' }),
+  })) {
+    w.locks.setFlow('widget-shop', 'epic-40', stalled);
+    await w.registry.recordFlowRun('widget-shop', run as never);
+    const add = (await stepsOf(w))['add-agents'];
+    assert.deepEqual([add.state, add.call], ['done', undefined], `${how}: ${add.why ?? add.click}`);
+    const first = await go('epic-40');
+    assert.equal(first.status, 200, `${how}, the map that stands still: ${first.text}`);
+    await w.registry.recordFlowRun('widget-shop', run as never);
+    const next = await second();
+    assert.equal(next.status, 200, `${how}, the second map: ${next.text}`);
+  }
 });
 
 withWorld('a new product without board and sdlc.yaml is not finished after a run on a map, and Flo can be started again', { offers: true }, async (w) => {

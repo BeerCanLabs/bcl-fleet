@@ -62,7 +62,8 @@ export interface Onboarding {
  * of it by itself. A brand-new one is set up when its repo, board and sdlc.yaml are recorded, whatever her last run was
  * about: a run on a map says nothing about that. One with its own repos is set up when her run on them ended well, and `boardWanted`
  * when its board is recorded too.
- * `begun`: agents have built on it, so whatever is missing in the record does not hold the product up.
+ * `begun`: the work on it goes on already, so neither what is missing in the record nor a later start of her that came to
+ * nothing holds the product up. That she is at it now is still said.
  */
 export function onboardingOf(p: Product, begun = false, boardWanted = false): Onboarding | null {
   const r = p.flowRun;
@@ -78,6 +79,7 @@ export function onboardingOf(p: Product, begun = false, boardWanted = false): On
     const missing = [...(p.repos.length ? [] : ['repo']), ...(p.board ? [] : ['board']), ...(p.sdlcCommit ? [] : ['sdlc.yaml'])];
     return { state: 'failed', why: `The portal knows of no ${missing.join(' and no ')} for it.`, unsure: true, ...(boardWanted ? { board: p.repos[0]! } : {}) };
   }
+  if (isNew && begun && p.repos.length && (!going || isHeldUp(r))) return null;
   const unsure = isNew ? {} : { unsure: true as const, ...(boardWanted ? { board: p.repos[0]! } : {}) };
   if (isHeldUp(r)) return { state: 'held', why: heldUpText(r, 'Flo'), ...unsure };
   if (going) return { state: 'working', why: `Flo is setting up ${p.name} now.`, ...unsure };

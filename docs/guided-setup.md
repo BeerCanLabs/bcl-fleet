@@ -544,16 +544,19 @@ Flo keeps the stories on the board that `sdlc.yaml` on the main repo's default b
 asks for it (`boardSetup` in her wake), and she calls `find_or_make_board` of the `onboard-product` skill:
 
 - The file names a board Flo can see: that one is used, and nothing is changed.
-- The file names none, or one she cannot see: she changes nothing and says what to correct. An `sdlc.yaml` that is there is never overwritten.
+- The file names none, such as one that says Jira, or one she cannot see: she changes nothing and says exactly what to change in it. An `sdlc.yaml` that is there is never overwritten.
 - There is no file: she makes a board linked to the repo, by the same rules as for a new product, opens a pull request with the file, and merges it. With Jira as the
   backlog tool she makes none and says so.
 
 **The yes.** Connecting the product is the yes for this one file, and for nothing else. It is said before that, where the product is connected and where Flo is started: in the chat,
 on the page "Repo on GitHub", in the steps `connect-github` and `add-agents`, and in the description of each call that does it. Only an admin of the repo can give it. The portal
-knows one by the GitHub sign-in, or by a one-time code that an admin posted. A code of someone who may only write to the repo connects it too, and then a person merges.
+knows one by the GitHub sign-in, or by a one-time code that an admin posted. A code of someone who may only write to the repo connects it too, and then a person merges. With each
+connection the portal keeps that this was said (`toldBoard`). One from before version 0.48.2 does not have it, so there a person merges the pull request, once.
 
-**What she merges.** Only the pull request her tool opened: from her branch `fleet/sdlc-yaml`, one commit, exactly the new `sdlc.yaml`. Only when GitHub calls it clean and no check
-failed or still runs, and only the commit she looked at. She changes no protection and goes around none.
+**What she merges.** Only the pull request her tool opened: from her branch `fleet/sdlc-yaml`, one commit, exactly the new `sdlc.yaml`. Her tool writes that file:
+the portal gives only the product's id, name and people. Before the merge the tool reads the file at the commit it merges and compares it with what it would write. When somebody
+changed it, or had prepared the branch, a person merges, and the reason names what differs. Only when GitHub calls it clean and no check
+failed, still runs or may still start, and only the commit she looked at. She changes no protection and goes around none.
 
 **When it has to wait.** The portal keeps the pull request on the product (`boardPull`), with what it waits for. Nobody starts Flo again:
 

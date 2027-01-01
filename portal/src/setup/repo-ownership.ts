@@ -26,6 +26,8 @@ interface Challenge {
   codeSha256: string;
   issuedAt: string;
   expiresAt: string;
+  /** With the code it was said what Flo does in the repo for the product's board. */
+  toldBoard?: true;
 }
 
 /** What Flo's tools get to check a code with. Never the code. */
@@ -90,13 +92,14 @@ export class RepoOwnership {
   }
 
   /** A new code for this product, repo and person. An earlier one they had for the same repo stops working. */
-  issue(productId: string, repo: string, principal: string): { code: string; expiresAt: string } {
+  issue(productId: string, repo: string, principal: string, toldBoard = false): { code: string; expiresAt: string } {
     const now = this.now();
     // The product id is in the code, so whoever posts it can see which product they vouch for.
     const code = `fleet-owner-${productId}-${randomBytes(16).toString('hex')}`;
     const challenge: Challenge = {
       productId, repo, principal, codeSha256: sha256(code),
       issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + CODE_LIFETIME_MS).toISOString(),
+      ...(toldBoard ? { toldBoard: true as const } : {}),
     };
     this.challenges = this.challenges.filter((c) => !this.isFor(c, productId, repo, principal) && Date.parse(c.expiresAt) + KEPT_AFTER_MS > now);
     this.challenges.push(challenge);
@@ -114,6 +117,11 @@ export class RepoOwnership {
     return c && Date.parse(c.expiresAt) > this.now() ? asCheck(c) : undefined;
   }
 
+  /** Whether the code of this check was given out with what Flo does for the product's board. */
+  told(check: OwnershipCheck | undefined): boolean {
+    return Boolean(check && this.challenges.some((c) => c.codeSha256 === check.code_sha256 && c.toldBoard));
+  }
+
   /**
    * Checks the code Flo's tool read on GitHub. It counts only for the product, repo and person it was given to, and once:
    * `spend` ends it when the proof is recorded, so two people who look at the same run see the same result. The time limit was checked when the run started, and the tool checks that the issue was opened in time.
@@ -124,7 +132,7 @@ export class RepoOwnership {
     return {
       repo: c.repo, provenBy: principal, githubLogin: seen.login, issue: seen.issue, provenAt: new Date(this.now()).toISOString(),
       codeSha256: c.codeSha256, issuedAt: c.issuedAt, expiresAt: c.expiresAt,
-      ...(seen.permission === 'write' ? { permission: 'write' as const } : {}),
+      ...(seen.permission === 'write' ? { permission: 'write' as const } : {}), ...(c.toldBoard ? { toldBoard: true as const } : {}),
     };
   }
 
