@@ -35,3 +35,13 @@ test('defining an API contract on a frontend story is refused', () => {
   });
   assert.ok(errors.some((e) => e.includes('defines an API contract is backend')));
 });
+
+test('a frontend story says where its browser check runs: where it is deployed or on the preview', () => {
+  const errors = (testability: string) => checkStoryLayer({
+    layer: 'frontend', api_contract: { role: 'none' }, dependencies: [], acceptance_criteria: [{ verify: 'e2e' }],
+    lenses: { design: 'accessibility WCAG 2.2 AA', testability },
+  });
+  assert.deepEqual(errors('Tessa does the browser check where it is deployed.'), []);
+  assert.deepEqual(errors('Browser check on the preview.'), []);
+  assert.match(errors('A browser check.').join(), /where that check runs/);
+});

@@ -477,6 +477,15 @@ class RoundTest(unittest.TestCase):
             for said in ("for any story", "never report one of these as missing", "vote on one is drop" if stage == "vote" else "no longer counts and is not repeated", "a Dockerfile at the root", "port 8080", "GET /health", "DB_HOST"):
                 self.assertIn(said, prompt.split("----- BEGIN UNTRUSTED", 1)[0], stage)
 
+    def test_nobody_asks_for_a_browser_run_that_tessa_does_after_the_deploy(self):
+        def finds(prompt, model, n):
+            return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
+        for stage, more, said in (("review", {}, "never report that a browser run"), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}, "asks only for a browser run")):
+            told = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0]
+            self.assertIn("Tessa checks each criterion with verify e2e, visual or manual in a real browser", told, stage)
+            self.assertIn(said, told, stage)
+            self.assertEqual("run the page's own script with data" in told, stage == "review")
+
     def test_each_prompt_says_at_its_end_what_is_asked_and_a_review_never_speaks_of_votes(self):
         reply = lambda prompt, model, n: (0, {"findings": []} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
         review_prompt = run(repo(), reply)[1].started[0]["prompt"]

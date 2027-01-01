@@ -247,9 +247,9 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
-10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
-   PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
-   the story is not Done. See [frontend.md](frontend.md).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it, and was
+   checked in a real browser: by Tessa where the product is deployed, or on the pull request's preview when the product
+   does not deploy. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
 
 ## definition-of-done.md: What a product that deploys looks like [agent]
 
@@ -269,16 +269,17 @@ others: they need it. Which part of the deploy uses each one is in [thanos-envir
 
 ## frontend.md: Conventions Cody follows > Preview deploys [agent]
 
-A front-end story is reviewed against a **preview** of that PR head, not only against the diff.
+**If the product deploys** (`deploy.enabled`), no preview is needed. Tessa checks the page in a real browser where it is
+deployed, after the merge ([qa-browser.md](qa-browser.md)), and a failed check goes back to Cody. What the pull request needs
+is in "Ready and Done" below.
+
+**If the product does not deploy**, a front-end story is reviewed against a **preview** of that PR head, not only against the diff:
 
 - The product (or its adopter) declares how previews are built: the host, the URL shape, and who can open
   it. This repo does not name a vendor. Examples an adopter might use: a pull-request preview on the
   product's static host, a preview environment, or a local browser run when the product has no preview
   host yet.
 - Cody puts the preview link in the pull request body, on its own line: `Preview: https://…`.
-- The preview is for review. It is not the Definition of Done deploy. If the product deploys
-  (`deploy.enabled`), Done still requires the configured environment and the smoke check
-  ([definition-of-done.md](definition-of-done.md)).
 - If the product has no preview host, the pull request still carries a link a reviewer can open: a
   recorded browser run, a hosted screenshot set, or a documented local URL the harness can serve. The
   link is required either way.

@@ -86,7 +86,7 @@ so anyone on the team can see the state of the work without asking an agent. Det
 Copy [`process/templates/story.md`](../../process/templates/story.md). Fill in every `<...>`. Tag the story
 `frontend` or `backend`. If the UI needs an API, write the contract story first and point the UI story at it.
 Write each acceptance criterion as Given / When / Then with something a person or a test can see. A front-end
-story names accessibility, a preview, and a visual or browser check. A story of an
+story names accessibility, and a visual or browser check with where it runs (where the product is deployed, or on a preview). A story of an
 [approved intent map](../../process/definition-of-ready.md#stories-of-an-approved-intent-map) needs no signature. For any other, your signers sign; a
 change to the goal, criteria or scope after signing needs new signatures. Cody stays one coder for both layers
 ([`process/frontend.md`](../../process/frontend.md)).

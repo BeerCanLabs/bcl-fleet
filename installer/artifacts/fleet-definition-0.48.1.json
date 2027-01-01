@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.48.1",
-  "bclFleetCommit": "197696b2da047275a046d752f0688b3cd38a89bf",
+  "bclFleetCommit": "53b296c6f80548f5a305953952d8693b87cd98a1",
   "roles": [
     {
       "role": "flow",
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         }
       ],
       "routes": [
@@ -195,11 +195,11 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         },
         {
           "id": "self-check",
-          "version": "0.3.11"
+          "version": "0.3.12"
         }
       ],
       "routes": [
@@ -248,7 +248,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.9.15",
+          "version": "0.9.16",
           "addon": "fleet"
         },
         {
@@ -257,7 +257,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         }
       ],
       "routes": [
@@ -324,7 +324,7 @@
         },
         {
           "id": "plan-ops",
-          "version": "0.3.3",
+          "version": "0.3.4",
           "addon": "fleet"
         },
         {
@@ -334,7 +334,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         }
       ],
       "routes": [
@@ -417,7 +417,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         }
       ],
       "routes": [
@@ -501,7 +501,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.14"
+          "version": "0.4.15"
         }
       ],
       "routes": [

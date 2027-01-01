@@ -387,7 +387,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
    `api_contract` (`defines`, `consumes`, or `none`). A story that consumes a contract names the back-end story
    that defines it and lists that story in `dependencies` (API contract first). Independent stories, including a
    front-end story and an unrelated back-end story, have no dependency between them and can run in parallel. A
-   front-end story also names accessibility, a preview, and a visual or browser check. See
+   front-end story also names accessibility, and a visual or browser check with where it runs. See
    [frontend.md](frontend.md).
 
 ## definition-of-ready.md: The epic gate [owner]
@@ -739,16 +739,19 @@ On top of the usual Definition of Ready, a `frontend` story:
 - has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
   browser check);
 - names accessibility in the Design / UX lens;
-- names the preview and the visual or browser check in the Testability lens.
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or on the preview.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
-1. A visual or browser check ran against the PR head (screenshot review, Playwright or another browser
-   test, or a recorded manual browser pass). The PR links that evidence.
-2. The PR body contains the preview link (`Preview: https://…`).
-
-Rev does not approve a front-end PR that lacks either item. Flo does not treat the story as Done
-without them. The reference checker is `portal/src/dor/frontend.ts`.
+1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
+   page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
+   page's source text proves nothing about it. Cody installs no browser for this.
+2. **The page was checked in a real browser.**
+   - The product deploys: Tessa does it where the story is deployed, after the merge. So nobody asks for a browser run, a
+     screenshot or a preview link on the pull request, and a review finding that asks for one does not count.
+   - The product does not deploy: the check ran against the PR head (a browser test, a screenshot review or a recorded
+     manual pass), and the PR body links it and the preview (`Preview: https://…`). Flo does not treat the story as
+     Done without them. The reference checker is `portal/src/dor/frontend.ts`.
 
 ## grooming.md: Grooming: PRD proposals, role views, recorded decisions, and the approved-epics gate [owner]
 

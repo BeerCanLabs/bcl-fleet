@@ -71,7 +71,8 @@ Each answers `{"steps": [...]}` in order. Ask again after every step; do not kee
 - **`person only`**: give the person `link` and `click`, and ask what is left again when they are done. These are creating and
   installing the GitHub Apps, the client secret of Flo's app, adding Flo to a repo, signing in to GitHub, and letting an AI in.
 
-Every refusal has a code in `error` and says why in `errors` or `message`. On 429 wait `retryAfterSeconds`. If a call got no
+Every refusal has a code in `error` and says why in `errors` or `message`. On 429 wait `retryAfterSeconds`. 409: something has to change first, and the answer says what.
+503: try again in a minute. If a call got no
 answer, look at what is there before you send it again.
 
 ## 4. A product, from nothing

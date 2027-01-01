@@ -35,9 +35,9 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
-10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
-   PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
-   the story is not Done. See [frontend.md](frontend.md).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it, and was
+   checked in a real browser: by Tessa where the product is deployed, or on the pull request's preview when the product
+   does not deploy. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
 
 ## What a product that deploys looks like
 <!-- rule-for: flow, archie, cody, rev, tessa, thanos -->

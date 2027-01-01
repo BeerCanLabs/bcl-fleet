@@ -46,16 +46,17 @@ exception.
 ### Preview deploys
 <!-- rule-for: cody, rev, tessa -->
 
-A front-end story is reviewed against a **preview** of that PR head, not only against the diff.
+**If the product deploys** (`deploy.enabled`), no preview is needed. Tessa checks the page in a real browser where it is
+deployed, after the merge ([qa-browser.md](qa-browser.md)), and a failed check goes back to Cody. What the pull request needs
+is in "Ready and Done" below.
+
+**If the product does not deploy**, a front-end story is reviewed against a **preview** of that PR head, not only against the diff:
 
 - The product (or its adopter) declares how previews are built: the host, the URL shape, and who can open
   it. This repo does not name a vendor. Examples an adopter might use: a pull-request preview on the
   product's static host, a preview environment, or a local browser run when the product has no preview
   host yet.
 - Cody puts the preview link in the pull request body, on its own line: `Preview: https://…`.
-- The preview is for review. It is not the Definition of Done deploy. If the product deploys
-  (`deploy.enabled`), Done still requires the configured environment and the smoke check
-  ([definition-of-done.md](definition-of-done.md)).
 - If the product has no preview host, the pull request still carries a link a reviewer can open: a
   recorded browser run, a hosted screenshot set, or a documented local URL the harness can serve. The
   link is required either way.
@@ -96,19 +97,22 @@ On top of the usual Definition of Ready, a `frontend` story:
 - has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
   browser check);
 - names accessibility in the Design / UX lens;
-- names the preview and the visual or browser check in the Testability lens.
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or on the preview.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
-1. A visual or browser check ran against the PR head (screenshot review, Playwright or another browser
-   test, or a recorded manual browser pass). The PR links that evidence.
-2. The PR body contains the preview link (`Preview: https://…`).
-
-Rev does not approve a front-end PR that lacks either item. Flo does not treat the story as Done
-without them. The reference checker is `portal/src/dor/frontend.ts`.
+1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
+   page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
+   page's source text proves nothing about it. Cody installs no browser for this.
+2. **The page was checked in a real browser.**
+   - The product deploys: Tessa does it where the story is deployed, after the merge. So nobody asks for a browser run, a
+     screenshot or a preview link on the pull request, and a review finding that asks for one does not count.
+   - The product does not deploy: the check ran against the PR head (a browser test, a screenshot review or a recorded
+     manual pass), and the PR body links it and the preview (`Preview: https://…`). Flo does not treat the story as
+     Done without them. The reference checker is `portal/src/dor/frontend.ts`.
 
 ## Helpers, still one coder
 
-Cody may start helpers inside one story for separable work (for example browser tests alongside the UI).
+Cody may start helpers inside one story for separable work (for example the page's tests alongside the page).
 Helpers do not open their own pull requests, do not become a second coder, and do not change the rule
 that one story is one PR by Cody.
