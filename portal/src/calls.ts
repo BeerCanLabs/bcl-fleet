@@ -130,7 +130,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /api/products/:product/map-approvals/:map': { name: 'map_approval', does: 'Who approved a map, which revision, and what it says.' },
 
   // Demos of an approved map.
-  'GET /api/demos/:product/:map': { name: 'demos', does: 'The demos of an approved map: what is done, what waits, and who signs off.' },
+  'GET /api/demos/:product/:map': { name: 'demos', does: 'The demos of an approved map: what is done, what waits, and who signs off. `product.url` is where the running product opens, when it is deployed.' },
   'POST /api/demos/:product/:map/sign-offs': { name: 'sign_off_demo', does: 'Signs a demo off after it was tried, or says that it is not right.', body: { 'demo!': text('The demo\'s id.'), 'seen!': text('What was done and seen.'), right: yes('False when it does not do what it should.'), link: text('An https link to something that shows it.'), checked: text('`checked` of the demo that was tried, so that an older one is not signed off.') } },
   'POST /api/demos/:product/:map/withdraw': { name: 'take_back_sign_off', does: 'Takes an answer about a demo back.', body: { 'demo!': text('The demo\'s id.'), 'reason!': text('Why.') } },
   'POST /api/demos/:product/:map/interaction': { name: 'say_what_to_try', does: 'Says in the team\'s words what has to be tried. Empty: the steps of the map again.', body: { 'demo!': text('The demo\'s id.'), text: text('What has to be tried.') } },

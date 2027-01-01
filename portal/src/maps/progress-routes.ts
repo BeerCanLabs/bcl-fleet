@@ -25,6 +25,8 @@ export interface DemoRequest {
   maps: ApprovedMap[];
   who: Signer;
   body: () => Promise<unknown>;
+  /** Where the product runs now, when a deployment of it is recorded. */
+  url?: string;
   /** What the product's runs cost so far. Only the team sees it. */
   costs?: RunCost[];
   /** Why the portal cannot read what runs cost now. */
@@ -86,7 +88,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
     return {
       status: 200,
       body: {
-        product: { id, name: product.name }, ...p,
+        product: { id, name: product.name, ...(req.url ? { url: req.url } : {}) }, ...p,
         ...(onTeam ? {
           not_on_a_map: board.list(id).filter((s) => !placed.has(s.story)).map((s) => ({ story: storyName(s.story), state: s.state })),
           left_behind: records.left.filter((l) => l.now === map.mapId && states.get(l.story) !== 'done').map((l) => ({ story: storyName(l.story), state: states.get(l.story) ?? 'not_started', reason: l.reason })),

@@ -277,6 +277,24 @@ test('a second map that waits for approval is shown while the first is built, or
   assert.deepEqual([at(steps, 'tell-flo-to-go').state, at(steps, 'tell-flo-to-go').call!.path, at(steps, 'approve-map').state], ['next', '/api/products/widget-shop/maps/epic-3/go', 'later']);
 });
 
+test('a PRD sent again that did not become a map is said, whatever older map is there', () => {
+  const idea = { state: 'failed' as const, detail: 'Archie stopped.' };
+  const waits = product({ idea, maps: [map()] });
+  const prd = at(waits, 'send-prd'), approve = at(waits, 'approve-map');
+  assert.deepEqual([prd.state, prd.title, prd.call!.path], ['next', 'The newest PRD did not become a map: Archie stopped.', '/portal-api/products/widget-shop/prd']);
+  assert.match(prd.click!, /from an earlier PRD/);
+  assert.deepEqual([approve.state, approve.title], ['later', 'Approve the map of an earlier PRD: Checkout']);
+  assert.match(approve.click!, /^The newest PRD did not become a map\./);
+  // What was approved and not started still goes first.
+  for (const maps of [[map({ approved: true })], [map({ approved: true }), map({ mapId: 'epic-2' })]]) {
+    const steps = product({ idea, maps });
+    assert.deepEqual([at(steps, 'tell-flo-to-go').state, at(steps, 'send-prd').state], ['next', 'later']);
+    assert.match(at(steps, 'send-prd').title, /^The newest PRD did not become a map/);
+  }
+  const going = product({ idea, maps: [map({ approved: true, go: true })] });
+  assert.deepEqual([at(going, 'send-prd').state, at(going, 'approve-map').state], ['next', 'done']);
+});
+
 test('the call that registers a product says what may stand in each field, and its step, done by then, names no call', () => {
   const register = at(product(), 'register-product');
   assert.deepEqual([register.state, register.call], ['done', undefined]);

@@ -4,7 +4,9 @@ A product team looks at its map in the Product Portal to see what is done, what 
 does not have to follow the board. The page updates itself every 15 seconds while it is open.
 
 - **All maps:** `/ui/products/<product>/maps` says how many demos of each approved map are done, and how many wait.
-- **One map:** `/ui/demos/<product>/<map>` has each demo with its state, and the forms to sign off and delegate. The
+- **One map:** `/ui/demos/<product>/<map>` has each demo with its state, and the forms to sign off and delegate. When a
+  deployment of the product with an http or https address is recorded, **Open <product>** is at the top, and
+  `GET /api/demos/...` has the address in `product.url`. The
   approved map's own page links to it.
 
 ## The states
