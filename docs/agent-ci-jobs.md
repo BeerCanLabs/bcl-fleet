@@ -38,7 +38,7 @@ Each product gets two small files, `fleet-tessa.yml` and `fleet-thanos.yml`, the
   checks who started it.
 - **The account and the region** come from the environment record in the request, and the role has the same name in every account.
 - **Thanos's jobs run one at a time,** and a run of somebody else does not take their place. Tessa's wait for a turn in the environment instead.
-- **The tag moves with a fleet release,** so products and clouds need no change for one. Whoever can move it decides what runs with the
+- **The tag moves with a fleet release,** so products and clouds need no change for one. Until its owner moves it, the jobs run the earlier version of `thanos/`. Whoever can move it decides what runs with the
   cloud access of every adopter. Before the first use a ruleset on this repository must let only its owner create or move `ci-jobs-*`.
 - An organization that allows only chosen actions has to allow `BeerCanLabs/bcl-fleet` and `actions/*`.
 
@@ -102,7 +102,7 @@ Once each product has its own team ([factory-teams.md](factory-teams.md)), the f
 
 ## The agents' tools
 
-`thanos_start`, `thanos_result`, `thanos_fix_checks` (the repair of a build job in one call) and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
+`thanos_start`, `thanos_result`, `thanos_prepare_deploy` and `thanos_wait_deployed` (what a product's first deploy needs, and the deploy of a merged story, each in one call), `thanos_fix_checks` (the repair of a build job in one call) and `thanos_previews` (`skills/cloud-deploy/thanos_jobs.py`), `tessa_start` and `tessa_result` (`skills/qa/tessa_jobs.py`).
 
 - The records go from the portal into the request and from the result to the portal in code, never through the model. So does the
   story, which is read from GitHub. The factory's own `github-actions` skill shows at most 12,000 characters of an output file, which

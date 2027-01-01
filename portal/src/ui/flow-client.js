@@ -592,7 +592,7 @@
   }, { keepLabel: function (v) { return REPO_CREATORS[v]; } });
   // The approval for everything Thanos creates and deploys. The fleet suggests no answer (docs/thanos-environments.md section 3).
   var THANOS_DEPLOYS = { yes: 'Yes, Thanos may create and deploy', no: 'No, Thanos creates and deploys nothing' };
-  FLEET.thanos = pickQuestion('thanos', 'thanos.deploys', 'Let Thanos create and deploy? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI/CD job, in the environment recorded for each product, without asking again. That costs money in your cloud. A product whose own deploys are off is left alone. With no, he can still read, plan, and remove an environment when a person asks.', function () {
+  FLEET.thanos = pickQuestion('thanos', 'thanos.deploys', 'Let Thanos create and deploy? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI/CD job, for every product, also for those that are added later: in the cloud account of the fleet, or in the one recorded for a product. He does not ask again. That costs money in your cloud. A product whose own deploys are off is left alone. With no, he can still read, plan, and remove an environment when a person asks.', function () {
     return Object.keys(THANOS_DEPLOYS).map(function (k) { return { label: THANOS_DEPLOYS[k], value: k }; });
   }, { keepLabel: function (v) { return THANOS_DEPLOYS[v]; } });
   FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
@@ -2534,10 +2534,15 @@
   async function afterProductSaved(productId, name) {
     if (!productId) return;
     if (!ctx.isAdmin) {
-      say("A fleet admin sets up Thanos's cloud environment for " + (name || productId) + '.');
+      say('Thanos deploys ' + (name || productId) + " in the fleet's cloud account, which a fleet admin connects once. The product's page says when that is still to do.");
       return;
     }
     var r = await api('GET', '/portal-api/thanos-environments/' + encodeURIComponent(productId));
+    if (r.status === 200 && r.body && r.body.shared) {
+      var f = r.body.environment;
+      say('Thanos deploys ' + (name || productId) + " in the fleet's cloud: " + CLOUD_NAMES[f.cloud] + ' ' + f.account + ' / ' + f.region + ' / environment ' + f.environment + ". He creates what it needs while its first story is built. To give it a cloud account of its own, choose Set up Thanos's environment.");
+      return;
+    }
     if (r.status === 200 && r.body && r.body.recorded) {
       var c = r.body.environment;
       say('Thanos environment for ' + (name || productId) + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');

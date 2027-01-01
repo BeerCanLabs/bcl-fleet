@@ -19,6 +19,7 @@ import epic_maps
 import fleet_attempts
 import fleet_portal
 import flow_checks
+import flow_cloud
 import flow_plan
 import flow_story
 from fleet_github import GateReadError, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, records, reviewer_login, same_login, text
@@ -43,7 +44,7 @@ NO_CHECKS_SECONDS = 3 * 60
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
 #: Cody has longer: his repair has to be reviewed and merged before the checks can pass. Rev and Archie can work for more than
 #: half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
-LONGER = {"cody": 2 * 3600, "story_deploy": 40 * 60, "tessa": 3600, "rev": 3600, "archie": 3600}
+LONGER = {"cody": 2 * 3600, "story_deploy": 40 * 60, "cloud_setup": 40 * 60, "tessa": 3600, "rev": 3600, "archie": 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
 #: The team's answer to a blocker in the approved map. Rev reads it by the same rule (epic_round.py).
@@ -93,6 +94,7 @@ class _Epic:
         self.turn: _Turn | None = None  # the turn this run has
         self.go = 0.0  # when a person last told Flo to go
         self._deploys: bool | None = None
+        self.no_deploy_yet = False  # the product deploys, and its CI/CD job is not there yet
         self.number, self.did = 0, []
         self.stays = False  # that the approved map stays as it is, as MAP_STAYS says it
         self.answered = False  # someone of the team wrote on the epic after Rev's last report
@@ -802,7 +804,8 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
     stories = _stories(e, board, sync)
     board = _places(e, board, stories)
     # What is being built goes on first: nothing that is wrong with the epic holds it up.
-    steps = flow_story.progress(e, stories, heard, merge, sync)
+    cloud = flow_cloud.set_up(e, heard) if not stories or any(not s["done"] for s in stories) else []
+    steps = flow_story.progress(e, stories, heard, merge, sync) + cloud
     wakes: list[dict] = []
     try:
         if any(s["done"] for s in stories):
@@ -903,7 +906,7 @@ def _heard(e: _Epic, story: int, agent, outcome, sha, run) -> dict:
             fleet_portal.call("POST", "/api/runs/finish", {"productId": e.ids["product"], "runId": run[:128], "agent": who, "story": f"{e.repo}#{story}"})
         except fleet_portal.PortalError:
             pass
-    return {"story": story, "agent": who, "outcome": one_line(outcome or "")[:40], "needs": e.needs, "sha": sha or ""} if story else {}
+    return {"story": story, "agent": who, "outcome": one_line(outcome or "")[:40], "needs": e.needs, "sha": sha or ""} if story or who == "thanos" else {}
 
 
 def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=None, limit=None, checks=None, needs=None, review_failed=None, story=None, agent=None, outcome=None, sha=None, run=None, go_at=None, sync=None) -> dict:

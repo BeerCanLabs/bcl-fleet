@@ -42,6 +42,7 @@ const ACTIONS: Record<string, Action> = {
   'preview-sweep': { args: ['preview', 'sweep'], real: true, pulls: true },
   'preview-list': { args: ['preview', 'list'] },
   'cicd-create': { args: ['cicd', '--create'], takes: ['branch', 'wake', 'githubApp'], real: true, repo: true },
+  'cicd-build': { args: ['cicd', '--build'], needs: ['sha'], real: true },
   'cicd-status': { args: ['cicd', '--status'] },
   'switch-push': { args: ['switch', 'push'] },
 };

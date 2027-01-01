@@ -9,6 +9,7 @@ from unittest import mock
 import epic_maps
 import fleet_portal
 import flow_checks
+import flow_cloud
 import flow_next
 import flow_ops
 import flow_story
@@ -426,6 +427,44 @@ class NextTest(unittest.TestCase):
             self.assertNotIn("branch", flow_story._cody(e, story, "Build it.", "build-story")["message"])
         with mock.patch.object(flow_story, "read", side_effect=GateReadError("github_failed", "GitHub answered 502")):
             self.assertIn("Repair it.", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
+
+    def test_the_place_to_deploy_is_asked_for_until_the_portal_has_it_or_a_person_has_to_act(self):
+        marks, now = [], [1_000_000.0]
+
+        def look(setup, heard=None, again=False, go=0.0, status=200):
+            e = flow_next._Epic(REPO, IDS, again, None)
+            e.number, e.go = EPIC, go
+            now[0] += 60
+            with mock.patch.object(fleet_portal, "call", lambda *_: (status, {"deploy": True, **({"setup": setup} if setup else {})})), mock.patch.object(flow_next, "_now", lambda: now[0]), \
+                    mock.patch.object(e, "marks", lambda _: list(marks)), mock.patch.object(e, "_write", lambda on, step, key, said, **_: marks.append((step, key, now[0]))):
+                found = flow_cloud.set_up(e, heard or {})
+            return [(s["do"], s["step"]) for s in found], e.no_deploy_yet, found
+        waits, heard = {"state": "waits"}, lambda outcome, needs="": {"story": 0, "agent": "thanos", "outcome": outcome, "needs": needs}  # noqa: E731
+        # It is there, the product is not deployed, or the portal does not say: nothing is held up.
+        for said in (look({"state": "there"}), look(None), look(None, status=503)):
+            self.assertEqual(said[:2], ([], False))
+        first = look(waits)
+        self.assertEqual(first[:2], ([("wake", "cloud_setup")], True))
+        self.assertIn('"type": "deploy-setup"', first[2][0]["wakes"][0]["message"])
+        self.assertEqual(look(waits)[:2], ([], True), "he is at it")
+        self.assertEqual(look(waits, heard("failed", "not all there yet"))[0], [("wake", "cloud_setup")], "he goes on at once")
+        # An answer of a story's deploy is not about this.
+        self.assertEqual(look(waits, {"story": 7, "agent": "thanos", "outcome": "person"})[0], [])
+        stopped = look({"state": "failed"}, heard("person", "Permission denied."))
+        self.assertEqual((stopped[0], "Permission denied." in stopped[2][0]["why"]), ([("tell_team", "cloud_needs_a_person")], True))
+        for _ in range(3):
+            self.assertEqual(look({"state": "failed"})[0], [("tell_team", "cloud_needs_a_person")], "nobody is woken")
+        self.assertEqual(len([m for m in marks if m[0] == "cloud_needs_a_person"]), 1, "said once")
+        self.assertEqual(look({"state": "failed"}, go=now[0] + 30)[0], [("wake", "cloud_setup")], "the team told Flo to go")
+        # Three times in a day, then a person looks.
+        for _ in range(2):
+            self.assertEqual(look(waits, heard("failed"))[0], [("wake", "cloud_setup")])
+        self.assertEqual(look(waits, heard("failed"))[0], [("tell_team", "cloud_setup-stuck")])
+        self.assertEqual(look(waits)[0], [("tell_team", "cloud_needs_a_person")])
+        marks.clear()
+        missing = {"state": "missing", "why": "A fleet admin connects a cloud once."}
+        self.assertEqual([look(missing)[0], look(missing)[0], len(marks)], [[("tell_team", "cloud_missing")]] * 2 + [1])
+        self.assertEqual(look(waits)[0], [("wake", "cloud_setup")], "goes on by itself once a cloud is connected")
 
     def test_a_demo_with_an_open_story_that_the_portal_does_not_know_is_not_checked(self):
         story = lambda n, demo, done: {"number": n, "map": "epic-1", "demo": demo, "done": done}  # noqa: E731

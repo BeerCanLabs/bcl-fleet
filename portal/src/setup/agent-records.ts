@@ -11,6 +11,7 @@ import { previewSettingsPath } from '../../../thanos/src/previews.ts';
 import { clearRecords, deploymentPath, infraPath, isSlug, readDeployment, readEnvironment, readInfra, tessaSetupPath, writeJson, type EnvironmentRecord } from '../../../thanos/src/record.ts';
 import type { TurnReleased } from '../../../thanos/src/results.ts';
 import { findSecretKinds } from '../../../thanos/src/secrets.ts';
+import { deploySetup, ensureEnvironment, sharedWake } from './shared-env.ts';
 import type { ThanosSwitches } from './thanos-switch.ts';
 import { parseDataFile } from '../kept-file.ts';
 
@@ -69,27 +70,38 @@ async function json<T>(file: string): Promise<T | undefined> {
 
 export class AgentRecords {
   private readonly stateDir: string;
-  private readonly switches: Pick<ThanosSwitches, 'answerFor'>;
+  private readonly switches: Pick<ThanosSwitches, 'answerFor'> & Partial<Pick<ThanosSwitches, 'write'>>;
+  private readonly fleetProduct: () => Promise<string | undefined>;
   private readonly changes = new ChangeQueue();
   private readonly repositoryOf: (product: string) => Promise<string | undefined>;
-  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'>, repositoryOf: (product: string) => Promise<string | undefined> = async () => undefined) { this.stateDir = stateDir; this.switches = switches; this.repositoryOf = repositoryOf; }
+  /** `fleetProduct`: the fleet's test product, whose cloud the others use. */
+  constructor(stateDir: string, switches: Pick<ThanosSwitches, 'answerFor'> & Partial<Pick<ThanosSwitches, 'write'>>, repositoryOf: (product: string) => Promise<string | undefined> = async () => undefined, fleetProduct: () => Promise<string | undefined> = async () => undefined) {
+    this.stateDir = stateDir; this.switches = switches; this.repositoryOf = repositoryOf; this.fleetProduct = fleetProduct;
+  }
 
   private file(product: string, kind: string, environment: string): string { return join(this.stateDir, 'environments', product, kind, `${environment}.json`); }
 
   /** `rest` is what follows the product in the address. The access table has already decided that this agent may ask. */
   async answer(method: string, product: string, rest: string[], body: () => Promise<unknown>): Promise<Answer> {
     if (!isSlug(product)) return no(404, 'product_not_found', 'no such product');
-    const env = await readEnvironment(this.stateDir, product);
     const [kind, name, last] = rest;
     if (kind === 'environment') {
-      const s = await this.switches.answerFor(product);
+      const [s, fleet] = [await this.switches.answerFor(product), await this.fleetProduct()];
+      // A product without a record of its own gets the fleet's cloud here, before anything is created with it. Asking again changes nothing.
+      const at = await ensureEnvironment(this.stateDir, product, fleet, s);
+      // What is answered here is the setting as it is now. The file is written again at each save and when the portal starts.
+      if ('written' in at) await this.switches.write?.(product).catch((e: Error) => console.error(`Thanos's setting: ${e.message}`));
+      const found = 'none' in at ? undefined : at.environment;
+      const setup = await deploySetup(this.stateDir, product, fleet, s);
+      const wake = found && await sharedWake(this.stateDir, found, fleet);
       // The id of the GitHub App a CI/CD job posts its deploys with, so Tessa believes no other.
       const app = (await json<{ githubApp?: { appId?: string } }>(jobFile(this.stateDir, product)))?.githubApp?.appId;
       // Where the product's CI jobs run (docs/agent-ci-jobs.md).
       const repository = await this.repositoryOf(product);
-      return { status: 200, body: { product, environment: env ?? null, thanos: s.thanos, deploy: s.deploy, ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
+      return { status: 200, body: { product, environment: found ?? null, thanos: s.thanos, deploy: s.deploy, ...('none' in at ? { why: at.none } : {}), ...(setup ? { setup } : {}), ...(wake ? { wake } : {}), ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
     }
     if (kind === 'results') return { status: 200, body: await this.results(product) };
+    const env = await readEnvironment(this.stateDir, product);
     if (!env) return no(409, 'environment_not_recorded', `no environment is recorded for product ${product}`);
     if (name !== undefined && name !== env.environment && !PREVIEW.test(name)) return no(404, 'environment_not_found', `${product} has no such environment`);
     if (method === 'GET' && kind === 'deployments') {

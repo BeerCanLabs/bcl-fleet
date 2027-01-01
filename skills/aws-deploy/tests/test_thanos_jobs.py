@@ -1,5 +1,6 @@
 """thanos_start and thanos_result against the stand-in for the factory."""
 import json
+import threading
 import unittest
 from unittest import mock
 
@@ -10,12 +11,12 @@ from tests.fake_jobs import REPO, FakeJobs
 ENV = {"product": "notes", "cloud": "aws", "account": "123456789012", "region": "us-east-1", "environment": "test", "credentialRef": "keymaster:acme-thanos/aws-role"}
 INFRA = {"product": "notes", "environment": "test", "cloud": "aws", "status": "ready", "resources": [], "appliedAt": "2026-12-28T12:00:00.000Z"}
 BASE = "/api/agent/products/notes"
-START, FIX, WAIT, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
+START, FIX, WAIT, PREPARE, PREVIEWS, RESULT = (t["handler"] for t in thanos_jobs.tools())
 COMMIT = "d" * 40
 FLOW = {"repo": REPO, "epic": 1, "map_id": "epic-1", "pr": 2}
 
 
-class ThanosJobsTest(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         self.kept = {"infrastructure": {"test": INFRA, "pr-7": {"no": 1}}, "deployments": {}, "released": {}}
         self.fake = FakeJobs("fleet-thanos.yml", "fleet-thanos")
@@ -36,6 +37,17 @@ class ThanosJobsTest(unittest.TestCase):
         self.fake.left[run_id] = {"ok": True, "product": "notes", "environment": "test", "action": "apply", "output": {"x": 1}, "account": ENV["account"], "before": {"infrastructure": INFRA, "deployment": None, "cicdJob": None}, **left}
         return run_id
 
+    def woken(self, out):
+        said = json.loads(out["wake_flow"].partition(". ")[2])
+        if said["type"] == "deploy-ready":
+            self.assertEqual({k: said[k] for k in ("repo", "epic", "product_id", "map_id", "outcome")}, {"repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "outcome": out["outcome"]})
+            return said
+        self.assertEqual({k: said[k] for k in ("type", "agent", "repo", "epic", "product_id", "map_id", "story", "pr", "outcome")},
+                         {"type": "story-deploy", "agent": "thanos", "repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "story": 3, "pr": 8, "outcome": out["outcome"]})
+        return said
+
+
+class ThanosJobsTest(Case):
     def test_starts_the_approved_workflow_with_the_portals_records_unchanged(self):
         out = self.ask(START, action="apply", allow_delete=False)
         self.assertEqual((out["ok"], out["run_id"], out["url"]), (True, 100, self.fake.page(100)))
@@ -270,6 +282,7 @@ class ThanosJobsTest(unittest.TestCase):
     def wait(self, *left, **over):
         """thanos_wait_deployed for a merged story; each job it starts leaves the next of these deploy records."""
         given = {"repo": REPO, "epic": 1, "map_id": "epic-1", "story": 3, "pr": 8, "commit": COMMIT, **over}
+        self.kept.setdefault("cicdJob", {"product": "notes", "environment": "test"})
         ends, usual, rest, clock = self.fake.add, self.fake.answer, list(left), [0.0]
 
         def add(**run):
@@ -286,10 +299,7 @@ class ThanosJobsTest(unittest.TestCase):
         sleep = lambda s: clock.__setitem__(0, clock[0] + max(s, 1))  # noqa: E731
         with mock.patch.object(self.fake, "add", add), mock.patch.object(self.fake, "answer", keeps), mock.patch.object(thanos_jobs.time, "sleep", sleep), mock.patch.object(thanos_jobs.time, "monotonic", lambda: clock[0]):
             out = self.ask(WAIT, **given)
-        said = json.loads(out["wake_flow"].partition(". ")[2])
-        self.assertEqual({k: said[k] for k in ("type", "agent", "repo", "epic", "product_id", "map_id", "story", "pr", "outcome")},
-                         {"type": "story-deploy", "agent": "thanos", "repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "story": 3, "pr": 8, "outcome": out["outcome"]})
-        return said
+        return self.woken(out)
 
     def test_a_merged_story_is_waited_for_until_it_is_deployed(self):
         self.fake.github[f"/repos/{REPO}/contents/Dockerfile"] = {"name": "Dockerfile"}
@@ -334,6 +344,229 @@ class ThanosJobsTest(unittest.TestCase):
         self.fake.portal[at] = (200, {"product": "notes", "environment": None, "deploy": False})
         self.assertEqual(self.wait()["outcome"], "no-deploy")
         self.assertEqual(self.ask(WAIT, repo=REPO, epic=1, map_id="epic-1", story=3, pr=8, commit="main")["error"], "input_invalid")
+
+
+class FirstDeployTest(Case):
+    """thanos_wait_deployed on a product that has nothing in the cloud yet, with a stand-in for the jobs that keeps a cloud of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.kept.update(infrastructure={}, deployments={})
+        self.fake.github[f"/repos/{REPO}/contents/Dockerfile"] = {"name": "Dockerfile"}
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...main"] = {"status": "identical", "total_commits": 0, "commits": [], "base_commit": {"commit": {"committer": {"date": "2027-01-01T10:00:00Z"}}}}
+        for path in ("cicd-job", "infrastructure/test"):
+            self.fake.portal[("PUT", f"{BASE}/{path}")] = (200, {"recorded": True})
+        #: What the next job of an action says instead of working; what each action has done to the cloud; how many runs a job lasts.
+        self.says, self.plan, self.clock, self.slow = {}, [{"action": "create", "kind": "db", "name": "db"}], [0.0], {}
+        self.lock, self.cloud, self.made = threading.RLock(), False, 0
+
+    def run_job(self, request):
+        """What the real job leaves: the command's answer and the records after it."""
+        action, records = request["action"], request["records"]
+        before = {k: records.get(k) for k in ("infrastructure", "deployment", "cicdJob")}
+        after, left = dict(before), {"ok": True, "output": {}}
+        if action == "plan":
+            left["output"] = {"changes": self.plan, "notes": []}
+        elif action == "apply":
+            self.made += not self.cloud
+            self.cloud = True
+            after["infrastructure"] = INFRA
+        elif action == "cicd-create":
+            after["cicdJob"] = {"product": "notes", "environment": "test", "branch": request.get("branch") or records["cicdJob"]["branch"], "createdAt": "2027-01-01T10:20:00.000Z", **({"wake": request["wake"]} if "wake" in request else {})}
+        elif action == "deployment" and any(r["action"] == "cicd-build" for r in self.asked()):
+            after["deployment"] = {"sha": next(r["sha"] for r in self.asked() if r["action"] == "cicd-build"), "status": "deployed"}
+        if (said := self.says.get(action)) and said:
+            change = said.pop(0)
+            left.update({k: v for k, v in change.items() if k != "records"})
+            after = {**before, **change.get("records", {})}
+        return {"product": "notes", "environment": "test", "action": action, "account": ENV["account"], "before": before, "records": after, **left}
+
+    def asked(self):
+        return [json.loads(body["inputs"]["request"]) for body in self.fake.sent("POST", "/dispatches")]
+
+    def actions(self):
+        return [r["action"] for r in self.asked()]
+
+    def go(self, times=1, **over):
+        given = {"repo": REPO, "epic": 1, "map_id": "epic-1", "story": 3, "pr": 8, "commit": COMMIT, **over}
+        usual = self.fake.answer
+
+        def answer(method, path, body):
+            with self.lock:
+                if method == "PUT" and path.startswith(f"/addons/fleet{BASE}/"):
+                    what = path.removeprefix(f"/addons/fleet{BASE}/")
+                    if what == "cicd-job":
+                        self.kept["cicdJob"] = body
+                    elif what.split("/")[0] in self.kept:
+                        self.kept[what.split("/")[0]]["test"] = body
+                said = usual(method, path, body)
+                if method == "POST" and path.endswith("/dispatches") and said[0] == 200:
+                    request = json.loads(body["inputs"]["request"])
+                    run = self.fake.runs[-1]
+                    self.fake.left[run["id"]] = self.run_job(request)
+                    run.update(status="in_progress", until=self.clock[0] + self.slow.get(request["action"], 60))
+                for run in self.fake.runs:
+                    if self.clock[0] >= run.get("until", 0):
+                        run["status"] = "completed"
+                return said
+
+        def sleep(seconds):
+            with self.lock:
+                self.clock[0] += max(seconds, 1)
+        outs = []
+        with mock.patch.object(self.fake, "answer", answer), mock.patch.object(thanos_jobs.time, "sleep", sleep), mock.patch.object(thanos_jobs.time, "monotonic", lambda: self.clock[0]):
+            calls = [threading.Thread(target=lambda: outs.append(self.ask(WAIT, **given))) for _ in range(times)]
+            [c.start() for c in calls]
+            [c.join() for c in calls]
+        said = [self.woken(out) for out in outs]
+        return said[0] if times == 1 else said
+
+    def test_the_first_merge_creates_everything_once_and_deploys_that_commit(self):
+        wake = {"url": "https://factory.example", "agent": "acme-thanos", "secret": "bcl-hook"}
+        at = ("GET", f"{BASE}/environment")
+        self.fake.portal[at] = (200, {**self.fake.portal[at][1], "wake": wake})
+        said = self.go()
+        self.assertEqual((said["outcome"], said.get("sha")), ("deployed", COMMIT), said)
+        self.assertEqual(self.actions(), ["plan", "apply", "cicd-create", "cicd-build", "deployment"])
+        create, build = self.asked()[2:4]
+        self.assertEqual((create["branch"], create["wake"], build["sha"]), ("main", wake, COMMIT))
+        # The next story of the product waits for its push, and nothing is made again.
+        later = "e" * 40
+        self.kept["deployments"]["test"] = {"sha": later, "status": "deployed"}
+        self.assertEqual(self.go(commit=later)["outcome"], "deployed")
+        self.assertEqual(len(self.actions()), 5)
+
+    def prepare(self):
+        usual, self.ask = self.ask, lambda tool, **given: usual(PREPARE, **{k: given[k] for k in ("repo", "epic", "map_id")})
+        try:
+            return self.go()
+        finally:
+            del self.ask
+
+    def test_all_of_it_can_be_made_before_the_first_merge(self):
+        said = self.prepare()
+        self.assertEqual((said["type"], said["agent"], said["outcome"]), ("deploy-ready", "thanos", "ready"), said)
+        self.assertEqual(self.actions(), ["plan", "apply", "cicd-create"])
+        self.assertEqual((self.prepare()["outcome"], len(self.actions())), ("ready", 3), "asked again it makes nothing")
+        # The merge comes after the job, so its push starts the build.
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...main"]["base_commit"]["commit"]["committer"]["date"] = "2027-01-01T11:00:00Z"
+        self.says["deployment"] = [{"records": {"infrastructure": INFRA, "cicdJob": self.kept["cicdJob"], "deployment": {"sha": COMMIT, "status": "deployed"}}}]
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions()[3:], ["deployment"])
+
+    def test_what_stops_it_before_the_first_merge_is_one_outcome(self):
+        self.says["apply"] = [{"ok": False, "reason": "terraform apply failed: Error 403: Permission denied on project"}]
+        said = self.prepare()
+        self.assertEqual((said["outcome"], "Permission denied" in said["needs"]), ("person", True), said)
+        at = ("GET", f"{BASE}/environment")
+        self.fake.portal[at] = (200, {**self.fake.portal[at][1], "deploy": False})
+        self.assertEqual((self.prepare()["outcome"], len(self.actions())), ("no-deploy", 2))
+
+    def test_what_was_merged_meanwhile_is_built_as_one_version(self):
+        newest = "f" * 40
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...main"].update(status="ahead", total_commits=1, commits=[{"sha": newest}])
+        self.fake.github[f"/repos/{REPO}/compare/{COMMIT}...{newest}"] = {"status": "ahead"}
+        self.assertEqual(self.go()["sha"], newest)
+        self.assertEqual(self.asked()[3]["sha"], newest)
+
+    def test_a_commit_merged_after_the_job_was_made_is_left_to_its_push(self):
+        self.kept.update(infrastructure={"test": INFRA}, cicdJob={"product": "notes", "environment": "test", "branch": "main", "createdAt": "2027-01-01T09:00:00.000Z"})
+        self.says["deployment"] = [{"records": {"deployment": {"sha": COMMIT, "status": "deployed"}}}]
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions(), ["deployment"])
+
+    def test_two_stories_at_once_create_it_once(self):
+        for said in self.go(times=2):
+            self.assertEqual(said["outcome"], "deployed", said)
+        # Started in the same moment both can ask for a job. GitHub runs them one after the other, and the second finds it made.
+        self.assertEqual(self.made, 1)
+        self.assertLessEqual(self.actions().count("apply"), 2)
+        # A second call that comes while the first one's job runs waits for it, and starts none of its own.
+        self.kept.update(infrastructure={}, deployments={}, cicdJob=None)
+        self.fake.seen.clear()
+        number = self.fake.add(status="in_progress", until=self.clock[0] + 600)
+        self.fake.left[number] = {"ok": True, "product": "notes", "environment": "test", "action": "apply", "output": {}, "account": ENV["account"], "before": {"infrastructure": None, "deployment": None, "cicdJob": None}, "records": {"infrastructure": INFRA, "deployment": None, "cicdJob": None}}
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions(), ["cicd-create", "cicd-build", "deployment"])
+
+    def test_a_creation_that_ended_halfway_is_gone_on_with(self):
+        half = {**INFRA, "status": "failed", "appliedAt": "", "reason": "x"}
+        self.says["apply"] = [{"ok": False, "reason": "terraform apply reached its time limit and was asked to stop; run apply again to continue", "records": {"infrastructure": half}}]
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions()[:5], ["plan", "apply", "plan", "apply", "cicd-create"])
+
+    def test_a_creation_longer_than_the_call_is_gone_on_with_by_the_next(self):
+        self.slow["apply"] = 45 * 60
+        said = self.go()
+        self.assertEqual((said["outcome"], "Nothing is wrong" in said["needs"], "still_creating" in said["needs"]), ("failed", True, False), said)
+        self.assertLess(self.clock[0], 36 * 60, "before Flo takes him for lost")
+        self.clock[0] += 15 * 60
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions().count("apply"), 1, "the job went on, and its record was read")
+
+    def test_a_failure_gives_flo_one_reason_for_a_person_and_ends(self):
+        denied = {"ok": False, "reason": "terraform apply failed: Error 403: Permission denied on project"}
+        self.says["apply"] = [denied]
+        said = self.go()
+        self.assertEqual((said["outcome"], "Permission denied" in said["needs"], self.actions()), ("person", True, ["plan", "apply"]), said)
+        # A cause that passes is tried once more, and not for ever.
+        self.says["apply"] = [{"ok": False, "reason": "the service is temporarily unavailable"}] * 5
+        self.assertEqual(self.go()["outcome"], "person")
+        self.assertEqual(self.actions().count("apply"), 3)
+        self.says["apply"] = []
+        self.says["cicd-create"] = [{"ok": False, "reason": "x", "output": {"cicdJob": {"job": {"notes": ["Cloud Build trigger bcl-notes-test-deploy not created: the repository is not connected"]}}},
+                                     "records": {"infrastructure": INFRA, "cicdJob": {"product": "notes", "environment": "test", "branch": "main", "createdAt": "2027-01-01T10:20:00Z", "notes": ["Cloud Build trigger x not created: y"]}}}]
+        said = self.go()
+        self.assertEqual((said["outcome"], "the repository is not connected" in said["needs"]), ("person", True), said)
+        self.assertEqual(self.go()["outcome"], "deployed", "a job that was made in part is made again")
+
+    def test_an_account_that_is_not_known_everywhere_yet_is_tried_again_and_not_for_ever(self):
+        # As the jobs of the version before say it: no reason, and the cause in the notes.
+        notes = ["storage object admin on bcl-state not granted: HTTPError 400: Service account bcl-notes-build@example-products.iam.gserviceaccount.com does not exist.",
+                 "log writer on the project not granted: ERROR: Policy modification failed. For a binding with condition, run"]
+        job = {"product": "notes", "environment": "test", "branch": "main", "createdAt": "2027-01-01T10:20:00Z", "notes": notes}
+        early = {"ok": False, "reason": "the command failed and gave no reason", "output": {"cicdJob": {"status": "failed", "job": job}}, "records": {"infrastructure": INFRA, "cicdJob": job}}
+        self.says["cicd-create"] = [early] * 4
+        said = self.go()
+        self.assertEqual((said["outcome"], "does not exist" in said["needs"], self.actions()), ("person", True, ["plan", "apply"] + ["cicd-create"] * 4), said)
+        # The next call goes on with it, and here it is known at the third try.
+        self.fake.seen.clear()
+        self.says["cicd-create"] = [early, early]
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions(), ["cicd-create", "cicd-create", "cicd-create", "cicd-build", "deployment"])
+
+    def test_jobs_of_the_version_before_cannot_build_a_commit_so_the_next_merge_brings_it_along(self):
+        self.says["cicd-build"] = [{"ok": False, "refused": True, "reason": "action must be one of check, plan, apply"}]
+        said = self.go()
+        self.assertEqual((said["outcome"], "Nothing is wrong with the code" in said["needs"]), ("cody", True), said)
+
+    def test_a_plan_that_removes_something_is_never_carried_out(self):
+        for action in ("delete", "replace"):
+            self.plan = [{"action": "create", "kind": "a", "name": "a"}, {"action": action, "kind": "google_sql_database_instance", "name": "db"}]
+            said = self.go()
+            self.assertEqual((said["outcome"], "google_sql_database_instance db" in said["needs"]), ("person", True), said)
+        self.plan = "cut"
+        self.assertEqual(self.go()["outcome"], "person", "a plan nobody can read")
+        self.assertEqual(set(self.actions()), {"plan"})
+
+    def test_what_a_person_had_removed_or_did_not_allow_stays_away(self):
+        self.kept["cicdJob"] = {"product": "notes", "environment": "test"}
+        self.assertIn("was removed", self.go()["needs"])
+        del self.kept["cicdJob"]
+        self.kept["infrastructure"]["test"] = {**INFRA, "status": "destroying"}
+        self.assertIn("being removed", self.go()["needs"])
+        self.kept["infrastructure"] = {}
+        at = ("GET", f"{BASE}/environment")
+        usual = self.fake.portal[at][1]
+        self.fake.portal[at] = (200, {**usual, "thanos": "off"})
+        said = self.go()
+        self.assertEqual((said["outcome"], said["needs"].startswith("Thanos may not create and deploy.")), ("person", True))
+        self.fake.portal[at] = (200, {"product": "notes", "environment": None, "deploy": True, "why": "A fleet admin connects a cloud once."})
+        said = self.go()
+        self.assertEqual((said["outcome"], said["needs"]), ("person", "There is no place to deploy notes yet. A fleet admin connects a cloud once."))
+        self.fake.portal[at] = (200, {**usual, "deploy": False})
+        self.assertEqual(self.go()["outcome"], "no-deploy")
+        self.assertEqual(self.actions(), [])
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import { checkCredential, type CredentialCheck } from '../../../thanos/src/provi
 import { tessaReadiness, thanosReadiness, type TessaSetupRecord } from '../../../thanos/src/readiness.ts';
 import { tessaSetupPath } from '../../../thanos/src/record.ts';
 import type { ReadinessItem } from './guided.ts';
+import { environmentChanges, environmentOf, ownFromNow } from './shared-env.ts';
 import { recordedProducts } from './thanos-switch.ts';
 
 export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => defaultStateDir(env);
@@ -21,6 +22,8 @@ export const fleetStateDir = (env: NodeJS.ProcessEnv = process.env): string => d
 export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
+  /** It is the fleet's: no fleet admin recorded one for this product, and recording one gives it its own. */
+  shared?: true;
   environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean; domain?: string; hostedZone?: string; projectNumber?: string };
   /** What still keeps Thanos from creating it, and the fields of this call that are missing. */
   needs?: string;
@@ -29,16 +32,19 @@ export interface ProductEnvironmentView {
   deployment?: { status: string; url: string | null; sha: string; environment: string };
 }
 
-export async function productEnvironmentView(stateDir: string, product: string): Promise<ProductEnvironmentView> {
+/** `fleet`: the fleet's test product, whose cloud a product without a record of its own uses. */
+export async function productEnvironmentView(stateDir: string, product: string, fleet?: string): Promise<ProductEnvironmentView> {
   if (!isSlug(product)) return { product, recorded: false, infrastructureExists: false };
-  const env = await readEnvironment(stateDir, product);
-  if (!env) return { product, recorded: false, infrastructureExists: false };
+  const at = await environmentOf(stateDir, product, fleet);
+  if ('none' in at) return { product, recorded: false, infrastructureExists: false };
+  const env = at.environment;
   const infra = await readInfra(stateDir, product, env.environment);
   const dep = await readDeployment(stateDir, product, env.environment);
   const needs = environmentNeeds(env);
   return {
     product,
-    recorded: true,
+    recorded: !at.write,
+    ...(at.shared ? { shared: true as const } : {}),
     environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}), ...(env.domain ? { domain: env.domain, hostedZone: env.hostedZone } : {}), ...(env.projectNumber ? { projectNumber: env.projectNumber } : {}) },
     ...(needs ? { needs: needs.text, missing: needs.fields } : {}),
     infrastructureExists: infraMayExist(infra),
@@ -92,12 +98,15 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   if (!credentialRefValid(record.credentialRef) || !credentialRefFitsCloud(record.cloud, record.credentialRef)) {
     return { status: 400, body: { error: 'environment_invalid', errors: ['credentialRef is not a credential reference for this cloud'] } };
   }
-  const stays = await moveProblem(stateDir, record);
-  if (stays) return { status: 409, body: { error: 'infrastructure_exists', errors: [stays] } };
-  let kept: EnvironmentRecord;
-  try { kept = await keepChoices(stateDir, record); } catch (e) { if (e instanceof DamagedFileError) throw e; return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
-  await writeEnvironment(stateDir, kept);
-  return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
+  return environmentChanges.run(async () => {
+    const stays = await moveProblem(stateDir, record);
+    if (stays) return { status: 409, body: { error: 'infrastructure_exists', errors: [stays] } };
+    let kept: EnvironmentRecord;
+    try { kept = await keepChoices(stateDir, record); } catch (e) { if (e instanceof DamagedFileError) throw e; return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
+    await ownFromNow(stateDir, product);
+    await writeEnvironment(stateDir, kept);
+    return { status: 200, body: { saved: await productEnvironmentView(stateDir, product) } };
+  });
 }
 
 export interface ProductReadiness {

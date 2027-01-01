@@ -46,8 +46,26 @@ Rules:
 
 ## 2. How the environment is identified per product
 
-Each product registered in the factory can have its own environment, or share the fleet default. The
-environment record (`thanos/src/record.ts`) names:
+Each product works in the fleet's cloud, unless a fleet admin records an environment of its own for it.
+
+### The fleet's cloud
+
+A fleet admin connects a cloud once, with the environment of the fleet's test product, and lets Thanos create and deploy. That covers
+every product, also those added later. Nobody does anything for a single product.
+
+- A product without a record of its own gets one from the test product's when Thanos or Tessa first asks for it: the same cloud, account, region,
+  environment name, credential reference, `allowedFrom` and `protectData`. `domain` and `hostedZone` belong to one product and are never copied.
+- Each product has resources, state, database and a CI/CD job of its own. Names come from the product's id, as below.
+- A record that a fleet admin made is never written over. To give a product an environment of its own, record it before the first deploy.
+- When the fleet's cloud changes, a product that has nothing in the cloud follows. One that has something stays where it is.
+- While Thanos may not create, or deploys are off for the product, nothing is recorded.
+- On AWS with `protectData` each product still needs a domain of its own, from a fleet admin.
+- The job gets the hook that starts Thanos when a deploy fails, by the name of its secret. It does not get the key of his GitHub App, because
+  merged code builds beside it. So these jobs do not post on the pull request by themselves; give a job the key with `--github-app-id` where you want that.
+
+### The record
+
+The environment record (`thanos/src/record.ts`) names:
 
 | Field | Meaning |
 |---|---|
@@ -125,7 +143,7 @@ local fake its running site, would be left behind with nothing recording it.
 ### Let Thanos create and deploy
 
 Decided by Dale Sackrider, December 28, 2026. A fleet admin answers one question in fleet setup, **Let Thanos create and
-deploy**. Yes is the approval for everything Thanos creates and deploys. The fleet suggests no answer.
+deploy**. Yes is the approval for everything Thanos creates and deploys, for every product, also later ones. The fleet suggests no answer.
 
 | | `apply`, `deploy`, `deploy-build`, `preview up`, `cicd --create` | Reading, `plan`, and removing an environment a person asked for |
 |---|---|---|
@@ -159,7 +177,7 @@ For a **database-backed website** (`database-website`), per product and environm
 
 | Part | AWS | GCP | local fake |
 |---|---|---|---|
-| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP only from the recorded addresses; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name, so two products in one project do not collide. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
+| Networking | A VPC with two public subnets in different zones, an internet gateway, a route table, and security groups: the app accepts HTTP only from the recorded addresses; the database accepts PostgreSQL only from the app. | Uses the project's default VPC with private services access for the database's private address, and a Serverless VPC Access connector so Cloud Run can reach it. Each product environment gets its own `/28` connector range, derived from its name. When another connector in the project has that range already, the next free one is taken. The private services connection belongs to the default VPC and is shared by every product in the project; destroying one product environment must not remove it. | A loopback port. |
 | Database | Amazon RDS for PostgreSQL, not public, encrypted storage, password generated and kept in AWS Secrets Manager (never in outputs). | Cloud SQL for PostgreSQL with a private IP, password generated and kept in Secret Manager. | A PostgreSQL cluster for this product environment, on the machine (section 4c). |
 | Hosting (compute) | Amazon ECS on Fargate: a cluster, a task definition running the product image, and a service whose tasks get a public IP (no load balancer, to keep a test environment cheap; with data protection there is one, for HTTPS). The task gets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` (the password from Secrets Manager). Until the first deploy the service runs a placeholder web server. | Cloud Run service running the product image, connected to Cloud SQL through the Cloud SQL socket at `/cloudsql/<connection name>`. It gets `DB_HOST` (that socket directory), `DB_NAME`, `DB_USER` and `DB_PASSWORD` (from Secret Manager), and runs as its own service account, which is granted permission to read the password secret and to connect to Cloud SQL. Until the first deploy it runs a placeholder image. | A Node process running the product build. |
 | Image store | Amazon ECR repository for the product image. The repository is emptied when the stack is deleted, so `destroy` can finish. | Artifact Registry repository for the product image. | The build directory. |
@@ -595,6 +613,28 @@ Thanos once**, with the product, environment, commit, pull request, reason and b
 
 A job made before this keeps working as it was until `cicd --create` runs again.
 
+### 4e. A product's first deploy
+
+Nobody asks for it. When the team tells Flo to go on a map, she wakes Thanos with `deploy-setup`, unless the product has its infrastructure and its CI/CD job.
+He works while Cody builds the first story:
+
+1. A plan. One that would remove or replace something, or that cannot be read, is not carried out: a person decides.
+2. `apply`, about ten minutes.
+3. `cicd --create`.
+
+Flo merges no story of the product before the portal has the record of the job, because the job starts only at a push
+([flow-handoff.md](flow-handoff.md#the-first-deploy)).
+
+- **Asked again, he goes on where he stopped.** Every step begins from the portal's records, and a job that still runs is waited for. A call ends after
+  35 minutes; a creation that takes longer is gone on with by the next.
+- **A cause that passes is tried again,** a bounded number of times. Google Cloud does not know a new service account everywhere for a minute or two, and refuses
+  when two products change the project's permissions at once. `cicd --create` waits up to two minutes for that, and Thanos's tool starts it again up to
+  three times.
+- **Anything else is one sentence for the one who can settle it.**
+- **An environment that a person had removed is not created again by itself.**
+- **A story that was merged before there was a job** is built once after the job is made, as the branch is then (`cicd --build --sha <commit>`). Where the tag `ci-jobs-v1`
+  is of a version without that, Cody makes one small pull request, and its merge starts the job.
+
 ## 5. How the deployed test environment URL is recorded
 
 After a successful deploy, Thanos writes `environments/<product>/deployments/<environment>.json`:
@@ -790,8 +830,8 @@ It never reports **Ready** for something it did not check.
 ### Guided setup records the environment
 
 Guided setup in the Product Portal chat ([guided-setup.md](guided-setup.md), "Thanos environment questions for a
-product") asks a fleet admin on product onboarding, after a product is saved or for a product already registered,
-where Thanos should create that product's infrastructure:
+product") asks a fleet admin where Thanos should create a product's infrastructure. Once the fleet's cloud is connected (section 2)
+it asks nothing when a product is added. A fleet admin can still choose an environment for one product:
 the fleet default cloud, region and environment or the product's own; the AWS account or GCP project; which
 credential Thanos uses, offered as the reference forms in section 1 for that cloud; on AWS, who may reach it; and whether
 its data is protected (section 3). Every answer is a button or a

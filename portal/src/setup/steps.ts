@@ -278,6 +278,9 @@ export function fleetSteps(f: FleetFacts): Step[] {
   return inTurn([install(), create(), installApps(), models(), cloud(), defaults(), approve(), ...wake(), ...signIn(), ...limit()]);
 }
 
+/** `missing`: what a fleet admin has to do first. `failed`: why Thanos could not create it. `waits`: he creates it with the first story. */
+export type ProductCloud = { state: 'missing'; why: string } | { state: 'failed'; why: string } | { state: 'waits' } | { state: 'there' } | { state: 'removed' };
+
 export interface ProductFacts {
   base: string;
   product: { productId: string; name: string; kind?: string; repos: readonly string[]; reposToProve?: readonly string[] };
@@ -301,6 +304,8 @@ export interface ProductFacts {
   repoMade?: true;
   /** Why this person may not start her again, such as the company's rule on who creates repos. */
   mayNotStart?: string;
+  /** Where Thanos deploys it. Left out when the fleet does not deploy the product. */
+  cloud?: ProductCloud;
   /** Whoever asks is not on the team, such as a fleet admin: who is on it. */
   outside?: readonly string[];
 }
@@ -442,7 +447,18 @@ export function productSteps(f: ProductFacts): Step[] {
     };
   };
   const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may' };
-  const steps = inTurn([register, connect(), add(), idea(), approve(), go()]);
+  /** Nothing here is the product team's to do, and it holds up no other step: stories can be built meanwhile. */
+  const cloud = (): Draft[] => {
+    const c = f.cloud;
+    if (!c) return [];
+    const step = { id: 'have-a-cloud', title: 'Have a place to deploy', who: 'fleet admin' as const, ai: 'person only' as const };
+    if (c.state === 'there') return [{ ...step, state: 'done' }];
+    if (c.state === 'waits') return [{ ...step, title: `${step.title}: Thanos creates it himself while the first story is built`, state: 'done' }];
+    if (c.state === 'removed') return [{ ...step, title: `${step.title}: it was removed`, link: productPage, click: 'The product owner turns deploys off in the product\'s settings, or a fleet admin asks Thanos to create it again.', ...blocked('Someone had this product\'s environment removed, so Thanos does not create it again by himself.') }];
+    if (c.state === 'failed') return [{ ...step, link: productPage, click: 'When that is put right, tell Flo to go again: Thanos goes on where he stopped.', ...blocked(`Thanos could not finish creating it: ${c.why}`) }];
+    return [{ ...step, link: url(f.base, '/ui/setup'), click: 'A fleet admin opens fleet setup. This is done once, not for each product. When the fleet is not to deploy this product, the product owner turns deploys off in its settings instead.', ...blocked(c.why) }];
+  };
+  const steps = inTurn([register, connect(), add(), ...cloud(), idea(), approve(), go()]);
   if (!f.outside) return steps;
   const team = f.outside.length ? ` On the team: ${listOf([...f.outside])}.` : '';
   return steps.map((s) => (s.state === 'next' ? { ...s, ...blocked(`Only the product's team can do this, and you are not on it.${team} One of them does it, or adds you to the team.`) } : s));

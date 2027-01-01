@@ -118,7 +118,8 @@ def read_product(product: str) -> dict:
     """The environment record, the setting and the repository, as the portal has them now."""
     answer = portal("GET", fleet_portal.call("GET", f"/api/agent/products/{urllib.parse.quote(product, safe='')}/environment"))
     if not isinstance(answer.get("environment"), dict):
-        raise JobError("environment_missing", f"No environment is recorded for {product}. A fleet admin records it in the portal.")
+        why = answer.get("why")
+        raise JobError("environment_missing", f"There is no place to deploy {product} yet. {why if isinstance(why, str) and why else 'A fleet admin records its environment in the portal.'}")
     if not isinstance(answer.get("repository"), str) or not REPO.fullmatch(answer["repository"]):
         raise JobError("repository_missing", f"The portal names no repository for {product}, so there is nowhere to run the job.")
     return answer

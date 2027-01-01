@@ -141,6 +141,36 @@ export const GCP_BUILD_ROLES = [
 
 function firstLine(s: string): string { return s.trim().split('\n')[0] ?? ''; }
 
+/** What a change of permissions says for a while after the account was made, or when another one changes the same policy. */
+const SETTLES = /service account \S+ does not exist|concurrent|\bABORTED\b|HTTPError 409\b/i;
+const REFUSED = /PERMISSION_DENIED|HTTPError 40[13]\b|does not have permission/i;
+const GENERAL = /Policy modification failed/i;
+const settles = (said: string) => !REFUSED.test(said) && (SETTLES.test(said) || GENERAL.test(said));
+/** gcloud begins with "Policy modification failed" and says why on a later line. */
+const cause = (said: string) => firstLine(said.split('\n').filter((l) => l.trim() && !GENERAL.test(l)).join('\n') || said);
+/** How long all of a command's grants together wait for that. */
+export const SETTLE_MS = 120_000;
+
+/** Tries again only for what passes by itself, within one allowance for the whole command. */
+function untilSettled(wait: (ms: number) => Promise<void>): (call: () => Promise<ExecResult>) => Promise<ExecResult> {
+  let left = SETTLE_MS;
+  return async (call) => {
+    for (let pause = 5_000; ; pause = Math.min(pause * 2, 30_000)) {
+      const r = await call();
+      if (r.code === 0 || left <= 0 || !settles(r.stderr)) return r;
+      const ms = Math.min(pause, left);
+      left -= ms;
+      await wait(ms);
+    }
+  };
+}
+
+/** Why a job was not made, or only in part. */
+export function whyNot(r: CicdResult): string {
+  return r.job?.notes?.filter((x) => NOT_DONE.test(x)).join('; ') || r.detail;
+}
+const NOT_DONE = /\bnot (granted|created|updated)\b/;
+
 export const NO_GITHUB_NOTE = "the CI/CD job has no GitHub App credentials, so its deploys cannot post the record on the pull request; give them with --github-app-id <id> --github-key-secret <secret>";
 
 export const NO_WAKE_NOTE = 'a failed deploy starts nobody; to have it start Thanos, give --wake-url <factory> --wake-agent <agent id> --wake-secret <secret>';
@@ -308,7 +338,7 @@ async function storeTool(tool: PackedTool, upload: (file: string) => Promise<Exe
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
-export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef; wake?: WakeRef } = {}, exec: Exec = run): Promise<CicdResult> {
+export async function createCicdJob(stateDir: string, env: EnvironmentRecord, opts: { repo?: string; branch?: string; allowRealCloud?: boolean; githubApp?: GitHubAppRef; wake?: WakeRef; wait?: (ms: number) => Promise<void> } = {}, exec: Exec = run): Promise<CicdResult> {
   env = await withNames(stateDir, env);
   const n = cicdNames(env);
   const before = await readCicdJob(stateDir, env.product);
@@ -351,9 +381,10 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   const noAccount = await account(n.gcpBuildAccountId, 'CI/CD deploy');
   if (noAccount) return { status: 'failed', detail: noAccount, steps };
   const member = 'serviceAccount:' + sa;
+  const settled = untilSettled(opts.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms))));
   const bind = async (label: string, args: string[]) => {
-    const r = await g(args);
-    if (r.code !== 0) notes.push(label + ' not granted: ' + firstLine(r.stderr));
+    const r = await settled(() => g(args));
+    if (r.code !== 0) notes.push(label + ' not granted: ' + cause(r.stderr));
     else steps.push(label);
   };
   await bind('Artifact Registry writer on ' + n.prefix, ['artifacts', 'repositories', 'add-iam-policy-binding', n.prefix, '--location', env.region, '--member', member, '--role', 'roles/artifactregistry.writer', '--format=none']);
@@ -382,7 +413,8 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
     // Before the record is written: a lookup that failed must not make the record forget where the triggers are.
     try { place = await triggerPlace(env, repo, recorded, g, steps); } catch (x) { return { status: 'failed', detail: (x as Error).message, job: before, steps }; }
     present = (await g(['builds', 'triggers', 'describe', n.gcpTrigger, '--region', place.region])).code === 0;
-    const r = await putTrigger(g, specDir, place, { name: n.gcpTrigger, description: `BCL Fleet: deploys ${env.product} to ${env.environment}`, serviceAccount: 'projects/' + env.account + '/serviceAccounts/' + sa, branch, build: await readFile(spec, 'utf8') });
+    const at = place;
+    const r = await settled(async () => putTrigger(g, specDir, at, { name: n.gcpTrigger, description: `BCL Fleet: deploys ${env.product} to ${env.environment}`, serviceAccount: 'projects/' + env.account + '/serviceAccounts/' + sa, branch, build: await readFile(spec, 'utf8') }));
     if (r.code !== 0) notes.push('Cloud Build trigger ' + n.gcpTrigger + ' not ' + (present ? 'updated' : 'created') + ': ' + firstLine(r.stderr) + notConnected(env, place));
     else steps.push((present ? 'updated' : 'created') + ' Cloud Build trigger ' + n.gcpTrigger + ' on ' + repo + ' branch ' + branch);
   } else {
@@ -401,7 +433,7 @@ export async function createCicdJob(stateDir: string, env: EnvironmentRecord, op
   if (!wake) notes.push(NO_WAKE_NOTE);
   const rec: CicdJobRecord = { product: env.product, environment: env.environment, cloud: 'gcp', job: repo ? n.gcpTrigger : sa, kind: 'cloud-build-trigger', serviceIdentity: sa, ...(pulls ?? stillThere ?? {}), ...(place && place.region !== 'global' ? { triggerRegion: place.region } : {}), toolSha256: tool.sha256, repo, branch, permissions: [...GCP_BUILD_ROLES.map((x) => x.role + ' on the ' + x.scope), 'service account user on the Cloud Run runtime service account', ...(github ? ["secret accessor on " + github.keySecret + " holding Thanos's GitHub App private key"] : []), ...(wake ? [canWake(wake)] : [])], ...(github ? { githubApp: github } : {}), ...(wake ? { wake } : {}), createdAt: new Date().toISOString(), ...(notes.length ? { notes } : {}) };
   await writeCicdJob(stateDir, rec);
-  return { status: notes.some((x) => /not granted|trigger .* not (created|updated)/.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
+  return { status: notes.some((x) => NOT_DONE.test(x)) ? 'failed' : present ? 'updated' : 'created', job: rec, detail: 'Cloud Build service account ' + sa + ' set up for ' + env.product + '/' + env.environment, steps };
 }
 
 type Gcloud = (args: string[]) => Promise<ExecResult>;
@@ -539,4 +571,47 @@ export async function cicdStatus(stateDir: string, env: EnvironmentRecord, exec:
   if (previews && rec?.buildJob === n.gcpOldPullTrigger) return { status: 'outdated', detail: 'each pull request of a GitHub App still waits for a comment by a person; run thanos cicd --create', job: rec };
   if (rec?.repo && previews && !rec.buildJob) return { status: 'outdated', detail: 'previews are on, but nothing builds pull requests yet; run thanos cicd --create', job: rec };
   return { status: 'exists', detail: 'Cloud Build service account ' + sa + ' exists' + (t ? '; trigger ' + n.gcpTrigger + ' exists' : '') + ghStatus, job: rec };
+}
+
+/**
+ * Has the job build and deploy a commit that was merged before the job was there, so its push started nothing. One build for a
+ * commit: when there is one that runs, worked or failed, none is started. The commit has to be one of the job's own branch,
+ * which whoever calls this has looked at.
+ */
+export async function buildCommit(stateDir: string, env: EnvironmentRecord, sha: string, opts: { allowRealCloud?: boolean } = {}, exec: Exec = run): Promise<{ started: boolean; detail: string }> {
+  env = await withNames(stateDir, env);
+  if (env.cloud === 'local') throw new Error('the local cloud has no CI/CD job to start');
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('--sha must be a full commit');
+  if (!opts.allowRealCloud) throw new RealCloudRefused('refusing to start a build in ' + env.cloud.toUpperCase() + ' without --allow-real-cloud');
+  await assertMayCreate(stateDir, env);
+  const rec = await readCicdJob(stateDir, env.product);
+  if (!rec?.repo || rec.cloud !== env.cloud || rec.environment !== env.environment) throw new Error(`${env.product} has no CI/CD job with a repository; run thanos cicd --create first`);
+  const n = cicdNames(env);
+  const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
+  if (!c.ok && c.via === 'keymaster') throw new Error(c.reason);
+  const cli = async (args: string[], what: string): Promise<string> => {
+    const r = env.cloud === 'aws' ? await exec('aws', [...args, '--region', env.region, '--output', 'json', ...c.args], { env: credentialChildEnv(c) })
+      : await exec('gcloud', [...args, '--project', env.account, '--region', rec.triggerRegion ?? 'global', '--format=json', ...c.args], { env: credentialChildEnv(c) });
+    if (r.code !== 0) throw new Error(`${what}: ${firstLine(r.stderr)}`);
+    return r.stdout;
+  };
+  const read = <T>(text: string, what: string): T => { try { return JSON.parse(text) as T; } catch { throw new Error(what + ': the answer is not JSON'); } };
+  const unread = `could not look for a build of ${sha.slice(0, 12)}, so none was started`;
+  const there = (status: unknown) => ({ started: false, detail: `${sha.slice(0, 12)} has a build already: ${String(status)}` });
+  if (env.cloud === 'aws') {
+    const ids = (read<{ ids?: string[] }>(await cli(['codebuild', 'list-builds-for-project', '--project-name', n.buildProject, '--sort-order', 'DESCENDING', '--no-paginate'], unread), unread).ids ?? []).slice(0, 50);
+    const builds = ids.length ? read<{ builds?: Array<{ sourceVersion?: string; resolvedSourceVersion?: string; buildStatus?: string }> }>(await cli(['codebuild', 'batch-get-builds', '--ids', ...ids], unread), unread).builds ?? [] : [];
+    // A build that a pull request started is not deployed as a merge.
+    const one = builds.find((b) => !b.sourceVersion?.startsWith('pr/') && (b.resolvedSourceVersion === sha || b.sourceVersion === sha) && !['STOPPED', 'FAULT'].includes(b.buildStatus ?? ''));
+    if (one) return there(one.buildStatus);
+    await cli(['codebuild', 'start-build', '--project-name', n.buildProject, '--source-version', sha], `the build of ${sha.slice(0, 12)} could not be started`);
+  } else {
+    const trigger = read<{ id?: string }>(await cli(['builds', 'triggers', 'describe', n.gcpTrigger], unread), unread).id;
+    if (!trigger) throw new Error(unread + ': the trigger has no id');
+    const builds = read<Array<{ status?: string; buildTriggerId?: string; substitutions?: Record<string, string> }>>(await cli(['builds', 'list', '--filter', `buildTriggerId=${trigger} AND substitutions.COMMIT_SHA=${sha}`, '--limit', '20'], unread), unread);
+    const one = builds.find((b) => b.buildTriggerId === trigger && b.substitutions?.COMMIT_SHA === sha && !['CANCELLED', 'INTERNAL_ERROR', 'EXPIRED'].includes(b.status ?? ''));
+    if (one) return there(one.status);
+    await cli(['builds', 'triggers', 'run', n.gcpTrigger, '--sha', sha], `the build of ${sha.slice(0, 12)} could not be started`);
+  }
+  return { started: true, detail: `started the build of ${sha.slice(0, 12)}, which was merged before the CI/CD job was there` };
 }

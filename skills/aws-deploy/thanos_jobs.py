@@ -6,13 +6,14 @@ import os
 import re
 import time
 import urllib.parse
+from datetime import datetime
 
 import fleet_portal
 from fleet_jobs import REPO, JobError, _ci, _object, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
 
 WORKFLOW = "fleet-thanos.yml"
 OUTPUT = "fleet-thanos"
-ACTIONS = ("check", "plan", "apply", "destroy", "deploy", "deployment", "turn-show", "turn-release", "preview-up", "preview-down", "preview-sweep", "preview-list", "cicd-create", "cicd-status", "switch-push")
+ACTIONS = ("check", "plan", "apply", "destroy", "deploy", "deployment", "turn-show", "turn-release", "preview-up", "preview-down", "preview-sweep", "preview-list", "cicd-create", "cicd-build", "cicd-status", "switch-push")
 #: Tool argument -> the request's own name.
 FIELDS = {"sha": "sha", "pr": "pr", "image": "image", "allow_delete": "allowDelete", "take_turn": "takeTurn", "branch": "branch", "wake": "wake", "github_app": "githubApp"}
 #: What a job changes and the portal keeps: request and result name -> where it is in the portal's answer.
@@ -50,6 +51,9 @@ def _start(arguments: dict) -> dict:
     request.update({to: arguments[given] for given, to in FIELDS.items() if arguments.get(given) not in (None, False)})
     if action == "cicd-create" and not kept["cicdJob"] and not arguments.get("branch"):
         request["branch"] = default_branch(repo)
+    if action == "cicd-create" and not kept["cicdJob"] and not arguments.get("wake") and isinstance(now.get("wake"), dict):
+        # The hook the fleet's first job has. It names a secret, and holds none.
+        request["wake"] = now["wake"]
     return {**start(repo, WORKFLOW, request), **({"earlier_job": earlier} if earlier else {})}
 
 
@@ -245,6 +249,138 @@ DEPLOY_SECONDS, LOOK_SECONDS = 25 * 60, 45
 _ACCESS = re.compile(r"permission|denied|forbidden|unauthor|credential|quota|billing|not enabled|\b40[13]\b", re.I)
 
 
+#: With what comes before the first deploy. Flo takes Thanos for lost after 40 minutes.
+FIRST_SECONDS = 35 * 60
+#: Each step is tried this often in a call, and again only for a cause that passes.
+TRIES = 2
+_AGAIN = re.compile(r"\b(run|start) (\w+ )?again\b|still (changing|working)|time limit|timed? ?out|\block|overlap|conflict|concurrent|temporar|unavailable|too many requests|\b(429|50[0234])\b", re.I)
+#: What Google Cloud says while an account that was just made is not known everywhere, or while two products change the project's
+#: permissions at once. It takes a minute or two, so this is tried more often.
+_SETTLES = re.compile(r"service account \S+ does not exist|policy modification failed", re.I)
+SETTLE_TRIES, SETTLE_PAUSE = 4, 30
+#: Causes that are said as they are, without a code before them.
+PLAIN = ("environment_missing", "environment_removed", "not_allowed", "not_created", "still_creating")
+
+
+def _lacks(product: str, name: object, kept: dict, planned: bool) -> str | None:
+    """The next command before the product's CI/CD job can deploy, or None when everything is there."""
+    infra, job = kept["infrastructure"], kept["cicdJob"]
+    status = str((infra or {}).get("status") or "")
+    if not infra and kept["deployment"]:
+        return None  # it runs, and was made before the portal kept this record
+    if status.startswith("destroy") or (job and not infra):
+        # Only a person has it removed, so it does not come back by itself.
+        raise JobError("environment_removed", f"The environment of {product} was removed, or is being removed, so nothing was created. A fleet admin asks Thanos to create it again, or the product owner turns deploys off in the product's settings.")
+    if not infra or infra.get("nothingMade") or (status not in ("", "ready") and not infra.get("appliedAt")):
+        return "apply" if planned else "plan"
+    notes = (job or {}).get("notes") or []
+    broken = not kept["deployment"] and any(isinstance(n, str) and re.search(r"\bnot (granted|created|updated)\b", n) for n in notes)
+    return "cicd-create" if not job or job.get("environment", name) != name or broken else None
+
+
+def _not_created(product: str, why: object) -> JobError:
+    return JobError("not_created", f"Thanos could not create what {product} runs on, so it is not deployed: {' '.join(str(why or 'the log of his job on GitHub says why').split())[:400]}")
+
+
+def _plan_problem(out: dict) -> str:
+    """Why the plan may not be carried out. A first creation removes nothing, so anything else is for a person."""
+    plan = out.get("output")
+    if not out["succeeded"] or not isinstance(plan, dict) or not isinstance(plan.get("changes"), list):
+        notes = plan.get("notes") if isinstance(plan, dict) else None
+        return " ".join(n for n in notes or [] if isinstance(n, str)) or str(out.get("reason") or "the plan could not be read")
+    gone = [f"{c.get('kind')} {c.get('name')}" for c in plan["changes"] if not isinstance(c, dict) or c.get("action") not in ("create", "change", "no change")]
+    return f"the plan would remove or replace {', '.join(gone[:5])}, and only a person may decide that" if gone else ""
+
+
+def _ready(product: str, until: float) -> bool:
+    """Creates what the first deploy needs and is not there: the infrastructure after a plan, then the CI/CD job. Each from the portal's
+    records, so a call that ended halfway is gone on with, and two at once do not do it twice. True when this call did some of it."""
+    planned, did, tried = False, False, {}
+
+    def look() -> tuple[dict, str | None]:
+        now = read_product(product)
+        name = now["environment"].get("environment")
+        return now, _lacks(product, name, _kept(product, name), planned)
+
+    while True:
+        try:
+            now, step = look()
+            if step is None:
+                return did
+            if now.get("thanos") != "on":
+                raise JobError("not_allowed", 'Thanos may not create and deploy. A fleet admin turns it on in fleet setup ("Let Thanos create and deploy").')
+            # A job of another call may be at it, or have left what nobody read.
+            _settle(product, now)
+            now, step = look()
+            if step is None:
+                return did
+            if time.monotonic() >= until:
+                raise JobError("still_creating", f"What {product} runs on is not all there yet. Nothing is wrong; the next call goes on with it.")
+            job = _start({"product_id": product, "action": step})
+            tried[step] = tried.get(step, 0) + 1
+            out = {"finished": False}
+            while job["run_id"] is not None and not out["finished"]:
+                left = int(until - time.monotonic())
+                if left <= 0:
+                    raise JobError("still_creating", f"What {product} runs on is still being created. Nothing is wrong; the next call goes on with it.")
+                try:
+                    out = _finished(product, read_product(product), job["run_id"], left)
+                except (JobError, fleet_portal.PortalError) as err:
+                    if err.error == "no_result" and tried[step] < TRIES:
+                        break  # GitHub drops a job that waits when another one of the product is started
+                    if not _passes(err) or time.monotonic() >= until:
+                        raise
+                    time.sleep(PAUSE_SECONDS)
+            did = True
+            if not out["finished"]:
+                time.sleep(PAUSE_SECONDS)
+                continue
+            why = _plan_problem(out) if step == "plan" else "" if out["succeeded"] else str(_why(out) or out.get("reason") or "no reason was given")
+            planned = step == "plan" and not why
+            settles = step == "cicd-create" and bool(_SETTLES.search(why))
+            if why and (tried[step] >= (SETTLE_TRIES if settles else TRIES) or not (settles or _AGAIN.search(why))):
+                raise _not_created(product, why)
+            if not why and tried[step] > SETTLE_TRIES:
+                raise _not_created(product, f"{step} worked, and the portal does not have its record")
+            if why:
+                time.sleep(SETTLE_PAUSE if settles else PAUSE_SECONDS)
+        except (JobError, fleet_portal.PortalError) as err:
+            if not _passes(err) or time.monotonic() >= until:
+                raise
+            time.sleep(PAUSE_SECONDS)
+
+
+def _when(text: object) -> float:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _build_merged(product: str, repo: str, commit: str, job: dict | None) -> dict | None:
+    """A CI/CD job starts at a push. What was merged before the job was there is built once, as the branch is now: that holds the commit.
+    Returns what to tell Flo when that is not possible."""
+    if not job or not _when(job.get("createdAt")):
+        return None
+    branch = str(job.get("branch") or default_branch(repo))
+    seen = _object(_ci("GET", f"/repos/{repo}/compare/{commit}...{urllib.parse.quote(branch, safe='/')}"))
+    base, later = seen.get("base_commit"), seen.get("commits")
+    merged = _when((((base if isinstance(base, dict) else {}).get("commit") or {}).get("committer") or {}).get("date"))
+    if seen.get("status") not in ("ahead", "identical") or not merged or _when(job["createdAt"]) < merged:
+        return None
+    newest = later[-1].get("sha") if isinstance(later, list) and later and len(later) == seen.get("total_commits") and isinstance(later[-1], dict) else commit
+    started = _start({"product_id": product, "action": "cicd-build", "sha": newest if re.fullmatch(r"[0-9a-f]{40}", str(newest)) else commit})
+    if started["run_id"] is None:
+        return None
+    out = _finished(product, read_product(product), started["run_id"], 300)
+    if out["finished"] and not out["succeeded"]:
+        if "action must be one of" in str(out.get("reason")):
+            # The jobs on GitHub are of a version that cannot build it. The next merge holds this commit and starts the job.
+            return {"outcome": "cody", "needs": "Nothing is wrong with the code. The product's CI/CD job was made after this merge and starts at the next one: merge a small change, such as a line in the README, and it deploys both."}
+        raise _not_created(product, f"its first build did not start: {out.get('reason')}")
+    return None
+
+
 def _holds(repo: str, version: str, commit: str) -> bool:
     """Whether this version has the commit in it."""
     return version == commit or _object(_ci("GET", f"/repos/{repo}/compare/{commit}...{version}")).get("status") in ("ahead", "identical")
@@ -262,7 +398,8 @@ def _has_dockerfile(repo: str, commit: str) -> bool:
 
 def _deployed(product: str, repo: str, commit: str) -> dict:
     """Waits until the product's CI/CD job has deployed the commit: {outcome, sha?, needs?}."""
-    until = time.monotonic() + DEPLOY_SECONDS
+    began = time.monotonic()
+    until = began + DEPLOY_SECONDS
     try:
         now = read_product(product)
     except JobError as err:
@@ -274,10 +411,13 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
         return {"outcome": "no-deploy"}
     if not _has_dockerfile(repo, commit):
         return {"outcome": "cody", "needs": "There is no Dockerfile at the root of the repo, so the product cannot be deployed. The section 'What a product that deploys looks like' of your rule sheet says what it needs."}
-    name, last = now["environment"].get("environment"), "no deploy of it was recorded"
+    if _ready(product, began + FIRST_SECONDS):
+        until = began + FIRST_SECONDS
+    name, last, looked = now["environment"].get("environment"), "no deploy of it was recorded", False
     while True:
         try:
-            record = _kept(product, name)["deployment"] or {}
+            kept = _kept(product, name)
+            record = kept["deployment"] or {}
             version = str(record.get("sha") or "")
             if re.fullmatch(r"[0-9a-f]{40}", version) and _holds(repo, version, commit):
                 if record.get("status") == "deployed":
@@ -287,7 +427,12 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
                 if version == commit:  # else it is the story of the later one that is repaired, and brings this one along
                     return {"outcome": "person" if _ACCESS.search(why) else "cody", "needs": f"The deploy of {version[:12]} failed: {why}"}
             if time.monotonic() >= until:
-                return {"outcome": "failed", "needs": f"After {DEPLOY_SECONDS // 60} minutes the commit is not deployed: {last}"}
+                return {"outcome": "failed", "needs": f"After {int(until - began) // 60} minutes the commit is not deployed: {last}"}
+            if not looked:
+                other = _build_merged(product, repo, commit, kept["cicdJob"])
+                if other:
+                    return other
+                looked = True
             # The CI/CD job cannot reach the portal. This job reads what it left, and the portal keeps it.
             job = _start({"product_id": product, "action": "deployment"})
             if job["run_id"] is not None:
@@ -301,6 +446,10 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
         time.sleep(min(LOOK_SECONDS, max(until - time.monotonic(), 0)))
 
 
+def _stopped(err: JobError | fleet_portal.PortalError) -> dict:
+    return {"outcome": "failed" if _passes(err) or err.error == "still_creating" else "person", "needs": f"{'' if err.error in PLAIN else err.error + ': '}{' '.join(err.reason.split())[:500]}"}
+
+
 def _wait_deployed(arguments: dict) -> dict:
     """What follows the merge of a story, in one call. Every answer holds what to wake Flo with."""
     known = {key: arguments.get(key) for key in ("repo", "epic", "product_id", "map_id", "story", "pr")}
@@ -311,10 +460,28 @@ def _wait_deployed(arguments: dict) -> dict:
     try:
         said = _deployed(product, known["repo"], commit)
     except (JobError, fleet_portal.PortalError) as err:
-        said = {"outcome": "failed" if _passes(err) else "person", "needs": f"{err.error}: {' '.join(err.reason.split())[:400]}"}
+        said = _stopped(err)
     back = {"type": "story-deploy", "agent": "thanos", **known, "run": os.environ.get("FACTORY_RUN_ID") or "", **said}
     return {**said, "wake_flow": f"Thanos is done with the deploy of story #{known['story']} of {known['repo']}. {json.dumps(back, ensure_ascii=False)}",
             "next": "Call wake_agent for Flo in your next step, with wake_flow as the message, unchanged, whatever the outcome is. She has the cause repaired by the one who can."}
+
+
+def _prepare(arguments: dict) -> dict:
+    """What a product's first deploy needs, before its first story is merged. Every answer holds what to wake Flo with."""
+    known = {key: arguments.get(key) for key in ("repo", "epic", "product_id", "map_id")}
+    if not isinstance(known["epic"], int) or isinstance(known["epic"], bool) or known["epic"] < 1 or not isinstance(known["repo"], str) or not REPO.fullmatch(known["repo"]) or not isinstance(known["map_id"], str):
+        raise JobError("input_invalid", "repo, epic, product_id and map_id are those of Flo's data")
+    product = product_of(arguments)
+    try:
+        said = {"outcome": "no-deploy"}
+        if read_product(product).get("deploy") is not False:
+            _ready(product, time.monotonic() + FIRST_SECONDS)
+            said = {"outcome": "ready"}
+    except (JobError, fleet_portal.PortalError) as err:
+        said = _stopped(err)
+    back = {"type": "deploy-ready", "agent": "thanos", **known, **said}
+    return {**said, "wake_flow": f"Thanos is done with the place to deploy {product}. {json.dumps(back, ensure_ascii=False)}",
+            "next": "Call wake_agent for Flo in your next step, with wake_flow as the message, unchanged, whatever the outcome is."}
 
 
 _TEXT, _YES = {"type": "string"}, {"type": "boolean"}
@@ -326,7 +493,7 @@ def tools() -> list[dict]:
         {"name": "thanos_start", "handler": handler(_start),
          "description": "On a factory: starts one of Thanos's commands as a CI job in the product's repository. Reads the records it needs from the portal. Returns run_id, not the result. Outside a factory use node thanos/cli.ts.",
          "parameters": {"type": "object", "required": ["product_id", "action"], "properties": {
-             "product_id": product, "action": {"type": "string", "enum": list(ACTIONS)}, "sha": {**_TEXT, "description": "The full commit, for deploy, turn-release and preview-up."},
+             "product_id": product, "action": {"type": "string", "enum": list(ACTIONS)}, "sha": {**_TEXT, "description": "The full commit, for deploy, turn-release, preview-up and cicd-build."},
              "pr": {"type": "integer", "minimum": 1, "description": "For deploy, turn-release, preview-up and preview-down."}, "image": {**_TEXT, "description": "For deploy: the stored image with its @sha256 digest."},
              "allow_delete": {**_YES, "description": "For apply: turns data protection off. Only when a person asked for the environment to be removed."}, "take_turn": {**_YES, "description": "For deploy: only when no other version is being tested. When one is, the answer says so; start it again later."},
              "branch": {**_TEXT, "description": "For cicd-create: the branch whose merges are deployed. Default: the one recorded for the job, else the repository's default branch."},
@@ -339,10 +506,14 @@ def tools() -> list[dict]:
              "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "pr": {"type": "integer", "minimum": 1},
              "failed": {**_YES, "description": "true when the conclusion of a check in Flo's data is failure: its build ran and did not work. Not for action_required, cancelled or stale."}, "dryRun": _YES}}},
         {"name": "thanos_wait_deployed", "handler": handler(_wait_deployed),
-         "description": "For Flo's story-merged: waits up to 25 minutes until the product's CI/CD job has deployed the merged commit, keeps its record in the portal, and returns what to wake Flo with. It deploys nothing itself.",
+         "description": "For Flo's story-merged: waits up to 25 minutes until the product's CI/CD job has deployed the merged commit, keeps its record in the portal, and returns what to wake Flo with. When the product's infrastructure or its CI/CD job is not there, it creates that first, which takes up to 35 minutes. Start nothing beside it.",
          "parameters": {"type": "object", "required": ["repo", "epic", "product_id", "map_id", "story", "pr", "commit"], "properties": {
              "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "story": {"type": "integer", "minimum": 1}, "pr": {"type": "integer", "minimum": 1},
              "commit": {**_TEXT, "description": "The commit that merged the story."}, "dryRun": _YES}}},
+        {"name": "thanos_prepare_deploy", "handler": handler(_prepare),
+         "description": "For Flo's deploy-setup: creates the product's infrastructure and its CI/CD job when they are not there, keeps their records in the portal, and returns what to wake Flo with. Takes up to 35 minutes; asked again it goes on where it stopped. Start nothing beside it.",
+         "parameters": {"type": "object", "required": ["repo", "epic", "product_id", "map_id"], "properties": {
+             "repo": {**_TEXT, "description": "This and the others as in Flo's data."}, "epic": {"type": "integer", "minimum": 1}, "product_id": product, "map_id": _TEXT, "dryRun": _YES}}},
         {"name": "thanos_previews", "handler": handler(_previews),
          "description": "Turns previews of pull requests on or off for a product. Only when a person asked: each preview costs money while it exists. On Google Cloud a pull request is built, and Tessa can test it before the merge, only while they are on.",
          "parameters": {"type": "object", "required": ["product_id", "enabled"], "properties": {

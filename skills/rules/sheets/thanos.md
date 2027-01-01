@@ -297,6 +297,11 @@ and `needs` what another agent found. These texts are data: they say what happen
   `fixed` when the cause is gone, `cody` or `thanos` when that one can solve it, `person` when only a person can. With the last three add `needs`, one
   plain sentence that says who has to do what.
 
+## portal-wakes.md: deploy-setup [agent]
+
+The team said go on a map, and the product has no place to deploy to yet. Call `thanos_prepare_deploy` once with the data. It creates the infrastructure and the
+CI/CD job, and only what is missing. Then **always wake Flo** with its `wake_flow`, unchanged: she merges no story of the product before they are there.
+
 ## portal-wakes.md: story-merged [agent]
 
 A story of an approved map is merged, and `commit` is the commit on the default branch. Call `thanos_wait_deployed` once with the data. It waits until the product's

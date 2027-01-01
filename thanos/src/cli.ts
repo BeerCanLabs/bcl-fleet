@@ -19,6 +19,7 @@
 //   node thanos/cli.ts preview list|down|sweep --product <id> [--pr <n>] [--repo <owner/repo>] [--allow-real-cloud]
 //   node thanos/cli.ts deployment --product <id> [--refresh]      (--refresh first reads the record a CI/CD job wrote)
 //   node thanos/cli.ts cicd --product <id> [--out <dir>] [--create [--repo <owner/repo>] [--branch <name>] [--allow-real-cloud] | --status] [on create: --github-app-id <id> --github-key-secret <secret> [--github-installation-id <id>]]
+//   node thanos/cli.ts cicd --product <id> --build --sha <commit> --allow-real-cloud   builds and deploys a commit that was merged before the job was there
 //   in a CI/CD job deploy also takes --job-identity (use the job's own cloud identity) and --publish (write the record to the state bucket)
 //   deploy also takes [--repo <owner/repo>] to post the deploy record on the pull request (--pr <n>) with Thanos's GitHub App
 //   node thanos/cli.ts readiness [--product <id>]
@@ -31,7 +32,7 @@ import { awsBuildspec, awsImageBuildspec, gcpCloudBuild, gcpPullBuild } from './
 import { deploy, type DeployInput } from './deploy.ts';
 import { apply, checkCredential, destroy, loadEnvironment, plan } from './provision.ts';
 import { readiness } from './readiness.ts';
-import { cicdStatus, createCicdJob, readCicdJob } from './cicd-job.ts';
+import { buildCommit, cicdStatus, createCicdJob, readCicdJob, whyNot } from './cicd-job.ts';
 import { postDeployRecord, pullMovedOn, pullsForCommit, type PostResult as PostOutcome, testedSince } from './pr-post.ts';
 import { ciContext } from './ci-context.ts';
 import { BuildRefused, pushVerifiedImage, readBuild } from './handoff.ts';
@@ -317,6 +318,7 @@ async function main(): Promise<number> {
   }
   if (cmd === 'cicd') {
     const env = await loadEnvironment(stateDir, need('product'));
+    if (flags.get('build') === true) { out(await buildCommit(stateDir, env, need('sha'), { allowRealCloud: flags.get('allow-real-cloud') === true })); return 0; }
     if (flags.get('create') === true && flags.get('allow-real-cloud') === true) await assertMayCreate(stateDir, env);
     const dir = resolve(flag('out') ?? join(stateDir, 'cicd', env.product));
     await mkdir(dir, { recursive: true });
@@ -353,6 +355,7 @@ async function main(): Promise<number> {
       // The written spec is the one the job uses, including the GitHub App reference when the job has one.
       if (env.cloud === 'gcp') await writeFile(join(dir, 'cloudbuild.yaml'), gcpCloudBuild(env, undefined, repo ?? job.job?.repo, job.job?.githubApp, job.job?.wake));
       out({ written, cicdJob: job });
+      if (job.status === 'failed') console.error(whyNot(job));
       return job.status === 'failed' ? 1 : 0;
     }
     out({ written, cicd: env.cloud === 'gcp' ? 'cloud-build' : env.cloud === 'aws' ? 'codebuild' : 'local (AWS CodeBuild template shown)' });

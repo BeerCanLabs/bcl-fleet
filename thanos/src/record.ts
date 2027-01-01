@@ -49,6 +49,8 @@ export interface EnvironmentRecord {
   mainConnector?: string;
   /** Google Cloud: the project's network has a private connection for databases that is not this environment's own. Not part of the stored record. */
   sharedPeering?: boolean;
+  /** Google Cloud: the address range of its VPC connector, when the one from its name is another product's. Not part of the stored record. */
+  connectorRange?: string;
 }
 
 export type InfraStatus = 'applying' | 'ready' | 'failed' | 'destroying' | 'destroy-failed';

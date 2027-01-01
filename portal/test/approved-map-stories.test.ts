@@ -178,6 +178,47 @@ test('two stories in parallel: nobody is woken again for one while the latest ru
   }
 });
 
+test('a product with nothing in the cloud: Thanos makes it while the first story is built, and no story is merged before it is there', async (t) => {
+  const w = await building(t, { cloud: false });
+  const merged = () => [...w.github.pulls.values()].filter((p) => p.merged && p.branch.startsWith('story-'));
+  let asked = 0, before = 0;
+  // The first run comes to nothing for a cause that passes. The second works, and ends only after Cody and Rev are done.
+  w.setUp = () => (++asked === 1 ? { outcome: 'failed', needs: 'What it runs on is still being created. Nothing is wrong.' } : { outcome: 'ready' });
+  let late: (typeof w.queue)[number] | undefined;
+  w.lose = (wake) => { if (wake.agent !== 'thanos' || !wake.message.includes('deploy-setup') || asked !== 1) return false; late = wake; return true; };
+  await w.go();
+  await w.settle();
+  assert.ok(late, 'asked again at once');
+  before = merged().length;
+  assert.equal(before, 0);
+  assert.ok([...w.github.pulls.values()].some((p) => p.branch.startsWith('story-')), 'the first story is built meanwhile');
+  asked = 2;
+  w.lose = () => false;
+  w.queue.push(late!);
+  await w.settle();
+  await tryAll(w);
+  assert.equal(w.wakesOf('thanos').filter((d) => d.type === 'deploy-setup').length, 2);
+  assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+});
+
+test('Thanos cannot make the place to deploy: the team reads it once, and their go starts him again', async (t) => {
+  const w = await building(t, { cloud: false });
+  w.setUp = () => ({ outcome: 'person', needs: 'Permission denied on the project.' });
+  await w.go();
+  await w.settle();
+  const setups = () => w.wakesOf('thanos').filter((d) => d.type === 'deploy-setup').length;
+  const said = () => [...w.github.comments.values()].flat().filter((c) => String(c.body).includes('Permission denied on the project.')).length;
+  assert.deepEqual([setups(), said(), [...w.github.pulls.values()].some((p) => p.merged && p.branch.startsWith('story-'))], [1, 1, false]);
+  assert.match(await w.page(), /Permission denied|what stopped Thanos/);
+  w.setUp = () => ({ outcome: 'ready' });
+  w.github.ahead += 60;
+  await w.go();
+  await w.settle();
+  await tryAll(w);
+  assert.equal(setups(), 2);
+  assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+});
+
 const blocker = { severity: 'blocker', file: '', line: 1, finding: 'It loses the last item.', suggested_fix: 'Keep it.' };
 for (const [name, set, want] of [
   ['a run that left nothing', (w, once) => { w.cody = () => (once() ? { outcome: 'failed', needs: 'workspace_open: push_unavailable' } : null); }, 'story_retry'],

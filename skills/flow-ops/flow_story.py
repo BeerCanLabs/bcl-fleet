@@ -245,6 +245,8 @@ def _review(e, s: dict, pr: int, heard: dict, merge, sync) -> None:
         outcome, url = text(last.get("outcome")), text(last.get("url"))
         if outcome in ("send_back", "close_rethink"):
             _stopped(e, s, pr, sync)
+        if outcome == "approve" and e.no_deploy_yet and flow_next._checks(pull, settings["required_checks"])[0] == "green":
+            e.stop("story_waits_for_cloud", "wait", f"Pull request #{pr} of story #{n} is ready. It is merged when the place to deploy it and the CI/CD job are there.", story=n)
         done = merge(e.repo, pr, e.limit)
         if done["merged"]:
             e.did.append(f"merged pull request #{pr} of story #{n}")
