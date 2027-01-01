@@ -287,6 +287,96 @@ class NewProductTest(Case):
         more = {s["key"]: s["number"] for s in got["stories"]}
         self.assertEqual([self.needs(more[k]) for k in ("d2", "d1", "d3")], [[], [f"#{more['d2']}"], [f"#{n}"]])
 
+    def two_demos(self):
+        """d1, then d2. The map lists d2 first, so that only the demo number and the edge say which comes first."""
+        demo = lambda d, n: {"id": d, "demo": n, "name": d, "lane_id": "back", "phase": n, "demo_line": f"you see {d}", "stories": []}  # noqa: E731
+        self.map = a_map(epic={"id": "e", "title": "Guest checkout", "outcome": "Guests can pay."}, phases=[{"phase": 1, "working": "a"}, {"phase": 2, "working": "b"}],
+                         demos=[demo("d2", 2), demo("d1", 1)], edges=[{"from": "d1", "to": "d2"}])
+        self.ready_epic()
+
+    def test_the_first_story_is_of_the_demo_that_comes_first(self):
+        for why, given in {
+            "a stubbed need": [a_story("d2"), a_story("d1", ["d2 (stubbed)"])],
+            "the order of the map": [a_story("d2"), a_story("d1")],
+            "a frontend story given before": [{**FRONT, "key": "d1-2", "after": [], "api_contract": {"role": "none"}}, a_story("d2"), a_story("d1")],
+        }.items():
+            with self.subTest(why):
+                self.hub = Hub(ARCHIE)
+                self.two_demos()
+                got = self.stories(given)
+                n = {s["key"]: s["number"] for s in got["stories"]}
+                self.assertEqual({k: self.has(v) for k, v in n.items()}, {k: k == "d1" for k in n})
+                self.assertEqual(self.needs(n["d2"]), [], "its demo waits for d1 anyway")
+                self.assertEqual(self.needs(n["d1"]), [])
+                self.assertEqual(got["stories"][0]["key"], "d1", "made first")
+
+    def test_a_first_call_without_the_first_demo_saves_nothing(self):
+        self.two_demos()
+        for given in ([a_story("d2")], [a_story("d2"), a_story("d1", ["d2"])]):
+            writes = len(self.hub.writes)
+            got = self.stories(given)
+            self.assertEqual((got["ok"], len(self.hub.writes)), (False, writes))
+            self.assertIn("This call has none for the demo d1", got["reason"])
+        self.assertTrue(self.stories([a_story("d1")])["ok"])
+        later = self.stories([a_story("d2")])
+        self.assertFalse(self.has(later["stories"][0]["number"]))
+
+    def close(self, number):
+        self.hub.issues[number].update(state="closed", state_reason="not_planned")
+
+    def test_a_first_story_closed_as_not_planned_is_replaced(self):
+        self.two_demos()
+        got = self.stories([a_story("d1"), a_story("d1-2", ["d1"]), a_story("d2", ["d1"])])
+        n = {s["key"]: s["number"] for s in got["stories"]}
+        self.close(n["d1"])
+        writes = len(self.hub.writes)
+        self.assertEqual((self.stories([a_story("d2-2")])["ok"], len(self.hub.writes)), (False, writes))
+        new = self.stories([a_story("d1-3")])
+        first = new["stories"][0]["number"]
+        self.assertTrue(self.has(first))
+        for number in (n["d1-2"], n["d2"]):
+            self.assertIn(f"#{number} (epic #41)", new["note"])
+        self.assertNotIn("message", new["next"], "Flo is not woken while stories wait for ever")
+        again = self.stories([a_story(k, [f"#{n['d1']}"], replaces_sha256=digest(self.body(n[k]))) for k in ("d1-2", "d2")])
+        self.assertEqual([self.needs(n["d1-2"]), self.needs(n["d2"])], [[f"#{first}"], [f"#{first}"]])
+        self.assertIn("message", again["next"])
+        self.assertNotIn("closed", again.get("note", ""))
+
+    def test_a_second_epic_waits_for_the_first_story_of_the_first_one(self):
+        self.two_demos()
+        first = self.stories([a_story("d1")])["stories"][0]["number"]
+        self.hub.issues[first]["body"] = self.body(first).replace('"epic":41', '"epic":7').replace('"epic": 41', '"epic": 7')
+        got = self.stories([a_story("d1-2"), a_story("d2")])
+        n = {s["key"]: s["number"] for s in got["stories"]}
+        self.assertEqual([(self.has(n[k]), self.needs(n[k])) for k in ("d1-2", "d2")], [(False, [f"#{first}"]), (False, [])])
+
+    def test_every_story_of_an_approved_map_can_start_some_day(self):
+        """Flo starts a story when what it needs is done and so is every demo before its own (flow_next._start)."""
+        demo = lambda d, n: {"id": d, "demo": n, "name": d, "lane_id": "back", "phase": 1, "demo_line": f"you see {d}", "stories": []}  # noqa: E731
+        edges = [("d1", "d3"), ("d2", "d3"), ("d3", "d4")]
+        demos = [demo("d4", 4), demo("d3", 3), demo("d2", 2), demo("d1", 1)]
+        front = lambda key, by: {**FRONT, "key": key, "after": [], "api_contract": {"role": "consumes", "name": "POST /payments", "defined_by": by}}  # noqa: E731
+        calls = [[front("d1", "d1-2"), a_story("d1-2", ["d2 (stubbed)"]), a_story("d2"), a_story("d3", ["d1 (stubbed)"])],
+                 [a_story("d4", ["d3"]), a_story("d2-2", ["d1 (stubbed)"]), a_story("d1-3", ["d4 (stubbed)"])]]
+        self.map = a_map(epic={"id": "e", "title": "Guest checkout", "outcome": "Guests can pay."}, phases=[{"phase": 1, "working": "a"}], demos=demos, edges=[{"from": a, "to": b} for a, b in edges])
+        epic = self.ready_epic()
+        n = {}
+        for call in calls:
+            got = self.stories(call, epic)
+            self.assertTrue(got["ok"], got)
+            n.update({s["key"]: s["number"] for s in got["stories"]})
+        of = {number: key.split("-")[0] for key, number in n.items()}
+        done: set[int] = set()
+        while True:
+            green = {d["id"] for d in demos if all(i in done for i, x in of.items() if x == d["id"])}
+            start = [i for i, d in of.items() if i not in done and all(int(x[1:]) in done for x in self.needs(i)) and all(a in green for a, b in edges if b == d)]
+            if not start:
+                break
+            if not done:
+                self.assertEqual(start, [n["d1-2"]], "the first story comes before the others")
+            done |= set(start)
+        self.assertEqual(done, set(of), "nothing waits for ever")
+
     def test_any_other_product_is_left_as_it_is(self):
         for why, more, files in (("not new, or not deployed", {}, {}), ("the repo builds already", {"newDeploy": True}, {"Dockerfile": "FROM node:24.1.0"})):
             with self.subTest(why):

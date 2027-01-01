@@ -485,7 +485,11 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     if branch := flow_story._branch(e.repo, pr):
         data["map_branch"] = branch
         where = f"Pull request #{pr} is on branch `{branch}`. It holds the approved map, so nobody pushes there. A repair goes on a branch and pull request of its own. "
-    if agent == "cody" and (n := flow_checks.repair_pull(e.repo, e.number, pr)) and (fix := flow_story._branch(e.repo, n)):
+    try:
+        n = flow_checks.repair_pull(e.repo, e.number, pr) if agent == "cody" else 0
+    except GateReadError:
+        n = 0  # the wake is written down already, so what cannot be read stops nothing
+    if n and (fix := flow_story._branch(e.repo, n)):
         data.update(repair_pr=n, branch=fix)
         where += f"Pull request #{n} is open for the repair: push to its branch `{fix}`, and give workspace_open that `branch`. "
     if issue:

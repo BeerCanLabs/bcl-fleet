@@ -271,6 +271,15 @@ class NextTest(unittest.TestCase):
             else:
                 self.assertNotIn('"branch":', said)
 
+    def test_a_repair_that_cannot_be_read_does_not_lose_the_wake(self):
+        e, wrote = flow_next._Epic(REPO, IDS, False, None), []
+        e.number = EPIC
+        with mock.patch.object(flow_story, "read", side_effect=GateReadError("github_failed", "no")), mock.patch.object(e, "marks", return_value=[]), mock.patch.object(e, "_write", side_effect=lambda *a: wrote.append(a)), \
+                mock.patch.multiple(flow_checks, facts=lambda *_: [{"name": "b", "conclusion": "failure"}], issue_for_cody=lambda *_: 60, repair_pull=mock.Mock(side_effect=GateReadError("github_failed", "no"))):
+            with self.assertRaises(flow_next._Stop) as got:
+                flow_next._solve(e, {"number": 7, "head": "a" * 40}, "map_checks_failed", ["b"], "do not pass")
+        self.assertEqual(([w["agent"] for w in got.exception.step["wakes"]], len(wrote)), (["cody"], 1))
+
     def test_checks_that_run_again_are_waited_for_and_a_repair_is_reviewed(self):
         """A whole wait on one map's pull request, with GitHub and the clock played."""
         for name, given in {
