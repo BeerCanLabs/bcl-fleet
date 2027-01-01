@@ -146,9 +146,10 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     # A failed round found a blocker in a section that did not change, and no juror would look there again.
     everything = before.get("everything") is True
     hints = [f for f in map(rec, before.get("late_seen") or []) if text(f.get("finding")).strip()] if isinstance(before.get("late_seen"), list) else []
-    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None, map_approved=approved, map_stays=stays)
+    down: set[str] = set()  # a model whose run fails in pass 1 is not asked first in pass 2
+    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None, map_approved=approved, map_stays=stays, down=down)
     if everything and hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[], map_approved=approved, map_stays=stays)
+        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[], map_approved=approved, map_stays=stays, down=down)
     if "reviews" not in first:
         return {**first, "posted": False}
     counted = {"epic": epic, "text_sha256": sha, "sections": first["sections"], "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"],
@@ -159,7 +160,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=voters, text_sha256=sha, config=config, map_approved=approved, map_stays=stays)
+                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=voters, text_sha256=sha, config=config, map_approved=approved, map_stays=stays, down=down)
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "text_changed":

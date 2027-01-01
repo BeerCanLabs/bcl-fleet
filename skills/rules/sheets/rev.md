@@ -542,8 +542,8 @@ Rev's own review, because Rev does not review.
 7. **Later rounds.** After a send-back, jurors check that the previous kept findings are fixed and review only the
    lines changed since the previously reviewed head. A blocker found on an unchanged line is not voted on; it
    sends the pull request back like a kept one, and on the last attempt the jury votes on it before it can close the pull request ([severity-rubric.md](severity-rubric.md#a-blocker-found-late)).
-8. **Failed juror review.** A failed, timed-out or unusable review is asked once more, then replaced by another
-   approved model. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
+8. **Failed juror review.** A review that failed or timed out is replaced at once by another approved model. An
+   unusable one is asked once more first, and so is a failed one when no other model is free. The panel never shrinks. If a full panel of usable reviews cannot be had, the round fails closed
    with `review-error` and no approval and no send-back. It counts as one of the story's failed attempts
    ([review-loop.md](review-loop.md#when-a-story-stops)).
 
@@ -754,7 +754,7 @@ this table; this table wins). Hard rule: [hard-rules.md](hard-rules.md#1-no-hard
 | `review.keep_threshold.blocker` | int 1-5 | `1` | Pass 2 jurors who must vote keep on a blocker for it to be kept (clamped to the votes received). |
 | `review.keep_threshold.bug` | int 1-5 | `2` | Pass 2 jurors who must vote keep on a bug for it to be kept (clamped to the votes received). |
 | `review.diff_split_limit_bytes` | int | `60000` | Above this, Rev returns `needs-split` instead of reviewing. |
-| `review.juror_timeout_seconds` | int | `600` | A juror that has not answered by then is counted missing. |
+| `review.juror_timeout_seconds` | int | `300` | A juror that has not answered by then is replaced. The start of its run counts. |
 | `review.min_juror_reviews` | int 0-`juror_count` | `juror_count` | A failed juror review never shrinks the panel: the round needs a full panel of usable reviews, or it fails closed. |
 | `review.round_budget_usd` | number \| unset | unset | Spend cap per review round of one story: Rev's and the jurors' runs. A round that reaches it is finished, then that story stops until the product owner raises the cap. Other stories go on. Small work has no round budget. |
 

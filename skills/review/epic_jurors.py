@@ -159,7 +159,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False, map_stays=False) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False, map_stays=False, down=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -262,7 +262,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     started: list[str] = []
     began = time.monotonic()
     panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts),
-                       lambda name, part, model, why: _ask(helper, model, again(prompts[name][part], why), config["juror_timeout_seconds"], lambda: started.append(name)), read_reply, join)
+                       lambda name, part, model, why: _ask(helper, model, again(prompts[name][part], why), config["juror_timeout_seconds"], lambda: started.append(name)), read_reply, join, down)
     about.update(seconds=round(time.monotonic() - began, 1), started=len(started), parts=len(parts))
     now = _sha_now(repo, epic)
     if now is not None and now != sha:

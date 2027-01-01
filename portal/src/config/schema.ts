@@ -87,7 +87,7 @@ export const DEFAULTS: ProductConfig = Object.freeze({
     max_retry_loops: 5,
     keep_threshold: { blocker: 1, bug: 2 },
     diff_split_limit_bytes: 60_000,
-    juror_timeout_seconds: 600,
+    juror_timeout_seconds: 300,
     min_juror_reviews: null,
     round_budget_usd: null,
   },

@@ -49,6 +49,10 @@ class EpicRoundTest(unittest.TestCase):
         got, factory = self.round(juror())
         self.assertEqual((got["already_reviewed"], factory.started, self.posts), (True, [], 1))
 
+    def test_a_model_that_failed_in_pass_1_is_asked_last_in_pass_2(self):
+        got, factory = self.round(lambda prompt, model, n: (0, None) if model == "model-c" else juror([BUG])(prompt, model, n))
+        self.assertEqual((got["outcome"], len(factory.started), [s["model"] for s in factory.started].count("model-c")), ("send_back", 7, 1), got)
+
     def test_the_next_round_checks_the_fix_and_only_what_changed(self):
         self.assertEqual(self.round(juror([BUG]))[0]["outcome"], "send_back")
         self.edit("Only new orders.", "Orders and returns.")

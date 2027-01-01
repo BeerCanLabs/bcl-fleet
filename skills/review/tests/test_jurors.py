@@ -72,10 +72,62 @@ class RoundTest(unittest.TestCase):
         got, factory = run(repo(), juror, config={"juror_timeout_seconds": 1.5})
         self.assertLess(time.monotonic() - began, 12, "it would hang for a minute")
         self.assertEqual([(r["juror"], r["status"]) for r in got["reviews"]], [("juror-1", "ok"), ("juror-2", "replaced"), ("juror-3", "ok")])
-        self.assertEqual([r["model"] for r in factory.started if who(r["prompt"]) == "juror-2"], ["model-b", "model-b", "model-d"])
-        self.assertEqual(len(factory.stopped), 2, "both late runs are told to stop")
+        self.assertEqual([r["model"] for r in factory.started if who(r["prompt"]) == "juror-2"], ["model-b", "model-d"], "a model that gave no answer is not asked again")
+        self.assertEqual(len(factory.stopped), 1, "the late run is told to stop")
         first, second = [r["at"] for r in factory.started if who(r["prompt"]) == "juror-2"][:2]
         self.assertGreater(second - first, 0.7, "not before the limit of 1.5 s; the stand-in sees a start later than the tool")
+
+    def models(self, factory, *names):
+        return [[r["model"] for r in factory.started if who(r["prompt"]) == name] for name in names]
+
+    def test_a_juror_whose_run_fails_is_replaced_at_once_by_a_model_nobody_has(self):
+        fails = lambda prompt, model, n: (0, None if model in ("model-a", "model-c") else {"findings": []})  # noqa: E731
+        got, factory = run(repo(), fails, models=[f"model-{c}" for c in "abcde"])
+        self.assertEqual((got["outcome"], got["started"], [r["status"] for r in got["reviews"]]), ("answered", 5, ["replaced", "ok", "replaced"]))
+        first, second, third = self.models(factory, "juror-1", "juror-2", "juror-3")
+        self.assertEqual((first[0], second, third[0], {first[1], third[1]}), ("model-a", ["model-b"], "model-c", {"model-d", "model-e"}))
+        for down, last in ((("model-b",), ["model-b", "model-d"]), (("model-b", "model-d"), ["model-b", "model-d", "model-d"])):
+            got, factory = run(repo(), lambda prompt, model, n: (0, None if model in down else {"findings": []}))
+            self.assertEqual(self.models(factory, "juror-2"), [last], "a replacement that failed has no other, so it is asked once more")
+            self.assertEqual((got["outcome"], len(got["reviews"])), ("answered" if len(down) == 1 else "panel_incomplete", 3))
+
+    def test_without_a_free_model_the_same_one_is_asked_again_first(self):
+        tries = []
+
+        def once(prompt, model, n):
+            tries.append(model)
+            return 0, None if tries.count("model-b") == 1 and model == "model-b" else {"findings": []}
+        got, factory = run(repo(), once, models=("model-a", "model-b", "model-c"))
+        self.assertEqual((got["outcome"], got["reviews"][1]["status"], self.models(factory, "juror-2")), ("answered", "ok", [["model-b", "model-b"]]))
+        got, factory = run(repo(), lambda prompt, model, n: (0, None if model == "model-b" else {"findings": []}), models=("model-a", "model-b", "model-c"))
+        self.assertEqual((got["outcome"], got["reviews"][1]["status"], self.models(factory, "juror-2")), ("answered", "replaced", [["model-b", "model-b", "model-a"]]))
+
+    def test_without_a_free_model_a_juror_that_took_all_its_time_shares_one_at_once(self):
+        got, factory = run(repo(), lambda prompt, model, n: (60, "") if model == "model-b" else (0, {"findings": []}),
+                           models=("model-a", "model-b", "model-c"), config={"juror_timeout_seconds": 1.5})
+        self.assertEqual((got["outcome"], got["reviews"][1]["status"], self.models(factory, "juror-2")), ("answered", "replaced", [["model-b", "model-a"]]))
+
+    def test_a_voter_whose_run_fails_is_replaced_at_once_too(self):
+        vote = {"stage": "vote", "head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}
+        got, factory = run(repo(), lambda prompt, model, n: (0, None if model == "model-d" else {"votes": [{"finding_id": "m1", "vote": "keep"}]}), **vote)
+        self.assertEqual((got["outcome"], [b["status"] for b in got["ballots"]], self.models(factory, "voter-1")), ("answered", ["replaced", "ok", "ok"], [["model-d", "model-a"]]))
+
+    def test_a_replacement_reads_every_part_and_the_model_that_failed_reads_none_again(self):
+        answers, _ = self.long_change()
+        got, factory = run(answers, lambda prompt, model, n: (0, None if model == "model-b" and "This is part 1 of" in prompt else {"findings": []}))
+        self.assertEqual(self.models(factory, "juror-2"), [["model-b"] * got["parts"] + ["model-d"] * got["parts"]])
+        self.assertEqual((got["outcome"], got["reviews"][1]["status"]), ("answered", "replaced"))
+
+    def test_a_refused_start_says_nothing_about_the_model(self):
+        asked, down = [], set()
+
+        def ask(name, part, model, why):
+            asked.append(model)
+            if len(asked) == 1:
+                raise RuntimeError("too_many_runs")
+            return "{}"
+        panel = jurors.fill_panel(1, "juror", ["a", "b"], 1, ask, lambda name, part, reply: reply, lambda answers: answers, down)
+        self.assertEqual((asked, down, panel[0]["status"]), (["a", "a"], set(), "ok"))
 
     def test_a_juror_that_never_answers_leaves_the_panel_incomplete(self):
         got, _ = run(repo(), lambda prompt, model, n: (60, "") if who(prompt) == "juror-3" else (0, {"findings": []}), config={"juror_timeout_seconds": 1})

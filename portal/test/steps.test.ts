@@ -288,6 +288,9 @@ test('a PRD sent again that did not become a map is said, whatever older map is 
   // While Archie works on that map there is nothing to approve, and the PRD is next.
   assert.equal(at(product({ idea, maps: [map({ archie: 'Archie is working.' })] }), 'send-prd').state, 'next');
   assert.match(approve.click!, /^The newest PRD did not become a map\./);
+  // A map that names a foreign repo cannot be approved, so it does not come before the PRD.
+  const strange = product({ idea, maps: [map({ strangeRepo: 'acme/other' })] });
+  assert.deepEqual([at(strange, 'send-prd').state, at(strange, 'approve-map').state, at(strange, 'approve-map').ai], ['next', 'later', 'may']);
   // What was approved and not started still goes first.
   for (const maps of [[map({ approved: true })], [map({ approved: true }), map({ mapId: 'epic-2' })]]) {
     const steps = product({ idea, maps });

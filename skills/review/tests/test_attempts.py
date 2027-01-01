@@ -69,6 +69,10 @@ class AttemptsTest(unittest.TestCase):
         self.assertEqual((got["stopped"], got["failed_attempts"], got["by"]), (True, 5, {"review": 1, "qa": 2, "juror": 2}))
         self.assertIn("Stopped after 5 failed attempts (limit 5): 1 review send-back, 2 QA failures, 2 juror errors.", got["comment"])
 
+    def test_what_a_workflow_of_the_product_posts_counts_for_nothing(self):
+        workflow = {"login": "github-actions[bot]", "type": "Bot"}
+        self.assertEqual(attempts(github([(workflow, said) for _, said in FIVE]))["failed_attempts"], 0)
+
     def test_only_a_comment_from_the_team_restarts_it(self):
         for who, stopped in ((STRANGER, True), (CODY, True), ({"login": "ghost", "type": "User"}, True), (DEV, False)):
             with self.subTest(who["login"]):

@@ -45,7 +45,7 @@ test('epic jurors and voters run together too', async () => {
   assert.ok(took < 350, `took ${Math.round(took)} ms, six calls of 100 ms`);
 });
 
-test('a juror that does not answer within juror_timeout_seconds is asked again, then replaced', async () => {
+test('a juror that does not answer within juror_timeout_seconds is replaced at once', async () => {
   const runtime = sandboxRuntime({ empty: true });
   const asked: string[] = [];
   let aborted = 0;
@@ -57,12 +57,28 @@ test('a juror that does not answer within juror_timeout_seconds is asked again, 
   };
   const result = await runRound(input({ config: { ...DEFAULT_REVIEW_CONFIG, juror_timeout_seconds: 0.05 } }), runtime);
   assert.equal(result.outcome, 'approve');
-  assert.deepEqual(asked.filter((a) => a.startsWith('juror-2')), ['juror-2:model-b', 'juror-2:model-b', 'juror-2:model-d']);
-  assert.equal(aborted, 2, 'the late calls are told to stop');
+  assert.deepEqual(asked.filter((a) => a.startsWith('juror-2')), ['juror-2:model-b', 'juror-2:model-d']);
+  assert.equal(aborted, 1, 'the late call is told to stop');
   const second = result.record.reviews[1];
   assert.equal(second?.model, 'model-d');
   assert.equal(second?.status, 'replaced');
   assert.match(result.marker, /"id":"juror-2","pass":1,"status":"replaced"/);
+});
+
+test('an unusable reply is asked for again, and a model that failed is asked last in the vote', async () => {
+  const runtime = sandboxRuntime(), base = { review: runtime.review.bind(runtime), vote: runtime.vote.bind(runtime) };
+  const asked: string[] = [];
+  runtime.review = (task, model, signal) => {
+    asked.push(`${task.juror}:${model}`);
+    if (task.juror === 'juror-1' && asked.filter((a) => a.startsWith('juror-1')).length === 1) return Promise.resolve({ no: 'list' });
+    if (model === 'model-c') return Promise.reject(new Error('upstream error'));
+    return base.review(task, model, signal);
+  };
+  runtime.vote = (task, model, signal) => { asked.push(`${task.voter}:${model}`); return base.vote(task, model, signal); };
+  const result = await runRound(input({}), runtime);
+  assert.equal(result.outcome, 'send_back');
+  const of = (id: string) => asked.filter((a) => a.startsWith(id)).map((a) => a.split(':')[1]);
+  assert.deepEqual([of('juror-1'), of('juror-3'), of('voter-1'), of('voter-2'), of('voter-3')], [['model-a', 'model-a'], ['model-c', 'model-d'], ['model-d'], ['model-b'], ['model-a']]);
 });
 
 test('a slot that never answers fails the round closed, and the record says timeout', async () => {

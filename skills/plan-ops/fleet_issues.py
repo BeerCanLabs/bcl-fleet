@@ -30,9 +30,13 @@ def same_text(a: str, b: str) -> bool:
 
 
 def trusted(repo: str, post: dict) -> bool:
-    """Written by an app installed here or by someone who may write to the repo. A stranger's text is no record."""
+    """Written by an app installed here or by someone who may write to the repo. A stranger's text is no record, and neither is one that a
+    workflow of the product posts: no agent writes as github-actions."""
     user = rec(post.get("user"))
-    return user.get("type") == "Bot" or (text(user.get("login")) != "" and may_write(repo, text(user.get("login"))))
+    who = text(user.get("login"))
+    if user.get("type") == "Bot":
+        return who.lower() != "github-actions[bot]"
+    return who != "" and may_write(repo, who)
 
 
 def read_issue(repo: str, number: int) -> dict:

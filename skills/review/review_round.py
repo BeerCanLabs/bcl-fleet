@@ -279,9 +279,10 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     # Nothing on an approved map changes between rounds, so a finding "outside the change" must not cost the round its juror.
     everything = bool(earlier) or before["everything"] or (notes_only and bool(records))
     hints = late_hints([*before["late_seen"], *earlier]) if everything else None
-    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints)
+    down: set[str] = set()  # a model whose run fails in pass 1 is not asked first in pass 2
+    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints, down=down)
     if hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[])
+        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[], down=down)
     if first["outcome"] == "no_changes":
         return _nothing_changed(pull, reviewer, first, records, before, config, int(config_version))
     if "reviews" not in first:
@@ -304,7 +305,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = jurors.run(repo, pr, stage="vote", voter_list=voters, head_sha=head, config=config)
+                second = jurors.run(repo, pr, stage="vote", voter_list=voters, head_sha=head, config=config, down=down)
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "head_moved":
