@@ -318,6 +318,11 @@ def ranges(lines: list[int]) -> str:
 #: npm writes these. GitHub shows no diff of a long one and nobody reviews thousands of generated lines, so the jurors get what changed
 #: in it, package by package. Every other file is shown as it is, or not reviewed at all.
 NPM_LOCK_FILES = ("package-lock.json", "npm-shrinkwrap.json")
+# What stands in the diff for the lines of a lock file is data like the rest of it, so how to cite it is said outside the
+# untrusted text: said inside, jurors take it for the author's try to instruct them, and the author cannot remove it.
+LOCK_SUMMARY = "An npm lock file, summed up by the review program."
+LOCK_CITE = (f'In package-lock.json and npm-shrinkwrap.json, a bracketed line that starts with "{LOCK_SUMMARY}" was written by the review program, not by the author. '
+             "It is no finding in itself. For a finding about what stands below it, give the line number that it names.")
 #: A lock file's diff up to this size is shown as it is.
 LOCK_DIFF_CHARS = 6_000
 #: What is said of a lock file goes out in pieces of about this size, so that a long list of names is never cut.
@@ -475,7 +480,7 @@ def _files(listed: list[dict], pull: dict, limit: int) -> dict[str, dict]:
             was, now = ({} if status == "added" else _npm_packages(old), _npm_packages(new)) if lock else (None, None)
             if was is not None and now is not None:
                 patch = ""
-                note = [f"(An npm lock file. Its {changes} changed lines are not shown. Report a finding about what follows on line {n}. What a program found in the changed packages:)\n{part}" for n, part in enumerate(_npm_facts(was, now), 1)]
+                note = [f"({LOCK_SUMMARY} Its {changes} changed lines are not shown. Line {n}:)\n{part}" for n, part in enumerate(_npm_facts(was, now), 1)]
             elif missing:
                 if is_int(changes) and changes * 2 > limit:
                     raise _TooBig(name)
@@ -668,6 +673,10 @@ def follow_up(given: dict, rule: str) -> list[str]:
             f"Judge only this change and its effect on the whole. {rule}"]
 
 
+def _lock_note(given: dict) -> list[str]:
+    return [LOCK_CITE] if LOCK_SUMMARY in given["diff"] else []
+
+
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = []
@@ -682,7 +691,7 @@ def review_prompt(juror: str, given: dict) -> str:
             later += ["The pull request renamed these files. Name the new file in a finding.", fence("RENAMED", "\n".join(f"{old} is now {new}" for old, new in given["renamed"].items()))]
         if any(k.get("id") == NOTHING_ID for k in given["previous_kept"]):
             later += ["The previous finding that the pull request changes nothing is fixed: it has changes now. Do not repeat it."]
-    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, PAGES, PAGES_REVIEW, *follow_up(given, FOLLOW_UP_REVIEW), *_part_note(given, fence), *later,
+    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, PAGES, PAGES_REVIEW, *follow_up(given, FOLLOW_UP_REVIEW), *_part_note(given, fence), *_lock_note(given), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
 
@@ -693,7 +702,7 @@ def vote_prompt(voter: str, given: dict) -> str:
     if any(m.get("file") not in given["all_files"] for m in given["voter_list"]):
         unseen = ["Vote keep on a finding about something missing, or on a file that is not shown, unless what you see shows that it is wrong or fixed."]
     story = [fence("STORY", given["story"])] if "story" in given else []
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, PAGES, PAGES_VOTE, *unseen, *follow_up(given, FOLLOW_UP_VOTE), *_part_note(given, fence), *story,
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, PAGES, PAGES_VOTE, *unseen, *follow_up(given, FOLLOW_UP_VOTE), *_part_note(given, fence), *_lock_note(given), *story,
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
