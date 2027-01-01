@@ -481,10 +481,17 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     if instead:
         e.stop(step, "wait", instead["why"], checks=checks)
     data = {"type": "checks-failed", "task": "fix-checks", **e.names, "pr": pr, "head_sha": pull["head"], "checks": checks, **({"needs": e.needs} if e.needs else {})}
+    where = ""
+    if branch := flow_story._branch(e.repo, pr):
+        data["map_branch"] = branch
+        where = f"Pull request #{pr} is on branch `{branch}`. It holds the approved map, so nobody pushes there. A repair goes on a branch and pull request of its own. "
+    if agent == "cody" and (n := flow_checks.repair_pull(e.repo, e.number, pr)) and (fix := flow_story._branch(e.repo, n)):
+        data.update(repair_pr=n, branch=fix)
+        where += f"Pull request #{n} is open for the repair: push to its branch `{fix}`, and give workspace_open that `branch`. "
     if issue:
         data["issue"] = issue[0]
     e.stop(step, "wake", f"{listed}.", checks=checks, wakes=[{"agent": agent, "message":
-           f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {_data(**data)} At the end wake Flo as your rule sheet says under checks-failed."}])
+           f"Pull request #{pr} of {e.repo} cannot be merged: {what if not names else 'its checks ' + what}. Please find out why and get them to pass. {where}{_data(**data)} At the end wake Flo as your rule sheet says under checks-failed."}])
 
 
 def _repair(e: _Epic, pr: int) -> None:

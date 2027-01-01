@@ -4478,7 +4478,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const found = resolveProductMap({ productId: id, mapId, drafts });
         const lock = locks.get(id, mapId);
         if (!lock && found?.map.kind !== 'epic-map') return send(res, 404, { error: 'map_not_found' });
-        return send(res, 200, mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data));
+        // Archie's stories tool reads this: a new product that deploys needs more from its first story (process/definition-of-done.md).
+        const newDeploy = product.kind === 'new' && config.deploy.enabled;
+        return send(res, 200, { ...mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data), ...(newDeploy ? { newDeploy } : {}) });
       }
       // What Flo's tool found to be the next step, so that the portal knows when a person has to decide.
       if (req.method === 'POST' && parts[3] === 'map-steps' && parts.length === 5) {

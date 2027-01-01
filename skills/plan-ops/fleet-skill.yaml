@@ -1,5 +1,5 @@
 id: plan-ops
-version: 0.3.2
+version: 0.3.3
 summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
 needs:
   access:
@@ -18,7 +18,7 @@ rules:
   - 'the order for a map in the old .yaml format: read the PRD, save each epic, write its map with epic.number set to that issue, check the map with intent_map_validate, hand it over with plan_ops_hand_over_map, and wake Flo with wake_agent, the repo and the epic only'
   - 'the order for a new-format map (epic-map-v3): you draw it in the Product Portal and the team approves it there. Flo then wakes you twice. Do not hand such a map over on GitHub: it can be approved only on its page in the portal'
   - 'when Flo wakes you to save the epic: read the map with plan_ops_read_approved_map (all more_starts in one step), call plan_ops_save_epic with product_id, map and content, and do what next in the answer says. text_changed or epic_known names the issue the epic has already, and what to do'
-  - 'when Flo wakes you to write the stories: read the map the same way, give all stories to plan_ops_save_stories in one call, and do what next in the answer says. That tool also lists them on the epic. Every demo of the map needs a story; demos_without_stories names those that have none. After a failure make the same call again: no story is made twice'
+  - 'when Flo wakes you to write the stories: read the map the same way, give all stories to plan_ops_save_stories in one call, and do what next in the answer says. That tool also lists them on the epic. Every demo of the map needs a story; demos_without_stories names those that have none. For a new product that deploys, the tool adds what a deploy needs (process/definition-of-done.md) to the acceptance criteria of the first story; keep them when you change that story. After a failure make the same call again: no story is made twice'
   - 'when an epic was sent back after Rev''s review: the approved map stays, so draw and hand over none. In one step read the epic with its comments and the map, call plan_ops_save_epic with product_id, map, the whole corrected content and replaces_sha256, and do what next in the answer says. When a story has to change, read it and give it to plan_ops_save_stories again with its key and replaces_sha256'
   - 'next in an answer is the wake that keeps the work going. Send Flo exactly that message. Without it nothing goes on'
   - in a map you draw in the Product Portal leave epic.number out while the epic has no issue. Never make a number up, because an approved map cannot be changed. When the team wants an approved map changed, draw it again with the same epic.id. The portal keeps yours beside the approved one, under an id of its own, as a proposed change that the team approves

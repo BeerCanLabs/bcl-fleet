@@ -251,6 +251,26 @@ class NextTest(unittest.TestCase):
                     got = " ".join([stop.step["do"], *(w["agent"] for w in stop.step.get("wakes", []))])
             self.assertEqual((got, len(wrote)), (want, 0 if want == "wait" else 1), (check, checks, again, marks))
 
+    def test_the_wake_about_failed_checks_names_the_pull_request_and_its_branch(self):
+        pulls = {7: "fleet/epic-map-40-v1", 9: "agent/repair"}
+        github = lambda path, *_: {"state": "open", "head": {"ref": pulls[int(path.rsplit("/", 1)[1])], "repo": {"full_name": REPO}}}
+        for agent, repair in (("google-cloud-build", 0), ("github-actions", 0), ("github-actions", 9)):
+            e = flow_next._Epic(REPO, IDS, False, None)
+            e.number = EPIC
+            with mock.patch.object(flow_story, "read", side_effect=github), mock.patch.object(e, "marks", return_value=[]), mock.patch.object(e, "_write"), \
+                    mock.patch.multiple(flow_checks, facts=lambda *_: [{"name": "b", "conclusion": "failure", "app": agent}], issue_for_cody=lambda *_: 60, repair_pull=lambda *_: repair):
+                with self.assertRaises(flow_next._Stop) as got:
+                    flow_next._solve(e, {"number": 7, "head": "a" * 40}, "map_checks_failed", ["b"], "do not pass")
+            said = got.exception.step["wakes"][0]["message"]
+            self.assertIn("Pull request #7 is on branch `fleet/epic-map-40-v1`", said)
+            self.assertIn('"map_branch": "fleet/epic-map-40-v1"', said)
+            if repair:
+                self.assertIn("Pull request #9 is open for the repair: push to its branch `agent/repair`", said)
+                self.assertIn('"branch": "agent/repair"', said)
+                self.assertIn('"repair_pr": 9', said)
+            else:
+                self.assertNotIn('"branch":', said)
+
     def test_checks_that_run_again_are_waited_for_and_a_repair_is_reviewed(self):
         """A whole wait on one map's pull request, with GitHub and the clock played."""
         for name, given in {

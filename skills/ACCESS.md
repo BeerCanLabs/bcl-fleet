@@ -60,7 +60,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 ## plan-ops
 
-- GitHub reads: `GET /repos/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
+- GitHub reads: `GET /repos/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/contents/Dockerfile`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`
 - GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/issues/{}`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`
 - Product Portal, tools: `GET /api/products/{}/map-approvals/{}`
 - GitHub permissions the tools need: `contents: read`, `issues: write`, `metadata: read`

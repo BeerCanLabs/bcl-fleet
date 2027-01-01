@@ -209,6 +209,79 @@ class StoriesTest(Case):
         self.assertEqual((got["error"], "plan_ops_save_epic" in got["reason"], digest("Pay as a guest.") in got["reason"], max(self.hub.issues)), ("epic_unfinished", True, True, 41))
 
 
+class NewProductTest(Case):
+    """A new product that deploys gets what a deploy needs in its first story (process/definition-of-done.md)."""
+
+    def setUp(self):
+        super().setUp()
+        self.more = {"newDeploy": True}
+        patch = mock.patch.object(fleet_portal, "call", lambda method, where: (200, {"productId": "shop", "map": "epic-3", "approved": True, "data": self.map, **self.more}))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def has(self, number):
+        said = [c["then"] for c in issue_docs.DEPLOY_CRITERIA]
+        found = [then for then in said if then in self.body(number)]
+        self.assertIn(len(found), (0, len(said)), "all of them or none")
+        return bool(found)
+
+    def test_the_first_story_carries_what_a_deploy_needs_and_keeps_it(self):
+        self.ready_epic()
+        given = [a_story("d2"), a_story("d3", ["d1"]), a_story("d1")]  # d1 is the earliest demo that needs no other
+        got = self.stories(given)
+        self.assertEqual([(s["key"], self.has(s["number"])) for s in got["stories"]], [("d1", True), ("d2", False), ("d3", False)])
+        self.assertIn("d1: the product is new and deploys", got["note"])
+        first = got["stories"][0]["number"]
+        for said in ("port 8080", "GET /health", "Dockerfile", "BUILD_SHA", "DB_HOST"):
+            self.assertIn(said, self.body(first))
+        writes = len(self.hub.writes)
+        self.assertEqual(({s["state"] for s in self.stories(given)["stories"]}, len(self.hub.writes)), ({"unchanged"}, writes))
+        # Changed after it was built: the story keeps them, and Archie's copy of them is not there twice.
+        self.hub.files["Dockerfile"] = "FROM node:24.1.0"
+        read_back = [*a_story("d1")["acceptance_criteria"], *issue_docs.DEPLOY_CRITERIA]
+        changed = self.stories([a_story("d1", goal="As a guest, I can pay with no account.", acceptance_criteria=read_back, replaces_sha256=digest(self.body(first)))])
+        self.assertEqual((changed["stories"][0]["state"], self.body(first).count(issue_docs.DEPLOY_CRITERIA[0]["then"])), ("changed", 2))  # header and list
+        self.assertTrue(self.has(first))
+
+    def test_a_call_that_stopped_after_one_story_left_no_first_story_without_them(self):
+        self.ready_epic()
+        send, count = self.hub.send, [0]
+
+        def failing(*args):
+            count[0] += 1
+            self.hub.dropped = count[0] == 3  # after the two writes of one story
+            return send(*args)
+        self.hub.send = failing
+        given = [a_story("d2"), a_story("d1")]
+        self.assertFalse(self.stories(given)["ok"])
+        self.hub.send = send
+        got = self.stories(given)
+        self.assertEqual([(s["key"], self.has(s["number"])) for s in got["stories"]], [("d1", True), ("d2", False)])
+
+    def test_any_other_product_is_left_as_it_is(self):
+        for why, more, files in (("not new, or not deployed", {}, {}), ("the repo builds already", {"newDeploy": True}, {"Dockerfile": "FROM node:24.1.0"})):
+            with self.subTest(why):
+                self.hub, self.more = Hub(ARCHIE), more
+                self.hub.files.update(files)
+                self.ready_epic()
+                got = self.stories([a_story("d1")])
+                self.assertFalse(self.has(got["stories"][0]["number"]))
+                self.assertNotIn("note", got)
+
+    def test_one_story_of_the_product_is_enough(self):
+        self.ready_epic()
+        self.stories([a_story("d1")])
+        other = self.epic(content=issue_docs.EPIC_EXAMPLE)["number"]
+        self.hub.issue(90, "---\nkind: epic\n---\n", ["epic"], ARCHIE)
+        self.assertEqual(other, 41)
+        self.assertTrue(self.has(42))
+        # A story of another epic of the same product, made before the first one is merged.
+        self.hub.issues[42]["body"] = self.body(42).replace('"epic": 41', '"epic": 7').replace('"epic":41', '"epic":7')
+        self.assertIn('"epic":7', self.body(42))
+        got = self.stories([a_story("d2")])
+        self.assertFalse(self.has(got["stories"][0]["number"]))
+
+
 class EpicTest(Case):
     def test_the_answer_wakes_flo(self):
         got = self.epic()
