@@ -14,13 +14,16 @@ import type { SetupApprovalView } from './product-teams.ts';
 import type { RepoQuestion } from './repo-ownership.ts';
 import type { CloudPrefill } from './thanos-env.ts';
 
-export type Who = 'product team' | 'repo admin' | 'fleet admin' | 'GitHub owner' | 'cloud admin';
+export type Who = 'product team' | 'repo admin' | 'fleet admin' | 'GitHub owner';
 
 export interface Step {
   id: string;
   title: string;
-  /** later: an earlier step is open. blocked: something outside the list has to change first; `why` says what and who. */
-  state: 'done' | 'next' | 'later' | 'blocked';
+  /**
+   * later: an earlier step is open. working: an agent or the portal is at it, so nobody has to do anything; `why` says what
+   * is going on. blocked: something outside the list has to change first; `why` says what and who.
+   */
+  state: 'done' | 'next' | 'later' | 'working' | 'blocked';
   who: Who;
   /** The path is below the portal's own address. `<...>` in the body is for the caller to fill in. */
   call?: { method: string; path: string; body: Record<string, unknown> };
@@ -28,10 +31,12 @@ export interface Step {
   click?: string;
   ai: AiMay;
   why?: string;
+  /** Only when working: how long to wait before asking again. */
+  waitSeconds?: number;
 }
 
 /** A step before it is known whether its turn has come. `after`: steps that have to be done first. */
-interface Draft extends Omit<Step, 'state'> { state: 'done' | 'open' | 'blocked'; after?: string[] }
+interface Draft extends Omit<Step, 'state'> { state: 'done' | 'open' | 'working' | 'blocked'; after?: string[] }
 
 /** The first open step whose own needs are met is next; every other open one is later. */
 function inTurn(drafts: Draft[]): Step[] {
@@ -39,6 +44,11 @@ function inTurn(drafts: Draft[]): Step[] {
   const next = drafts.find((d) => d.state === 'open' && (d.after ?? []).every(done));
   return drafts.map(({ after: _after, ...d }) => ({ ...d, state: d.state === 'open' ? (d.id === next?.id ? 'next' as const : 'later' as const) : d.state }));
 }
+
+const blocked = (why: string) => ({ state: 'blocked' as const, why });
+const working = (why: string, waitSeconds: number) => ({ state: 'working' as const, why, waitSeconds });
+/** Flo and Archie take minutes, GitHub's answers seconds. */
+const AGENT_WAIT = 60, GITHUB_WAIT = 15, CLOUD_WAIT = 120;
 
 /** What an AI puts into a call for something its person has to decide. */
 const TOLD = { toldByPerson: '<what the person told you to approve, in their words>' };
@@ -64,8 +74,17 @@ export interface FleetFacts {
   settings: Record<string, unknown>;
   /** What the fleet configuration still misses, by its key. */
   missing: Array<{ key: string; label: string }>;
+  /** Why no model can be chosen now: the factory offers none, or its list could not be read. Only asked when an agent waits for one. */
+  noModels?: string;
   /** The fleet's test product, which Thanos's cloud account is checked with. */
-  testProduct: { environment: boolean } | null;
+  testProduct: {
+    /** What is recorded about its environment. Null: nothing yet. */
+    environment: Record<string, unknown> | null;
+    /** What the record still misses before Thanos may create it, by the field of the call. */
+    needs?: { text: string; fields: Record<string, unknown> };
+    /** Why Thanos may not create or deploy for it. */
+    off?: string;
+  } | null;
   prefill: CloudPrefill | null;
   approval: SetupApprovalView | null;
 }
@@ -87,7 +106,6 @@ export function fleetSteps(f: FleetFacts): Step[] {
   const setupPage = url(f.base, '/ui/setup');
   const appsPage = url(f.base, '/ui/setup?apps=1');
   const unseen = f.noFactory ?? (typeof f.agents === 'object' ? f.agents.problem : '');
-  const blocked = (why: string) => ({ state: 'blocked' as const, why });
 
   const install = (): Draft => {
     const step = { id: 'install-fleet', title: 'Install the fleet', who: 'fleet admin' as const, ai: 'when told' as const, link: INSTALL_GUIDE, click: 'Follow its steps, with your factory\'s address: write the answers, plan, install, approve.' };
@@ -151,24 +169,38 @@ export function fleetSteps(f: FleetFacts): Step[] {
     const step = { id: 'choose-models', title: 'Choose the agents\' models', who: 'fleet admin' as const, ai: 'when told' as const, call: { method: 'POST', path: '/portal-api/fleet-models', body: { models: { all: '<a model that GET on the same address offers>' }, ...TOLD } }, after: ['install-fleet'] };
     if (unseen) return typeof f.agents === 'object' && f.agents.missing ? { ...step, state: 'open' } : { ...step, ...blocked(unseen) };
     if (agents?.needs?.includes('budget')) return { ...step, state: 'open', title: 'Choose the agents\' models: first the fleet\'s monthly budget', call: { method: 'POST', path: '/portal-api/fleet-budget', body: { monthlyUsd: '<an amount that GET on the same address offers, as a number>', ...TOLD } } };
-    if (agents?.needs?.includes('model')) return { ...step, state: 'open' };
+    if (agents?.needs?.includes('model')) return f.noModels ? { ...step, ...blocked(f.noModels) } : { ...step, state: 'open' };
     if (!agents || agents.state === 'not-checked') return { ...step, ...blocked(`The portal can't see the agents' models. ${agents?.detail ?? ''} A factory admin can look.`.replace(/  /g, ' ')) };
     return { ...step, state: 'done' };
   };
 
   const cloud = (): Draft => {
-    const step = { id: 'connect-cloud', title: 'Connect the cloud account for Thanos', who: 'cloud admin' as const, ai: 'when told' as const, after: ['install-fleet', 'choose-defaults'] };
+    const step = { id: 'connect-cloud', title: 'Connect the cloud account for Thanos', who: 'fleet admin' as const, ai: 'when told' as const, after: ['install-fleet', 'choose-defaults'] };
     const make = { call: { method: 'POST', path: '/portal-api/fleet-test-product', body: { ...TOLD } } };
-    const record = { call: { method: 'PUT', path: `/portal-api/thanos-environments/${FLEET_TEST_PRODUCT_ID}`, body: {
+    const put = (body: Record<string, unknown>) => ({ call: { method: 'PUT', path: `/portal-api/thanos-environments/${FLEET_TEST_PRODUCT_ID}`, body: { ...body, ...TOLD } } });
+    const record = { ...put({
       cloud: f.prefill?.cloud ?? '<aws or gcp>', account: '<the cloud account or project>', region: f.prefill?.region ?? '<region>', environment: f.prefill?.environment ?? '<environment>',
-      credentialRef: '<where the credential is kept, such as keymaster:thanos/name; never the credential>', ...TOLD,
-    } } };
+      credentialRef: '<where the credential is kept, such as keymaster:thanos/name; never the credential>',
+      ...(f.prefill?.cloud === 'gcp' ? {} : { allowedFrom: ['<only for aws: an address or range that may open the app, such as 203.0.113.7>'] }),
+    }), click: 'Whoever runs the cloud account knows the account and the credential. On Google Cloud leave allowedFrom out.' };
     if (f.noFactory) return { ...step, ...make, ...blocked(f.noFactory) };
     const thanos = item('thanos');
+    const t = f.testProduct;
     if (thanos?.state === 'ready') return { ...step, ...record, state: 'done' };
-    if (!f.testProduct) return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: first the fleet\'s test product, which it is checked with' };
-    if (!f.testProduct.environment || thanos?.state === 'not-configured') return { ...step, ...record, state: 'open' };
-    return { ...step, ...record, ...blocked(thanos?.state === 'not-reachable' ? `Thanos can't use the cloud account yet. A cloud admin puts it right. ${thanos.detail}` : `It is not known whether Thanos can use the cloud account. ${thanos?.detail ?? ''} Ask again in a moment.`) };
+    if (!t) return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: first the fleet\'s test product, which it is checked with' };
+    if (!t.environment) return { ...step, ...record, state: 'open' };
+    const again = put(t.environment);
+    if (t.needs) return { ...step, ...put({ ...t.environment, ...t.needs.fields }), state: 'open', title: `Connect the cloud account for Thanos: ${Object.keys(t.needs.fields).join(' and ')} is missing`, click: t.needs.text };
+    if (t.off) {
+      const thanosSetting = f.settings.thanos as { deploys?: unknown } | undefined;
+      const say = { call: { method: 'PUT', path: '/portal-api/fleet-settings', body: { ...settingsBody(f.settings, f.missing), thanos: { ...thanosSetting, deploys: '<yes or no: may Thanos create cloud infrastructure and deploy, which costs money in the cloud account>' }, ...TOLD } } };
+      // Somebody's no is not asked again, but the call that changes it is given. With a yes, the product's own deploys are off.
+      if (thanosSetting?.deploys) return { ...step, ...(thanosSetting.deploys === 'no' ? say : again), ...blocked(`Thanos may not create anything for the test product: ${t.off}`) };
+      return { ...step, ...say, state: 'open', title: 'Connect the cloud account for Thanos: say whether he may create and deploy' };
+    }
+    if (thanos?.cloudReport === 'working') return { ...step, ...again, ...working(thanos.detail, CLOUD_WAIT) };
+    if (thanos?.cloudReport) return { ...step, ...again, ...blocked(thanos.detail) };
+    return { ...step, ...again, ...blocked(thanos?.state === 'not-reachable' ? `Thanos can't use the cloud account yet. Whoever runs the cloud account puts it right, or a fleet admin sends the call with what is right. ${thanos.detail}` : `It is not known whether Thanos can use the cloud account. ${thanos?.detail ?? ''} Ask again in a moment.`) };
   };
 
   const defaults = (): Draft => {
@@ -187,7 +219,23 @@ export function fleetSteps(f: FleetFacts): Step[] {
     if (v.missing.length && !v.going) return { ...step, state: 'open', title: 'Approve setup once more: a product has no team yet', click: `${listOf(v.missing)} ${v.missing.length === 1 ? 'has' : 'have'} no team on the factory yet. Press Approve once more.` };
     return { ...step, state: 'done' };
   };
-  return inTurn([install(), create(), installApps(), models(), cloud(), defaults(), approve()]);
+  // Last, because a fleet works without it: it holds up no other step.
+  const signIn = (): Draft[] => {
+    const i = item('github-sign-in');
+    if (!i) return [];
+    const step = { id: 'github-sign-in', title: 'Let product teams set up repos with one GitHub sign-in', who: 'fleet admin' as const, ai: 'when told' as const, call: { method: 'POST', path: '/portal-api/github-sign-in', body: { ...TOLD } }, after: ['install-github-apps'] };
+    if (i.state === 'ready') return [{ ...step, state: 'done' }];
+    if (i.state === 'not-checked') return [{ ...step, ...blocked(i.detail) }];
+    if (i.canAllow) return [{ ...step, state: 'open', click: 'This allows the sign-in in the factory. What is left after it is for a person, on GitHub and in the factory.' }];
+    const { call: _call, ...byPerson } = step;
+    const first = i.steps?.find((s) => s.links?.length);
+    const help = i.permissions?.find((p) => p.links.length);
+    const open = first ? { link: first.links![0]!.url, click: [first.text, `You have to be an owner of ${f.org} on GitHub for the secret, and a factory admin for "Set client".`, ...first.links!.slice(1).map((l) => `${l.label}: ${l.url}`)].join('\n') }
+      : help ? { link: help.links[0]!.url, click: help.text }
+      : { link: setupPage, click: i.steps?.map((s) => s.text).join(' ') || i.detail };
+    return [{ ...byPerson, title: `${step.title}: ${first ? 'the client secret of Flo\'s app' : 'what is left on GitHub'}`, who: first ? 'fleet admin' : 'GitHub owner', ai: 'person only', state: 'open', ...open }];
+  };
+  return inTurn([install(), create(), installApps(), models(), cloud(), defaults(), approve(), ...signIn()]);
 }
 
 export interface ProductFacts {
@@ -210,7 +258,6 @@ export function productSteps(f: ProductFacts): Step[] {
   const id = encodeURIComponent(p.productId);
   const githubPage = url(f.base, repoSetupPath(p.productId));
   const productPage = url(f.base, `/ui/products/${id}`);
-  const blocked = (why: string) => ({ state: 'blocked' as const, why });
   const repos = g.repos.filter((r) => !r.problem);
   const waiting = p.reposToProve ?? [];
   const connected = p.repos.length > 0 && !waiting.length;
@@ -218,8 +265,8 @@ export function productSteps(f: ProductFacts): Step[] {
   const connect = (): Draft => {
     const step = { id: 'connect-github', title: 'Connect GitHub', who: 'repo admin' as const, ai: 'person only' as const, link: githubPage, click: 'Press "Sign in with GitHub".' };
     if (connected) return { ...step, state: 'done' };
-    if (g.floWorking) return { ...step, ...blocked('Flo is working on the product\'s repo now. Ask again in a few minutes.') };
-    if (g.working) return { ...step, ...blocked('The product\'s repo is being set up on GitHub now. Ask again in a few minutes.') };
+    if (g.floWorking) return { ...step, ...working('Flo is working on the product\'s repo now.', AGENT_WAIT) };
+    if (g.working) return { ...step, ...working('The product\'s repo is being set up on GitHub now.', GITHUB_WAIT) };
     if (g.create) {
       const made = { ...step, title: `Connect GitHub: create the repo ${g.create.repo}`, who: 'product team' as const };
       return g.signIn ? { ...made, state: 'open', click: 'Press "Continue to GitHub". Your GitHub account must be allowed to create repos there.' }
@@ -250,7 +297,7 @@ export function productSteps(f: ProductFacts): Step[] {
     if (on('missing').length) {
       const title = `${step.title} (missing on ${each('missing')})`;
       const first = on('missing')[0]!.agents.find((a) => a.state === 'missing' && a.url);
-      if (g.floWorking) return { ...step, title, ...blocked('Flo is working on the product now. Ask again in a few minutes.') };
+      if (g.floWorking) return { ...step, title, ...working('Flo is working on the product now.', AGENT_WAIT) };
       if (g.signIn) return { ...step, title, state: 'open' };
       return { ...step, title, state: 'open', ...(first?.url ? { link: first.url } : {}), click: `Choose "Only select repositories", pick the repo and press Save, for each: ${each('missing')}. ${githubPage} has each link.` };
     }
@@ -280,7 +327,7 @@ export function productSteps(f: ProductFacts): Step[] {
       : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
     if (approved.length) return { ...step, ...call, state: 'done' };
-    if (f.idea.state === 'working') return { ...step, ...call, ...blocked('Archie is drawing the map. Ask again in a few minutes.') };
+    if (f.idea.state === 'working') return { ...step, ...call, ...working('Archie is drawing the map. That takes some minutes.', AGENT_WAIT) };
     return { ...step, ...call, state: 'open' };
   };
   const go = (): Draft => {
@@ -303,6 +350,6 @@ export function productSteps(f: ProductFacts): Step[] {
 
 /** Who does a step, for a page. */
 export const whoText = (s: Step): string => {
-  const who = { 'product team': 'you or your team', 'repo admin': 'an admin of the repo', 'fleet admin': 'a fleet admin', 'GitHub owner': 'an owner of the GitHub organization', 'cloud admin': 'whoever runs the cloud account' }[s.who];
+  const who = { 'product team': 'you or your team', 'repo admin': 'an admin of the repo', 'fleet admin': 'a fleet admin', 'GitHub owner': 'an owner of the GitHub organization' }[s.who];
   return `${who}${s.ai === 'may' ? ', or your AI' : s.ai === 'when told' ? ', or their AI when told to' : ''}`;
 };

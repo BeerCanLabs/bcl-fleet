@@ -29,12 +29,21 @@ export class FleetModels {
         return { role, name, id, model: typeof b.currentModel === 'string' && b.currentModel ? b.currentModel : null, mayUse: words(b.approvedModels) };
       })),
     ]);
+    return { agents, ...this.choicesOf(list) };
+  }
+
+  /** Why no model can be chosen now. Undefined when the factory offers one. */
+  async noChoice(session: PortalSession): Promise<string | undefined> {
+    return this.choicesOf(await this.factory.request(session, 'GET', '/api/v1/models')).message;
+  }
+
+  private choicesOf(list: { status: number; body: unknown } | null): Pick<ModelsView, 'choices' | 'message'> {
     const offered = modelList(list);
-    if (!offered) return { agents, choices: [], message: `The factory's model list could not be read${list ? ` (HTTP ${list.status})` : ''}, so there is nothing to choose from now. Try again in a moment.` };
+    if (!offered) return { choices: [], message: `The factory's model list could not be read${list ? ` (HTTP ${list.status})` : ''}, so there is nothing to choose from now. Try again in a moment.` };
     // A person's own subscription is not for the fleet, and a blocked model cannot run.
     const choices = offered.filter((m) => typeof m.name === 'string' && m.name && m.approved !== false && !m.blocked && !(m.credentialMode === 'subscription' && m.scope === 'personal'))
       .map((m) => { const { inputPerMTok, outputPerMTok } = pricesOf(m); return { name: String(m.name), inputPerMTok, outputPerMTok }; });
-    return { agents, choices, ...(choices.length ? {} : { message: 'The factory offers no model yet. A factory admin adds one first.' }) };
+    return { choices, ...(choices.length ? {} : { message: 'The factory offers no model yet. A factory admin adds one first.' }) };
   }
 
   /** `models`: a model for each role, or for `all`; a role that is not named keeps its own. */

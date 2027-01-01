@@ -216,18 +216,18 @@
       ul.appendChild(li);
     });
   }
-  var STEP_WHO = { 'GitHub owner': 'an owner of the GitHub organization', 'fleet admin': 'a fleet admin', 'cloud admin': 'whoever runs the cloud account' };
+  var STEP_WHO = { 'GitHub owner': 'an owner of the GitHub organization', 'fleet admin': 'a fleet admin' };
   async function openFleetStep(id) {
     clearAnswers();
     await refreshContext();
     var s = (ctx.steps || []).filter(function (x) { return x.id === id; })[0];
     if (!s) return showReadiness();
-    var now = s.state === 'blocked' ? s.why : s.state === 'later' ? 'An earlier step comes first.' : s.state === 'done' ? 'Done.' : (s.click || '');
-    say(s.title + ': ' + s.state + '.\n' + now + (s.state === 'done' ? '' : '\nWho does it: ' + (STEP_WHO[s.who] || s.who) + (s.ai === 'when told' ? ', or their AI when told to.' : '.')),
+    var now = s.why ? s.why + (s.waitSeconds ? ' Look again in ' + (s.waitSeconds < 60 ? s.waitSeconds + ' seconds.' : s.waitSeconds < 120 ? 'a minute.' : Math.round(s.waitSeconds / 60) + ' minutes.') : '') : s.state === 'later' ? 'An earlier step comes first.' : s.state === 'done' ? 'Done.' : (s.click || '');
+    say(s.title + ': ' + s.state + '.\n' + now + (s.state === 'done' || s.state === 'working' ? '' : '\nWho does it: ' + (STEP_WHO[s.who] || s.who) + (s.ai === 'when told' ? ', or their AI when told to.' : '.')),
       { cls: s.state === 'blocked' ? 'warn' : '', links: s.state === 'next' && /^https?:/.test(s.link || '') && s.link.indexOf(location.origin + '/') !== 0 ? [{ label: 'Open', url: s.link, away: true }] : [] });
     var key = stepKey(s);
     var list = [];
-    if (key && NEXT_STEPS[key].go && s.state !== 'later' && s.state !== 'blocked') list.push({ label: (s.state === 'done' ? 'Look at it or change it' : 'Do it now'), cls: 'primary', go: NEXT_STEPS[key].go });
+    if (key && NEXT_STEPS[key].go && s.state !== 'later' && s.state !== 'blocked' && s.state !== 'working') list.push({ label: (s.state === 'done' ? 'Look at it or change it' : 'Do it now'), cls: 'primary', go: NEXT_STEPS[key].go });
     list.push(backToReadiness());
     stepChips(list);
   }
@@ -896,6 +896,7 @@
 
   // What the admin does next, in order: each agent's GitHub App, then the fleet budget, then each agent's model
   // (map demos d8, d9, d10). Each is done in this chat.
+  var SIGN_IN_LABEL = 'Set up the GitHub sign-in for product teams';
   var NEXT_STEPS = {
     'github-apps': {
       label: 'Next: create each agent\'s GitHub App',
@@ -930,18 +931,20 @@
       go: function () { return showSetupApproval(); },
     },
     install: { label: 'Next: install the fleet', text: '' },
+    'sign-in': { label: SIGN_IN_LABEL, go: function () { return openStep('github-sign-in'); } },
   };
   // What a step of the list opens in this chat.
   function stepKey(s) {
     var path = (s.call && s.call.path) || '';
     if (s.id === 'create-github-apps' || s.id === 'install-github-apps') return 'github-apps';
     if (s.id === 'choose-models') return path === '/portal-api/fleet-budget' ? 'budget' : 'model';
-    if (s.id === 'connect-cloud') return path === '/portal-api/fleet-test-product' ? 'testproduct' : 'cloud';
-    return { 'install-fleet': 'install', 'choose-defaults': 'config', 'approve-setup': 'approve' }[s.id] || '';
+    if (s.id === 'connect-cloud') return path === '/portal-api/fleet-test-product' ? 'testproduct' : path === '/portal-api/fleet-settings' ? 'config' : 'cloud';
+    return { 'install-fleet': 'install', 'choose-defaults': 'config', 'approve-setup': 'approve', 'github-sign-in': 'sign-in' }[s.id] || '';
   }
   function nextSetupStep() {
     var next = (ctx.steps || []).filter(function (s) { return s.state === 'next'; })[0];
-    if (next && stepKey(next)) {
+    // The GitHub sign-in is the last step and the fleet works without it: pendingAgentAction leads to it, after what matters more.
+    if (next && next.id !== 'github-sign-in' && stepKey(next)) {
       NEXT_STEPS.install.text = next.click || '';
       return stepKey(next);
     }
@@ -958,7 +961,6 @@
   }
   function hasAgentJobsAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'agent-jobs' && r.canAllow; }); }
   function hasSignInAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'github-sign-in' && r.canAllow; }); }
-  var SIGN_IN_LABEL = 'Set up the GitHub sign-in for product teams';
   var ALLOW_SIGN_IN = 'Allow the GitHub sign-in in the factory';
   function allowSignIn() { return allowOnce('/portal-api/github-sign-in', 'github-sign-in'); }
   function hasFlowHookAction() { return (ctx.readiness || []).some(function (r) { return r.id === 'flow-hook' && r.canAllow; }); }
@@ -2483,7 +2485,7 @@
     if (r.status === 200) {
       var s = (r.body && r.body.saved && r.body.saved.environment) || {};
       say('Saved. Thanos will use ' + CLOUD_NAMES[s.cloud] + ' ' + s.account + ' / ' + s.region + ' / environment ' + s.environment + ' for ' + ev.name + ', with credential reference ' + s.credentialRef + '. The readiness list now checks whether that credential reaches the cloud.');
-      if (r.body.saved.needs) say('One thing is left before Thanos can create it: ' + r.body.saved.needs, { cls: 'warn' });
+      if (r.body.saved.needs) say('One thing is left before Thanos can create it: ' + ((r.body.saved.missing || {}).allowedFrom ? 'no addresses may reach it yet. Say which ones may.' : 'with its data protected it answers HTTPS only, so give it a domain name.'), { cls: 'warn' });
       if (!ctx.settings || !ctx.settings.thanos || ctx.settings.thanos.deploys !== 'yes') say('Thanos creates and deploys nothing yet: "Let Thanos create and deploy" is not turned on in fleet setup.', { cls: 'warn', links: [{ label: 'Open fleet setup', url: FLEET_PAGE }] });
       endEnv();
       return;

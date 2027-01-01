@@ -28,7 +28,7 @@ import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-co
 import { costAgentsFrom, FactoryCosts, runCostsItem } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
 import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
-import { FileProductRegistry, InMemoryProductRegistry, mainRepoWaited, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
+import { FileProductRegistry, InMemoryProductRegistry, mainRepoWaited, productNameProblem, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
 import { type TeamMember } from './registry/product.ts';
 import { GroomingWorkspace } from './grooming/workspace.ts';
 import { actorOnTeam, epicItemId, mapItemId } from './grooming/gate.ts';
@@ -111,6 +111,7 @@ import { FactoryGitHubApps } from './github/factory-installations.ts';
 import { assertNoSecrets, findSecrets } from './secrets/detect.ts';
 import { type AdminSettingsStore, FileAdminSettingsStore, InMemoryAdminSettingsStore } from './admin/store.ts';
 import { MemoryFleetSettingsStore, type FleetSettingsStore } from './setup/settings.ts';
+import { switchProblem } from '../../thanos/src/switch.ts';
 import { ThanosSwitches, ThanosSwitchNotWrittenError } from './setup/thanos-switch.ts';
 import { fillSettings, repoCreationRefusal, withFleetDefaults, withoutFleetDefaults } from './admin/schema.ts';
 import { configuredAppsText, fleetReadiness, missingFleetSettings, orgAccessNotChecked, setupChoices, type ReadinessItem } from './setup/guided.ts';
@@ -123,7 +124,7 @@ import { ProductLock } from './setup/product-lock.ts';
 import { appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, notDone, REPO_RENAMED, REPOS_AT_ONCE, repoSetupPath, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
 import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
-import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
+import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GITHUB_APPS_PAGE, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
 import {
   cloudPrefill, FLEET_TEST_PRODUCT_ID, FLEET_TEST_PRODUCT_NAME, fleetStateDir, fleetTestProductReadiness, productEnvironmentView,
   saveProductEnvironment,
@@ -372,6 +373,8 @@ function registrationForm(fleet: StartedFleet, factoryIdentity?: string): string
     .replace('(GitHub login or directory id)', '(factory identity)')
     .replace('<!--PM_HINT-->', '(factory identity)');
 }
+/** How an AI works here, for one that has only the portal's address. */
+const AI_GUIDE = 'https://github.com/BeerCanLabs/bcl-fleet/blob/main/AGENTS.md';
 const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
 const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
 const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url), 'utf8');
@@ -597,6 +600,13 @@ function safeReturnTo(value: string | null): string {
 /** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
 const AI_CHECK_MS = 5 * 60_000;
 const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
+/** Every JSON answer to somebody who is not signed in. An AI that has only the portal's address learns from it how to go on. */
+const SIGN_IN_FIRST = {
+  error: 'unauthorized', message: 'sign in required',
+  ai: { sign_in: 'POST /api/ai/sign-in', guide: AI_GUIDE, hint: 'Are you an AI that a person asked to work here? Send {"name": "<what you are called>"} to sign_in, below the portal\'s address. The guide says the rest.' },
+};
+/** What a product team can say about the product's repo. */
+const REPO_ACTIONS: readonly string[] = ['code', 'check', 'rename', 'other-repo', 'drop-repo', 'retry', 'leave'];
 const AI_TOKEN_ANSWERS: Record<string, string> = {
   authorization_pending: 'The person has not decided yet. Ask again after the interval.',
   slow_down: 'You ask too often. Wait for the interval, then ask again.',
@@ -624,7 +634,7 @@ function acceptsGzip(req: IncomingMessage): boolean {
 /** Where a person who must sign in first comes back to, and whether they get the sign-in page rather than JSON. */
 function signInReturn(url: URL, req: IncomingMessage): { to: string; page: boolean } {
   if (url.pathname === '/') return { to: '/ui/setup', page: true };
-  if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) return { to: '/ui/setup?apps=1', page: true };
+  if (url.pathname === GITHUB_APP_START_PATH || url.pathname === GITHUB_APP_CALLBACK_PATH) return { to: GITHUB_APPS_PAGE, page: true };
   // GitHub's one-time code does not go into a link; the person starts again from the product.
   if (url.pathname === GITHUB_REPO_CALLBACK_PATH) return { to: '/ui/products', page: true };
   // The map page's own form posts the go to the API; the person returns to the map.
@@ -655,7 +665,7 @@ function loginPage(
     parts.push('<div class="card"><p>Sign-in is not configured on this portal. Whoever deployed it needs to set the factory URL and the portal URL.</p></div>');
   }
   const error = opts.error ? `<p class="error" role="alert">${escapeHtml(opts.error)}</p>` : '';
-  return LOGIN.replace('<!--ERROR-->', error).replace('<!--SIGNIN-->', parts.join('\n    '));
+  return LOGIN.replaceAll('{{AI_GUIDE}}', AI_GUIDE).replace('<!--ERROR-->', error).replace('<!--SIGNIN-->', parts.join('\n    '));
 }
 
 /** The scripts in the portal's own pages. The browser runs only these (security-headers.ts). */
@@ -1647,7 +1657,7 @@ export function createPortal(deps: PortalDeps) {
   const personLink = (req: IncomingMessage, url: URL): string => {
     const p = url.pathname;
     const product = /^\/ui\/products\/[^/]+(?:\/github)?/.exec(p)?.[0];
-    const path = p === GITHUB_APP_START_PATH || p === GITHUB_APP_CALLBACK_PATH ? '/ui/setup?apps=1' : p === GITHUB_REPO_CALLBACK_PATH ? '/ui/products'
+    const path = p === GITHUB_APP_START_PATH || p === GITHUB_APP_CALLBACK_PATH ? GITHUB_APPS_PAGE : p === GITHUB_REPO_CALLBACK_PATH ? '/ui/products'
       : req.method === 'GET' ? p + url.search : p.startsWith(`${AI_PAGE_PATH}/`) ? AI_PAGE_PATH : product ?? p;
     return portalAddress(req) + path;
   };
@@ -1802,7 +1812,7 @@ export function createPortal(deps: PortalDeps) {
         } else {
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return html(res, 401, signInPage(back.to), { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
-          return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+          return send(res, 401, SIGN_IN_FIRST);
         }
       }
       if (rule.access !== 'public' && (session || agent)) {
@@ -1829,7 +1839,7 @@ export function createPortal(deps: PortalDeps) {
           const cookie = clearSessionCookie();
           const back = signInReturn(url, req);
           if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
-          return send(res, 401, { error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
+          return send(res, 401, { ...SIGN_IN_FIRST, error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
         }
         if (person === 'unknown' && decision) {
           return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
@@ -2029,6 +2039,8 @@ export function createPortal(deps: PortalDeps) {
         registration: RegistrationInput,
         maxRepos: number,
       ): Promise<{ status: number; body: Record<string, unknown> }> => {
+        const noName = productNameProblem(registration.name);
+        if (noName) return { status: 400, body: { error: 'registration_invalid', errors: [noName] } };
         if (registration.kind === 'new' && registration.repos.length && isFactoryFlowRunner(flowRunner)) {
           return { status: 400, body: { error: 'registration_invalid', errors: ['a brand-new product has no repo yet: Flo creates it. For a repo that is already there, register an existing product.'] } };
         }
@@ -2176,13 +2188,17 @@ export function createPortal(deps: PortalDeps) {
           fleetApprovals && signedIn.factoryGrant ? setupReads.get<FleetApprovalsView>(`${signedIn.id} what is to approve`, () => fleetApprovals.view(signedIn), (v) => !('problem' in v), setupDeadline)
             .then((v) => v ?? { problem: 'The factory took too long to say what is to approve. Ask again in a moment.' }) : null,
         ]);
+        const noModels = readiness.find((i) => i.id === 'agents')?.needs?.includes('model') && fleetModels
+          ? await setupDeadline.within(fleetModels.noChoice(signedIn), undefined) : undefined;
+        const off = environment?.environment && environment.environment.cloud !== 'local' ? await switchProblem(stateDir, test!.productId) : undefined;
         const draft = readiness.find((i) => i.id === 'draft')?.state === 'missing' ? [{ key: 'draft.drafting_table', label: 'Drafting table, a repo as owner/name' }, { key: 'draft.answer', label: 'already-adopted or want-to-adopt' }] : [];
         return fleetSteps({
           base, org, readiness, approval, prefill: cloudPrefill(settings.cloud), settings: withoutFleetDefaults(settings) as unknown as Record<string, unknown>,
           ...(agents ? {} : { noFactory: 'This portal is not pointed at a factory, so there is no fleet to set up here.' }),
           agents: agents && 'problem' in agents ? agents : 'there', toApprove, apps, canCreateApps: Boolean(githubAppSetup),
           missing: [...missingFleetSettings(settings), ...draft],
-          testProduct: test ? { environment: environment!.recorded } : null,
+          ...(noModels ? { noModels } : {}),
+          testProduct: test ? { environment: environment!.environment ?? null, ...(environment!.needs ? { needs: { text: environment!.needs, fields: environment!.missing! } } : {}), ...(off ? { off } : {}) } : null,
         });
       };
       /** What is left before a product's work goes on by itself. */
@@ -2213,7 +2229,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (req.method === 'GET' && url.pathname === '/api/fleet') {
         // The fleet's modules and agent names are for signed-in people only.
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const f = await fleetFor();
         return send(res, 200, { modules: f.moduleNames, costEnabled: f.costEnabled, agents: fleetAgents(f) });
       }
@@ -2475,7 +2491,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
         const isStart = url.pathname === GITHUB_APP_START_PATH;
         if (isStart ? req.method !== 'POST' : req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
-        if (!session) return html(res, 401, signInPage('/ui/setup?apps=1'), noStore);
+        if (!session) return html(res, 401, signInPage(GITHUB_APPS_PAGE), noStore);
         if (!admin) return sendHtml(res, 403, setupProblemPage('Only a fleet admin can create the fleet agents\' GitHub Apps.'), noStore);
         if (!githubAppSetup) {
           return sendHtml(res, 409, setupProblemPage(factoryUrl
@@ -2526,7 +2542,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       const isRepoStep = parts[1] === 'products' && Boolean(parts[2]) && parts[3] === 'github' && parts.length === 4;
       if (parts[0] === 'portal-api' && !isRepoStep) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (req.method === 'GET' && url.pathname === '/portal-api/setup-context') {
           const plan = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
           return send(res, 200, {
@@ -2841,7 +2857,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             if (testProductInFlight === work) testProductInFlight = null;
           }
         }
-        if (!session && parts[1] === 'products') return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session && parts[1] === 'products') return send(res, 401, SIGN_IN_FIRST);
         if (req.method === 'GET' && parts[1] === 'products' && !parts[2]) {
           const products = (await teamProducts()).filter((p) => isProductMember(p, session.principal));
           return send(res, 200, { products });
@@ -2861,6 +2877,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!found) return send(res, 404, { error: 'product_not_found' });
           const input = (await jsonBody(req)) as { action?: unknown; repoName?: unknown; protectBranch?: unknown; repo?: unknown };
           const no = (status: number, error: string, message: string) => send(res, status, { error, errors: [message] });
+          if (!REPO_ACTIONS.includes(String(input.action))) return no(400, 'validation_failed', `action must be one of ${REPO_ACTIONS.join(', ')}`);
           const answer = (product: Product, more: Record<string, unknown> = {}) =>
             send(res, 200, { product, flowRun: product.flowRun ?? null, repoQuestion: repoQuestion(product), ...more });
           const refusal = repoCreationRefusal(settings, await isAdmin(req));
@@ -2955,13 +2972,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               });
               return answer((await deps.registry.get(saved.productId))!);
             }
-            if (input.action === 'retry') {
-              if (question?.kind === 'prove' && mainRepoWaited(saved)) return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
-              const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
-              if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
-              return start(saved, false);
-            }
-            return no(400, 'validation_failed', 'action must be code, check, rename, other-repo, drop-repo, retry or leave');
+            // What is left is `retry`.
+            if (question?.kind === 'prove' && mainRepoWaited(saved)) return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
+            const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
+            if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
+            return start(saved, false);
           });
         }
         if (req.method === 'POST' && parts[1] === 'products' && parts[2] && parts[3] === 'prd' && parts.length === 4) {
@@ -3190,7 +3205,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (url.pathname === GITHUB_REPO_CALLBACK_PATH || (isRepoStep && (parts[0] === 'ui' || parts[0] === 'portal-api'))) {
         const noStore = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
         const asJson = parts[0] === 'portal-api';
-        if (!session) return asJson ? send(res, 401, { error: 'unauthorized', message: 'sign in required' }) : html(res, 401, signInPage('/ui/products'), noStore);
+        if (!session) return asJson ? send(res, 401, SIGN_IN_FIRST) : html(res, 401, signInPage('/ui/products'), noStore);
         const who = { company: settings.company_name, principal: session.principal, isAdmin: admin };
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
         const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
@@ -3327,13 +3342,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if ('problem' in step) return page(step.status, { product: saved, problem: step.problem });
         const { going, plan, create, readRepos, maxRepos, offeredFor, floCanStart } = step;
         if (req.method === 'POST') {
-          if (going || githubRepoSetup?.busy(productId)) return page(409, { product: saved, problem: 'Flo is still working on this product, or its repo is being created now. Try again when that is done.' });
           const given = asJson ? recordOf(await jsonBody(req)) : null;
           const form = given ? new URLSearchParams(Object.entries(given).filter((e): e is [string, string] => typeof e[1] === 'string')) : isForm(req) ? new URLSearchParams(await rawBody(req)) : null;
           const action = form?.get('action');
           const no = (status: number, text: string) => page(status, { product: saved, problem: text });
           if (asJson && action === 'github') return send(res, 403, { error: 'person_only', errors: ['Only the person can sign in to GitHub, in their own browser. Give them the link.'], url: portalAddress(req) + repoSetupPath(productId) }, noStore);
           if (asJson && !['flo', 'add-repo', 'leave-out'].includes(action ?? '')) return no(400, 'action must be flo, add-repo or leave-out.');
+          if (going || githubRepoSetup?.busy(productId)) return no(409, 'Flo is still working on this product, or its repo is being created now. Try again when that is done.');
           /** The page is shown again, or the product's; a call gets how things stand now. */
           const did = async (to: string) => {
             if (!asJson) return redirect(res, to, noStore);
@@ -3532,7 +3547,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       // Repairing products registered before #137 (docs/portal-sign-in.md, "Repairing products registered before #137").
       // Fleet admin only, and only on a portal pointed at a factory.
       if (factoryUrl && parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'team-repairs' && parts.length === 3 && req.method === 'GET') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can list or repair products with typed team names'] });
         const known = knownFactoryIdentities(await knownPeople.list(), session.principal);
         const products = [];
@@ -3544,7 +3559,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
       if (factoryUrl && parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'products' && parts.length === 5
         && parts[4] === 'team-repair' && req.method === 'PUT') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can list or repair products with typed team names'] });
         const id = decodePathSegment(parts[3] ?? '');
         const target = await deps.registry.get(id);
@@ -3574,10 +3589,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (rule.path === '/api/agent/tessa-setup') { const out = await agentRecords.tessaSetup(await body(req)); return send(res, out.status, out.body); }
         if (!(await deps.registry.get(params.product!))) return send(res, 404, { error: 'product_not_found' });
         const out = await agentRecords.answer(req.method ?? '', params.product!, parts.slice(4), () => body(req));
+        // What he reports is what fleet setup goes by where the portal does not get his credential.
+        if (req.method !== 'GET') thanosChecks.forget('');
         return send(res, out.status, out.body);
       }
       if (parts[0] === 'api' && parts[1] === 'admin' && parts[2] === 'settings' && parts.length === 3) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!admin) return send(res, 403, { error: 'forbidden', errors: ['only a fleet admin can read or change the settings'] });
         if (req.method === 'GET') return send(res, 200, settings);
         if (req.method === 'PUT') {
@@ -3713,7 +3730,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         catch { defaultOverrides = {}; }
         const config = resolveConfig(defaultOverrides);
         const raw = (await body(req)) as Record<string, unknown>;
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         // The team may be set only for the signed-in person's own team; without one it is seeded from the PM and tech lead.
         if (Array.isArray(raw.team) && !(raw.team as TeamMember[]).some((m) => m && m.id === session.principal)) {
           return send(res, 403, { error: 'forbidden', errors: ['the signed-in person must be on the team they register'] });
@@ -3749,7 +3766,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       // the team whether the map exists or is locked (docs/guided-setup.md, "Check that a signed-in person is on the
       // product team before any other answer on a product's map addresses").
       if (parts[3] === 'maps') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!(product.team ?? []).some((member) => member.id === session.principal))
           return send(res, 404, { error: 'comment_forbidden' });
       }
@@ -3779,7 +3796,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         ));
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'approve' && parts.length === 5) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         await body(req);
         const record = await (costFn(st.ns, 'approveBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
           { productId: id, approvedBy: session.principal },
@@ -3788,7 +3805,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, record);
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'billing' && parts[4] === 'withdraw' && parts.length === 5) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         await body(req);
         const record = await (costFn(st.ns, 'withdrawBilling') as (input: unknown, d: unknown) => Promise<unknown>)(
           { productId: id, withdrawnBy: session.principal },
@@ -3834,7 +3851,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         ));
       }
       if (st.ns && req.method === 'POST' && parts[3] === 'costs' && parts[5] === 'approve' && parts.length === 6) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         await body(req);
         const approval = await (costFn(st.ns, 'approveCost') as (input: unknown, d: unknown) => Promise<unknown>)(
           { productId: id, runId: decodePathSegment(parts[4] ?? ''), approvedBy: session.principal },
@@ -3861,7 +3878,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         return send(res, 200, { productId: id, ...view, map: view.revision === null ? found.data : revisions.get(id, found.mapId, view.revision, found.data).data });
       }
       if (parts[3] === 'maps' && parts[5] === 'comments' && parts.length === 6) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
@@ -3913,7 +3930,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (parts[3] === 'maps' && parts[5] === 'revisions' && parts.length === 6 && req.method === 'GET') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         const team = product.team ?? [];
         comments.list(id, parts[4] ?? '', team, actor);
@@ -3941,7 +3958,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (parts[3] === 'maps' && parts[5] === 'approve' && parts.length === 6 && req.method === 'POST') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
@@ -4126,7 +4143,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       // The talk with Archie on a draft map's page (docs/archie-intent-map.md, section 12).
       if (parts[3] === 'maps' && parts[5] === 'talk' && parts.length === 6 && (req.method === 'GET' || req.method === 'POST')) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         const mapId = parts[4] ?? '';
         const catalog = resolveProductMap({ productId: id, mapId, drafts });
@@ -4142,6 +4159,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         try {
           const no = (status: number, error: string, why: string) => send(res, status, { error, errors: [why], talk: talkNow(product, mapId) });
           const view = talkNow(product, mapId);
+          if (input.action !== 'say' && input.action !== 'retry') return no(400, 'validation_failed', 'action must be say or retry');
           if (view.step === 'closed') return no(409, 'map_locked', view.note!);
           if (view.step === 'archie') return no(409, 'revision_in_progress', view.note!);
           const held = archieRevisions.unconfirmed(id, mapId, clockNow());
@@ -4150,7 +4168,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const again = turns.at(-1);
           const said = typeof input.message === 'string' ? input.message.trim() : '';
           if (input.action === 'retry') { if (!mayRetry(again)) return no(409, 'nothing_to_retry', 'Nothing has failed, so there is nothing to try again.'); }
-          else if (input.action !== 'say') return no(400, 'validation_failed', 'action must be say or retry');
           else if (!said) return no(400, 'message_required', 'Write a message first.');
           else if (said.length > TALK_MESSAGE_LIMIT) return no(400, 'message_too_long', `A message has at most ${TALK_MESSAGE_LIMIT} characters.`);
           else if (findSecrets(said).length) return no(400, 'secret_rejected', 'That looks like it holds a password or key, so it was not kept. Write it without.');
@@ -4179,7 +4196,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (parts[3] === 'maps' && parts[5] === 'send-to-archie' && parts.length === 6 && req.method === 'POST') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         const team = product.team ?? [];
         const mapId = parts[4] ?? '';
@@ -4295,13 +4312,13 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'team' && parts.length === 4)
         return send(res, 200, { productId: id, team: product.team });
       if (req.method === 'POST' && parts[3] === 'team' && parts.length === 4) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const wrong = await changeMember(session, product, recordOf(await body(req)));
         if (wrong) return send(res, wrong.status, { error: 'team_not_changed', errors: [wrong.message] });
         return send(res, 200, { productId: id, team: (await deps.registry.get(id))?.team ?? [] });
       }
       if (req.method === 'PUT' && parts[3] === 'team' && parts.length === 4) {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!mayManageTeam(session.principal))
           return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the team'] });
         const bodyTeam = (await body(req)) as { team?: TeamMember[] };
@@ -4320,7 +4337,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       }
 
       if (parts[3] === 'items') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         // Only a signed-in member of the product's team reads or changes its grooming items and the approvals recorded
         // on them (docs/guided-setup.md, "Only the product team reads and changes a product's grooming items and recorded
         // approvals"). Anyone else gets the same 404 as a product they cannot open, and nothing changes.
@@ -4387,7 +4404,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
 
       if (parts[3] === 'grooming') {
         // Grooming reads and writes need a signed-in session. The actor is the signed-in person.
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
         // Only a signed-in member of the product's team proposes, approves an epic or breaks down an epic for it
         // (docs/guided-setup.md, "Only the product team proposes, approves and breaks down a product's grooming").
@@ -4511,7 +4528,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'config')
         return send(res, 200, { productId: id, version: latest?.version ?? 0, overrides: latest?.overrides ?? {}, resolved: config });
       if (req.method === 'PUT' && parts[3] === 'config') {
-        if (!session) return send(res, 401, { error: 'unauthorized', message: 'sign in required' });
+        if (!session) return send(res, 401, SIGN_IN_FIRST);
         if (!mayManageTeam(session.principal))
           return send(res, 403, { error: 'forbidden', errors: ['only the product owner or the recorded owner of this product may change the product config'] });
         const v = await deps.configs.put(id, (await body(req)) as ConfigOverrides, session.principal);

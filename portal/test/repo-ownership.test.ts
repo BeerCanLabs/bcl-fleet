@@ -462,7 +462,7 @@ cases('while Flo is working nothing is decided again', ANY, async (w) => {
   await w.save('pat');
   for (const body of [{ action: 'rename', repoName: 'x' }, { action: 'retry' }]) assert.equal((await w.say('pat', body)).body.error, 'flow_running');
   assert.equal((await w.say('pat', { action: 'code' })).body.error, 'nothing_to_decide');
-  assert.equal((await w.say('pat', { action: 'something' })).status, 409);
+  assert.equal((await w.say('pat', { action: 'something' })).status, 400, 'an action that does not exist is that, whatever Flo is doing');
   assert.equal(w.wakes.length, 1);
 });
 

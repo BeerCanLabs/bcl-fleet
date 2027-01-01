@@ -79,12 +79,12 @@ test('guided setup records a product environment in the record Thanos reads, ref
     assert.equal(rec.stack, 'database-website');
 
     // A keymaster reference is resolved where the factory harness delivers it. The portal does not run inside a
-    // factory run here, so it was not delivered: Not reachable with the reason, never Not checked and never Ready.
+    // factory run here, so it tried nothing and says so: never Not reachable, as if the cloud had refused, and never Ready.
     r = await readiness(base, cookie);
-    assert.equal(r.thanos!.state, 'not-reachable');
-    assert.match(r.thanos!.detail, /^Not reachable: the fleet's test product fleet-test-product: Not reachable: gcp notes-project-1/);
-    assert.match(r.thanos!.detail, /did not deliver/);
-    assert.doesNotMatch(r.thanos!.detail, /Not checked/);
+    assert.equal(r.thanos!.state, 'not-checked');
+    assert.match(r.thanos!.detail, /^Not checked: the fleet's test product fleet-test-product: Not checked: gcp notes-project-1/);
+    assert.match(r.thanos!.detail, /the portal can't try it, and no run has reported/);
+    assert.doesNotMatch(r.thanos!.detail, /Not reachable|Ready/);
 
   } finally { server.close(); }
 });
@@ -235,4 +235,17 @@ test('review #118: each product keeps its own state in the per-product Thanos re
     assert.match(text, /Accepted forms: keymaster:thanos\/<name>, aws-profile:<profile>/);
     assert.doesNotMatch(text, /someone/);
   } finally { server.close(); }
+});
+
+test('what an environment still misses is said by the fields of the portal\'s call, one thing after the other', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
+  const aws = { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'keymaster:thanos/aws-role' };
+  const save = async (more: object) => { const r = await saveProductEnvironment(dir, 'notes', { ...aws, ...more }); assert.equal(r.status, 200); return productEnvironmentView(dir, 'notes'); };
+  let v = await save({ protectData: true });
+  assert.deepEqual([Object.keys(v.missing!), /allowedFrom/.test(v.needs!)], [['allowedFrom'], true]);
+  v = await save({ allowedFrom: ['203.0.113.7'] });
+  assert.deepEqual([Object.keys(v.missing!), /domain, with hostedZone/.test(v.needs!)], [['domain', 'hostedZone'], true], v.needs);
+  assert.doesNotMatch(v.needs!, /cli\.ts|--/);
+  v = await save({ domain: 'notes.example.com', hostedZone: 'Z0123456789ABCDEFGHIJ' });
+  assert.deepEqual([v.needs, v.missing], [undefined, undefined]);
 });

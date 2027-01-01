@@ -5,7 +5,7 @@
 
 import { readFile } from 'node:fs/promises';
 import {
-  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, inboundProblem, keepChoices, validateEnvironment, writeEnvironment,
+  defaultStateDir, isSlug, readDeployment, readEnvironment, readInfra, environmentNeeds, infraMayExist, keepChoices, moveProblem, validateEnvironment, writeEnvironment,
   type EnvironmentRecord,
 } from '../../../thanos/src/record.ts';
 import { credentialRefFitsCloud, credentialRefValid } from '../../../thanos/src/credentials.ts';
@@ -22,8 +22,9 @@ export interface ProductEnvironmentView {
   product: string;
   recorded: boolean;
   environment?: { cloud: string; account: string; region: string; environment: string; credentialRef: string; allowedFrom?: string[]; protectData?: boolean; domain?: string; hostedZone?: string; projectNumber?: string };
-  /** What still keeps Thanos from creating it. */
+  /** What still keeps Thanos from creating it, and the fields of this call that are missing. */
   needs?: string;
+  missing?: Record<string, unknown>;
   infrastructureExists: boolean;
   deployment?: { status: string; url: string | null; sha: string; environment: string };
 }
@@ -34,12 +35,13 @@ export async function productEnvironmentView(stateDir: string, product: string):
   if (!env) return { product, recorded: false, infrastructureExists: false };
   const infra = await readInfra(stateDir, product, env.environment);
   const dep = await readDeployment(stateDir, product, env.environment);
+  const needs = environmentNeeds(env);
   return {
     product,
     recorded: true,
     environment: { cloud: env.cloud, account: env.account, region: env.region, environment: env.environment, credentialRef: env.credentialRef, ...(env.allowedFrom ? { allowedFrom: env.allowedFrom } : {}), ...(env.protectData !== undefined ? { protectData: env.protectData } : {}), ...(env.domain ? { domain: env.domain, hostedZone: env.hostedZone } : {}), ...(env.projectNumber ? { projectNumber: env.projectNumber } : {}) },
-    ...(inboundProblem(env) ? { needs: inboundProblem(env)! } : {}),
-    infrastructureExists: Boolean(infra),
+    ...(needs ? { needs: needs.text, missing: needs.fields } : {}),
+    infrastructureExists: infraMayExist(infra),
     ...(dep ? { deployment: { status: dep.status, url: dep.url, sha: dep.sha, environment: dep.environment } } : {}),
   };
 }
@@ -90,13 +92,8 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
   if (!credentialRefValid(record.credentialRef) || !credentialRefFitsCloud(record.cloud, record.credentialRef)) {
     return { status: 400, body: { error: 'environment_invalid', errors: ['credentialRef is not a credential reference for this cloud'] } };
   }
-  const previous = await readEnvironment(stateDir, product);
-  if (previous && (previous.cloud !== record.cloud || previous.account !== record.account || previous.environment !== record.environment)) {
-    const infra = await readInfra(stateDir, previous.product, previous.environment);
-    if (infra) {
-      return { status: 409, body: { error: 'infrastructure_exists', errors: [`Thanos has already created infrastructure for ${previous.product} on ${previous.cloud} ${previous.account} / environment ${previous.environment}. Destroy it before moving ${previous.product} to another cloud, account or environment.`] } };
-    }
-  }
+  const stays = await moveProblem(stateDir, record);
+  if (stays) return { status: 409, body: { error: 'infrastructure_exists', errors: [stays] } };
   let kept: EnvironmentRecord;
   try { kept = await keepChoices(stateDir, record); } catch (e) { if (e instanceof DamagedFileError) throw e; return { status: 409, body: { error: 'infrastructure_exists', errors: [(e as Error).message] } }; }
   await writeEnvironment(stateDir, kept);
@@ -105,7 +102,7 @@ export async function saveProductEnvironment(stateDir: string, product: string, 
 
 export interface ProductReadiness {
   product: string;
-  thanos: { state: string; stateLabel: string; detail: string };
+  thanos: { state: string; stateLabel: string; detail: string; cloudReport?: ReadinessItem['cloudReport'] };
   tessaEnvironment: string;
 }
 
@@ -136,7 +133,7 @@ export async function thanosAndTessaReadiness(
     let t;
     try {
       t = await withTimeout(
-        thanosReadiness(stateDir, product, checker),
+        thanosReadiness(stateDir, product, checker, { portal: true }),
         45_000,
         { id: 'thanos' as const, label: '', state: 'not-checked' as const, stateLabel: 'Not checked', detail: 'Not checked: the credential check did not finish in time.' },
       );
@@ -149,7 +146,7 @@ export async function thanosAndTessaReadiness(
       const m = /( No environment is recorded for product .*| Test environment for .*| The last deploy of the test environment .*| No test environment deployed by Thanos is recorded for .*)$/.exec(tr.detail);
       tessaEnv = m ? m[1]!.trim() : '';
     } catch { tessaEnv = ''; }
-    perProduct.push({ product, thanos: { state: t.state, stateLabel: t.stateLabel, detail: t.detail }, tessaEnvironment: tessaEnv });
+    perProduct.push({ product, thanos: { state: t.state, stateLabel: t.stateLabel, detail: t.detail, ...('cloudReport' in t && t.cloudReport ? { cloudReport: t.cloudReport } : {}) }, tessaEnvironment: tessaEnv });
   }
 
   let thanos: ReadinessItem;
@@ -245,7 +242,7 @@ export async function fleetTestProductReadiness(
     };
   } else {
     const label = base.thanos.detail.slice(0, base.thanos.detail.indexOf(':'));
-    thanos = { ...base.thanos, detail: `${label}: ${named}: ${one ? one.thanos.detail : base.thanos.detail}` };
+    thanos = { ...base.thanos, ...(one?.thanos.cloudReport ? { cloudReport: one.thanos.cloudReport } : {}), detail: `${label}: ${named}: ${one ? one.thanos.detail : base.thanos.detail}` };
   }
   const tessaEnv = one?.tessaEnvironment ?? '';
   const tessaDetail = tessaEnv ? base.tessa.detail.slice(0, base.tessa.detail.length - tessaEnv.length).trimEnd() : base.tessa.detail;

@@ -319,10 +319,14 @@ export function slugify(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
 }
 
+/** Why a product can't have this name. Empty when it can. */
+export const productNameProblem = (name: unknown): string =>
+  (typeof name === 'string' && slugify(name).length >= 2 ? '' : 'The product\'s name needs at least two letters or digits.');
+
 export function validateRegistration(input: Partial<RegistrationInput>, maxRepos = 1): string[] {
   const e: string[] = [];
-  if (!input.name || input.name.trim().length < 2) e.push('name is required');
-  else if (slugify(input.name).length < 2) e.push('name must contain letters or digits');
+  const noName = productNameProblem(input.name);
+  if (noName) e.push(noName);
   if (input.costCenter !== undefined && input.costCenter !== '' && !/^[A-Za-z0-9 _.-]{1,40}$/.test(input.costCenter))
     e.push('costCenter must be 1-40 letters, digits, spaces, dot, dash or underscore');
   if (input.costCenterOwner !== undefined && input.costCenterOwner !== '' && !HANDLE_RE.test(input.costCenterOwner))

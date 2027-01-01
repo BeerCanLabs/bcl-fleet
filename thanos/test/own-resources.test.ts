@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deploymentPath, infraPath, readInfra, resourcePrefix, validateEnvironment, writeDeployment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
+import { deploymentPath, infraPath, infraUsable, moveProblem, readInfra, resourcePrefix, validateEnvironment, writeDeployment, writeEnvironment, writeInfra, type EnvironmentRecord } from '../src/record.ts';
 import { apply, destroy, loadEnvironment, plan } from '../src/provision.ts';
 import { cicdNames, createCicdJob } from '../src/cicd-job.ts';
 import { deploy } from '../src/deploy.ts';
@@ -118,6 +118,45 @@ test('AWS: update and destroy refuse a stack that belongs to another product env
   f.stacks['bcl-shop-eu-test'] = { StackName: 'bcl-shop-eu-test', StackStatus: 'CREATE_COMPLETE', Description: 'someone else' };
   await assert.rejects(destroy(dir, awsEnv('shop', 'eu-test'), real, f.exec), /was not created by Thanos/);
   assert.ok(!f.calls.some((c) => c.includes('delete-stack')));
+});
+
+test('a credential the cloud refuses is recorded, with whether anything was made, and only then may the product move', async () => {
+  const dir = tmp();
+  const env = awsEnv('notes');
+  await writeEnvironment(dir, env);
+  const f = cloudFormation();
+  const refused: Exec = async (c, a, o) => a[0] === 'sts' ? no('An error occurred (AccessDenied)') : f.exec(c, a, o);
+  const other: Exec = async (c, a, o) => a[0] === 'sts' ? ok('{"Account":"999999999999"}') : f.exec(c, a, o);
+  for (const exec of [refused, other]) {
+    await assert.rejects(apply(dir, env, real, exec), /cannot apply/);
+    const r = (await readInfra(dir, 'notes', 'test'))!;
+    assert.deepEqual([r.status, r.appliedAt, r.refused, r.nothingMade], ['failed', '', true, true]);
+    assert.ok(r.reason && r.startedAt);
+    assert.equal(infraUsable(r), false);
+  }
+  assert.equal(await moveProblem(dir, { ...env, region: 'eu-west-1' }), undefined);
+  assert.equal(await readInfra(dir, 'notes', 'test'), undefined, 'the refusal was about what it is no more');
+
+  // Once he began, something may exist, and a later refusal does not change that.
+  await assert.rejects(apply(dir, env, real, refused), /cannot apply/);
+  f.behave.deploy = 'fail';
+  await assert.rejects(apply(dir, env, real, f.exec), /Failed to create/);
+  let r = (await readInfra(dir, 'notes', 'test'))!;
+  assert.deepEqual([r.status, r.refused, r.nothingMade], ['failed', undefined, undefined]);
+  await assert.rejects(apply(dir, env, real, refused), /cannot apply/);
+  r = (await readInfra(dir, 'notes', 'test'))!;
+  assert.deepEqual([r.refused, r.nothingMade, r.firstTry], [true, undefined, true]);
+  for (const to of [{ region: 'eu-west-1' }, { account: '210987654321' }]) assert.match((await moveProblem(dir, { ...env, ...to }))!, /did not finish, so some of it may exist\. He has to destroy it/);
+  assert.equal(await moveProblem(dir, { ...env, credentialRef: 'aws-profile:other' }), undefined);
+
+  // What works stays recorded when the credential is refused later.
+  f.behave.deploy = 'ok';
+  const done = await apply(dir, env, real, f.exec);
+  assert.deepEqual([done.status, done.refused, done.reason], ['ready', undefined, undefined]);
+  await assert.rejects(apply(dir, env, real, refused), /cannot apply/);
+  r = (await readInfra(dir, 'notes', 'test'))!;
+  assert.deepEqual([r.status, r.appliedAt, r.resources, r.nothingMade], ['failed', done.appliedAt, done.resources, undefined]);
+  assert.match((await moveProblem(dir, { ...env, region: 'eu-west-1' }))!, /already created infrastructure/);
 });
 
 test('AWS: ownership that cannot be read is not assumed', async () => {

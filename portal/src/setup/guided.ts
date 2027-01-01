@@ -72,6 +72,8 @@ export interface ReadinessItem {
   canAllow?: true;
   /** For the GitHub Apps item: each app's missing permissions, with links to GitHub. */
   permissions?: PermissionHelp[];
+  /** For the Thanos item, where only Thanos's own runs can use the credential: none has reported yet, one is creating the environment now, or the last one failed. */
+  cloudReport?: 'none' | 'working' | 'failed';
   /** What a person does for it, one after the other, with the exact values. */
   steps?: Array<{ text: string; links?: PermissionLink[] }>;
 }

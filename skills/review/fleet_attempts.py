@@ -235,6 +235,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     comments: list[tuple[int, dict]] = []
     gos: list[tuple[int, str, dict]] = []  # where in the events, the last failure before it, the post
     failed_at = ""
+    failed_on: set[int] = set()
     for at, number, post in sorted(posts, key=lambda p: p[0]):
         user, body = rec(post.get("user")), text(post.get("body"))
         failure = failure_of(body, number) if number else None
@@ -246,13 +247,17 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
         elif failure or stop:
             if trusted(user):
                 failed_at = at
+                if failure:
+                    failed_on.add(number)
                 agents.add(text(user.get("login")).lower())
                 events += ([failure] if failure else []) + ([{"kind": "stop"}] if stop else [])
         elif closes.get(number, True) and body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
     restarts = [where for where, user in comments if text(user.get("login")).lower() not in agents and trusted(user)]
-    wrote = authors(repo, pulls) if gos else set()
+    # A pull request that failed for the story holds its code, also when its closing line was taken out since.
+    closing = [n for n in pulls if closes[n] or n in failed_on]
+    wrote = authors(repo, closing) if gos else set()
     restarts += [where for where, last, post in gos if go_of(post, agents, wrote) > last and trusted(rec(post.get("user")))]
     for where in sorted(restarts, reverse=True):
         events.insert(where, {"kind": "comment", "team": True})
@@ -261,7 +266,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
     waits = not_checked(pull)
     counted = count(events, limit)
-    return {"story": story, "pr": pull["number"], "pulls": pulls, **counted, **({"stopped_at": failed_at} if counted["stopped"] else {}), **alone, **({"not_checked": waits} if waits else {})}
+    return {"story": story, "pr": pull["number"], "pulls": pulls, "closing": closing, **counted, **({"stopped_at": failed_at} if counted["stopped"] else {}), **alone, **({"not_checked": waits} if waits else {})}
 
 
 def stop_comment(attempts: dict) -> dict:

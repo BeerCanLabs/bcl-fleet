@@ -85,6 +85,21 @@ test('a fleet admin allows the sign-in with one press, sees each exact value tha
   assert.equal((await w.item())!.state, 'ready');
 });
 
+test('what is left names the sign-in: the call first, then what a person does on GitHub, then done', async (t) => {
+  const w = await world(t);
+  const step = async () => ((await w.call('GET', '/api/setup/status')).json.steps as Array<Record<string, any>>).find((s) => s.id === 'github-sign-in');
+  const first = (await step())!;
+  assert.deepEqual([first.who, first.ai, first.call.method, first.call.path], ['fleet admin', 'when told', 'POST', '/portal-api/github-sign-in']);
+  assert.equal((await w.call(first.call.method, first.call.path)).status, 200);
+  const next = (await step())!;
+  assert.deepEqual([next.who, next.ai, next.call, next.link], ['fleet admin', 'person only', undefined, 'https://github.com/organizations/acme/settings/apps/acme-flo']);
+  assert.match(next.click, /generate a client secret[\s\S]*Open Systems in the factory: https:\/\/factory\.example\/\?view=systems/);
+  w.fake.missing = [];
+  assert.equal((await step())!.state, 'done');
+  const old = await world(t, { offers: false });
+  assert.equal(((await old.call('GET', '/api/setup/status')).json.steps as Array<{ id: string }>).some((s) => s.id === 'github-sign-in'), false);
+});
+
 test('a system for other agents is replaced by a new version with the fleet\'s', async (t) => {
   const w = await world(t);
   w.fake.versions.push({ ...SYSTEM, oauth: { ...SYSTEM.oauth, forAddon: { name: 'fleet', agents: ['acme-flow'] } }, version: 1, status: 'approved' });

@@ -17,6 +17,8 @@ import { gcpBackend, gcpPlannedResources, gcpTerraform } from '../templates/gcp.
 export interface CredentialCheck {
   status: 'reachable' | 'not-reachable' | 'not-checked';
   detail: string;
+  /** A Keymaster credential that the factory did not deliver to this process, so nothing was tried with it. */
+  undelivered?: true;
   /** Identity the cloud reports, for example an AWS role ARN or a gcloud account. Never a secret. */
   identity?: string;
 }
@@ -63,7 +65,7 @@ function stateBucket(env: EnvironmentRecord): string { return namesOf(env).prefi
 export async function checkCredential(env: EnvironmentRecord, exec: Exec = run): Promise<CredentialCheck> {
   if (env.cloud === 'local') return { status: 'reachable', detail: 'local cloud fake on this machine; no credential needed', identity: 'local' };
   const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
-  if (!c.ok) return { status: 'not-reachable', detail: c.reason ?? 'credential reference could not be resolved' };
+  if (!c.ok) return { status: 'not-reachable', detail: c.reason ?? 'credential reference could not be resolved', ...(c.delivered === false ? { undelivered: true as const } : {}) };
   if (env.cloud === 'aws') {
     const r = await exec('aws', ['sts', 'get-caller-identity', '--output', 'json', '--region', env.region, ...c.args], { env: childEnv(c), timeoutMs: 30_000 });
     if (r.missing) return { status: 'not-checked', detail: 'the AWS CLI is not installed where Thanos runs' };
@@ -313,15 +315,26 @@ async function findNames(stateDir: string, env: EnvironmentRecord, ownerOf: (nam
 }
 
 /** Write the record before the work, and keep it with the reason when the work fails. */
-async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>, firstTry = false): Promise<void> {
+async function recorded(stateDir: string, env: EnvironmentRecord, doing: InfraStatus, onFailure: InfraStatus, work: () => Promise<void>, firstTry = false, startedAt = new Date().toISOString()): Promise<void> {
   const before = await readInfra(stateDir, env.product, env.environment);
-  const { reason: _old, ...kept } = before ?? { resources: [], appliedAt: '' };
-  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env), ...(firstTry ? { firstTry } : {}) };
+  const { reason: _old, refused: _refused, nothingMade: _nothing, ...kept } = before ?? { resources: [], appliedAt: '' };
+  const base: InfraRecord = { ...kept, product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, names: namesOf(env), startedAt, ...(firstTry ? { firstTry } : {}) };
   await writeInfra(stateDir, { ...base, status: doing });
   try { await work(); } catch (e) {
     await writeInfra(stateDir, { ...base, status: onFailure, reason: scrub((e as Error).message).slice(0, 500) });
     throw e;
   }
+}
+
+/** The credential could not be used. The record says so, and that nothing exists when nothing was ever begun. What stands stays recorded. */
+async function recordRefused(stateDir: string, env: EnvironmentRecord, reason: string, startedAt: string): Promise<void> {
+  const before = await readInfra(stateDir, env.product, env.environment);
+  // A record of a removal that did not end is not turned into one of an environment that can be used.
+  if (before?.status === 'destroying' || before?.status === 'destroy-failed') return;
+  await writeInfra(stateDir, {
+    ...(before ?? { product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, resources: [], appliedAt: '' }),
+    status: 'failed', reason: scrub(reason).slice(0, 500), startedAt, refused: true, ...(!before || before.nothingMade ? { nothingMade: true as const } : {}),
+  });
 }
 
 /**
@@ -346,15 +359,17 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
   if (closed) throw new Error(`cannot apply: ${closed}`);
   if (opts.allowDelete && !env.protectData) throw new Error('--allow-delete is only for an environment with data protection; others can be destroyed as they are');
   const deletable = opts.allowDelete === true;
+  const startedAt = new Date().toISOString();
   const finish = async (named: EnvironmentRecord, done: Pick<InfraRecord, 'resources' | 'port' | 'domain'>) => writeInfra(stateDir, {
-    product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
+    product: env.product, environment: env.environment, cloud: env.cloud, stack: env.stack, ...done, appliedAt: new Date().toISOString(), startedAt, status: 'ready', names: namesOf(named), ...(deletable ? { deletable } : {}),
   });
   if (env.cloud === 'local') {
     const named = await withNames(stateDir, env);
     await localAssertOwner(stateDir, env);
-    await recorded(stateDir, named, 'applying', 'failed', async () => finish(named, await localApply(stateDir, named)));
+    await recorded(stateDir, named, 'applying', 'failed', async () => finish(named, await localApply(stateDir, named)), false, startedAt);
   } else {
     const credential = await checkCredential(env, exec);
+    if (credential.status === 'not-reachable') await recordRefused(stateDir, env, credential.detail, startedAt);
     if (credential.status !== 'reachable') throw new Error(`cannot apply: ${credential.detail}`);
     const c = await resolveCredentialAsync(env.cloud, env.credentialRef);
     if (env.cloud === 'aws') {
@@ -388,7 +403,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
         let resources: InfraRecord['resources'] = [];
         try { resources = (JSON.parse(d.stdout) as { StackResources: Array<{ ResourceType: string; LogicalResourceId: string; PhysicalResourceId: string }> }).StackResources.map((x) => ({ kind: x.ResourceType, name: x.LogicalResourceId, id: x.PhysicalResourceId })); } catch { /* the stack exists; its list could not be read */ }
         await finish(named, { resources, ...(https ? { domain: wanted.domain } : {}) });
-      }, making && !before?.appliedAt);
+      }, making && !before?.appliedAt, startedAt);
     } else {
       const gcloud = gcloudCli(env, c, exec);
       const named = await gcpOwned(stateDir, env, gcloud);
@@ -398,7 +413,7 @@ export async function apply(stateDir: string, env: EnvironmentRecord, opts: { al
         const a = await tf(['apply', '-input=false', '-auto-approve', '-no-color', LOCK], terraformTime(time, 0));
         if (a.code !== 0) throw terraformError('apply', a);
         await finish(named, { resources: gcpPlannedResources(named).map((x) => ({ kind: x.kind, name: x.name })) });
-      });
+      }, false, startedAt);
     }
   }
   return (await readInfra(stateDir, env.product, env.environment))!;

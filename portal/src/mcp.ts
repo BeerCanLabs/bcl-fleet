@@ -82,7 +82,7 @@ export async function answerMcp(req: IncomingMessage, token: string, basePath: s
     return result({
       protocolVersion: VERSIONS.includes(String(params.protocolVersion)) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} },
       serverInfo: { name: 'product-portal', version: '1' },
-      instructions: 'You act as the person who let you in. Start with fleet_what_is_left or product_what_is_left: each step says who does it and how. Steps for the person have a link; give it to them. Send toldByPerson only after you showed the person what would be approved and they told you to.',
+      instructions: 'You act as the person who let you in. Start with fleet_what_is_left or product_what_is_left: each step says who does it and how. A step that is working needs nobody: ask again after its waitSeconds. Steps for the person have a link; give it to them. Send toldByPerson only after you showed the person what would be approved and they told you to.',
     });
   }
   if (message.method === 'ping') return result({});

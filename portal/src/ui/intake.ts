@@ -67,6 +67,7 @@ const PAGE_CSS = `
   .step-state{display:inline-block;min-width:64px;margin-right:8px;padding:1px 8px;border-radius:8px;font-size:13px;text-align:center;border:1px solid rgba(56,189,248,.35);color:#b7d0dc}
   [data-state="done"] .step-state{background:#0f3d38;color:#8fe8d8;border-color:transparent}
   [data-state="next"] .step-state{background:#14b8a6;color:#04131c;font-weight:700;border-color:transparent}
+  [data-state="working"] .step-state{background:#1e3a5f;color:#cfe6ff;border-color:transparent}
   [data-state="blocked"] .step-state{background:#4a2a22;color:#ffd9c7;border-color:transparent}
 `;
 
@@ -298,8 +299,9 @@ function stepsPart(p: Product, steps: Step[] | null): string {
   const row = (s: Step): string => {
     const target = s.link ?? (s.id === 'send-prd' ? `${here}#prd` : '');
     const now = s.state === 'next' ? `<br>${escapeHtml(s.click ?? '')}${target ? ` <a href="${escapeHtml(target)}">${s.id === 'send-prd' ? 'Paste it below' : 'Open'}</a>` : ''}` : '';
-    const why = s.state === 'blocked' ? `<br>${escapeHtml(s.why ?? '')}` : '';
-    return `<li data-step="${s.id}" data-state="${s.state}"><span class="step-state">${s.state}</span> <strong>${escapeHtml(s.title)}</strong>${s.state === 'done' ? '' : ` <span class="who">${escapeHtml(whoText(s))}</span>`}${now}${why}</li>`;
+    const wait = s.waitSeconds ?? 0;
+    const why = s.why ? `<br>${escapeHtml(s.why)}${wait ? ` Look again in ${wait < 60 ? `${wait} seconds` : wait < 120 ? 'a minute' : `${Math.round(wait / 60)} minutes`}.` : ''}` : '';
+    return `<li data-step="${s.id}" data-state="${s.state}"><span class="step-state">${s.state}</span> <strong>${escapeHtml(s.title)}</strong>${s.state === 'done' || s.state === 'working' ? '' : ` <span class="who">${escapeHtml(whoText(s))}</span>`}${now}${why}</li>`;
   };
   return `<div class="card" id="steps"><h2>${done === steps.length ? 'Set up' : `What is left: ${done} of ${steps.length} done`}</h2><ul class="products steps">${steps.map(row).join('')}</ul></div>`;
 }

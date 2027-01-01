@@ -656,9 +656,11 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    ignores it. Only the portal's own page may start a setup: the browser's `Origin` must be the portal's public
    origin (or, with no `Origin`, `Sec-Fetch-Site: same-origin`), and the body must be the chat's form post
    (`application/x-www-form-urlencoded`), checked before the body is read. It answers with a page that posts the
-   factory's manifest, unchanged except `redirect_url`, to the factory's `action` on GitHub. The signed state stays
+   factory's manifest, unchanged except for the addresses GitHub returns people to, to the factory's `action` on GitHub. The signed state stays
    in that URL only. `redirect_url` is `<portal public URL>/ui/setup/github-app/callback`, with the base path
-   (for example `https://<factory>/fleet/ui/setup/github-app/callback`).
+   (for example `https://<factory>/fleet/ui/setup/github-app/callback`). `setup_url` is fleet setup (`/ui/setup?apps=1`), where
+   GitHub sends the admin after the app is installed. Flo's app also gets `callback_urls` with
+   `/ui/setup/github-repo/callback`, for the one GitHub sign-in of product teams ([github-repo-setup.md](github-repo-setup.md)).
 3. **Already there.** When the factory answers that the agent already has an app (`github_app_exists`), the
    Portal records the organization for that app (`POST .../github-app/installations` with `{ orgs: [org] }`) and
    sends the admin to the app's install page, where they pick the repos.
@@ -1123,7 +1125,7 @@ Rules:
   private key, a token, a URL with a password), the save is refused, the chat says a secret-shaped value was
   refused, and the value is not repeated, stored or logged. A reference that belongs to the other cloud, or is
   not a recognised reference form, is refused with the accepted forms.
-- If Thanos has already created infrastructure for the product, changing its cloud, account or environment name
+- If Thanos has already created infrastructure for the product, changing its cloud, account, region or environment name
   is refused until that infrastructure is destroyed, as `env set` refuses it.
 - The local cloud fake (`local`) is for testing Thanos himself and is never offered in the chat.
 - When the fleet has not said yes to **Let Thanos create and deploy** (F7), the chat says after the save that Thanos creates
@@ -1137,7 +1139,8 @@ that Thanos has somewhere to create infrastructure.
 The readiness list uses the real checks, never a fixed "Not checked yet":
 
 - **Thanos cloud credentials and environment.** For the fleet's test product (see "The fleet's test product" above),
-  the portal runs the same check as `node thanos/cli.ts readiness --product fleet-test-product`. With no test product
+  the portal runs the same check as `node thanos/cli.ts readiness --product fleet-test-product`, except that it goes by Thanos's
+  reports for a `keymaster:` credential, which only his own runs get ([thanos-environments.md](thanos-environments.md), section 7). With no test product
   the item is **Not configured** and says it has not been created yet. The per-product check below still works for
   any list of products (`thanosAndTessaReadiness`): for every product it is given, the portal runs the
   same check as `node thanos/cli.ts readiness --product <product>`. Each product is listed with its state and

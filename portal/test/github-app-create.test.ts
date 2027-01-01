@@ -164,7 +164,7 @@ const create = (base: string, cookie: string, agent: string, headers: Record<str
   method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ agent }),
 });
 
-test('Create GitHub App: the factory starts it with the fleet org as the admin, and its manifest goes to GitHub with only redirect_url changed', async () => {
+test('Create GitHub App: the factory starts it with the fleet org as the admin, and its manifest goes to GitHub with only the addresses changed that GitHub returns people to', async () => {
   const ff = await fakeFactory();
   const { app, base, origin } = await startPortal(ff.url);
   try {
@@ -186,6 +186,11 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     assert.deepEqual(Object.keys(form.fields), ['manifest'], 'the only form field is the manifest');
     const manifest = JSON.parse(form.fields.manifest!) as Record<string, unknown>;
     assert.equal(manifest.redirect_url, `${base}/ui/setup/github-app/callback`);
+    // After installing the app GitHub sends the person back to fleet setup, and the one sign-in of product teams needs no callback typed by hand.
+    assert.equal(manifest.setup_url, `${base}/ui/setup?apps=1`);
+    assert.deepEqual(manifest.callback_urls, [`${base}/ui/setup/github-repo/callback`]);
+    const cody = JSON.parse(formOf(await (await create(base, cookie, 'cody')).text()).fields.manifest!) as Record<string, unknown>;
+    assert.deepEqual([cody.setup_url, 'callback_urls' in cody], [`${base}/ui/setup?apps=1`, false], 'people sign in through Flo\'s app only');
     assert.deepEqual(manifest.default_permissions, MANIFEST_PERMS.flow, 'the factory\'s minimum permissions are passed through unchanged');
     assert.deepEqual(manifest.default_events, ['pull_request', 'issue_comment']);
     assert.deepEqual(manifest.hook_attributes, { url: `${ff.url}/api/v1/hooks/acme-flow`, active: true });

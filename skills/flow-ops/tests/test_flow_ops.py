@@ -206,6 +206,16 @@ class RecordTest(unittest.TestCase):
             self.assertEqual((got["posted"], got["failed_attempts"]), (posted, count), got)
             self.assertEqual(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["stopped"], not posted)
 
+    def test_a_pull_request_of_flo_that_only_names_the_story_does_not_refuse_her_record_of_a_go(self):
+        flo = {"login": "other-flo[bot]", "type": "Bot"}
+        go = fleet_markers.format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": 1, "go": "2026-01-01T00:04:30Z"})
+        for said, posted, count in ((f"The map of #{STORY}", True, 1), (f"Closes #{STORY}", False, 5)):
+            live = story(*map(failed, range(4)), (BOT, fleet_attempts.qa_comment(result(), True)), (flo, go))
+            live.answers[f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"].append({"event": "cross-referenced", "actor": flo, "source": {"issue": {"number": 6, "pull_request": {}, "user": flo, "body": said, "repository": {"full_name": REPO}}}})
+            live.answers.update({f"/repos/{REPO}/pulls/6": {"state": "closed", "body": said, "user": flo}, f"/repos/{REPO}/pulls/6/reviews{PAGE}": [], f"/repos/{REPO}/issues/6/comments{PAGE}": []})
+            got = call(live, "flow_ops_record_qa", result=result())
+            self.assertEqual((got["posted"], got["failed_attempts"]), (posted, count), got)
+
     def test_whose_label_it_is_decides_and_not_which_pull_request(self):
         issue, timeline = f"/repos/{REPO}/issues/{STORY}", f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"
         for who, off in ((BOT, True), (DEV, False)):

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fleetSteps, productSteps, settingsBody, type FleetFacts, type ProductFacts, type Step } from '../src/setup/steps.ts';
 import { CALLS } from '../src/calls.ts';
+import { productPage } from '../src/ui/intake.ts';
 import { fieldsOf } from '../src/openapi.ts';
 import type { FleetAppRow } from '../src/setup/factory-readiness.ts';
 import type { AgentApproval, ApprovalList } from '../../installer/src/approvals.ts';
@@ -16,9 +17,10 @@ const approval = (more: Partial<SetupApprovalView> = {}): SetupApprovalView => (
 const list = (more: Partial<ApprovalList> = {}): ApprovalList => ({ id: 'abc123', factory: 'https://f.example', company: 'acme', fleetVersion: '1.0.0', catalog: [], agents: [], waits: [], ...more });
 const cody: AgentApproval = { agent: 'acme-cody', name: 'Cody', skills: [], permissions: [{ system: 'github', method: 'GET', path: '/a', hold: false }], portal: [], systems: ['github'], helpers: [], wakes: [] };
 const READY = [{ id: 'agents', label: '', state: 'ready' as const, detail: '' }, { id: 'thanos', label: '', state: 'ready' as const, detail: '' }];
+const ENV = { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'keymaster:thanos/aws' };
 const all: FleetFacts = {
   base: 'https://f.example/fleet', agents: 'there', toApprove: { list: list() }, org: 'acme', apps: rows('installed'), canCreateApps: true, readiness: READY,
-  settings: { company_name: 'Acme', cloud: { target: 'aws' } }, missing: [], testProduct: { environment: true }, prefill: null, approval: approval(),
+  settings: { company_name: 'Acme', cloud: { target: 'aws' } }, missing: [], testProduct: { environment: ENV }, prefill: null, approval: approval(),
 };
 const agentsItem = (more: object) => [{ id: 'agents', label: '', state: 'not-ready' as const, detail: 'Flo: no model.', ...more }, READY[1]!];
 const states = (steps: Step[]) => Object.fromEntries(steps.map((s) => [s.id, s.state]));
@@ -27,7 +29,8 @@ function check(steps: Step[]): Step[] {
   assert.ok(steps.filter((s) => s.state === 'next').length <= 1, 'one step is next');
   for (const s of steps) {
     assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
-    assert.equal(Boolean(s.why), s.state === 'blocked', `${s.id} says why when it is blocked, and only then`);
+    assert.equal(Boolean(s.why), s.state === 'blocked' || s.state === 'working', `${s.id} says why when it is blocked or working, and only then`);
+    assert.equal(Number(s.waitSeconds) > 0, s.state === 'working', `${s.id} says how long to wait when something is working, and only then`);
     assert.ok(!('after' in s));
     // An approval by an AI always carries the word that the person told it to.
     if (s.call && s.ai === 'when told') assert.ok('toldByPerson' in s.call.body, s.id);
@@ -79,6 +82,8 @@ test('budget before models, an unapproved action, and an agent that cannot run',
   const budget = at(fleet({ readiness: agentsItem({ needs: ['budget', 'model'] }) }), 'choose-models');
   assert.deepEqual([budget.state, budget.call!.path], ['next', '/portal-api/fleet-budget']);
   assert.equal(at(fleet({ readiness: agentsItem({ needs: ['model'] }) }), 'choose-models').call!.path, '/portal-api/fleet-models');
+  const none = at(fleet({ readiness: agentsItem({ needs: ['model'] }), noModels: 'The factory offers no model yet.' }), 'choose-models');
+  assert.deepEqual([none.state, none.why], ['blocked', 'The factory offers no model yet.']);
   const actions = at(fleet({ readiness: agentsItem({ actions: true }), toApprove: { list: list({ agents: [cody], waits: [{ kind: 'upgrade', text: 'the factory does not have x 1.0.0 yet' }] }) } }), 'install-fleet');
   assert.deepEqual([actions.state, actions.ai, actions.link], ['next', 'when told', 'https://f.example/fleet/ui/setup/approvals']);
   assert.deepEqual(actions.call, { method: 'POST', path: '/portal-api/fleet-approvals', body: { list: 'abc123', toldByPerson: '<what the person told you to approve, in their words>' } });
@@ -99,9 +104,50 @@ test('the cloud account: the test product, its environment, then whether Thanos 
   const thanos = (state: 'not-configured' | 'not-reachable' | 'not-checked') => [READY[0]!, { id: 'thanos', label: '', state, detail: 'Role not found.' }];
   const cloud = (f: Partial<FleetFacts>) => at(fleet(f), 'connect-cloud');
   assert.deepEqual([cloud({ testProduct: null, readiness: thanos('not-configured') }).call!.path, cloud({ testProduct: null, readiness: thanos('not-configured') }).state], ['/portal-api/fleet-test-product', 'next']);
-  const record = cloud({ testProduct: { environment: false }, readiness: thanos('not-configured'), prefill: { cloud: 'gcp', region: 'europe-west1', environment: 'test' } });
+  const record = cloud({ testProduct: { environment: null }, readiness: thanos('not-configured'), prefill: { cloud: 'gcp', region: 'europe-west1', environment: 'test' } });
   assert.deepEqual([record.call!.method, record.call!.path, record.call!.body.cloud, record.call!.body.region], ['PUT', '/portal-api/thanos-environments/fleet-test-product', 'gcp', 'europe-west1']);
+  assert.ok(!('allowedFrom' in record.call!.body), 'only an app on AWS needs it');
   assert.deepEqual([cloud({ readiness: thanos('not-reachable') }).state, cloud({ readiness: thanos('not-checked') }).state], ['blocked', 'blocked']);
+  // Both calls are a fleet admin's (access-policy.ts and the address itself).
+  for (const f of [{ testProduct: null }, { testProduct: { environment: null } }, {}]) assert.equal(cloud({ ...f, readiness: thanos('not-configured') }).who, 'fleet admin');
+});
+
+test('the cloud account: what the record misses is named by its field, with what is recorded already, before anything else', () => {
+  const thanos = [READY[0]!, { id: 'thanos', label: '', state: 'not-configured' as const, detail: '' }];
+  const needs = at(fleet({ readiness: thanos, testProduct: { environment: ENV, needs: { text: 'Send them as allowedFrom.', fields: { allowedFrom: ['<an address>'] } }, off: 'not answered' } }), 'connect-cloud');
+  assert.deepEqual([needs.state, needs.click, needs.call!.method], ['next', 'Send them as allowedFrom.', 'PUT']);
+  assert.match(needs.title, /allowedFrom is missing/);
+  const { toldByPerson: _, ...body } = needs.call!.body;
+  assert.deepEqual(body, { ...ENV, allowedFrom: ['<an address>'] });
+  // Then whether Thanos may create at all: open while nobody answered, and somebody's no is not asked again.
+  const off = (deploys: string) => at(fleet({ readiness: thanos, settings: { company_name: 'Acme', thanos: { deploys } }, testProduct: { environment: ENV, off: 'he is not allowed to.' } }), 'connect-cloud');
+  assert.deepEqual([off('').state, off('').call!.path, (off('').call!.body.thanos as { deploys: string }).deploys.slice(0, 11), off('').call!.body.company_name], ['next', '/portal-api/fleet-settings', '<yes or no:', 'Acme']);
+  assert.deepEqual([off('no').state, off('no').why], ['blocked', 'Thanos may not create anything for the test product: he is not allowed to.']);
+  assert.deepEqual([off('no').call!.method, off('no').call!.path, off('yes').call!.path], ['PUT', '/portal-api/fleet-settings', '/portal-api/thanos-environments/fleet-test-product']);
+});
+
+test('the cloud account: a credential only Thanos\'s own runs get is judged by what he reports', () => {
+  const at2 = (cloudReport: 'none' | 'working' | 'failed') => at(fleet({ readiness: [READY[0]!, { id: 'thanos', label: '', state: 'not-checked', detail: 'As he reports.', cloudReport }] }), 'connect-cloud');
+  assert.deepEqual([at2('none').state, at2('none').why], ['blocked', 'As he reports.']);
+  assert.deepEqual([at2('failed').state, at2('failed').why], ['blocked', 'As he reports.']);
+  assert.deepEqual([at2('working').state, at2('working').why, at2('working').waitSeconds], ['working', 'As he reports.', 120]);
+});
+
+test('the GitHub sign-in of product teams: last, left out where the factory has none, a call first and then a person', () => {
+  const sign = (more: object, f: Partial<FleetFacts> = {}) => fleet({ readiness: [...READY, { id: 'github-sign-in', label: '', state: 'not-ready', detail: 'Not ready.', ...more }], ...f });
+  assert.equal(fleet().some((s) => s.id === 'github-sign-in'), false);
+  const allow = sign({ canAllow: true, steps: [{ text: 'Allow it.' }, { text: 'Then the secret.', links: [{ label: 'x', url: 'https://github.com/x' }] }] });
+  assert.equal(allow.at(-1)!.id, 'github-sign-in');
+  assert.deepEqual([allow.at(-1)!.state, allow.at(-1)!.who, allow.at(-1)!.ai, allow.at(-1)!.call], ['next', 'fleet admin', 'when told', { method: 'POST', path: '/portal-api/github-sign-in', body: { toldByPerson: '<what the person told you to approve, in their words>' } }]);
+  const secret = sign({ steps: [{ text: 'Generate a client secret.', links: [{ label: 'Open the app', url: 'https://github.com/x' }, { label: 'Open Systems', url: 'https://f.example/?view=systems' }] }] }).at(-1)!;
+  assert.deepEqual([secret.state, secret.who, secret.ai, secret.call, secret.link, secret.click], ['next', 'fleet admin', 'person only', undefined, 'https://github.com/x', 'Generate a client secret.\nYou have to be an owner of acme on GitHub for the secret, and a factory admin for "Set client".\nOpen Systems: https://f.example/?view=systems']);
+  const permission = sign({ steps: [], permissions: [{ text: 'Add two permissions.', links: [{ label: 'x', url: 'https://github.com/p' }] }] }).at(-1)!;
+  assert.deepEqual([permission.who, permission.link, permission.click], ['GitHub owner', 'https://github.com/p', 'Add two permissions.']);
+  assert.deepEqual([sign({ state: 'not-checked' }).at(-1)!.state, sign({ state: 'not-checked' }).at(-1)!.why, sign({ state: 'ready' }).at(-1)!.state], ['blocked', 'Not ready.', 'done']);
+  // It waits for the apps, and hides no other open step.
+  const early = sign({ canAllow: true }, { apps: rows('installed', { rev: { state: 'not-installed' } }) });
+  assert.deepEqual([at(early, 'install-github-apps').state, early.at(-1)!.state], ['next', 'later']);
+  assert.equal(at(sign({ canAllow: true }, { approval: approval({ state: 'none' }) }), 'approve-setup').state, 'next');
 });
 
 test('approval: not given, paused, a product without a team, an old factory', () => {
@@ -134,7 +180,7 @@ test('a product: connected, then PRD, map and go, one after the other', () => {
   const prd = at(product(), 'send-prd');
   assert.deepEqual([prd.ai, prd.call!.path], ['may', '/portal-api/products/widget-shop/prd']);
   const drawing = product({ idea: { state: 'working' } });
-  assert.deepEqual([at(drawing, 'send-prd').state, at(drawing, 'approve-map').state, at(drawing, 'approve-map').why], ['done', 'blocked', 'Archie is drawing the map. Ask again in a few minutes.']);
+  assert.deepEqual([at(drawing, 'send-prd').state, at(drawing, 'approve-map').state, at(drawing, 'approve-map').why], ['done', 'working', 'Archie is drawing the map. That takes some minutes.']);
   const failed = at(product({ idea: { state: 'failed', detail: 'Archie stopped.' } }), 'send-prd');
   assert.deepEqual([failed.state, failed.title], ['next', 'Send the PRD again: Archie stopped.']);
   const drawn = at(product({ idea: { state: 'drawn' }, maps: [map()] }), 'approve-map');
@@ -185,7 +231,19 @@ test('a product whose repo is not connected cannot be told to go, whatever is ap
   // Without the one sign-in, Flo asks for a code.
   assert.equal(at(steps, 'connect-github').link, 'https://f.example/fleet/ui/setup/product?repo=widget-shop');
   const busy = product({ product: waits, github: { ...github, working: { unanswered: true, msLeft: 1 } } });
-  assert.equal(at(busy, 'connect-github').state, 'blocked');
+  assert.equal(at(busy, 'connect-github').state, 'working');
+  assert.equal(at(product({ product: waits, github: { ...github, floWorking: true } }), 'connect-github').state, 'working');
+  const missing = [{ repo: 'acme/shop', registered: true, agents: agents.map((a) => (a.name === 'Cody' ? { ...a, state: 'missing' as const } : a)) }];
+  assert.equal(at(product({ github: { ...shop.github, repos: missing, floWorking: true } }), 'add-agents').state, 'working');
   const taken = product({ product: waits, github: { ...github, repos: [], problem: 'acme/shop belongs to another product.' } });
   assert.match(at(taken, 'connect-github').why!, /belongs to another product/);
+});
+
+test('the product\'s page shows that something is working, how long to wait, and asks nobody to do anything', () => {
+  const steps = product({ idea: { state: 'working' } });
+  const page = productPage({ company: 'Acme', principal: 'user:ana', isAdmin: false, product: { productId: 'widget-shop', name: 'Widget Shop', repos: ['acme/shop'], team: [], techLead: 'user:ana', pm: 'user:ana', createdAt: '2027-01-01T00:00:00Z' }, steps });
+  const row = /<li data-step="approve-map"[\s\S]*?<\/li>/.exec(page)![0];
+  assert.match(row, /data-state="working"/);
+  assert.match(row, /Archie is drawing the map\. That takes some minutes\. Look again in a minute\./);
+  assert.doesNotMatch(row, /class="who"/);
 });

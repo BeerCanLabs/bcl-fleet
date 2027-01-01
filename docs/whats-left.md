@@ -11,17 +11,19 @@ Both answer `{"steps": [...]}`, in the order to do them:
 
 ```
 { "id": "connect-github", "title": "Connect GitHub",
-  "state": "done | next | later | blocked",
-  "who": "product team | repo admin | fleet admin | GitHub owner | cloud admin",
+  "state": "done | next | later | working | blocked",
+  "who": "product team | repo admin | fleet admin | GitHub owner",
   "call": { "method": "POST", "path": "/api/...", "body": {} },
   "link": "https://...", "click": "what to click there",
   "ai": "may | when told | person only",
-  "why": "only when blocked: what has to change, and who changes it" }
+  "why": "only when blocked: what has to change, and who changes it; or when working: what is going on",
+  "waitSeconds": 60 }
 ```
 
-- **state.** One step is `next`. A step is `later` when an earlier one that it needs is open. It is `blocked` when something
+- **state.** One step is `next`. A step is `later` when an earlier one that it needs is open. It is `working` while Flo, Archie,
+  Thanos or the portal is at it: nobody has to do anything, and `waitSeconds` says when to ask again. It is `blocked` when something
   outside the list has to change first, or when the portal can't see how it is; `why` says which. The portal never guesses:
-  what it can't see is neither done nor missing. A blocked step does not hold up a later one that does not need it.
+  what it can't see is neither done nor missing. A blocked or working step does not hold up a later one that does not need it.
 - **call.** `path` is below the portal's address, so with the portal at `https://factory.example/fleet` the path `/api/x` is
   `https://factory.example/fleet/api/x`. A value such as `<GitHub organization>` is for the caller to fill in. An AI that sends one back as it is gets
   400 `placeholder_left`, and nothing is changed.
@@ -34,13 +36,32 @@ Both answer `{"steps": [...]}`, in the order to do them:
 | `install-fleet` | The factory lists all six agents, what they may do is approved, and they can run. |
 | `create-github-apps` | Each agent has its GitHub App. A person clicks. |
 | `install-github-apps` | Each app is installed on the organization with the permissions it needs. A GitHub owner clicks. |
-| `choose-models` | The fleet has a budget and each agent has a model. The call is for the budget first, when an agent waits for one. |
-| `connect-cloud` | Thanos can use the cloud account, tried with the fleet's test product. |
+| `choose-models` | The fleet has a budget and each agent has a model. The call is for the budget first, when an agent waits for one. `blocked` while the factory offers no model to choose. |
+| `connect-cloud` | Thanos can use the cloud account of the fleet's test product. See below. |
 | `choose-defaults` | The fleet configuration misses nothing: company, GitHub organization, cloud and region. |
 | `approve-setup` | A fleet admin approved once that each product gets its own team ([factory-teams.md](factory-teams.md)), and it is not paused. |
+| `github-sign-in` | The factory lets product teams set up repos with one GitHub sign-in ([github-repo-setup.md](github-repo-setup.md), "Once for the factory"). First the call, then a person at GitHub. The fleet works without it, so it is last and holds up nothing. Left out where the factory does not offer it. |
 
 The GitHub organization is one of the defaults, and the apps are created on it. So on a new fleet `choose-defaults` can be
 next before `create-github-apps`.
+
+### Connect the cloud account
+
+`connect-cloud` names one thing at a time: the fleet's test product, its environment (account, region, and where the credential is
+kept), what that record still misses, by the field of the call (`allowedFrom`, or `domain` and `hostedZone`), and whether Thanos may
+create and deploy. All of them are a fleet admin's calls; whoever runs the cloud account knows the account and the credential.
+
+Then the credential counts:
+
+- **`keymaster:` reference.** The factory gives it only to Thanos's own runs, so the portal can't try it, and says so. The step is
+  done when Thanos has reported that he created the infrastructure of that environment. It is `working` while he reports that he is
+  at it. It is `blocked` when that failed, with his reason, and when no run has reported yet: then a fleet admin asks Thanos on
+  the factory to create the environment, which costs money in the cloud account. A deploy doesn't count, because the product's
+  CI/CD job makes those with an identity of its own. After another account or credential is recorded, only a try that began later counts.
+  When he could not use the credential and nothing was ever created, send the corrected account, region or credential with the
+  same call. When some of it may exist, only the credential can change; for anything else Thanos destroys it first. A try that has not
+  ended after two hours counts as interrupted: ask him to create the environment again.
+- **Any other reference.** The portal asks the cloud itself.
 
 ### Approve what the agents may do
 
@@ -80,7 +101,7 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 | `connect-github` | Each repo is connected to the product. |
 | `add-agents` | All six agents are on each repo. It names each repo where one is missing. |
 | `send-prd` | A PRD or a chat reached Archie, or a map is there. |
-| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is blocked, with "Ask again in a few minutes". |
+| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |
 
 For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds

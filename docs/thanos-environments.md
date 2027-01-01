@@ -35,7 +35,7 @@ Rules:
 - The reference must belong to the cloud: AWS takes `keymaster:`, `aws-profile:`, `env:` or `aws-default`; GCP
   takes `keymaster:`, `gcp-account:`, `env:` or `gcp-default`. A reference for the other cloud is refused when the
   environment is recorded.
-- A `keymaster:` reference is resolved at run time from where the factory harness delivers it (see "Credentials held in Keymaster" below). When it was not delivered, cannot be used, or the cloud refuses it, readiness reports it as **Not reachable** with the reason, never **Not checked**.
+- A `keymaster:` reference is resolved at run time from where the factory harness delivers it (see "Credentials held in Keymaster" below). When it was not delivered, cannot be used, or the cloud refuses it, `thanos readiness` reports it as **Not reachable** with the reason, never **Not checked**. The Product Portal never gets it, so it tries nothing with it and goes by what Thanos reports (section 7).
 - When Thanos runs a cloud CLI, he resolves the reference into the child process environment only. He never
   prints it, and cloud CLI output is scrubbed of secret-shaped values before it is shown or recorded.
 - The recommended credential for a real cloud is a **role Thanos assumes** (an AWS IAM role, a GCP service
@@ -116,7 +116,7 @@ command line, and the `product` and `environment` stored in a record or in a fil
 slugs. A record changed on disk to contain a path (for example `../`) is refused, so no command can read, write
 or delete outside the state directory.
 
-Once infrastructure exists for a product, `env set` refuses to move that product to another cloud, account or
+Once infrastructure exists for a product, `env set` refuses to move that product to another cloud, account, region or
 environment name until the existing infrastructure is destroyed. Otherwise the old infrastructure, and on the
 local fake its running site, would be left behind with nothing recording it.
 
@@ -274,7 +274,9 @@ Commands (`node thanos/cli.ts ...`):
 - `apply`: creates or updates the infrastructure. The infrastructure record
   (`environments/<product>/infra/<environment>.json`) is written **before** anything is created, with `status`
   `applying`, then `ready`. After a failure it stays, as `failed` with the `reason`, so something half created is never
-  forgotten, and `env set` still refuses to move the product. Run `apply` again to continue. An AWS stack left in
+  forgotten, and `env set` still refuses to move the product. Run `apply` again to continue. `startedAt` says when the last try began.
+  When the credential is not delivered, the cloud refuses it, or it is for another account, nothing is begun: the record then says `failed` with the
+  reason and `refused`, and also `nothingMade` when nothing was ever begun before. Only then may the product move without a `destroy`. An AWS stack left in
   `ROLLBACK_COMPLETE` by a failed first create, which AWS cannot update, is deleted and created again.
 - `destroy`: removes the product environment's infrastructure and **waits until it is gone** (a database takes several
   minutes). On AWS it empties the state bucket first, because CloudFormation does not delete a bucket with files in it.
@@ -805,7 +807,11 @@ The portal readiness list (guided setup) shows these two items from the real che
   fleet admin from the saved new-product guidelines; docs/guided-setup.md, "The fleet's test product"), the same
   check as `thanos readiness --product fleet-test-product`, named as the fleet's test product. The item is
   **Not configured** while the test product has not been created or has no environment recorded; otherwise
-  Thanos's own state for it (**Ready**, **Not reachable** or **Not checked**).
+  Thanos's own state for it (**Ready**, **Not reachable** or **Not checked**). A `keymaster:` credential is delivered only to
+  Thanos's own runs, so the portal does not try it. The item is then **Ready** when Thanos reported that he created the
+  infrastructure after this account and credential were recorded, **Not reachable** when he reported that he could not, with
+  his reason, and **Not checked** while he is at it or has reported nothing, with what has to happen
+  ([whats-left.md](whats-left.md), "Connect the cloud account").
 - **Tessa Playwright and test infrastructure:** Tessa's recorded setup state (`tessa/setup.json`), **Ready**,
   **Not set up**, or **Not checked** when the state cannot be read, plus whether a test environment deployed by
   Thanos is recorded for the fleet's test product.
