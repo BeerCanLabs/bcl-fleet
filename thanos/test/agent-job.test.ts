@@ -70,6 +70,7 @@ test('the result holds what the command said and the records as it left them, al
   await collect(f);
   const r = result(f.out);
   assert.deepEqual(r.before, { infrastructure: null, deployment: null, cicdJob: null }, 'what it started from');
+  assert.deepEqual([r.account, r.region], [environment.account, environment.region], 'where it worked');
   assert.deepEqual([r.ok, r.output, r.records.infrastructure.status, r.records.deployment], [true, { done: true }, 'ready', null]);
 
   const g = folder();

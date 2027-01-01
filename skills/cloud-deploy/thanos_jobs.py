@@ -6,7 +6,7 @@ import os
 import re
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 
 import fleet_portal
 from fleet_jobs import REPO, JobError, _ci, _object, default_branch, handler, mine, portal, product_of, read_product, result, shown, start
@@ -32,13 +32,37 @@ def _kept(product: str, name: object) -> dict:
             "previewSettings": all_of.get("previewSettings") or None, "previews": {n: {"infrastructure": of("infrastructure").get(n), "deployment": of("deployments").get(n)} for n in names}}
 
 
+#: What the portal keeps from the start of a first creation until the job's own record is there. The fleet's cloud can change meanwhile, and
+#: without a record the product would follow it, away from what the job is making. Only the portal has it: no job is given one.
+PINNED = "Its creation was started, and the job has not said yet what it made."
+
+
+def _pinned(infra: object) -> bool:
+    return isinstance(infra, dict) and infra.get("status") == "applying" and infra.get("reason") == PINNED
+
+
+def _keep_infra(product: str, name: object, record: dict | None) -> None:
+    at = f"/api/agent/products/{urllib.parse.quote(product, safe='')}/infrastructure/{urllib.parse.quote(str(name), safe='')}"
+    portal("PUT", fleet_portal.call("PUT", at, record)) if record else portal("DELETE", fleet_portal.call("DELETE", at))
+
+
 def _start(arguments: dict) -> dict:
     product, action = product_of(arguments), arguments.get("action")
     if action not in ACTIONS:
         raise JobError("input_invalid", f"action is one of {', '.join(ACTIONS)}")
     now = read_product(product)
     repo, earlier = now["repository"], _settle(product, now)
-    kept = _kept(product, now["environment"].get("environment"))
+    name = now["environment"].get("environment")
+    kept = _kept(product, name)
+    had_pin = _pinned(kept["infrastructure"])
+    if had_pin:
+        kept["infrastructure"] = None
+    pin = action == "apply" and not had_pin and not kept["deployment"] and (not kept["infrastructure"] or bool(kept["infrastructure"].get("nothingMade")))
+    if pin:
+        at = now["environment"]
+        _keep_infra(product, name, {"product": product, "environment": name, "cloud": at.get("cloud"), "stack": at.get("stack") or "database-website", "resources": [], "appliedAt": "",
+                                    "status": "applying", "reason": PINNED, "startedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        now = read_product(product)  # from here on it stays what it is
     records = {"environment": now["environment"], "switch": {"thanos": now.get("thanos"), "deploy": now.get("deploy")}}
     previews = kept.pop("previews")
     records.update({key: value for key, value in kept.items() if value})
@@ -51,10 +75,25 @@ def _start(arguments: dict) -> dict:
     request.update({to: arguments[given] for given, to in FIELDS.items() if arguments.get(given) not in (None, False)})
     if action == "cicd-create" and not kept["cicdJob"] and not arguments.get("branch"):
         request["branch"] = default_branch(repo)
-    if action == "cicd-create" and not kept["cicdJob"] and not arguments.get("wake") and isinstance(now.get("wake"), dict):
-        # The hook the fleet's first job has. It names a secret, and holds none.
-        request["wake"] = now["wake"]
-    return {**start(repo, WORKFLOW, request), **({"earlier_job": earlier} if earlier else {})}
+    try:
+        started = start(repo, WORKFLOW, request)
+    except JobError as err:
+        if pin and err.error != "start_unknown":
+            _keep_infra(product, name, kept["infrastructure"])
+        raise
+    return {**started, **({"earlier_job": earlier} if earlier else {})}
+
+
+def _unpin(product: str, now: dict, run_id: object, left: dict) -> None:
+    """The job ended and recorded no infrastructure, so it began nothing and the product is free again. Not when it was stopped halfway, or
+    when what is there is still changing: then something may exist. An older job than the last one says nothing about this."""
+    name = now["environment"].get("environment")
+    records, before = (left.get(k) if isinstance(left.get(k), dict) else {} for k in ("records", "before"))
+    began = not left.get("refused") and (left.get("action") != "apply" or left.get("exitCode") is None or records.get("infrastructure") not in (None, before.get("infrastructure")))
+    if began or _CHANGING.search(str(left.get("reason") or "")) or not _pinned(_kept(product, name)["infrastructure"]):
+        return
+    if next(iter(mine(now["repository"], WORKFLOW)), {}).get("id") == run_id:
+        _keep_infra(product, name, before.get("infrastructure"))
 
 
 def _settle(product: str, now: dict) -> dict | None:
@@ -89,17 +128,20 @@ def _finished(product: str, now: dict, run_id: object, wait: object) -> dict:
         return {"finished": False, "url": got["url"]}
     left = got["left"]
     if left.get("refused"):
+        _unpin(product, now, run_id, left)
         return {"finished": True, "succeeded": False, "reason": left.get("reason"), "url": got["url"]}
     name = now["environment"].get("environment")
     if left.get("product") != product or left.get("environment") != name:
         raise JobError("other_run", f"This result is about {left.get('product')}/{left.get('environment')}, not {product}/{name}.")
-    if left.get("account") != now["environment"].get("account"):
+    # Jobs of the version before do not say the region.
+    if left.get("account") != now["environment"].get("account") or left.get("region") not in (None, now["environment"].get("region")):
         # Whoever starts the job names the account, and could name one of their own.
-        raise JobError("other_run", f"This job worked in another cloud account than the one recorded for {product} now. Its result is not used.")
+        raise JobError("other_run", f"This job worked in another cloud account or region than the one recorded for {product} now. Its result is not used.")
     out = {"finished": True, "succeeded": left["ok"], "action": left.get("action"), "output": shown(left.get("output")), "url": got["url"]}
     if left.get("reason"):
         out["reason"] = shown(left["reason"])
     out["recorded"], older = _record(product, name, left)
+    _unpin(product, now, run_id, left)
     if older:
         out["note"] = f"Not written to the portal, because it has changed since the job started: {', '.join(older)}."
     return out
@@ -125,6 +167,22 @@ def _record(product: str, name: str, left: dict) -> tuple[list[str], list[str]]:
     return done, older
 
 
+#: As the CI/CD job's record says that a part of it failed.
+_NOT_DONE = re.compile(r"\bnot (granted|created|updated)\b")
+
+
+def _not_done(job: dict) -> list[str]:
+    return [n for n in job.get("notes") or [] if isinstance(n, str) and _NOT_DONE.search(n)]
+
+
+def _first_made(new: dict, have: object) -> dict:
+    """The job is renewed in place, and its command then gives the time of now. The time it has started at merges from stays, or what it has
+    built already would look older than it. A job that was only made in part may have missed some, so that one counts from now."""
+    if not isinstance(have, dict) or not have.get("createdAt") or _not_done(have) or any(have.get(k) != new.get(k) for k in ("environment", "cloud", "job", "repo", "branch", "serviceIdentity")):
+        return new
+    return {**new, "createdAt": have["createdAt"]}
+
+
 def _writer(product: str, done: list[str], older: list[str], refused: list[str]):
     where = urllib.parse.quote(product, safe="")
 
@@ -135,10 +193,12 @@ def _writer(product: str, done: list[str], older: list[str], refused: list[str])
             removed = new is None and key == "infrastructure" and gone and (have or had)
             if new is None and not removed:
                 continue
+            if key == "cicdJob" and new:
+                new = _first_made(new, have)
             what = ("cicd job" if key == "cicdJob" else key) + of
             if have == new:
                 done.append(("infrastructure is gone" if not of else f"{of[4:]} is gone") if removed else f"{what} already")
-            elif have != had:
+            elif have != had and not (key == "infrastructure" and _pinned(have) and (not had or had.get("nothingMade"))):
                 older.append(what)
             else:
                 try:
@@ -208,7 +268,7 @@ def _why(out: dict) -> object:
         return out.get("reason")
     notes = made["job"].get("notes") if isinstance(made.get("job"), dict) else None
     # When a part of it failed, detail tells what did work.
-    return "; ".join(n for n in notes or [] if isinstance(n, str) and re.search(r"\bnot (granted|created|updated)\b", n)) or made.get("detail") or out.get("reason")
+    return "; ".join(_not_done({"notes": notes})) or made.get("detail") or out.get("reason")
 
 
 def _fix_checks(arguments: dict) -> dict:
@@ -253,7 +313,11 @@ _ACCESS = re.compile(r"permission|denied|forbidden|unauthor|credential|quota|bil
 FIRST_SECONDS = 35 * 60
 #: Each step is tried this often in a call, and again only for a cause that passes.
 TRIES = 2
-_AGAIN = re.compile(r"\b(run|start) (\w+ )?again\b|still (changing|working)|time limit|timed? ?out|\block|overlap|conflict|concurrent|temporar|unavailable|too many requests|\b(429|50[0234])\b", re.I)
+#: The cloud still works on what an earlier job began. Nothing failed, so this is waited for and not counted.
+_CHANGING = re.compile(r"\bstill (changing|working)\b", re.I)
+#: A job that GitHub dropped left no result. It is started again this often in a call.
+DROPPED_TRIES = 3
+_AGAIN = re.compile(r"\b(run|start) (\w+ )?again\b|time limit|timed? ?out|\block|overlap|conflict|concurrent|temporar|unavailable|too many requests|\b(429|50[0234])\b", re.I)
 #: What Google Cloud says while an account that was just made is not known everywhere, or while two products change the project's
 #: permissions at once. It takes a minute or two, so this is tried more often.
 _SETTLES = re.compile(r"service account \S+ does not exist|policy modification failed", re.I)
@@ -273,8 +337,7 @@ def _lacks(product: str, name: object, kept: dict, planned: bool) -> str | None:
         raise JobError("environment_removed", f"The environment of {product} was removed, or is being removed, so nothing was created. A fleet admin asks Thanos to create it again, or the product owner turns deploys off in the product's settings.")
     if not infra or infra.get("nothingMade") or (status not in ("", "ready") and not infra.get("appliedAt")):
         return "apply" if planned else "plan"
-    notes = (job or {}).get("notes") or []
-    broken = not kept["deployment"] and any(isinstance(n, str) and re.search(r"\bnot (granted|created|updated)\b", n) for n in notes)
+    broken = not kept["deployment"] and bool(_not_done(job or {}))
     return "cicd-create" if not job or job.get("environment", name) != name or broken else None
 
 
@@ -337,6 +400,11 @@ def _ready(product: str, until: float) -> bool:
                 continue
             why = _plan_problem(out) if step == "plan" else "" if out["succeeded"] else str(_why(out) or out.get("reason") or "no reason was given")
             planned = step == "plan" and not why
+            if why and _CHANGING.search(why):
+                tried[step] -= 1
+                tried["plan"] = 0  # it is planned again, as what is there has changed by then
+                time.sleep(SETTLE_PAUSE)
+                continue
             settles = step == "cicd-create" and bool(_SETTLES.search(why))
             if why and (tried[step] >= (SETTLE_TRIES if settles else TRIES) or not (settles or _AGAIN.search(why))):
                 raise _not_created(product, why)
@@ -359,7 +427,7 @@ def _when(text: object) -> float:
 
 def _build_merged(product: str, repo: str, commit: str, job: dict | None) -> dict | None:
     """A CI/CD job starts at a push. What was merged before the job was there is built once, as the branch is now: that holds the commit.
-    Returns what to tell Flo when that is not possible."""
+    Returns what to tell Flo when that is not possible, unless it turns out to be deployed already."""
     if not job or not _when(job.get("createdAt")):
         return None
     branch = str(job.get("branch") or default_branch(repo))
@@ -378,6 +446,24 @@ def _build_merged(product: str, repo: str, commit: str, job: dict | None) -> dic
             # The jobs on GitHub are of a version that cannot build it. The next merge holds this commit and starts the job.
             return {"outcome": "cody", "needs": "Nothing is wrong with the code. The product's CI/CD job was made after this merge and starts at the next one: merge a small change, such as a line in the README, and it deploys both."}
         raise _not_created(product, f"its first build did not start: {out.get('reason')}")
+    return None
+
+
+def _build_broke(repo: str, commit: str, job: dict | None) -> dict | None:
+    """What to tell Flo when the CI/CD job's build of this commit failed, as its check on GitHub says. A failed deploy is in the portal's
+    record, with its cause; a build that never got that far leaves only this."""
+    names = [str(n) for n in ((job or {}).get("job"), (job or {}).get("buildJob")) if n]
+    try:
+        runs = _object(_ci("GET", f"/repos/{repo}/commits/{commit}/check-runs?per_page=100")).get("check_runs")
+        states = _object(_ci("GET", f"/repos/{repo}/commits/{commit}/status?per_page=100")).get("statuses")
+    except JobError:
+        return None  # the portal's record stays the one that counts
+    found = [(str(r.get("name")), r.get("conclusion") in ("failure", "timed_out"), (r.get("output") or {}).get("summary")) for r in runs or [] if isinstance(r, dict)]
+    found += [(str(s.get("context")), s.get("state") in ("failure", "error"), s.get("description")) for s in states or [] if isinstance(s, dict)]
+    for name, failed, said in found:
+        if failed and any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", name) for n in names):
+            why = " ".join(str(said or "").split())[:300]
+            return {"outcome": "person" if _ACCESS.search(why) else "cody", "needs": f"The build of {commit[:12]} failed before it was deployed, in the check {name[:100]}. Its log says why{': ' + why if why else '.'}"}
     return None
 
 
@@ -409,11 +495,14 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
         raise
     if now.get("deploy") is False:
         return {"outcome": "no-deploy"}
+    if str(now["repository"]).lower() != repo.lower():
+        # The product's one CI/CD job builds this repo. Another commit there, or a small change here, would deploy nothing of the story.
+        return {"outcome": "person", "needs": f"Only {now['repository']} of {product} is deployed, and this story is in {repo}. The team tests it another way, or asks a fleet admin how its repos are to be deployed."}
     if not _has_dockerfile(repo, commit):
         return {"outcome": "cody", "needs": "There is no Dockerfile at the root of the repo, so the product cannot be deployed. The section 'What a product that deploys looks like' of your rule sheet says what it needs."}
     if _ready(product, began + FIRST_SECONDS):
         until = began + FIRST_SECONDS
-    name, last, looked = now["environment"].get("environment"), "no deploy of it was recorded", False
+    name, last, looked, other, dropped = now["environment"].get("environment"), "no deploy of it was recorded", False, None, 0
     while True:
         try:
             kept = _kept(product, name)
@@ -426,28 +515,32 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
                 last = f"{version[:12]}, a later version that holds it, failed: {why}"
                 if version == commit:  # else it is the story of the later one that is repaired, and brings this one along
                     return {"outcome": "person" if _ACCESS.search(why) else "cody", "needs": f"The deploy of {version[:12]} failed: {why}"}
+            if other:
+                return other  # said only after what the deploys left was read once more
             if time.monotonic() >= until:
                 return {"outcome": "failed", "needs": f"After {int(until - began) // 60} minutes the commit is not deployed: {last}"}
             if not looked:
                 other = _build_merged(product, repo, commit, kept["cicdJob"])
-                if other:
-                    return other
                 looked = True
+            broke = _build_broke(repo, commit, kept["cicdJob"])
             # The CI/CD job cannot reach the portal. This job reads what it left, and the portal keeps it.
             job = _start({"product_id": product, "action": "deployment"})
             if job["run_id"] is not None:
                 got = _finished(product, read_product(product), job["run_id"], 300)
                 if got.get("reason"):
                     last = str(got["reason"])[:300]
+                if got["finished"]:
+                    other = other or broke
         except (JobError, fleet_portal.PortalError) as err:
-            if not _passes(err) or time.monotonic() >= until:
+            dropped += err.error == "no_result"
+            if not (_passes(err) or (err.error == "no_result" and dropped < DROPPED_TRIES)) or time.monotonic() >= until:
                 raise
             last = err.reason
         time.sleep(min(LOOK_SECONDS, max(until - time.monotonic(), 0)))
 
 
 def _stopped(err: JobError | fleet_portal.PortalError) -> dict:
-    return {"outcome": "failed" if _passes(err) or err.error == "still_creating" else "person", "needs": f"{'' if err.error in PLAIN else err.error + ': '}{' '.join(err.reason.split())[:500]}"}
+    return {"outcome": "failed" if _passes(err) or err.error in ("still_creating", "no_result") else "person", "needs": f"{'' if err.error in PLAIN else err.error + ': '}{' '.join(err.reason.split())[:500]}"}
 
 
 def _wait_deployed(arguments: dict) -> dict:

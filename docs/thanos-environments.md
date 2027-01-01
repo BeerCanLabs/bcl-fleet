@@ -60,8 +60,12 @@ every product, also those added later. Nobody does anything for a single product
 - When the fleet's cloud changes, a product that has nothing in the cloud follows. One that has something stays where it is.
 - While Thanos may not create, or deploys are off for the product, nothing is recorded.
 - On AWS with `protectData` each product still needs a domain of its own, from a fleet admin.
-- The job gets the hook that starts Thanos when a deploy fails, by the name of its secret. It does not get the key of his GitHub App, because
-  merged code builds beside it. So these jobs do not post on the pull request by themselves; give a job the key with `--github-app-id` where you want that.
+- The product stays where it is from the moment its first creation is started, also before the job says what it made.
+- The job of such a product gets no hook and no key. The secret of the hook is the fleet's, and the account that builds a product's Dockerfile
+  could read it. Nothing is lost: after each merge `thanos_wait_deployed` waits for the deploy and tells Flo when it failed, with the cause. It
+  also sees a build that failed before the deploy, by its check on GitHub. These jobs do not post on the pull request by themselves. A
+  person can still give one job the hook or the key (section 4d, `--github-app-id`).
+- One repo of a product is deployed: the first one. A story in another repo gets an answer that says so.
 
 ### The record
 

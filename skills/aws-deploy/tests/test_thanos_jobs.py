@@ -42,8 +42,8 @@ class Case(unittest.TestCase):
         if said["type"] == "deploy-ready":
             self.assertEqual({k: said[k] for k in ("repo", "epic", "product_id", "map_id", "outcome")}, {"repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "outcome": out["outcome"]})
             return said
-        self.assertEqual({k: said[k] for k in ("type", "agent", "repo", "epic", "product_id", "map_id", "story", "pr", "outcome")},
-                         {"type": "story-deploy", "agent": "thanos", "repo": REPO, "epic": 1, "product_id": "notes", "map_id": "epic-1", "story": 3, "pr": 8, "outcome": out["outcome"]})
+        self.assertEqual({k: said[k] for k in ("type", "agent", "epic", "product_id", "map_id", "story", "pr", "outcome")},
+                         {"type": "story-deploy", "agent": "thanos", "epic": 1, "product_id": "notes", "map_id": "epic-1", "story": 3, "pr": 8, "outcome": out["outcome"]})
         return said
 
 
@@ -358,7 +358,9 @@ class FirstDeployTest(Case):
             self.fake.portal[("PUT", f"{BASE}/{path}")] = (200, {"recorded": True})
         #: What the next job of an action says instead of working; what each action has done to the cloud; how many runs a job lasts.
         self.says, self.plan, self.clock, self.slow = {}, [{"action": "create", "kind": "db", "name": "db"}], [0.0], {}
-        self.lock, self.cloud, self.made = threading.RLock(), False, 0
+        self.lock, self.cloud, self.made, self.built = threading.RLock(), False, 0, []
+        #: Jobs of these actions that GitHub drops, and what the portal had when each job was started.
+        self.drops, self.at_start = [], []
 
     def run_job(self, request):
         """What the real job leaves: the command's answer and the records after it."""
@@ -372,9 +374,11 @@ class FirstDeployTest(Case):
             self.cloud = True
             after["infrastructure"] = INFRA
         elif action == "cicd-create":
-            after["cicdJob"] = {"product": "notes", "environment": "test", "branch": request.get("branch") or records["cicdJob"]["branch"], "createdAt": "2027-01-01T10:20:00.000Z", **({"wake": request["wake"]} if "wake" in request else {})}
-        elif action == "deployment" and any(r["action"] == "cicd-build" for r in self.asked()):
-            after["deployment"] = {"sha": next(r["sha"] for r in self.asked() if r["action"] == "cicd-build"), "status": "deployed"}
+            after["cicdJob"] = {"product": "notes", "environment": "test", "branch": request.get("branch") or records["cicdJob"]["branch"], "createdAt": "2027-01-01T10:20:00.000Z"}
+        elif action == "cicd-build" and not self.says.get(action):
+            self.built.append(request["sha"])
+        elif action == "deployment" and self.built:
+            after["deployment"] = {"sha": self.built[0], "status": "deployed"}
         if (said := self.says.get(action)) and said:
             change = said.pop(0)
             left.update({k: v for k, v in change.items() if k != "records"})
@@ -399,11 +403,19 @@ class FirstDeployTest(Case):
                         self.kept["cicdJob"] = body
                     elif what.split("/")[0] in self.kept:
                         self.kept[what.split("/")[0]]["test"] = body
+                if method == "DELETE" and path.endswith("/infrastructure/test"):
+                    self.kept["infrastructure"].pop("test", None)
+                if method == "POST" and path.endswith("/dispatches"):
+                    self.at_start.append(dict(self.kept["infrastructure"].get("test") or {}))
                 said = usual(method, path, body)
                 if method == "POST" and path.endswith("/dispatches") and said[0] == 200:
                     request = json.loads(body["inputs"]["request"])
                     run = self.fake.runs[-1]
-                    self.fake.left[run["id"]] = self.run_job(request)
+                    if request["action"] in self.drops:
+                        self.drops.remove(request["action"])
+                        run["conclusion"] = "cancelled"
+                    else:
+                        self.fake.left[run["id"]] = self.run_job(request)
                     run.update(status="in_progress", until=self.clock[0] + self.slow.get(request["action"], 60))
                 for run in self.fake.runs:
                     if self.clock[0] >= run.get("until", 0):
@@ -422,14 +434,11 @@ class FirstDeployTest(Case):
         return said[0] if times == 1 else said
 
     def test_the_first_merge_creates_everything_once_and_deploys_that_commit(self):
-        wake = {"url": "https://factory.example", "agent": "acme-thanos", "secret": "bcl-hook"}
-        at = ("GET", f"{BASE}/environment")
-        self.fake.portal[at] = (200, {**self.fake.portal[at][1], "wake": wake})
         said = self.go()
         self.assertEqual((said["outcome"], said.get("sha")), ("deployed", COMMIT), said)
         self.assertEqual(self.actions(), ["plan", "apply", "cicd-create", "cicd-build", "deployment"])
         create, build = self.asked()[2:4]
-        self.assertEqual((create["branch"], create["wake"], build["sha"]), ("main", wake, COMMIT))
+        self.assertEqual((create["branch"], create.get("wake"), build["sha"]), ("main", None, COMMIT), "no hook: a build of the product could read its secret")
         # The next story of the product waits for its push, and nothing is made again.
         later = "e" * 40
         self.kept["deployments"]["test"] = {"sha": later, "status": "deployed"}
@@ -539,6 +548,92 @@ class FirstDeployTest(Case):
         self.says["cicd-build"] = [{"ok": False, "refused": True, "reason": "action must be one of check, plan, apply"}]
         said = self.go()
         self.assertEqual((said["outcome"], "Nothing is wrong with the code" in said["needs"]), ("cody", True), said)
+        self.assertEqual(self.actions(), ["plan", "apply", "cicd-create", "cicd-build", "deployment"], "said only after a look at what is deployed")
+        # Cody's small change is merged and its push starts the job. It holds the story's commit too.
+        second = "e" * 40
+        self.fake.github[f"/repos/{REPO}/compare/{second}...main"] = {"status": "identical", "total_commits": 0, "commits": [], "base_commit": {"commit": {"committer": {"date": "2027-01-01T11:00:00Z"}}}}
+        self.built.append(second)
+        said = self.go(commit=second)
+        self.assertEqual((said["outcome"], said["sha"], self.actions()[5:]), ("deployed", second, ["deployment"]), said)
+
+    def test_a_job_that_is_made_again_keeps_the_time_it_has_built_merges_from(self):
+        job = {"product": "notes", "environment": "test", "branch": "main", "createdAt": "2027-01-01T09:00:00.000Z"}
+        new = {**job, "createdAt": "2027-01-01T12:00:00.000Z", "toolSha256": "f" * 64}
+        for name, had, want in (("renewed", job, {**new, "createdAt": job["createdAt"]}), ("made in part before", {**job, "notes": ["trigger x not created: y"]}, new), ("of another branch", {**job, "branch": "old"}, new)):
+            self.kept["cicdJob"] = had
+            self.fake.portal[("PUT", f"{BASE}/cicd-job")] = (200, {"recorded": True})
+            run = self.finished({"action": "cicd-create", "before": {"cicdJob": had}, "records": {"cicdJob": new}})
+            self.assertEqual(self.ask(RESULT, run_id=run)["recorded"], ["cicd job"], name)
+            self.assertEqual(self.fake.sent("PUT", "/cicd-job")[-1], want, name)
+            self.kept["cicdJob"] = want
+            self.assertEqual(self.ask(RESULT, run_id=run)["recorded"], ["cicd job already"], name)
+
+    def test_a_product_stays_where_it_is_from_the_start_of_its_first_creation(self):
+        self.assertEqual(self.go()["outcome"], "deployed")
+        plan, apply = self.at_start[:2]
+        self.assertEqual((plan, apply["status"], apply["appliedAt"], apply["resources"], apply["cloud"]), ({}, "applying", "", [], "aws"))
+        self.assertNotIn("infrastructure", self.asked()[1]["records"], "the job is told of no infrastructure, because there is none")
+        self.assertEqual(self.kept["infrastructure"]["test"], INFRA, "what the job made takes its place")
+
+    def test_a_creation_that_began_nothing_lets_the_product_go_again(self):
+        for name, left, stays in (("refused by the job", {"ok": False, "refused": True, "reason": "no"}, False), ("nothing begun", {"ok": False, "exitCode": 1, "reason": "cannot apply: denied"}, False),
+                                  ("stopped halfway", {"ok": False, "reason": "the job stopped before the command ended"}, True)):
+            self.kept.update(infrastructure={})
+            self.says["apply"] = [{**left, "records": {}}]
+            self.assertEqual(self.go()["outcome"], "person", name)
+            self.assertEqual(bool(self.kept["infrastructure"]), stays, name)
+        # One that GitHub did not start at all, after an earlier one that made nothing.
+        nothing = {**INFRA, "status": "failed", "appliedAt": "", "nothingMade": True, "reason": "x"}
+        self.kept["infrastructure"]["test"] = nothing
+        self.fake.runs.clear()
+        self.fake.jobs.clear()
+        self.assertEqual(self.ask(START, action="apply")["error"], "ci_job_not_approved")
+        self.assertEqual(self.fake.sent("PUT", "/infrastructure/test")[-1], nothing)
+
+    def test_a_result_from_another_region_is_not_used(self):
+        for region, error in (("eu-west-1", "other_run"), (ENV["region"], None), (None, None)):
+            self.assertEqual(self.ask(RESULT, run_id=self.finished({"region": region, "records": {}})).get("error"), error)
+
+    def test_a_dropped_job_is_started_again_and_is_never_a_person(self):
+        self.drops = ["cicd-build", "deployment"]
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions()[2:], ["cicd-create", "cicd-build", "cicd-build", "deployment", "deployment"])
+        self.kept["deployments"], self.drops, self.built = {}, ["cicd-build"] * 9, []
+        self.fake.runs.clear()
+        self.assertEqual(self.go()["outcome"], "failed", "Flo has him look again")
+
+    def test_a_stack_that_still_changes_is_waited_for(self):
+        busy = {"ok": False, "exitCode": 1, "reason": "stack bcl-notes-test is still changing (CREATE_IN_PROGRESS); run apply again when it has finished", "records": {}}
+        self.says["apply"] = [busy] * 5
+        self.assertEqual(self.go()["outcome"], "deployed")
+        self.assertEqual(self.actions().count("apply"), 6)
+        self.assertTrue(all(at for asked, at in zip(self.asked(), self.at_start) if asked["action"] == "apply"), "something is there, so the product stays")
+        self.kept.update(infrastructure={}, deployments={}, cicdJob=None)
+        self.built.clear()
+        self.fake.runs.clear()
+        self.says["apply"] = [busy] * 99
+        began = self.clock[0]
+        said = self.go()
+        self.assertEqual((said["outcome"], "Nothing is wrong" in said["needs"]), ("failed", True), said)
+        self.assertTrue(30 * 60 < self.clock[0] - began < 37 * 60)
+
+    def test_a_build_that_fails_before_the_deploy_is_told_from_its_check(self):
+        job = {"product": "notes", "environment": "test", "branch": "main", "job": "bcl-notes-test-deploy", "createdAt": "2027-01-01T09:00:00.000Z"}
+        check = lambda name, said: {"check_runs": [{"name": "lint", "conclusion": "failure"}, {"name": name, "conclusion": "failure", "output": {"summary": said}}]}
+        for name, said, outcome in (("bcl-notes-test-deploy (example-products)", "step 0 exited with 1", "cody"), ("bcl-notes-test-deploy (example-products)", "Permission denied on the registry", "person"), ("other-bcl-notes-test-deploy", "x", "failed")):
+            self.kept.update(infrastructure={"test": INFRA}, deployments={}, cicdJob=job)
+            self.fake.github[f"/repos/{REPO}/commits/{COMMIT}/check-runs"] = check(name, said)
+            self.fake.github[f"/repos/{REPO}/commits/{COMMIT}/status"] = {"statuses": []}
+            got = self.go()
+            self.assertEqual(got["outcome"], outcome, got)
+        # The deploy's own record has the cause, so it comes first.
+        self.fake.github[f"/repos/{REPO}/commits/{COMMIT}/check-runs"] = check("bcl-notes-test-deploy", "x")
+        self.says["deployment"] = [{"records": {"deployment": {"sha": COMMIT, "status": "failed", "reason": "the health check failed"}}}]
+        self.assertIn("the health check failed", self.go()["needs"])
+
+    def test_a_story_in_a_repo_that_is_not_deployed_says_so_and_builds_nothing(self):
+        said = self.go(repo="example-org/notes-api")
+        self.assertEqual((said["outcome"], f"Only {REPO} of notes is deployed" in said["needs"], self.actions()), ("person", True, []), said)
 
     def test_a_plan_that_removes_something_is_never_carried_out(self):
         for action in ("delete", "replace"):

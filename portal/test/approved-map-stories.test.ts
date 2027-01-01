@@ -2,6 +2,8 @@
 // and the tools are the real ones, and the agents are scripts that do what a tool's answer or a message says.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 
 async function building(t: TestContext, opts: Parameters<typeof ChainWorld.start>[0] = {}): Promise<ChainWorld> {
@@ -199,6 +201,49 @@ test('a product with nothing in the cloud: Thanos makes it while the first story
   await tryAll(w);
   assert.equal(w.wakesOf('thanos').filter((d) => d.type === 'deploy-setup').length, 2);
   assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+});
+
+/** What Thanos's real tool says of a merge before its CI/CD job was made, when the product's jobs on GitHub cannot build a commit yet. */
+function oldJobs(commit: string): Record<string, string> {
+  const code = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import thanos_jobs as t
+t._ci = lambda *a: json.dumps({"status": "identical", "total_commits": 0, "commits": [], "base_commit": {"commit": {"committer": {"date": "2027-01-01T10:00:00Z"}}}}).encode()
+t._start = lambda a: {"run_id": 1}
+t.read_product = lambda p: {}
+t._finished = lambda *a: {"finished": True, "succeeded": False, "reason": "action must be one of check, plan, apply"}
+print(json.dumps(t._build_merged("widget-shop", "${REPO}", sys.argv[2], {"branch": "main", "createdAt": "2027-01-01T10:20:00Z"})))`;
+  return JSON.parse(execFileSync('python3', ['-B', '-c', code, fileURLToPath(new URL('../../skills/cloud-deploy/', import.meta.url)), commit], { encoding: 'utf8' })) as Record<string, string>;
+}
+
+test('a story merged before the CI/CD job was made: a small second pull request is judged as a follow-up, and its merge deploys both', async (t) => {
+  const w = await building(t);
+  let story = 0;
+  const commits: string[] = [], told: boolean[] = [];
+  w.deploy = (d) => {
+    story ||= d.story;
+    if (d.story !== story) return { outcome: 'deployed', sha: d.commit };
+    commits.push(d.commit);
+    return commits.length === 1 ? oldJobs(d.commit) : { outcome: 'deployed', sha: d.commit };
+  };
+  // A juror who is not told of the merged work finds that this small change does not do what the story asks for.
+  w.storyFindings = (prompt) => {
+    if (!commits.length || !prompt.includes(`Closes #${story}.`)) return [];
+    told.push(/This pull request is a follow-up\. Work on the same story is already merged, as GitHub says: #\d+ \(commit [0-9a-f]{12}\)/.test(prompt));
+    return told.at(-1) ? [] : [{ severity: 'bug', file: `src/story-${story}.ts`, line: 1, finding: 'The story is incomplete.', suggested_fix: 'Build it.' }];
+  };
+  await w.go();
+  await w.settle();
+  await tryAll(w);
+  const again = w.wakesOf('cody').filter((d) => d.task === 'fix-story');
+  assert.deepEqual(again.map((d) => [d.story, /Nothing is wrong with the code/.test(JSON.stringify(d))]), [[story, true]], 'he is asked once');
+  const mine = [...w.github.pulls.values()].filter((p) => p.body === `Closes #${story}.`);
+  assert.deepEqual([mine.length, mine.every((p) => p.merged), commits], [2, true, mine.map((p) => p.merge_commit_sha)]);
+  assert.ok(told.length && told.every(Boolean), 'each juror is told');
+  assert.match(w.github.said(mine[1]!.number, 'fleet-verdict').join(), /A follow-up to work on the same story that is already merged/);
+  assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+  rounds(w);
 });
 
 test('Thanos cannot make the place to deploy: the team reads it once, and their go starts him again', async (t) => {

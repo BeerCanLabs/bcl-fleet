@@ -3,7 +3,7 @@ version: 0.0.14
 summary: Deploy a merged head SHA to an AWS target the adopter declares, then report health.
 needs:
   access:
-    github: { permissions: { metadata: read, contents: read, actions: write } }
+    github: { permissions: { metadata: read, contents: read, checks: read, statuses: read, actions: write } }
     secrets: [aws-deploy-role]   # a named reference; the harness assumes the role, the skill never sees keys
 inputs:
   required: [repo, sha, target]

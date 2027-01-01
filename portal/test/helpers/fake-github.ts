@@ -137,7 +137,12 @@ export class FakeGitHub {
     if (path[0] === 'issues') {
       const n = Number(path[1]);
       if (path[2] === 'comments') return this.comments.get(n) ?? [];
-      if (path[2] === 'timeline') return [];
+      // A pull request that names an issue is in that issue's timeline.
+      if (path[2] === 'timeline') {
+        return [...this.pulls.values()].filter((p) => new RegExp(`#${n}\\b`).test(p.body)).map((p) => ({
+          event: 'cross-referenced', actor: p.user, source: { issue: { number: p.number, pull_request: {}, user: p.user, body: p.body, repository: { full_name: this.repo } } },
+        }));
+      }
       return this.issues.get(n);
     }
     return undefined;

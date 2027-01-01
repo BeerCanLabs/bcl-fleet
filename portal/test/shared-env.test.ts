@@ -16,7 +16,7 @@ import { ensureEnvironment, productCloud, sharedMark } from '../src/setup/shared
 import { buildDefinition } from '../../installer/src/definition.ts';
 import { callPortal } from '../../access/factory-addon.ts';
 import { jobFile } from '../../thanos/src/cicd-job.ts';
-import { environmentPath, namesOf, readEnvironment, writeInfra, type InfraRecord } from '../../thanos/src/record.ts';
+import { clearRecords, deploymentPath, environmentPath, namesOf, readEnvironment, writeInfra, writeJson, type InfraRecord } from '../../thanos/src/record.ts';
 import { switchProblem, type ThanosSwitch } from '../../thanos/src/switch.ts';
 import { factoryGateway, type Grants } from './factory-gateway.ts';
 
@@ -42,7 +42,7 @@ async function factory(fleetTest = true) {
   gateway.state.portal = `http://127.0.0.1:${(server.address() as AddressInfo).port}/fleet`;
   const env = gateway.run('acme-thanos');
   return {
-    settings, configs, stateDir,
+    settings, configs, stateDir, env,
     ask: async (product: string) => (await callPortal<any>('GET', `/api/agent/products/${product}/environment`, undefined, { env: env as never, retryMs: [] })),
     close: () => { server.closeAllConnections(); server.close(); gateway.close(); },
   };
@@ -95,7 +95,7 @@ test('a record with the id of the fleet\'s test product lends its cloud to nobod
   } finally { f.close(); }
 });
 
-test('the hook of the fleet\'s own job goes along by the name of its secret; the GitHub App key does not', async () => {
+test('neither the hook nor the GitHub App key of the fleet\'s own job goes along: a product\'s own build could read them', async () => {
   const f = await factory();
   try {
     await f.settings.put({ thanos: { deploys: 'yes' } }, 'user:boss');
@@ -103,10 +103,24 @@ test('the hook of the fleet\'s own job goes along by the name of its secret; the
     const wake = { url: 'https://factory.example', agent: 'acme-thanos', secret: 'bcl-hook' };
     await mkdir(dirname(jobFile(f.stateDir, FLEET)), { recursive: true });
     await writeFile(jobFile(f.stateDir, FLEET), JSON.stringify({ product: FLEET, environment: 'test', cloud: 'gcp', wake, githubApp: { appId: '1', keySecret: 'bcl-key' } }));
-    const said = await f.ask('notes');
-    assert.deepEqual([said.wake, JSON.stringify(said).includes('bcl-key')], [wake, false]);
-    await saveProductEnvironment(f.stateDir, 'shop', { ...GCP, account: 'another-project', projectNumber: '999999999999' });
-    assert.equal((await f.ask('shop')).wake, undefined, 'the secret is in another account');
+    assert.doesNotMatch(JSON.stringify(await f.ask('notes')), /bcl-hook|bcl-key/);
+  } finally { f.close(); }
+});
+
+test('a first creation that was only started keeps the product where it is, in the record that Thanos sends the portal', async () => {
+  const f = await factory();
+  try {
+    await f.settings.put({ thanos: { deploys: 'yes' } }, 'user:boss');
+    await saveProductEnvironment(f.stateDir, FLEET, GCP);
+    await f.ask('notes');
+    const env = f.env as never, at = '/api/agent/products/notes/infrastructure/test';
+    // As thanos_jobs.py writes it before it starts the job.
+    await callPortal('PUT', at, { product: 'notes', environment: 'test', cloud: 'gcp', stack: 'database-website', resources: [], appliedAt: '', status: 'applying', reason: 'Its creation was started, and the job has not said yet what it made.', startedAt: '2027-01-01T10:00:00Z' }, { env, retryMs: [] });
+    await saveProductEnvironment(f.stateDir, FLEET, { ...GCP, region: 'europe-west1' });
+    assert.equal((await f.ask('notes')).environment.region, GCP.region);
+    assert.deepEqual(await productCloud(f.stateDir, 'notes', FLEET, ON('notes')), { state: 'waits' });
+    await callPortal('DELETE', at, undefined, { env, retryMs: [] });
+    assert.equal((await f.ask('notes')).environment.region, 'europe-west1', 'nothing was begun, so it follows again');
   } finally { f.close(); }
 });
 
@@ -169,6 +183,13 @@ test('what is left says how the product\'s place to deploy is', async () => {
   assert.deepEqual(await of(), { state: 'there' });
   await writeInfra(dir, infra('notes', { status: 'destroying' }));
   assert.deepEqual(await of(), { state: 'removed' });
+  // Deployed before the portal kept a record of the infrastructure: nobody removed it.
+  await clearRecords(dir, 'notes', 'test');
+  await mkdir(dirname(jobFile(dir, 'notes')), { recursive: true });
+  await writeFile(jobFile(dir, 'notes'), JSON.stringify({ product: 'notes', environment: 'test', cloud: 'gcp' }));
+  assert.deepEqual(await of(), { state: 'removed' });
+  await writeJson(deploymentPath(dir, 'notes', 'test'), { product: 'notes', environment: 'test', cloud: 'gcp', url: null, sha: 'a'.repeat(40), deployedBy: 'thanos', status: 'deployed', deployedAt: '2027-01-01T10:00:00.000Z' });
+  assert.deepEqual(await of(), { state: 'there' });
   await writeFile(environmentPath(dir, FLEET), 'not json');
   assert.match((await productCloud(dir, 'shop', FLEET, ON('shop')) as { why: string }).why, /could not be read/);
 });

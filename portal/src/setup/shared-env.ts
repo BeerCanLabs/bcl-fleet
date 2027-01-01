@@ -11,7 +11,6 @@ import { readCicdJob } from '../../../thanos/src/cicd-job.ts';
 import { environmentNeeds, infraMayExist, isSlug, readDeployment, readEnvironment, readInfra, writeEnvironment, writeJson, type EnvironmentRecord } from '../../../thanos/src/record.ts';
 import type { ProductCloud } from './steps.ts';
 import type { ThanosSwitch } from '../../../thanos/src/switch.ts';
-import type { WakeRef } from '../../../thanos/src/wake.ts';
 
 /** One change of environment records at a time, so a fleet admin's own record is never written over by a shared one. */
 export const environmentChanges = new ChangeQueue();
@@ -60,6 +59,8 @@ export async function productCloud(stateDir: string, product: string, fleet: str
   if (at.environment.cloud === 'local') return { state: 'there' };
   const infra = await readInfra(stateDir, product, at.environment.environment).catch(() => undefined);
   if (infra?.appliedAt && infra.status !== 'destroying' && infra.status !== 'destroy-failed') return { state: 'there' };
+  // Made before the portal kept a record of it. A removal clears both records.
+  if (!infra && await readDeployment(stateDir, product, at.environment.environment).catch(() => undefined)) return { state: 'there' };
   if (may.thanos !== 'on') return { state: 'missing', why: NOT_ON };
   const needs = sharedNeeds(at.environment);
   if (needs) return { state: 'missing', why: needs };
@@ -115,14 +116,3 @@ export async function ensureEnvironment(stateDir: string, product: string, fleet
 
 /** A fleet admin recorded one for this product. Called inside environmentChanges. */
 export const ownFromNow = (stateDir: string, product: string): Promise<void> => rm(sharedMark(stateDir, product), { force: true });
-
-/**
- * The hook that a failed deploy of the fleet's test product starts Thanos with, for the job of a product in the same account: the
- * name of its secret, never the secret. His GitHub App key is not passed on: a job that can read it could act in every repo.
- */
-export async function sharedWake(stateDir: string, env: EnvironmentRecord, fleet: string | undefined): Promise<WakeRef | undefined> {
-  if (!fleet || !isSlug(fleet) || fleet === env.product) return undefined;
-  const from = await readEnvironment(stateDir, fleet);
-  if (from?.cloud !== env.cloud || from.account !== env.account) return undefined;
-  return (await readCicdJob(stateDir, fleet).catch(() => undefined))?.wake;
-}

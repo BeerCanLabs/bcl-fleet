@@ -72,6 +72,13 @@ PAGES = "How a page is checked (process/frontend.md): Tessa checks each criterio
 PAGES_REVIEW = ("So never report that a browser run, a Playwright test, a screenshot or a preview link is missing, also when the story names one; a previous finding that asks for one no longer counts and is not repeated. "
                 "Do report a changed page that no test runs: a test has to run the page's own script with data and look at what a person would see (jsdom is enough), not only read the page's source text.")
 PAGES_VOTE = "A finding that asks only for a browser run, a Playwright test, a screenshot or a preview link does not count, and a vote on one is drop, also when its file is not shown."
+#: A story can need another pull request after its work is merged, for example when its deploy failed. Judged against the whole story alone,
+#: that one is always incomplete and goes round until it stops for a person.
+FOLLOW_UP_REVIEW = ("So never report as missing or incomplete what the story asks for and this pull request does not touch: it was reviewed when it was merged. "
+                    "A previous finding that says so no longer counts and is not repeated. Everything else counts as always: report what is wrong in this change, "
+                    "what it breaks or takes away of the story or the product, and a change that does not do what the pull request says it does.")
+FOLLOW_UP_VOTE = ("A finding that only says that the story is not complete, or that something is missing which this pull request does not touch, does not count, and a vote on one is drop, "
+                  "also when its file is not shown. Everything else counts as always: what is wrong in this change, what it breaks or takes away, and a change that does not do what it says.")
 #: The last words of each prompt.
 THIS_IS_A_REVIEW = "This is a review: answer with findings. Do not vote."
 THIS_IS_A_VOTE = "This is a vote: answer with votes. Do not report new findings."
@@ -606,6 +613,30 @@ def _part_note(given: dict, fence) -> list[str]:
             "because it is not in this part. All files the change touches:", fence("CHANGED FILES", "\n".join(given["all_files"]))]
 
 
+def merged_before(pull: dict, attempts: dict) -> list[dict]:
+    """The pull requests of the same story that are already merged into the default branch, oldest first, as GitHub has them. Who may
+    join a story is settled in fleet_attempts: an app, or a person who may write to the repo."""
+    out = []
+    for n in attempts.get("closing") or []:
+        if not attempts.get("story") or n == pull["number"]:
+            continue
+        other = rec(read(f"/repos/{pull['repo']}/pulls/{int(n)}"))
+        sha, at = text(other.get("merge_commit_sha")), text(other.get("merged_at"))
+        if at and re.fullmatch(r"[0-9a-f]{40}", sha) and text(rec(other.get("base")).get("ref")) == pull["default_branch"]:
+            out.append((at, {"pr": int(n), "commit": sha}))
+    return [m for _, m in sorted(out, key=lambda o: o[0])]
+
+
+def follow_up(given: dict, rule: str) -> list[str]:
+    """Said when the story's work is merged already. Numbers and commits only, so no text of a pull request gets in here."""
+    there = given.get("merged_before") or []
+    if not there:
+        return []
+    named = ", ".join(f"#{m['pr']} (commit {m['commit'][:12]})" for m in there[-5:])
+    return [f"This pull request is a follow-up. Work on the same story is already merged, as GitHub says: {named}. It is in the branch this pull request goes to, and the diff does not show it. "
+            f"Judge only this change and its effect on the whole. {rule}"]
+
+
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
     later = []
@@ -620,7 +651,7 @@ def review_prompt(juror: str, given: dict) -> str:
             later += ["The pull request renamed these files. Name the new file in a finding.", fence("RENAMED", "\n".join(f"{old} is now {new}" for old, new in given["renamed"].items()))]
         if any(k.get("id") == NOTHING_ID for k in given["previous_kept"]):
             later += ["The previous finding that the pull request changes nothing is fixed: it has changes now. Do not repeat it."]
-    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, PAGES, PAGES_REVIEW, *_part_note(given, fence), *later,
+    return "\n".join([f"Pass 1 review for {juror}. Do not look at other jurors.", note, RUBRIC, DEPLOYS, DEPLOYS_REVIEW, PAGES, PAGES_REVIEW, *follow_up(given, FOLLOW_UP_REVIEW), *_part_note(given, fence), *later,
                       fence("STORY", given["story"]), fence("PR BODY", given["pr_body"]), fence("DIFF", given["diff"]),
                       'Answer with JSON only: {"findings": [{"severity": "", "file": "", "line": 1, "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
 
@@ -631,7 +662,7 @@ def vote_prompt(voter: str, given: dict) -> str:
     if any(m.get("file") not in given["all_files"] for m in given["voter_list"]):
         unseen = ["Vote keep on a finding about something missing, or on a file that is not shown, unless what you see shows that it is wrong or fixed."]
     story = [fence("STORY", given["story"])] if "story" in given else []
-    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, PAGES, PAGES_VOTE, *unseen, *_part_note(given, fence), *story,
+    return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, DEPLOYS, DEPLOYS_VOTE, PAGES, PAGES_VOTE, *unseen, *follow_up(given, FOLLOW_UP_VOTE), *_part_note(given, fence), *story,
                       fence("DIFF", given["diff"]), fence("MERGED LIST", _plain(given["voter_list"])),
                       'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
 
@@ -723,6 +754,8 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
 
     given: dict = {"voter_list": ballot, "pr_body": pull["body"], "all_files": list(files)}
     about: dict = {"head_sha": pull["head"], "base": pull["base"], "prior_send_backs": attempts["failed_attempts"]}
+    if before := merged_before(pull, attempts):
+        given["merged_before"] = about["merged_before"] = before
     if voting and any(m.get("file") not in files for m in ballot):
         given["story"] = _story(pull["repo"], attempts["story"])  # The diff cannot show a voter what such a finding is about.
     if not voting:

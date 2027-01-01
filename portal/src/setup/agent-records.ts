@@ -11,7 +11,7 @@ import { previewSettingsPath } from '../../../thanos/src/previews.ts';
 import { clearRecords, deploymentPath, infraPath, isSlug, readDeployment, readEnvironment, readInfra, tessaSetupPath, writeJson, type EnvironmentRecord } from '../../../thanos/src/record.ts';
 import type { TurnReleased } from '../../../thanos/src/results.ts';
 import { findSecretKinds } from '../../../thanos/src/secrets.ts';
-import { deploySetup, ensureEnvironment, sharedWake } from './shared-env.ts';
+import { deploySetup, ensureEnvironment } from './shared-env.ts';
 import type { ThanosSwitches } from './thanos-switch.ts';
 import { parseDataFile } from '../kept-file.ts';
 
@@ -93,12 +93,11 @@ export class AgentRecords {
       if ('written' in at) await this.switches.write?.(product).catch((e: Error) => console.error(`Thanos's setting: ${e.message}`));
       const found = 'none' in at ? undefined : at.environment;
       const setup = await deploySetup(this.stateDir, product, fleet, s);
-      const wake = found && await sharedWake(this.stateDir, found, fleet);
       // The id of the GitHub App a CI/CD job posts its deploys with, so Tessa believes no other.
       const app = (await json<{ githubApp?: { appId?: string } }>(jobFile(this.stateDir, product)))?.githubApp?.appId;
       // Where the product's CI jobs run (docs/agent-ci-jobs.md).
       const repository = await this.repositoryOf(product);
-      return { status: 200, body: { product, environment: found ?? null, thanos: s.thanos, deploy: s.deploy, ...('none' in at ? { why: at.none } : {}), ...(setup ? { setup } : {}), ...(wake ? { wake } : {}), ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
+      return { status: 200, body: { product, environment: found ?? null, thanos: s.thanos, deploy: s.deploy, ...('none' in at ? { why: at.none } : {}), ...(setup ? { setup } : {}), ...(app ? { deployApp: app } : {}), ...(repository ? { repository } : {}) } };
     }
     if (kind === 'results') return { status: 200, body: await this.results(product) };
     const env = await readEnvironment(this.stateDir, product);

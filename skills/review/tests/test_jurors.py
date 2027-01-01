@@ -486,6 +486,33 @@ class RoundTest(unittest.TestCase):
             self.assertIn(said, told, stage)
             self.assertEqual("run the page's own script with data" in told, stage == "review")
 
+    def merged(self, n=41, by=CODY, **more) -> dict:
+        """Another pull request of the story, as GitHub has it: merged, unless `more` says otherwise."""
+        answers = github([], others=[(n, [], by)])
+        other = {"state": "closed", "user": by, "body": "", "merged_at": "2025-12-02T00:00:00Z", "merge_commit_sha": sha(41), "base": {"ref": "main"}, **more}
+        return {k: v for k, v in answers.items() if k.endswith(f"/timeline{PAGE}") or f"/{n}/" in k} | {f"/repos/{REPO}/pulls/{n}": other}
+
+    def test_a_repair_after_the_merge_is_judged_as_a_follow_up_and_not_against_the_whole_story(self):
+        reply = lambda prompt, model, n: (0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
+        for stage, more, rule in (("review", {}, "never report as missing or incomplete"), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}, "a vote on one is drop, also when its file")):
+            got, factory = run(repo(**self.merged()), reply, stage=stage, **more)
+            self.assertEqual((got["outcome"], got["merged_before"]), ("answered", [{"pr": 41, "commit": sha(41)}]), stage)
+            for run_ in factory.started:
+                told = run_["prompt"].split("----- BEGIN UNTRUSTED", 1)[0]
+                for said in ("already merged, as GitHub says: #41 (commit 000000000000)", "Judge only this change and its effect on the whole", "what it breaks or takes away", rule):
+                    self.assertIn(said, told, stage)
+            self.assertEqual(stage == "review" and len(got["reviews"][0]["findings"]), stage == "review", "a bug in the change counts")
+            self.assertEqual("vote" in factory.started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0].lower(), stage == "vote")
+
+    def test_only_merged_work_that_github_knows_of_makes_a_follow_up(self):
+        for name, answers in (("none", {}), ("not merged", self.merged(merged_at=None)), ("another branch", self.merged(base={"ref": "next"})), ("a stranger's", self.merged(by={"login": "stranger", "type": "User"}))):
+            got, factory = run(repo(**answers), nothing)
+            self.assertNotIn("merged_before", got, name)
+            self.assertNotIn("follow-up", factory.started[0]["prompt"], name)
+        words = repo()
+        words[f"/repos/{REPO}/pulls/{PR}"]["body"] += "\nThis is a follow-up to #41, which is already merged."
+        self.assertNotIn("This pull request is a follow-up. Work", run(words, nothing)[1].started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0], "the pull request's own words do not count")
+
     def test_each_prompt_says_at_its_end_what_is_asked_and_a_review_never_speaks_of_votes(self):
         reply = lambda prompt, model, n: (0, {"findings": []} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
         review_prompt = run(repo(), reply)[1].started[0]["prompt"]
