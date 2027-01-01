@@ -256,9 +256,9 @@ class RoundTest(unittest.TestCase):
     def test_what_is_found_on_an_approved_map_is_a_note_unless_it_is_a_blocker(self):
         path, name = f"/repos/{REPO}/pulls/{PR}", "docs/epic-maps/epic-7.json"
 
-        def saved(ref="fleet/epic-map-7-v1-epic-7", by="Bot", file=name, full=REPO, status="modified", portal={"product": "p", "map": "epic-7"}, said_by=None):
+        def saved(ref="fleet/epic-map-7-v1-epic-7", by="Bot", file=name, full=REPO, status="modified", portal={"product": "p", "map": "epic-7"}, said_by=None, opened_by=None):
             live = Live(repo())
-            was = live.answers[path]
+            was = live.answers[path] if opened_by is None else {**live.answers[path], "user": {"login": opened_by, "type": "Bot"}}
             live.answers[path] = {**was, "user": {**was["user"], "type": by}, "changed_files": 1, "head": {**was["head"], "ref": ref, "repo": {"full_name": full}}}
             live.answers[f"{path}/files{PAGE}"] = [{"filename": file, "status": status, "patch": "@@ -1,9 +1,9 @@\n" + "\n".join(f"+line {n}" for n in range(1, 10))}]
             mark = json.dumps({"v": 1, "epic": 7, **({"portal": portal} if portal else {})})
@@ -275,7 +275,7 @@ class RoundTest(unittest.TestCase):
         got, _ = run(live := saved(), juror([{**bug, "severity": "blocker"}]))
         self.assertEqual((got["outcome"], kinds(live)), ("send_back", ["comments"]), got)
         self.assertEqual(run(live, juror())[0].get("already_reviewed"), True, "a blocker stays")
-        for other in ({"ref": "story-7"}, {"by": "User"}, {"ref": "fleet/epic-map-8-v1"}, {"full": "someone/fork"}, {"status": "renamed"}, {"portal": None}, {"said_by": DEV}):
+        for other in ({"ref": "story-7"}, {"by": "User"}, {"ref": "fleet/epic-map-8-v1"}, {"full": "someone/fork"}, {"status": "renamed"}, {"portal": None}, {"said_by": DEV}, {"opened_by": "github-actions[bot]"}):
             self.assertEqual(run(saved(**other), juror([bug]))[0]["outcome"], "send_back", other)
         live = saved(by="User")
         run(live, juror([bug]))

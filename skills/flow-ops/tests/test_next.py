@@ -107,6 +107,17 @@ class NextTest(unittest.TestCase):
         steps, written = review(stopped + 60, 1)
         self.assertEqual((steps[0]["step"], steps[0]["do"], [w["agent"] for w in steps[0].get("wakes", [])], len(written)), ("epic_review", "wake", ["rev"], 1), steps)
 
+    def test_a_workflow_that_shows_a_map_does_not_undo_the_teams_answer(self):
+        for who, stays in (("acme-flow[bot]", False), ("github-actions[bot]", True)):
+            hub, e = Hub(), flow_next._Epic(REPO, IDS, False, None)
+            e.number = EPIC
+            hub.env = {"SDLC_REVIEWER_LOGIN": "acme-rev[bot]"}
+            e.stays = True  # as the team said before
+            hub.comments[EPIC].append({"id": 1, "user": {"login": who, "type": "Bot"}, "body": format_marker(flow_next.epic_maps.SHOWN, {"v": 1, "epic": EPIC, "sha256": "0" * 64}), "created_at": "2026-01-01T00:01:00Z"})
+            with hub:
+                flow_next._reports(e)
+            self.assertEqual(e.stays, stays, who)
+
     def test_a_go_from_a_time_to_come_is_refused(self):
         now = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
         with mock.patch.object(flow_next, "_now", return_value=now):

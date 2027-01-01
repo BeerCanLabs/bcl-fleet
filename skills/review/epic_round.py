@@ -17,7 +17,7 @@ from fleet_epic import _bodies, sections
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_file, read_settings, rec, reviewer_login, same_login, segment, text
 from fleet_markers import is_int, parse_epic_verdict, read_marker
 from fleet_write import comment
-from review_round import with_carry
+from review_round import by_app, with_carry
 from round_tally import late_hints
 
 VERDICTS = ("pass_to_approval", "send_back", "needs_human")
@@ -41,7 +41,7 @@ def _map(repo: str, epic: int, default: str) -> str:
 def _approved(repo: str, epic: int, map_text: str) -> bool:
     """Whether the map on the default branch is the one the team approved in the Product Portal. Flo's tool asks the portal and then says so on
     the epic, with the hash of the file; the last map shown there decides. She also wrote down which map of the portal it is."""
-    marks = [(rec(c.get("user")), text(c.get("body"))) for c in map(rec, read_all(f"/repos/{repo}/issues/{epic}/comments")) if rec(c.get("user")).get("type") == "Bot"]
+    marks = [(rec(c.get("user")), text(c.get("body"))) for c in map(rec, read_all(f"/repos/{repo}/issues/{epic}/comments")) if by_app(c.get("user"))]
     shown = [(user, said, mark) for user, said in marks if (mark := read_marker(said, "fleet-epic-map-shown")) and mark.get("epic") == epic]
     if not map_text or not shown or shown[-1][2].get("sha256") != hashlib.sha256(map_text.encode("utf-8")).hexdigest():
         return False
@@ -66,7 +66,7 @@ def _stays(repo: str, epic: int, reviewer: str) -> bool:
     for c in sorted(map(rec, read_all(f"/repos/{repo}/issues/{epic}/comments")), key=lambda c: text(c.get("created_at"))):
         user, body = rec(c.get("user")), text(c.get("body"))
         # Another map needs another answer. A round that failed gave no verdict, so the answer still stands.
-        if user.get("type") == "Bot" and read_marker(body, "fleet-epic-map-shown") or same_login(text(user.get("login")), reviewer) and rec(parse_epic_verdict(body)).get("outcome") in VERDICTS:
+        if by_app(user) and read_marker(body, "fleet-epic-map-shown") or same_login(text(user.get("login")), reviewer) and rec(parse_epic_verdict(body)).get("outcome") in VERDICTS:
             said = False
         elif MAP_STAYS.search(body) and user.get("type") == "User" and not c.get("performed_via_github_app") and "<!-- fleet-" not in body:
             said = said or may_write(repo, text(user.get("login")))
