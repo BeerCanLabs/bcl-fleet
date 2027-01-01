@@ -264,7 +264,7 @@ class NextTest(unittest.TestCase):
         now = 1_000_000.0
         at = lambda minutes: datetime.fromtimestamp(now - 60 * minutes, timezone.utc).isoformat()  # noqa: E731
         written = [("epic_review", flow_next.digest("text")[:32], now - 300)]
-        for agent, on, over, times, want, woken in (("archie", 0, 1, 2, "wake", True), ("archie", 0, 6, 2, "wait", False), ("archie", 7, 6, 0, "wait", False), ("archie", 0, 1, 3, "tell_team", False), ("archie", 0, False, 3, "wait", False), ("archie", 7, 1, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, 1, 0, "wait", None)):
+        for agent, on, over, times, want, woken in (("archie", 0, 1, 2, "wake", True), ("archie", 0, 6, 2, "wait", False), ("archie", 7, 6, 0, "wait", False), ("archie", 0, 1, 3, "tell_team", None), ("archie", 0, False, 3, "wait", False), ("archie", 7, 1, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, 1, 0, "wait", None)):
             e = flow_next._Epic(REPO, IDS, False, None)
             e.last = {"step": "epic_review", "at": at(5), "times": times}
             e.ended = {f"epic_review:{on}:{written[0][1] if on else ''}": at(over)} if over else {}

@@ -149,6 +149,7 @@ class _Epic:
         if left > 0 and not self.again:
             return {"do": "wait", "why": f"{name} was woken for this {max(int(_now() - asked[-1]), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
         if len(asked) >= MOST_WAKES:
+            self.waits.pop(ref, None)  # a person is next, so the portal wakes nobody for it
             return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why}{self.reason} Look at {name}'s last runs in the factory, then, {GO_AGAIN}."}
         first()
         self._write(on, step, key, f"Flo wakes {name}: {why}")
@@ -172,6 +173,7 @@ class _Epic:
         left = 0 if self._over(agent, f"{step}:0:", at) else int(at + LONGER.get(agent, AGAIN_SECONDS) - _now())
         same, times = self.last.get("step") == step, self.last.get("times")
         if same and is_int(times) and times >= MOST_WAKES and (left <= 0 or self.again):
+            self.waits.pop(f"{step}:0:", None)
             return {"do": "tell_team", "why": f"{agent.capitalize()} was woken {times} times and this did not change: {why}{self.reason} Look at {agent.capitalize()}'s last runs in the factory, then, {GO_AGAIN}."}
         if self.again or not same or left <= 0:
             self._woken(f"{step}:0:")
