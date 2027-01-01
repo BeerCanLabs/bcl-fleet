@@ -161,6 +161,18 @@ class EpicRoundTest(unittest.TestCase):
         for said in (epic_jurors.review_prompt("juror-1", given), epic_jurors.vote_prompt("voter-1", given)):
             self.assertIn("the numbers in the epic are the right ones", said)
 
+    def test_an_epic_sent_back_when_jurors_still_saw_the_numbers_is_reviewed_anew(self):
+        self.approve()
+        got, _ = self.round(juror([{**BUG, "severity": "blocker"}]))
+        self.assertEqual(got["outcome"], "send_back", got)
+        again, _ = self.round(juror([]))
+        self.assertTrue(again.get("already_reviewed"), again)
+        body = self.answers[COMMENTS][-1]["body"]
+        self.assertIn(',"map_numbers":"hidden"', body)
+        self.answers[COMMENTS][-1]["body"] = body.replace(',"map_numbers":"hidden"', "")
+        got, _ = self.round(juror([]))
+        self.assertEqual((got["outcome"], got.get("already_reviewed")), ("pass_to_approval", None))
+
     def test_only_a_map_the_team_approved_is_softened_and_shown_as_approved(self):
         self.edit("## Scope", "## Signatures (epic version 1)\n\nNone.\n\n## Epic map\n\nThe map.\n\n## Scope")
         start = dict(self.answers)
