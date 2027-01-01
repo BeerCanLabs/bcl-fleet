@@ -197,10 +197,11 @@ def check_limit(limit) -> int:
 def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int | None = None) -> dict:
     """The story's count, from GitHub. `pending` is a failure that is not posted yet; it is counted as the latest.
 
-    A record counts when an app installed on the repo or a person who may write to it posted it. Flo's record of a person's go restarts a stopped
-    story as a comment of the team does, when the go was after the last failure (`stopped_at`). A comment is the team's
-    when a person who may write to the repo wrote it themselves. A review's text is not taken as such a comment, because
-    GitHub does not say whether an app wrote it. `story` is the story the caller knows of; the pull request must not name another.
+    A record counts when an app installed on the repo, but not a workflow, or a person who may write to it posted it. Flo's record
+    of a person's go restarts a stopped story as a comment of the team does, when the go was after the last failure (`stopped_at`).
+    A comment is the team's when a person who may write to the repo wrote it themselves. A review's text is not taken as such a
+    comment, because GitHub does not say whether an app wrote it. `story` is the story the caller knows of; the pull request must
+    not name another.
     """
     limit = check_limit(limit)
     allowed: dict[str, bool] = {}
@@ -208,7 +209,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     def trusted(user: dict) -> bool:
         who = text(user.get("login"))
         if user.get("type") == "Bot":
-            return True
+            return who.lower() != "github-actions[bot]"  # a workflow of the product; no agent writes as it
         if who and who not in allowed:
             allowed[who] = may_write(repo, who)
         return allowed.get(who, False)

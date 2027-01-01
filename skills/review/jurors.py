@@ -221,8 +221,8 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
     """`count` answers, asked for at the same time. Each slot asks at most three times.
 
     A run that fails or does not answer in time is replaced at once by a model that no other slot has and that did not fail in this
-    review. An answer that cannot be used is asked for once more first. Without such a model the same one is asked once more, and
-    then one that another slot has too. `down` holds the models that failed in this review, and gets those that fail here; they come last.
+    review. Without such a model, a run that took all its time goes at once to one that another slot has too; any other is asked for
+    once more on the same model first. So is an answer that cannot be used. `down` holds the models that failed in this review, and gets those that fail here; they come last.
 
     A slot answers every part, also at the same time. A part that was answered is not paid for again, unless the slot goes to
     another model: one juror is one model over the whole change.
@@ -241,7 +241,7 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
             return holds[i] if found else None
 
     def slot(i: int) -> dict:
-        name, model, asked, replaced, lost = f"{prefix}-{i + 1}", holds[i], 0, False, False
+        name, model, asked, replaced, lost, slow = f"{prefix}-{i + 1}", holds[i], 0, False, False, False
         status, reason, why = "failed", "", ""
         done: dict[int, object] = {}
         #: By part, why the last answer of that part could not be used.
@@ -267,7 +267,7 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
 
         for _ in range(3):
             if lost or asked == 2:
-                instead = other(i, False) or (other(i, True) if asked == 2 else None)
+                instead = other(i, False) or (other(i, True) if slow or asked == 2 else None)
                 if instead or asked == 2:
                     model, asked, replaced = instead or model, 0, True
                     done.clear()
@@ -277,7 +277,7 @@ def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read
             if not bad:
                 return {"name": name, "status": "replaced" if replaced else "ok", "value": join([done[p] for p in range(parts)])}
             status, reason, why, _ = bad[0]
-            lost = any(b[3] for b in bad)
+            lost, slow = any(b[3] for b in bad), any(b[0] == "timeout" for b in bad)
         return {"name": name, "status": status, "value": None, "reason": reason[:200], "why": why}
 
     with ThreadPoolExecutor(max_workers=count) as pool:

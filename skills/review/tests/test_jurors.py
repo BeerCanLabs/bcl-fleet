@@ -102,6 +102,11 @@ class RoundTest(unittest.TestCase):
         got, factory = run(repo(), lambda prompt, model, n: (0, None if model == "model-b" else {"findings": []}), models=("model-a", "model-b", "model-c"))
         self.assertEqual((got["outcome"], got["reviews"][1]["status"], self.models(factory, "juror-2")), ("answered", "replaced", [["model-b", "model-b", "model-a"]]))
 
+    def test_without_a_free_model_a_juror_that_took_all_its_time_shares_one_at_once(self):
+        got, factory = run(repo(), lambda prompt, model, n: (60, "") if model == "model-b" else (0, {"findings": []}),
+                           models=("model-a", "model-b", "model-c"), config={"juror_timeout_seconds": 1.5})
+        self.assertEqual((got["outcome"], got["reviews"][1]["status"], self.models(factory, "juror-2")), ("answered", "replaced", [["model-b", "model-a"]]))
+
     def test_a_voter_whose_run_fails_is_replaced_at_once_too(self):
         vote = {"stage": "vote", "head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}
         got, factory = run(repo(), lambda prompt, model, n: (0, None if model == "model-d" else {"votes": [{"finding_id": "m1", "vote": "keep"}]}), **vote)
