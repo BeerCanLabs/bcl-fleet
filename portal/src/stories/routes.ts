@@ -35,6 +35,11 @@ const STORY = /^(?:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?([1-9]\d{0,8})$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max: number): string => { const t = typeof v === 'string' ? v.trim() : ''; return t.length <= max ? t : ''; };
+/** An https address without a name or password in it, or ''. */
+const webAddress = (v: unknown): string => {
+  const raw = text(v, 500), url = URL.canParse(raw) ? new URL(raw) : null;
+  return url?.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+};
 const invalid = (...errors: string[]): StoryAnswer => ({ status: 400, body: { error: 'stories_invalid', errors } });
 
 /**
@@ -149,9 +154,11 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
   if (req.method === 'POST' && action === 'next') {
     const input = await req.body();
     if (!isObject(input)) return invalid('the request body must be a JSON object');
-    if (!Number.isSafeInteger(input.phase) || (input.phase as number) < 1) return invalid('phase must be the number of the phase issue');
     const read = readStories(input.stories, repos, names());
     if (typeof read === 'string') return invalid(read);
+    // Without a phase nothing is asked to start: Flo only says which demos these stories are for, as soon as she knows them.
+    const placesOnly = input.phase === undefined && input.ended === undefined && !read.stories.length && !read.finished.length;
+    if (!placesOnly && (!Number.isSafeInteger(input.phase) || (input.phase as number) < 1)) return invalid('phase must be the number of the phase issue');
     const phase = input.phase as number;
     let ended: { story: string; run: string } | undefined;
     if (input.ended !== undefined) {
@@ -174,6 +181,7 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     const ends = (p: Place) => (going(p.story) && !read.finished.includes(p.story) ? behind(p.story) : null);
     store.link(productId, read.places.filter((p) => onMap(p) && !has(p)).map((p) => { const why = ends(p); return why ? { ...p, ends: why } : p; }));
     const problems = read.places.filter((p) => !onMap(p)).map((p) => `${storyName(p.story)}: demo ${p.demo.slice(0, 60)} is not on an approved map ${p.map.slice(0, 60)} of this product`);
+    if (placesOnly) return { status: 200, body: { productId, ...(problems.length ? { map_problems: problems } : {}) } };
     // A story that has started goes on. A new one waits until the demos its own demo needs are green.
     const finished = new Set(read.finished);
     const known = board.list(productId).map((s) => (finished.has(s.story) ? { ...s, state: 'done' as const } : s));
@@ -310,7 +318,9 @@ export async function answerStories(board: StoryBoard, costs: RunCostStore, req:
     if (mine.changed) return { status: 409, body: { error: 'demo_not_built', errors: [mine.reason!] } };
     if (early.length) return { status: 409, body: { error: 'demo_not_built', errors: [`this demo shows what others built, and ${early.map((d) => `"${d.name}"`).join(', ')} ${early.length === 1 ? 'is' : 'are'} not green yet`] } };
     if (open.length) return { status: 409, body: { error: 'demo_not_built', errors: [`${open.map((s) => storyName(s.story)).join(', ')} of this demo ${open.length === 1 ? 'is' : 'are'} not done yet`] } };
-    store.check(productId, { map: map.mapId, demo: demo.id, passed: input.passed, commit: input.commit, evidence });
+    // Only a link for people, so one that is no web address is left out and holds nothing up.
+    const address = webAddress(input.address);
+    store.check(productId, { map: map.mapId, demo: demo.id, passed: input.passed, commit: input.commit, evidence, ...(address ? { address } : {}) });
     return { status: 200, body: { productId, map: map.mapId, demo: progress().find((m) => m.map === map.mapId)!.demos.find((d) => d.demo === demo.id), ...toCheck([]) } };
   }
 

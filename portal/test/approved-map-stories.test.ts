@@ -39,6 +39,36 @@ test('from the go to green demos: every story is built, reviewed, merged, deploy
   assert.deepEqual(w.github.missed, []);
 });
 
+test('a demo whose stories have not started is not checked nor offered to try, and the page lists its stories from the start', async (t) => {
+  const w = await building(t);
+  w.github.statuses = (sha) => [{ context: 'thanos/deploy/test', state: 'success', target_url: `https://shop.example.test/${sha.slice(0, 7)}`, creator: { login: 'acme-thanos[bot]', type: 'Bot' } }];
+  const early: string[] = [];
+  const look = async (run: { answer: Record<string, any> }) => {
+    const said = [...w.github.comments.values()].flat().map((c) => String(c.body)).join('\n');
+    for (const d of await demos(w)) {
+      const open = stories(w).filter((s) => s.state === 'open' && new RegExp(`^demo: "?${d.demo}"?$`, 'm').test(s.body)).map((s) => s.number);
+      if (open.length && (said.includes(`**Ready to try: ${d.name}.**`) || (run.answer.did ?? []).includes(`the checks of the demo "${d.name}" passed`))) early.push(`${d.demo} with #${open}`);
+    }
+  };
+  let first = true;
+  await w.go();
+  await w.settle(async (run) => {
+    await look(run);
+    if (run.agent !== 'flow' || !first || !stories(w).length) return;
+    first = false;
+    assert.deepEqual((await demos(w)).filter((d) => !d.stories.length).map((d) => d.demo), [], 'every demo has its stories on the page');
+  });
+  assert.equal(first, false);
+  for (let n = 0; n < 12; n++) {
+    const ready = (await demos(w)).filter((d) => d.try_it);
+    if (!ready.length) break;
+    for (const d of ready) { assert.match(d.try_it.address, /^https:\/\/shop\.example\.test\/[0-9a-f]{7}$/); await w.tried(d, true, 'It does what it should.'); }
+    await w.settle(look);
+  }
+  assert.deepEqual(early, []);
+  assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+});
+
 const blocker = { severity: 'blocker', file: '', line: 1, finding: 'It loses the last item.', suggested_fix: 'Keep it.' };
 for (const [name, set, want] of [
   ['a run that left nothing', (w, once) => { w.cody = () => (once() ? { outcome: 'failed', needs: 'workspace_open: push_unavailable' } : null); }, 'story_retry'],

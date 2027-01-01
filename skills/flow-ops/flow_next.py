@@ -582,6 +582,21 @@ def _stories(e: _Epic, board: dict, sync=None) -> list[dict]:
     raise GateReadError("incomplete_read", f"{e.repo} has too many stories to read")
 
 
+def _places(e: _Epic, board: dict, stories: list[dict]) -> dict:
+    """The portal is told the demo of every open story at once, and not when it starts: a demo whose stories it does not know looks like one that only
+    shows what others built. The board as it is then. A portal that does not take this, as older ones, holds up nothing."""
+    linked = {n for m in records(board.get("maps")) for d in records(m.get("demos")) for s in records(d.get("stories")) if (n := flow_story.number_of(s))}
+    new = [{"story": f"{e.repo}#{s['number']}", "map": s["map"], "demo": s["demo"], "ready": False} for s in stories if s["map"] and s["demo"] and not s["done"] and s["number"] not in linked]
+    if not new:
+        return board
+    path = f"/api/products/{e.ids['product']}/stories"
+    try:
+        status, _ = fleet_portal.call("POST", f"{path}/next", {"stories": new})
+    except fleet_portal.PortalError:
+        return board
+    return _asked(lambda: fleet_portal.call("GET", path)) if status == 200 else board
+
+
 def _all_stories(e: _Epic, shape: dict, said: str, stories: list[dict], green: set[str]) -> None:
     """Every demo has a story, and the epic lists them all."""
     bare = [{"demo": s["id"], "name": s["name"]} for s in shape["slices"] if s["id"] not in {i["demo"] for i in stories} | green]
@@ -759,6 +774,7 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
     product, heard = e.ids["product"], heard or {}
     board = _asked(lambda: fleet_portal.call("GET", f"/api/products/{product}/stories"))
     stories = _stories(e, board, sync)
+    board = _places(e, board, stories)
     # What is being built goes on first: nothing that is wrong with the epic holds it up.
     steps = flow_story.progress(e, stories, heard, merge, sync)
     wakes: list[dict] = []

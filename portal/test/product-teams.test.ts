@@ -494,6 +494,19 @@ test('Flo and Archie remember only once every product has its team; the others n
   assert.deepEqual(memory(), { flow: 'team-member', archie: 'team-member', cody: 'purpose-built', rev: 'purpose-built', tessa: 'purpose-built', thanos: 'purpose-built' });
 });
 
+test('the factory refuses what is new about a team: the answer to Approve names it, and does not say that all is well', async () => {
+  const w = world();
+  await w.teams.approve(admin, 20);
+  await w.add('Shop');
+  await w.add('Billing');
+  w.factory.unreachable.add('acme/billing');
+  const said = await w.teams.approve(admin, 20);
+  assert.equal(said.status, 200);
+  assert.match(said.message, /^Approved\. The factory refused the team of Billing \(The fleet's GitHub Apps cannot reach acme\/billing yet.*[^.]\)\.$/);
+  w.factory.unreachable.clear();
+  assert.match((await w.teams.approve(admin, 20)).message, /^Approved\. Each product has its own team/);
+});
+
 test('an approval that is withdrawn: products keep their team, a new one and another repo wait, and the text says who acts', async () => {
   const w = world();
   await w.teams.approve(admin, 20);

@@ -76,6 +76,8 @@ async function world(t: TestContext) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 const MAP = `${BASE}/api/products/library/maps/epic-40`, PAGE = `${BASE}/ui/products/library/maps/epic-40`, OLD = PAGE.replace('library', 'archive');
+/** Only an approved map has it. */
+const DEMOS = `${BASE}/ui/demos/library/epic-40`;
 
 /** For both products an answered message, comments that were sent, and a second revision. */
 function talked(w: World): void {
@@ -98,8 +100,8 @@ const brokenScripts = (page: string) => [...page.matchAll(/<script(?![^>]*\b(?:s
   try { new Script(m[1]!); return []; } catch (e) { return [`${(e as Error).message}: ${String((e as Error).stack).split('\n').slice(1, 2).join('').trim().slice(0, 160)}`]; }
 });
 
-/** Opens these pages and every one they link to, and looks at all their addresses. */
-async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>): Promise<Map<string, string>> {
+/** Opens these pages and every one they link to, and looks at all their addresses. `notYet`: the pages that are not there yet, and have to say so. */
+async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>, notYet: string[] = []): Promise<Map<string, string>> {
   const pages = new Map<string, string>(), asked = new Set<string>(), wrong: string[] = [];
   for (const queue = from.map((to) => ({ to, on: 'the start' })); queue.length;) {
     const { to, on } = queue.shift()!;
@@ -110,8 +112,7 @@ async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>): Prom
     if (!rule) { wrong.push(`${to}, linked on ${on}, is no address of the portal`); continue; }
     rulesSeen.add(rule.path);
     const got = await w.ask('GET', to);
-    // A page that needs something that is not there says so; a link leads to something.
-    if (got.status === 404 && on !== 'the start') wrong.push(`${to}, linked on ${on}, is not there`);
+    if ((got.status === 404) !== notYet.includes(to)) wrong.push(`${to}, linked on ${on}, is ${got.status === 404 ? 'not' : 'already'} there`);
     if (got.to) { if (got.to.startsWith('/')) queue.push({ to: got.to, on: to }); continue; }
     if (!/html|javascript/.test(got.type)) continue;
     pages.set(to, got.text);
@@ -135,15 +136,16 @@ test('under a base path every address on every page starts with it, and the go b
   const open = pages.map((r) => BASE + r.path.replace('/**', '/maps').replace(':product', 'library').replace(':id', 'library').replace(':map', 'epic-40'));
   const more = [PAGE, OLD, `${PAGE}/revisions/1`, `${BASE}/ui/products/library/maps/initiative`, `${BASE}/ui/products/library/drafts/maps/epic-40`, `${BASE}/ui/products/library/chat`, `${BASE}/ui/products/library/archie/${sent.id}`, `${BASE}/ui/products/library`, `${BASE}/ui/products/library/drafts`];
 
-  const before = await lookAtAll(w, [...open, ...more], rules);
+  const before = await lookAtAll(w, [...open, ...more], rules, [DEMOS]);
   assert.match(before.get(OLD)!, /in the earlier design/);
   for (const p of [PAGE, OLD]) assert.match(before.get(p)!, /id="archie-talk"[\s\S]*id="archie-revision-panel"/);
   assert.deepEqual(pages.map((r) => r.path).filter((p) => !rules.has(p)), [], 'each page was asked for');
   for (const p of more) assert.ok(before.has(p), `${p} was opened`);
 
   assert.equal((await w.ask('POST', `${MAP}/approve`, { revision: 2 })).status, 201);
-  const approved = await lookAtAll(w, [PAGE, `${PAGE}/revisions/1`, `${BASE}/ui/demos/library/epic-40`, `${BASE}/ui/products/library`, `${BASE}/ui/products/library/maps`], rules);
+  const approved = await lookAtAll(w, [PAGE, `${PAGE}/revisions/1`, DEMOS, `${BASE}/ui/products/library`, `${BASE}/ui/products/library/maps`], rules);
   const page = approved.get(PAGE)!;
+  assert.match(approved.get(DEMOS) ?? '', /id="demos"/, 'the page of the demos was opened');
   for (const id of ['flow-go-panel', 'archie-revision-panel', 'archie-talk']) assert.ok(page.includes(`id="${id}"`), id);
   assert.ok(page.includes(`href="${BASE}/ui/demos/library/epic-40"`), 'See each demo');
 

@@ -465,27 +465,32 @@ export class ProductTeams implements TeamSource {
       why.set(p.productId, await this.sync({ sessionId: session.id }, p.productId, true));
       if (!step()) return NOT_FINISHED;
     }
-    const without = (await this.o.registry.list()).filter((p) => !p.factoryTeam?.id);
+    const products = await this.o.registry.list(), without = products.filter((p) => !p.factoryTeam?.id);
+    const listed = (some: Product[]): string => `${some.slice(0, 5).map((p) => `${p.name} (${(why.get(p.productId) || 'the factory made none').replace(/\.$/, '')})`).join('; ')}${some.length > 5 ? '; and more' : ''}`;
     const forgets = await this.forgetful(session, agents);
     if (forgets !== undefined) this.keep({ memoryWaits: forgets });
-    if (without.length) return { status: 200, message: `Approved. ${without.length === 1 ? 'One product has' : `${without.length} products have`} no team yet: ${without.slice(0, 5).map((p) => `${p.name} (${(why.get(p.productId) || 'the factory made none').replace(/\.$/, '')})`).join('; ')}${without.length > 5 ? '; and more' : ''}. Flo and Archie remember their products once each product has its team.` };
+    if (without.length) return { status: 200, message: `Approved. ${without.length === 1 ? 'One product has' : `${without.length} products have`} no team yet: ${listed(without)}. Flo and Archie remember their products once each product has its team.` };
+    // They have a team, and the factory did not take what is new about it.
+    const refused = products.filter((p) => why.get(p.productId));
+    const refusal = refused.length ? `The factory refused the team of ${listed(refused)}` : '';
+    const all = refusal ? `Approved. ${refusal}` : 'Approved, and each product has its team', every = refusal || 'Each product has its own team, and new products get theirs without an admin';
     const later = await this.noMemory();
-    if (later && forgets !== false) return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin. ${later}.${cody ? '' : ` ${NO_CODY}`}` };
-    if (forgets === undefined) return { status: 503, message: `Approved, and each product has its team. ${NOT_READ}, so that was left as it is. Press Approve again.` };
-    if (round && !round.memory) return { status: 200, message: 'Each product has its own team. Whether Flo and Archie are to remember, a fleet admin decides.' };
+    if (later && forgets !== false) return { status: 200, message: `Approved. ${every}. ${later}.${cody ? '' : ` ${NO_CODY}`}` };
+    if (forgets === undefined) return { status: 503, message: `${all}. ${NOT_READ}, so that was left as it is. Press Approve again.` };
+    if (round && !round.memory) return { status: 200, message: `${refusal || 'Each product has its own team'}. Whether Flo and Archie are to remember, a fleet admin decides.` };
     for (const role of REMEMBER) {
       const id = agents.find((a) => a.role === role)!.id;
       // The teams can have taken minutes, and the approval may be gone since.
       const no = this.filling?.stop ? 'the approval is being withdrawn' : await this.mayNot(session, agents, round ? session.principal : undefined);
-      if (no) return { status: whyStatus(no), message: `Each product has its team. Flo and Archie do not remember their products yet: ${no}. Press Approve again.` };
+      if (no) return { status: whyStatus(no), message: `${refusal || 'Each product has its team'}. Flo and Archie do not remember their products yet: ${no}. Press Approve again.` };
       const put = await this.o.send(session.id, 'PUT', `/api/v1/agents/${encodeURIComponent(id)}/settings`, { memory: { archetype: 'team-member' } });
       if (!put || !done(put)) {
         const said = put?.status ? `the factory did not take that (HTTP ${put.status})` : 'the factory did not answer';
-        return { status: whyStatus(said), message: `Approved, and each product has its team. ${id} does not remember its products yet: ${said}. Press Approve again.` };
+        return { status: whyStatus(said), message: `${all}. ${id} does not remember its products yet: ${said}. Press Approve again.` };
       }
     }
     this.keep({ memoryWaits: false, memoryOn: true });
-    return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin.${cody ? '' : ` ${NO_CODY}`}` };
+    return { status: 200, message: `Approved. ${every}.${cody ? '' : ` ${NO_CODY}`}` };
   }
 
   /** Why Flo and Archie may not remember yet: jobs of work that began without a team would share one notebook. '' when they may. */

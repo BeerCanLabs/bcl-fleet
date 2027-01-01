@@ -95,6 +95,36 @@ async function portal(dir = mkdtempSync(join(tmpdir(), 'map-progress-')), flowRu
 }
 const at = (demo: string) => ({ map: MAP, demo });
 
+test('Flo names the stories of a demo before anything starts, and the page lists them; nothing starts and no phase is needed', async () => {
+  const p = await portal();
+  try {
+    const told = await p.flow('next', { stories: [{ story: 12, ...at('d2'), ready: false }] });
+    assert.deepEqual([told.status, told.body], [200, { productId: 'shop' }]);
+    await p.next([{ story: 11, ...at('d1') }]);
+    await p.done(11);
+    await p.check('d1');
+    const d2 = await p.see('d2');
+    assert.deepEqual([d2.state, d2.stories, d2.to_check], ['not_started', [{ story: '12', state: 'not_started' }], undefined]);
+    assert.equal((await p.flow('next', { stories: [{ story: 12, ...at('d2') }] })).status, 400, 'a start needs its phase');
+  } finally { p.close(); }
+});
+
+test('a demo that is ready to try has the address of the running product, and only a plain https one', async () => {
+  const p = await portal();
+  try {
+    await p.next([{ story: 11, ...at('d1') }]);
+    await p.done(11);
+    await p.check('d1');
+    await p.next([{ story: 12, ...at('d2') }]);
+    await p.done(12);
+    for (const [address, shown] of [['https://shop.example.test/a?b="><i>', 'https://shop.example.test/a?b=%22%3E%3Ci%3E'], ['http://shop.example.test/', undefined], ['javascript:alert(1)', undefined], ['https://pat:x@shop.example.test/', undefined], [7, undefined], [undefined, undefined]] as const) {
+      assert.equal((await p.flow('demo-check', { map: MAP, demo: 'd2', passed: true, commit: COMMIT, evidence: 'x', address })).status, 200);
+      assert.equal((await p.see('d2')).try_it!.address, shown);
+    }
+    assert.match((await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`)).text, /Try it here: /);
+  } finally { p.close(); }
+});
+
 test('a demo goes from not started to green as its story runs, waits, is done and its checks pass; a reopened story takes it back', async () => {
   const p = await portal();
   try {

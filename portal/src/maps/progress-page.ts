@@ -113,6 +113,7 @@ const SCRIPT = `
       }
       if (d.not_right && view.on_team) form(box, 'back ' + d.demo, 'Take that answer back', 'Why?', 'Take it back', function (v, f) { send('/withdraw', { demo: d.demo, reason: v }, f); });
       if (d.try_it) {
+        if (/^https:/.test(d.try_it.address || '')) { var at = el('p', '', 'Try it here: '), to = el('a', '', d.try_it.address); to.href = d.try_it.address; to.target = '_blank'; to.rel = 'noreferrer noopener'; at.appendChild(to); box.appendChild(at); }
         if (d.try_it.steps.length) { var ul = el('ul'); d.try_it.steps.forEach(function (s) { ul.appendChild(el('li', '', s)); }); box.appendChild(ul); }
         if (signer) {
           // What was tried is what was on the page when it was opened, not what came since.
