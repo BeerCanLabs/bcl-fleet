@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.48.6",
-  "bclFleetCommit": "5810f6f0ab42e9276221e3d6c2e53f0fa2764835",
+  "bclFleetCommit": "a3940262ab6e2753af96e87e0cd8ccec502aa6dc",
   "roles": [
     {
       "role": "flow",
@@ -248,7 +248,7 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.9.16",
+          "version": "0.9.17",
           "addon": "fleet"
         },
         {
