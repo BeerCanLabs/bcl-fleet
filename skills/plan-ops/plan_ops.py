@@ -257,67 +257,34 @@ def _new_deploy(ids: dict) -> bool:
     return status == 200 and rec(got).get("newDeploy") is True
 
 
-def _has_needs(issue: dict) -> bool:
-    return issue_docs.DEPLOY_CRITERIA[0]["then"] in text(issue.get("body"))
-
-
 def _carries(issue: dict) -> bool:
-    """Whether the story carries what a deploy needs. One that was closed as not planned carries nothing any more."""
-    return _counts(issue) and _has_needs(issue)
+    """Whether the story has what a deploy needs. One that was closed as not planned carries nothing."""
+    return _counts(issue) and issue_docs.DEPLOY_CRITERIA[0]["then"] in text(issue.get("body"))
 
 
-def _of(said: dict, demos: dict, old: dict) -> str:
-    """The demo a story of the call is for."""
-    key = said.get("key")
-    if not isinstance(key, str):
-        return ""
-    demo = said.get("demo") or _demo_for(key, demos) or issue_docs.demo_of(text(rec(old.get(key)).get("body")))
-    return demo if isinstance(demo, str) and demo in demos else ""
-
-
-def _stubbed(said: dict) -> set[str]:
-    after = said.get("after")
-    return {m.group(1) for a in (after if isinstance(after, list) else []) if isinstance(a, str) and (m := issue_docs.AFTER.fullmatch(a.strip())) and m.group(2)}
-
-
-def _stubs(said: dict) -> set[str]:
-    """What the story only needs a stub of. The API it consumes is none of them: it cannot be without the story that defines it."""
-    return _stubbed(said) - {rec(said.get("api_contract")).get("defined_by")}
-
-
-def _without_stubs(said: dict, keys: set) -> dict:
-    """The first story waits for no stub of another story of its epic: that story would be made before it, and would not need it."""
-    after, stubs = said.get("after"), _stubs(said) & keys
-    if not isinstance(after, list) or not stubs:
-        return said
-    return {**said, "after": [a for a in after if not (isinstance(a, str) and a.strip().split(" ")[0] in stubs)]}
-
-
-def _deploy_story(repo: str, epic: int, ids: dict, stories: list[dict], demos: dict, starts: list[str], old: dict, there: list[dict]) -> str:
-    """What the stories of `starts` (the demos that no demo comes before, first one first) have to wait for in a new product that deploys: "" for
-    nothing, the key of the story of this epic that carries what a deploy needs, or #number of another epic's open one."""
+def _deploy_stories(repo: str, epic: int, ids: dict, stories: list[dict], data: dict, demos: dict, old: dict) -> set[str]:
+    """The keys of the stories of this call that get what a new product that deploys needs: each that has it already, and one more while no story
+    of the repo carries it: of the demos that no demo comes before. Twice does no harm; never would. No call is refused over it."""
     if not _new_deploy(ids):
-        return ""
-    if own := next((k for k, i in old.items() if _carries(i)), ""):
-        return own
-    # Another epic's story has it, or the product is built already, or this epic's first stories were made without it.
-    every = [*_labelled(repo, 10), *_labelled(repo, 30, "story")]
-    others = [i for i in every if _record_in(i, "fleet-story").get("epic") not in (None, epic) and _carries(i)]
-    if open_ := sorted(int(i["number"]) for i in others if i.get("state") == "open"):
-        return f"#{open_[0]}"
-    dropped = any(not _counts(i) and _has_needs(i) for i in there)
-    if others or (old and not dropped) or read(f"/repos/{repo}/contents/Dockerfile?ref={segment(epic_maps.default_branch(repo))}", (404,)):
-        return ""
-    here = {k for k, i in old.items() if _counts(i)} | {s["key"] for s in stories if isinstance(s.get("key"), str)}
-    here |= {f"#{int(i['number'])}" for i in there if _counts(i)}
-    # Only a story that is made or changed now can get the criteria, and not one that waits for another story of this epic. A stub is no wait.
-    can = [s for s in stories if _of(s, demos, old) in starts and (s["key"] not in old or (_counts(old[s["key"]]) and s.get("replaces_sha256") is not None))
-           and isinstance(s.get("after") or [], list) and not (set(_needs(s)) - _stubs(s)) & here]
-    if not can:
-        raise GateReadError("input_invalid", f"nothing was saved. The product is new and deploys, so its first story gets what a deploy needs, and that has to be a story of a demo that no demo comes before. "
-                            f"This call has none for the demo {starts[0] if starts else '?'}: give a story of it (its id as the key, or with -2 and so on when that one is closed) that needs no other story of this epic"
-                            f"{', or give an open one of it again with replaces_sha256' if old else ''}. The demos that no demo comes before: {', '.join(starts)}.")
-    return min(can, key=lambda s: (starts.index(_of(s, demos, old)), s.get("layer") != "backend"))["key"]
+        return set()
+    has = {k for k, i in old.items() if _carries(i)}
+    later = {e.get("to") for e in records(data.get("edges"))}
+    starts = [d["id"] for d in sorted(records(data.get("demos")), key=lambda d: d["demo"] if is_int(d.get("demo")) else 0) if d.get("id") in demos and d["id"] not in later]
+    # An open story of this epic counts only while its demo is still one of those: a changed map may have moved it behind another.
+    carried = any(_carries(i) and (i.get("state") != "open" or _record_in(i, "fleet-story").get("epic") != epic or issue_docs.demo_of(text(i.get("body"))) in starts)
+                  for i in [*_labelled(repo, 10), *_labelled(repo, 30, "story"), *old.values()] if _record_in(i, "fleet-story"))
+    if carried or read(f"/repos/{repo}/contents/Dockerfile?ref={segment(epic_maps.default_branch(repo))}", (404,)):
+        return has
+    keys, can = {s.get("key") for s in stories if isinstance(s.get("key"), str)}, []
+    for s in stories:
+        key = s.get("key")
+        if not isinstance(key, str) or (key in old and not (_counts(old[key]) and s.get("replaces_sha256") is not None)):
+            continue  # only a story that is made or changed now can get it
+        demo = s.get("demo") or _demo_for(key, demos) or issue_docs.demo_of(text(rec(old.get(key)).get("body")))
+        if demo in starts:
+            waits = isinstance(s.get("after"), list) and any(isinstance(a, str) and a.split(" ")[0] in keys for a in s["after"]) or rec(s.get("api_contract")).get("defined_by") in list(keys)
+            can.append((starts.index(demo), s.get("layer") != "backend", waits, key))
+    return has | ({min(can, key=lambda c: c[:3])[3]} if can else set())
 
 
 def _with_needs(said: dict) -> dict:
@@ -327,69 +294,6 @@ def _with_needs(said: dict) -> dict:
         return said
     added = {c["then"] for c in issue_docs.DEPLOY_CRITERIA}
     return {**said, "acceptance_criteria": [*(c for c in criteria if issue_docs.flat(rec(c).get("then")) not in added), *issue_docs.DEPLOY_CRITERIA]}
-
-
-def _after_first(stories: list[dict], needy: str, old: dict, demos: dict, starts: list[str]) -> list[dict]:
-    """Every other story needs the first one (process/definition-of-done.md). A story of a later demo waits for the earlier demo anyway, so it is added
-    to `after` of a story of `starts` only, unless the story needs it already, itself or through another story, or the first one needs that story.
-    A stubbed need does not count: Flo does not wait for it."""
-    given = {s["key"]: s for s in stories if isinstance(s.get("key"), str)}
-    numbers = {f"#{int(i['number'])}": k for k, i in old.items()}
-    new = {k for k, s in given.items() if k not in old or s.get("replaces_sha256") is not None}
-    first = {k for k, s in given.items() if _of(s, demos, old) in starts}
-
-    def asked(key: str) -> dict[str, bool]:
-        """What this call says a story needs, by key where it is one of the epic, and whether Flo waits for it."""
-        after = given[key].get("after")
-        said = [m.groups() for a in (after if isinstance(after, list) else []) if isinstance(a, str) and (m := issue_docs.AFTER.fullmatch(a.strip()))]
-        stubbed = {n for n, stub in said if stub}
-        return {numbers.get(n, n): n not in stubbed for n in _needs(given[key])}
-
-    def needs(key: str) -> dict[str, bool]:
-        """The same for a story as it will be: one that is there and is not changed keeps what its text says."""
-        return asked(key) if key in new else {numbers.get(n, n): not stub for n, stub in issue_docs.needs_of(text(rec(old.get(key)).get("body")))}
-
-    before, left = set(), [needy]
-    while left:
-        more = set(needs(left.pop())) - before
-        before |= more
-        left += more
-
-    def reaches(key: str, seen: set) -> bool:
-        if key == needy or (key in new and key in first and key not in before):  # such a story gets it below, if it does not have it
-            return True
-        seen.add(key)
-        return any(firm and n not in seen and reaches(n, seen) for n, firm in needs(key).items())
-
-    def one(said: dict) -> dict:
-        key, after = said.get("key"), said.get("after") or []
-        if not isinstance(key, str) or key == needy or key not in first or key in before or not isinstance(after, list):
-            return said
-        if any(firm and n != key and reaches(n, {key}) for n, firm in asked(key).items()):
-            return said
-        names = {needy, *(n for n, k in numbers.items() if k == needy)}
-        return {**said, "after": [*(a for a in after if not (isinstance(a, str) and a.strip().split(" ")[0] in names)), needy]}
-
-    return [one(s) for s in stories]
-
-
-def _move_needs(said: dict, closed: set[str], to: str) -> dict:
-    """The story with what it needed of a closed first story needed of `to` instead."""
-    names = lambda one: isinstance(one, str) and one.strip().split(" ")[0] in closed  # noqa: E731
-    mine = said.get("key") == to
-    after, api = said.get("after"), said.get("api_contract")
-    if isinstance(after, list) and any(map(names, after)):
-        said = {**said, "after": [*(a for a in after if not names(a) and a != to), *([] if mine else [to])]}
-    if isinstance(api, dict) and names(api.get("defined_by")) and not mine:
-        said = {**said, "api_contract": {**api, "defined_by": to}}
-    return said
-
-
-def _still_need(repo: str, epic: int, closed: set[str]) -> list[tuple[int, int]]:
-    """(story, its epic) of every open story that still waits for a closed first story, and so would wait for ever."""
-    every = {int(i["number"]): i for i in [*_labelled(repo, 10), *_labelled(repo, 30, "story"), *_stories_of(repo, epic)] if _record_in(i, "fleet-story")}
-    return sorted((n, _record_in(i, "fleet-story").get("epic")) for n, i in every.items()
-                  if i.get("state") == "open" and any(ref in closed and not stub for ref, stub in issue_docs.needs_of(text(i.get("body")))))
 
 
 def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
@@ -405,23 +309,10 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     issue = read_issue(repo, epic)
     if issue_docs.listed(text(issue.get("body"))) is None or not re.search(rf"(?m)^product: \"?{re.escape(ids['product'])}\"?\s*$", text(issue.get("body"))):
         raise GateReadError("epic_unfinished", f"the text of {repo}#{epic} has no complete header for the product {ids['product']}, so none of its stories could be Ready. First save it with plan_ops_save_epic, with product_id {ids['product']}, map {ids['map']} and content, and with its text_sha256 {digest(text(issue.get('body')))} as replaces_sha256 after you read it.")
-    there = _stories_of(repo, epic)
-    old = {text(_record_in(i, "fleet-story").get("key")): i for i in reversed(there)}
+    old = {text(_record_in(i, "fleet-story").get("key")): i for i in reversed(_stories_of(repo, epic))}
     place = {"repo": repo, "epic": epic, "product": ids["product"], "map": ids["map"]}
-    # The demos that no demo comes before, by their number.
-    later = {e.get("to") for e in records(data.get("edges"))}
-    starts = [d["id"] for d in sorted(records(data.get("demos")), key=lambda d: d["demo"] if is_int(d.get("demo")) else MAX_STORIES) if d.get("id") in demos and d["id"] not in later]
-    needy = _deploy_story(repo, epic, ids, stories, demos, starts, old, there)
-    closed: set[str] = set()
-    if needy:
-        gone = [i for i in there if not _counts(i) and _has_needs(i)]
-        closed = {f"#{int(i['number'])}" for i in gone}
-        names = closed | {text(_record_in(i, "fleet-story").get("key")) for i in gone}
-        stories = [_move_needs(s, names, needy) if names else s for s in stories]
-        keys = set(old) | {s["key"] for s in stories if isinstance(s.get("key"), str)}
-        stories = [_without_stubs(s, keys) if s.get("key") == needy else s for s in stories]
-        # The first one is made before every other one, so that a call that stopped half way never leaves it out.
-        stories = sorted((_with_needs(s) if s.get("key") == needy else s for s in _after_first(stories, needy, old, demos, starts)), key=lambda s: s.get("key") != needy)
+    needy = _deploy_stories(repo, epic, ids, stories, data, demos, old)
+    stories = [_with_needs(s) if isinstance(s.get("key"), str) and s["key"] in needy else s for s in stories]
     plans = _checked_stories(stories, demos, old, place)
     numbers, saved, made, stopped = {k: int(i["number"]) for k, i in old.items()}, [], {}, None
     for one in plans:
@@ -445,19 +336,10 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     now |= {n: one["place"]["demo"] for n, one in made.items()}
     covered = set(now.values())
     missing = [d for d in demos if d not in covered]
-    stale = _still_need(repo, epic, closed) if closed else []
-    mine = ", ".join(f"#{n}" for n, of in stale if of == epic)
-    if missing:
-        after = {"do": f"save the stories of the demos {', '.join(missing)} with another call; Flo is woken only when every demo has one"}
-    elif mine:
-        after = {"do": f"read {mine} and give each to plan_ops_save_stories again with replaces_sha256; Flo is woken after that"}
-    else:
-        after = _wake(repo, epic, ids, "The stories of the epic are saved and listed on it.", sorted(now))
+    after = {"do": f"save the stories of the demos {', '.join(missing)} with another call; Flo is woken only when every demo has one"} if missing else _wake(repo, epic, ids, "The stories of the epic are saved and listed on it.", sorted(now))
     kept, shut = ([s["key"] for s in saved if s["state"] == state] for state in ("kept", "closed"))
     notes = [*([f"{', '.join(kept)}: there already with another text, which was left as it is. To change one, read it and give its text_sha256 as replaces_sha256."] if kept else []),
-             *([f"{needy}: the product is new and deploys, so this first story has the acceptance criteria of what a deploy needs, and the other stories of the demos that no demo comes before need it."] if any(s["key"] == needy for s in saved) else []),
-             *([f"The product is new and deploys, and {needy} of another epic has what a deploy needs, so the stories of the demos that no demo comes before need it."] if needy.startswith("#") else []),
-             *([f"{', '.join(f'#{n} (epic #{of})' for n, of in stale)}: still need {', '.join(sorted(closed))}, which is closed as not planned, so they would wait for ever. Read each and give it again with replaces_sha256: the tool moves the need to the new first story."] if stale else []),
+             *([f"{', '.join(k)}: the product is new and deploys, so the story has the acceptance criteria of what a deploy needs."] if (k := [s["key"] for s in saved if s["key"] in needy and s["state"] != "closed"]) else []),
              *([f"{', '.join(shut)}: closed as not planned, so it is no story of the epic. A new one for that demo has -2, -3 and so on behind the demo's id."] if shut else [])]
     return {"epic": epic, "stories": saved, "demos_without_stories": missing, "epic_text_sha256": sha,
             **({"note": " ".join(notes)} if notes else {}), "next": after}
