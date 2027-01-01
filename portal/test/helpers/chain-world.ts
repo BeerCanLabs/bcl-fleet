@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { InMemoryConfigStore } from '../../src/config/store.ts';
 import { FactorySignIn } from '../../src/factory-signin.ts';
 import { DraftStore } from '../../src/intake/drafts.ts';
+import { MapLockStore } from '../../src/maps/lock.ts';
 import { InMemoryProductRegistry } from '../../src/registry/product.ts';
 import { runLimits } from '../../src/fleet/run-watch.ts';
 import { createPortal, unconfiguredInspector } from '../../src/server.ts';
@@ -56,6 +57,8 @@ function dataOf(message: string): Json {
 export class ChainWorld {
   readonly github = new FakeGitHub(REPO);
   readonly queue: Wake[] = [];
+  readonly registry = new InMemoryProductRegistry();
+  readonly locks = new MapLockStore();
   readonly runs: Run[] = [];
   /** Every wake an agent sent, also one that was lost. */
   readonly woken: Wake[] = [];
@@ -123,7 +126,7 @@ export class ChainWorld {
     const port = await freePort();
     w.base = `http://127.0.0.1:${port}`;
     w.gateway.state.portal = w.base;
-    const registry = new InMemoryProductRegistry();
+    const registry = w.registry;
     const configs = new InMemoryConfigStore();
     if (!deploys) await configs.put(PRODUCT, { deploy: { enabled: false } } as never, 'user:pat.po');
     const settings = new InMemoryAdminSettingsStore();
@@ -131,7 +134,7 @@ export class ChainWorld {
     await saveProductEnvironment(w.stateDir, PRODUCT, { cloud: 'gcp', account: 'example-products', region: 'us-central1', environment: 'test', credentialRef: 'gcp-default', projectNumber: '123456789012' });
     if (cloud) await w.cloudIsThere();
     const app = createPortal({
-      fleetStateDir: w.stateDir, adminSettings: settings, registry, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
+      fleetStateDir: w.stateDir, adminSettings: settings, registry, locks: w.locks, drafts, sessions: new MemorySessionStore(), configs, apps: [], inspector: unconfiguredInspector, actor: () => 'unused', isAdmin: () => admin,
       factorySignIn: new FactorySignIn({ factoryUrl: w.factory.url, publicUrl: w.base }), factoryUrl: w.factory.url, agentAssertions: w.gateway.assertions(),
       ...(teams ? { addonName: 'fleet' } : {}),
       ...(watch ? { runChecks: {
@@ -191,6 +194,19 @@ export class ChainWorld {
     const calls = this.factory.hook.calls.slice(before).filter((c) => c.status === 202);
     for (const { message } of calls) this.queue.push({ agent: 'flow', message, runId: [...this.hook.runs.values()].at(-1) });
     return calls.length > 0;
+  }
+
+  /** Somebody of the team writes to Flo on the map's page, and the portal starts her with it. */
+  async writes(message: string): Promise<void> {
+    await this.page(); // it asks the factory whether Flo's run has ended
+    const before = this.factory.hook.calls.length;
+    const res = await this.post(`/api/products/${PRODUCT}/maps/${MAP_ID}/write-to-flo`, { message });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    const calls = () => this.factory.hook.calls.slice(before).filter((c) => c.status === 202);
+    for (let n = 0; n < 200 && !calls().length; n++) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(calls().length, 1, 'the portal wakes Flo');
+    this.queue.push({ agent: 'flow', message: calls()[0]!.message, runId: [...this.hook.runs.values()].at(-1) });
+    await this.settle();
   }
 
   /** Nobody does anything: time passes until the portal starts Flo by itself, and then the agents work. Gives after how many minutes she was started. */

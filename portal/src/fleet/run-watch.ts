@@ -14,6 +14,8 @@ export interface RunWatch {
   missingSince?: string;
   /** The start this record came from, while its outcome is unknown (start-attempts.ts). */
   scope?: string;
+  /** Who stopped the run in the factory, when it says so. */
+  stoppedBy?: string;
   /** When Flo's tool found her next step in this run. She ends soon after, which a portal that cannot read runs does not see. */
   stepAt?: string;
   /** The alert already raised, so one problem raises one alert. */

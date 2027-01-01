@@ -152,7 +152,7 @@ test('the run Flo woke ends without its result: that agent is woken again within
     const name = lost === 'rev' ? 'Rev' : 'Archie';
     assert.deepEqual([w.steps().at(-1), w.runs.at(-1)!.answer.do, rows.length], [`${step}-stuck`, 'tell_team', 3]);
     const page = await w.page();
-    assert.match(page, new RegExp(`Work is going on[^]*An agent did not manage this yet\\.</strong> Flo said: [^<]*${name} was woken 3 times[^<]*\\.${token && state === 'DONE' ? ' The last run used all the steps it is allowed before it was done\\.' : ''}`));
+    assert.match(page, new RegExp(`<strong>(?:Work is going on|Nobody is at work right now)\\.[^]*An agent did not manage this yet\\.</strong> Flo said: [^<]*${name} was woken 3 times[^<]*\\.${token && state === 'DONE' ? ' The last run used all the steps it is allowed before it was done\\.' : ''}`));
     assert.doesNotMatch(page, /Tell Flo to go|This waits for a person/);
     // With no person: Flo asks that agent again after a while, and the work goes on once it manages.
     ends = false;
@@ -178,7 +178,7 @@ test('Cody ended and woke Flo, and her model gave no answer: the portal wakes he
     Object.assign(cody, { state: 'DONE', updatedAt: now() });
     w.agentRuns = [cody, row('f2', 'flow', 'run:127-cody:c1')];
     assert.equal(await w.minutes(2), false, 'it has just ended');
-    assert.match(await w.page(), /id="flow-missed"[^]*before she had taken the next step[^]*The portal starts her again by itself at/);
+    assert.match(await w.page(), /id="flow-missed"[^]*before she had taken the next step[^]*The portal starts her again by itself within minutes\./);
     assert.equal(await w.minutes(1.5), true, 'the portal wakes her');
     await w.settle();
     assert.equal(w.steps().length, steps + 1, 'her tool looked');
@@ -298,7 +298,7 @@ test('the portal cannot wake Flo: the page says who lets it, and gives no button
   }
 });
 
-test('a map that waits for a person says for what, Flo looks by herself whether it is done, and then the work goes on', async (t) => {
+test('a map that waits for a person says for what, Flo looks once a day whether it is done, and at once when somebody writes to her', async (t) => {
   const w = await ChainWorld.start({ watch: true });
   t.after(() => w.stop());
   w.github.checks = () => [ACTION];
@@ -309,15 +309,16 @@ test('a map that waits for a person says for what, Flo looks by herself whether 
   assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
   const page = await w.page();
   assert.match(page, /id="flow-waits"><strong>This waits for a person<\/strong>, since .*Flo said: .*A fleet admin has to turn on .*Open #\d+ on GitHub/);
-  assert.match(page, /Nothing has to be pressed here when it is done: the work then goes on by itself\. Flo looks again at/);
+  assert.match(page, /write to Flo here and she goes on at once\. By herself she looks at/);
   assert.doesNotMatch(page, /Tell Flo to go/);
-  const after = await w.goesOn();
-  assert.ok(after >= 15 && after <= 18, String(after));
+  const after = await w.goesOn(25 * 60);
+  assert.ok(after >= 24 * 60 && after <= 24 * 60 + 3, String(after));
   assert.equal(w.runs.at(-1)!.answer.do, 'tell_team');
-  // The person does it, and presses nothing.
+  // The person does it, and says so.
   fixed = true;
   w.github.checks = () => [PASSED];
-  await w.goesOn();
+  await w.writes('Deploys are on now.');
+  assert.match(w.runs.findLast((r) => r.agent === 'flow' && r.message.includes('wrote to you'))!.message, /user:pat\.po wrote to you on the page of epic map .*"Deploys are on now\."/);
   arrived(w);
 });
 
@@ -462,12 +463,12 @@ test('an approved map that Rev sends back waits for the team; nobody changes it,
   assert.deepEqual([answer.step, answer.do, answer.posted], ['map_sent_back', 'tell_team', true]);
   assert.match(answer.why, /locked[\s\S]*Product Portal[\s\S]*merges this pull request/);
   assert.match(answer.why, /The second demo shows nothing/);
-  await w.goesOn();
+  await w.goesOn(25 * 60);
   assert.equal(w.runs.at(-1)!.answer.posted, false);
   assert.equal(w.github.said(answer.pr, 'fleet-next-step').filter((c) => c.includes('waits for a person')).length, 1);
   assert.equal(w.wakesOf('archie').length, 1, 'Archie only saved the epic');
   w.github.merge(answer.pr);
-  await w.goesOn();
+  await w.goesOn(25 * 60);
   arrived(w);
 });
 
@@ -515,10 +516,10 @@ test('a blocker in the approved map itself is for the team, and their answer tha
   assert.deepEqual([answer.step, answer.do], ['epic_map_sent_back', 'tell_team']);
   assert.match(answer.why, /locked[\s\S]*changed map in the Product Portal[\s\S]*A criterion of the second demo/);
   assert.equal(w.wakesOf('archie').length, 2);
-  await w.goesOn();
+  await w.goesOn(25 * 60);
   assert.equal(w.runs.at(-1)!.answer.step, 'epic_map_sent_back', 'nobody answered yet');
   w.github.say(epics(w)[0]!.number, { login: 'pat', type: 'User' }, 'The map stays. The criterion is meant so.');
-  await w.goesOn();
+  await w.goesOn(25 * 60);
   arrived(w);
   assert.equal(w.wakesOf('archie').length, 2, 'the text was never the problem');
 });
@@ -560,4 +561,52 @@ test('a story that is not Ready goes back to Archie while the others start, and 
   w.queue.push(w.woken.findLast((x) => x.agent === 'archie')!);
   await w.settle();
   assert.equal(w.runs.at(-1)!.answer.not_ready, undefined, JSON.stringify(w.runs.at(-1)!.answer));
+});
+
+test('somebody writes to Flo on the map\'s page: only by sending it, only for a map that was started, and never with a secret in it', async (t) => {
+  const w = await world(t), path = `/api/products/widget-shop/maps/${MAP_ID}/write-to-flo`;
+  const send = async (body: unknown, to = path) => { const r = await w.post(to, body); return [r.status, r.body.error]; };
+  assert.deepEqual(await send({ message: 'Go on.' }), [409, 'not_told_to_go']);
+  assert.deepEqual(await send({ message: 'Go on.' }, path.replace(MAP_ID, 'epic-999')), [409, 'map_not_approved']);
+  w.github.checks = () => [ACTION];
+  w.solve = () => ({ checks: 'person', needs: 'A fleet admin has to turn on deploys.' });
+  await w.go();
+  await w.settle();
+  await w.page();
+  const calls = w.hook.calls.length;
+  for (const message of ['', '  ', 7, 'x'.repeat(2001)]) assert.deepEqual(await send({ message }), [400, 'validation_failed']);
+  assert.deepEqual(await send({ message: `The token is ${'ghp_' + 'a1B2c3D4e5'.repeat(4)}` }), [400, 'secret_rejected']);
+  const get = await fetch(w.base + path, { headers: { cookie: w.cookie } });
+  assert.ok(get.status >= 400, String(get.status));
+  assert.equal((await fetch(w.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"message":"Go on."}' })).status, 401);
+  for (let n = 0; n < 3; n++) await w.page();
+  assert.equal(w.hook.calls.length, calls, 'none of these starts her');
+  const form = await fetch(w.base + path, { method: 'POST', redirect: 'manual', headers: { cookie: w.cookie, origin: w.base, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ message: 'Deploys are\non now.' }) });
+  assert.equal(form.status, 303);
+  assert.match(form.headers.get('location')!, new RegExp(`/ui/products/widget-shop/maps/${MAP_ID}$`));
+  for (let n = 0; n < 200 && w.hook.calls.length === calls; n++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(w.hook.calls.length, calls + 1);
+  assert.match(w.hook.calls.at(-1)!.message, /user:pat\.po wrote to you on the page of epic map .*"Deploys are on now\."/);
+});
+
+test('a map that stands still whatever Flo does says why and who changes it, starts nobody, and takes no message', async (t) => {
+  const w = await lostReview(t);
+  const stored = (w.locks as unknown as { locks: Map<string, { contentHash?: string }> }).locks, lock = () => [...stored.values()][0]!, hash = lock().contentHash;
+  const blocked = async (says: RegExp) => {
+    assert.equal(await w.minutes(61), false);
+    const page = await w.page();
+    assert.match(page, says);
+    assert.doesNotMatch(page, /Work is going on|id="flow-go"|id="flow-write"/);
+    const no = await w.post(`/api/products/widget-shop/maps/${MAP_ID}/write-to-flo`, { message: 'Go on.' });
+    assert.deepEqual([no.status, no.body.error], [409, 'map_stands_still']);
+  };
+  lock().contentHash = 'f'.repeat(64);
+  await blocked(/id="flow-blocked"><strong>The work stands still, because the map that the portal holds is not the one that was approved\. A fleet admin puts the approved one back/);
+  lock().contentHash = hash!;
+  const product = (w.registry as unknown as { products: Map<string, { mainRepo?: string }> }).products.get('widget-shop')!;
+  product.mainRepo = 'example-org/other';
+  await blocked(/id="flow-blocked"><strong>The work stands still, because the repo example-org\/other is not connected to Widget Shop yet\. An admin of that repo connects it/);
+  delete product.mainRepo;
+  assert.ok(await w.goesOn() <= 61);
+  arrived(w);
 });

@@ -130,6 +130,7 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'POST /api/products/:product/maps/:map/talk': { name: 'talk_to_archie', does: 'Says something to Archie about a map. He answers, or changes it.', body: { 'action!': oneOf('say: a message. retry: again.', 'say', 'retry'), message: text('For say.') } },
   'POST /api/products/:product/maps/:map/approve': { name: 'approve_map', does: 'Approves a map in the revision the person read. It is locked then.', body: { 'revision!': num('The revision the person read.') } },
   'POST /api/products/:product/maps/:map/go': { name: 'tell_flo_to_go', does: 'Tells Flo to start work on an approved map. It is given once: after that work that stops goes on by itself, and a second call starts nothing (alreadyStarted).' },
+  'POST /api/products/:product/maps/:map/write-to-flo': { name: 'write_to_flo', does: 'Writes to Flo about the work on an approved map. It tells her that what waited for the team is settled, and starts her with it, also when the map rests, the epic was closed and is open again, or a person had stopped a run.', body: { 'message!': text('What the person says to her.') } },
   'GET /api/products/:product/map-approvals/:map': { name: 'map_approval', does: 'Who approved a map, which revision, and what it says.' },
 
   // Demos of an approved map.
@@ -237,6 +238,7 @@ export const PAGE_ACTIONS: ReadonlyArray<{ page: string; action: string; call: s
   { page: '/ui/products/:id/maps/:map', action: 'Talk with Archie', call: 'POST /api/products/:product/maps/:map/talk' },
   { page: '/ui/products/:id/maps/:map', action: 'Approve', call: 'POST /api/products/:product/maps/:map/approve' },
   { page: '/ui/products/:id/maps/:map', action: 'Tell Flo to go', call: 'POST /api/products/:product/maps/:map/go' },
+  { page: '/ui/products/:id/maps/:map', action: 'Write to Flo', call: 'POST /api/products/:product/maps/:map/write-to-flo' },
   { page: '/ui/demos/:product/:map', action: 'Sign a demo off, or say it is not right', call: 'POST /api/demos/:product/:map/sign-offs' },
   { page: '/ui/demos/:product/:map', action: 'Take an answer back', call: 'POST /api/demos/:product/:map/withdraw' },
   { page: '/ui/demos/:product/:map', action: 'Say what has to be tried', call: 'POST /api/demos/:product/:map/interaction' },

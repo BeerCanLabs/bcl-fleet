@@ -50,6 +50,7 @@ def _next(e, state: str, why: str, heard: dict) -> None:
     if state in ("missing", "removed"):
         said = why or f"The environment of {product} was removed, so Thanos does not create it again by himself. A fleet admin asks him to, or the product owner turns deploys off in the product's settings."
         e.tell(f"cloud_{state}", on, digest(said)[:32], f"{product} cannot be deployed yet, so its stories are built and not merged. {said} {flow_next.GOES_ON}")
+    e._answered(on)
     marks = flow_next.since_go(e.marks(on))
     stops, asked = [at for s, _, at in marks if s in STOPPED], [at for s, _, at in marks if s == STEP]
     if stops and max(stops) >= max(asked, default=0.0) and not e.again and e.go <= max(stops) and flow_next._now() - max(stops) < flow_story.retry_after(len(stops)) and not flow_story.word_since(e, [on], max(stops)):
@@ -61,4 +62,4 @@ def _next(e, state: str, why: str, heard: dict) -> None:
         e.failed = {"thanos": heard.get("needs") or "the portal does not have its record"}
     # After a person settled something he is asked anew, as often as before.
     e.wake(STEP, "thanos", on, f"cloud {len(stops)}", f"{product} has no place to deploy to yet, and its first story may be merged only then.",
-           f"Create what {product} runs on and its CI/CD job. Call thanos_prepare_deploy once with this data: it creates only what is missing. {json.dumps({'type': 'deploy-setup', **e.names}, ensure_ascii=False)} Then wake Flo with its wake_flow, unchanged.")
+           f"Create what {product} runs on and its CI/CD job. Call thanos_prepare_deploy once with this data: it creates only what is missing. {json.dumps({'type': 'deploy-setup', **e.names}, ensure_ascii=False)} Then wake Flo with its wake_flow, unchanged.", same="cloud")

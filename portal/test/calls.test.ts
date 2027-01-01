@@ -78,7 +78,7 @@ test('every place in the pages that sends something is one of the known actions'
     'ui/intake.ts': ['Let Flo create the repo, or start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
     'ui/registration.html': ['Register a product'],
-    'maps/go-panel.ts': ['Tell Flo to go'],
+    'maps/go-panel.ts': ['Tell Flo to go', 'Write to Flo'],
     'maps/map-page.ts': ['Approve'],
     'maps/progress-page.ts': ['Sign a demo off, or say it is not right'],
     'maps/talk-panel.ts': ['Talk with Archie'],

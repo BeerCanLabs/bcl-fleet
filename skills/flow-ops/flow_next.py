@@ -42,6 +42,11 @@ RENEW_SECONDS = 5 * 60
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
+#: So often in all, over any number of days, an agent is woken for the same thing, or a story's run may come to nothing, without anything new in
+#: between. Then it stops and the team is told once; an answer of theirs starts the count anew. Nothing is paid for without end.
+MOST_IN_ALL, STOPPED = 5, "-stopped"
+#: A person stopped the agent's run in the factory. Nobody is woken for it again until the team says so.
+CANCELLED = "-cancelled"
 #: Cody has longer: his repair has to be reviewed and merged before the checks can pass. For a story Flo learns from the portal
 #: when his run has ended (cody_over). Rev and Archie can work for more than half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
 #: The hours are two minutes short: the Product Portal starts her after an hour, and a few seconds too early would cost another one.
@@ -50,8 +55,19 @@ LONGER = {"cody": 2 * 3600, "story_deploy": 40 * 60, "cloud_setup": 40 * 60, "te
 MOST_RUNS = 3
 #: The team's answer to a blocker in the approved map. Rev reads it by the same rule (epic_round.py).
 MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays( as it is)?[\"'*”]*\s*([.,;:!]|$)", re.I | re.M)
-#: Nobody has to start the work again. The Product Portal wakes Flo by itself, also to look whether a person has done what they had to (portal/src/fleet/lost-work.ts).
-GOES_ON = "Nothing has to be pressed after that: Flo looks again by herself and goes on."
+#: The Product Portal wakes Flo by itself, and once a day to look whether a person has done what they had to (portal/src/fleet/lost-work.ts). Nothing tells it what happens on GitHub.
+NOW = "write to her on the map's page in the Product Portal"
+GOES_ON = f"After that Flo goes on. She looks once a day by herself; to have her look at once, {NOW}."
+#: How a text ends that says what comes after it, in this version and before.
+_ENDS = re.compile(r"\s*(?:[^.]*press Tell Flo to go[^.]*|Nothing has to be pressed after that[^.]*|After that Flo goes on|She looks once a day by herself[^.]*)\.", re.I)
+
+
+def anew(said: str, settle: str = "") -> str:
+    """What a person was told earlier, with how it goes on as it is now: an older text names a button that is gone."""
+    said = _ENDS.sub("", said).strip()
+    return f"{said}{f' {settle}' if settle not in said else ''} {GOES_ON}"
+
+
 LOST_WAKE = "that wake was lost, and the Product Portal wakes you again by itself."
 NO_CHECKS = "(no checks reported)"
 #: Reasons of the merge gate that Rev can settle with a round.
@@ -92,10 +108,12 @@ class _Epic:
         self.last: dict = {}  # the last wake for this map, as the portal knows it
         self.ended: dict = {}  # when, by wait: those that are over, because the factory says that the agent's run has ended
         self.out_of_steps: list = []  # those of them whose run had used all its steps
+        self.stopped: dict = {}  # when, by wait: those whose run a person stopped in the factory
         self.reason = ""  # why the last run of the agent that is asked now came to nothing, where that is known
         self.waits: dict = {}  # everybody this call found that Flo waits for, or wakes, as the portal is told
         self.turn: _Turn | None = None  # the turn this run has
-        self.go = 0.0  # when a person last told Flo to go
+        self.go = 0.0  # when a person last told Flo to go, or wrote to her on the map's page
+        self.acted = 0.0  # when somebody of the team answered, as this call found
         self._deploys: bool | None = None
         self._deployed_repo = ""  # the one repo of the product that has a place to deploy and a CI/CD job
         self.no_deploy_yet = False  # the product deploys, and its CI/CD job is not there yet
@@ -119,6 +137,17 @@ class _Epic:
     def marks(self, on: int) -> list[tuple[str, str, float]]:
         """(step, key, when) of what was written down on an issue or pull request, oldest first."""
         return [(text(m.get("step")), text(m.get("key")), m["at"]) for m in self.written(on)]
+
+    def goes_on(self, on: int, at: float, said: str) -> None:
+        """A person answered at `at`: what was asked and counted on this issue before is settled."""
+        self.acted = max(self.acted, at)
+        self._write(on, GONE_ON, digest(f"{at}")[:32], said, go=_iso(at))
+
+    def _answered(self, on: int) -> None:
+        """An agent was asked as often as it is in all, or a person stopped its run, and somebody of the team answered since."""
+        stop = max((at for st, _, at in since_go(self.marks(on)) if st.endswith((STOPPED, CANCELLED))), default=0.0)
+        if stop and (at := self.go if self.go > stop else flow_story.word_since(self, [on], stop)):
+            self.goes_on(on, at, "The team answered, so the work goes on.")
 
     def _said(self, on: int, step: str, key: str) -> list[float]:
         """When this step was said about this very text or commit, oldest first."""
@@ -149,21 +178,39 @@ class _Epic:
             self._write(on, step, key, f"{NOT_YET if step == flow_story.LOST or step.endswith('-stuck') else WAITS} {why}")
         self.stop(step, "tell_team", why, said_on=on, posted=posted, **more)
 
-    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0, first=lambda: None, record: dict | None = None) -> dict | None:
+    def _in_all(self, on: int, step: str, key: str, root: str) -> int:
+        """How often this was asked since the team last answered, over any number of days."""
+        if not root:
+            return len(self._said(on, step, key))
+        marks = self.written(on)
+        gone = max((m["at"] for m in marks if m.get("step") == GONE_ON), default=0.0)
+        return sum(m.get("step") == step and (m.get("key") == key or root in (m.get("same"), m.get("key"))) for m in marks if m["at"] >= gone)
+
+    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0, first=lambda: None, record: dict | None = None, same: str = "") -> dict | None:
         """None when the agent may be woken for this very text or commit, which is then written down; else what to do instead. A wake from before
-        `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken. `record` is written down with the wake."""
-        key, name = digest(about)[:32], agent.capitalize()
-        asked = [at for at in self._said(on, step, key) if at > _now() - DAY]
+        `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken. `record` is written down with the wake.
+        `same`: what of `about` stays when only the last try is another one; the wakes in all are counted by it."""
+        key, name, root = digest(about)[:32], agent.capitalize(), digest(same or about)[:32]
+        self._answered(on)
+        every = self._said(on, step, key)
+        asked = [at for at in every if at > _now() - DAY]
         ref = f"{step}:{on}:{key}"
         over = self._over(agent, ref, max(asked, default=0.0))
+        if self.cancelled(ref, max(every, default=0.0)) or any(st == f"{step}{CANCELLED}" for st, _, _ in since_go(self.marks(on))):
+            self.waits.pop(ref, None)
+            return {"do": "tell_team", "as": CANCELLED, "key": root, "why": stopped_by_a_person(name)}
         left = 0 if over else int(asked[-1] + LONGER.get(step, LONGER.get(agent, AGAIN_SECONDS)) - _now()) if asked and asked[-1] > since else 0
         if left > 0 and not self.again:
             return {"do": "wait", "why": f"{name} was woken for this {max(int(_now() - asked[-1]), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, {LOST_WAKE}"}
         if len(asked) >= MOST_WAKES:
             self.waits.pop(ref, None)  # a person is next, so the portal wakes nobody for it
             return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why}{self.reason} {tries_again(name)}"}
+        times = self._in_all(on, step, key, root if root != key else "")
+        if times >= MOST_IN_ALL:
+            self.waits.pop(ref, None)
+            return {"do": "tell_team", "as": STOPPED, "key": root, "why": in_all(name, times, why, self.reason)}
         first()
-        self._write(on, step, key, f"Flo wakes {name}: {why}", **(record or {}))
+        self._write(on, step, key, f"Flo wakes {name}: {why}", **({"same": root} if root != key else {}), **(record or {}))
         self._woken(ref)
         return None
 
@@ -173,6 +220,11 @@ class _Epic:
             self.waits.setdefault(ref, {"agent": agent, "ref": ref, "woken": False})
         self.reason = " The last run used all the steps it is allowed before it was done." if ref in self.out_of_steps else ""
         return agent != "cody" and _time_of(self.ended.get(ref)) > asked
+
+    def cancelled(self, ref: str, asked: float) -> bool:
+        """Whether a person stopped the run that was woken at `asked`, and nobody of the team said since that it goes on."""
+        at = _time_of(self.stopped.get(ref))
+        return at > asked > 0 and self.go <= at
 
     def cody_over(self, story: int, asked: float) -> bool:
         """Whether the run of Cody that was woken for this story at `asked` has ended, as the factory says. The portal says so only when whom he woke is done
@@ -194,6 +246,12 @@ class _Epic:
         at = _time_of(self.last.get("at"))
         left = 0 if self._over(agent, f"{step}:0:", at) else int(at + LONGER.get(agent, AGAIN_SECONDS) - _now())
         same, times = self.last.get("step") == step, self.last.get("times")
+        if same and self.cancelled(f"{step}:0:", at):
+            self.waits.pop(f"{step}:0:", None)
+            return {"do": "tell_team", "as": CANCELLED, "why": stopped_by_a_person(agent.capitalize())}
+        if same and is_int(times) and times >= MOST_IN_ALL and self.go <= at and (left <= 0 or self.again):
+            self.waits.pop(f"{step}:0:", None)
+            return {"do": "tell_team", "as": STOPPED, "why": in_all(agent.capitalize(), times, why, self.reason)}
         if same and is_int(times) and times >= MOST_WAKES and at > _now() - DAY and (left <= 0 or self.again):
             self.waits.pop(f"{step}:0:", None)
             return {"do": "tell_team", "why": f"{agent.capitalize()} was woken {times} times and this did not change: {why}{self.reason} {tries_again(agent.capitalize())}"}
@@ -202,16 +260,16 @@ class _Epic:
             return None
         return {"do": "wait", "why": f"{agent.capitalize()} was woken for this {max(int(_now() - at), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, {LOST_WAKE}"}
 
-    def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, record: dict | None = None, **more):
+    def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, record: dict | None = None, same: str = "", **more):
         """Rev or Archie. `about` is the text or commit it is for; `on` 0: there is no issue yet to write it on, and the agent finds what is there."""
         failed = self.failed.get(agent, "")
         if failed:
             why = f"{why} {'The last review could not be held' if agent == 'rev' else 'The last try came to nothing'}: {failed}"
-        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0, record=record) if on else self._lately(step, agent, why)
+        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0, record=record, same=same) if on else self._lately(step, agent, why)
         if instead and instead["do"] == "tell_team" and not on:
-            self.stop(f"{step}-stuck", "tell_team", instead["why"], **more)
+            self.stop(f"{step}{instead.get('as', '-stuck')}", "tell_team", instead["why"], **more)
         if instead and instead["do"] == "tell_team":
-            self.tell(f"{step}-stuck", on, instead["key"], instead["why"], **more)
+            self.tell(f"{step}{instead.get('as', '-stuck')}", on, instead["key"], instead["why"], **more)
         if instead:
             self.stop(step, "wait", instead["why"], **more)
         self.stop(step, "wake", why, wakes=[{"agent": agent, "message": message}], **more)
@@ -223,6 +281,14 @@ WAITS, NOT_YET = "**This waits for a person.**", "**This did not work yet.**"
 
 def tries_again(name: str) -> str:
     return f"Flo asks {name} again by herself, a day after the first try at the latest. Who can see the factory finds the reason in {name}'s last runs."
+
+
+def stopped_by_a_person(name: str) -> str:
+    return f"A person stopped {name}'s run for this in the factory, so Flo does not wake {name} again by herself. To have it go on, {NOW}."
+
+
+def in_all(name: str, times: int, why: str, reason: str) -> str:
+    return f"{name} was woken {times} times for this and nothing changed: {why}{reason} So Flo does not ask {name} again by herself. Who can see the factory finds the reason in {name}'s last runs. When it is settled, {NOW}, and she asks anew."
 
 
 def since_go(marks: list[tuple[str, str, float]]) -> list[tuple[str, str, float]]:
@@ -465,7 +531,7 @@ def _map_pull(e: _Epic, pr: int, merge) -> None:
         about = f"{pull['head']} {why if why == 'late_blocker_accepted' else ''} {last.get('url', '') if outcome == 'review_error' else ''}"
         event = _event("review-requested", f"{pr}-{pull['head'][:12]}", repo=e.repo, pr=pr, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
         e.wake("map_review", "rev", pr, about, f"the approved map waits for a review of pull request #{pr} at {pull['head'][:12]}; its checks are green.",
-               f"Review pull request #{pr} of {e.repo} with review_run_round. {event}")
+               f"Review pull request #{pr} of {e.repo} with review_run_round. {event}", same=pull["head"])
     if why == "checks_not_green":
         e.stop("map_checks_slow", "again", "A check started again while this was read. Call this tool again now, in this run, with the same values, but without checks and needs.")
     about = f"{pull['head']} no blocker"
@@ -520,7 +586,9 @@ def _slow(e: _Epic, pull: dict, waited: float) -> bool:
 def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None:
     """Returns when the checks were started again. Else it ends with the agent to wake who can get them to pass, or with a person to tell."""
     pr, said, e.checks = pull["number"], e.checks, ""
-    marks = [m for m in e.marks(pr) if m[2] > _now() - DAY]
+    e._answered(pr)
+    every = since_go(e.marks(pr))
+    marks = [m for m in every if m[2] > _now() - DAY]
     asked = {a: max((at for s, k, at in marks if (s, k) == ("map_checks", digest(f"{a} {pr}")[:32])), default=0.0) for a in ("thanos", "cody")}
     runs = [at for s, _, at in marks if s == "checks_again"]
     told = max((at for s, _, at in marks if s in ("map_checks_failed", "map_without_checks", "map_checks_slow", "map_checks-stuck")), default=0.0)
@@ -541,6 +609,8 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     # Nothing was found wrong: they were cut off, or the repo got its workflows after this commit.
     try_first = not runs and all(c["conclusion"] in flow_checks.CUT_OFF for c in checks)
     if said == "fixed" or (not said and (answered or try_first)):
+        if (total := sum(s == "checks_again" for s, _, _ in every)) >= MOST_IN_ALL:
+            e.tell(f"map_checks{STOPPED}", pr, "checks", f"{listed[0].upper()}{listed[1:]}. They were started again {total} times in all, each time after an agent had looked at them, so Flo does not start them again by herself. Someone who may write to the repo has to look at them. {GOES_ON}", checks=checks)
         if len(runs) < MOST_RUNS:
             return _run_again(e, pull)
         person(f"They were started again {len(runs)} times in a day, each time after an agent had looked at them. Someone who may write to the repo has to look at them.")
@@ -550,7 +620,7 @@ def _solve(e: _Epic, pull: dict, step: str, names: list[str], what: str) -> None
     make = lambda: issue.append(flow_checks.issue_for_cody(e.repo, e.number, pr, f"{listed}. {e.needs}".strip()))  # noqa: E731
     instead = e.ask("map_checks", agent, pr, f"{agent} {pr}", f"{listed}.", since=max([*runs, other, 0.0]), **({"first": make} if agent == "cody" else {}))
     if instead and instead["do"] == "tell_team":
-        e.tell("map_checks-stuck", pr, instead["key"], instead["why"], checks=checks)
+        e.tell(f"map_checks{instead.get('as', '-stuck')}", pr, instead["key"], instead["why"], checks=checks)
     if instead:
         e.stop(step, "wait", instead["why"], checks=checks)
     data = {"type": "checks-failed", "task": "fix-checks", **e.names, "pr": pr, "head_sha": pull["head"], "checks": checks, **({"needs": e.needs} if e.needs else {})}
@@ -613,7 +683,7 @@ def _test_workflow(e: _Epic, merge, waited: float) -> bool:
     last = _round(pull, reviewer_login(settings))
     if state == "green" and done.get("reason") in FOR_REV and text(last.get("outcome")) in ("", "review_error", "approve"):
         event = _event("review-requested", f"{n}-{pull['head'][:12]}", repo=e.repo, pr=n, head_sha=pull["head"], payload={k: v for k, v in e.names.items() if k != "repo"})
-        e.wake("test_workflow_review", "rev", n, f"{pull['head']} {last.get('url', '')}", f"pull request #{n} adds the test workflow that the approved map waits for.", f"Review pull request #{n} of {e.repo} with review_run_round. {event}")
+        e.wake("test_workflow_review", "rev", n, f"{pull['head']} {last.get('url', '')}", f"pull request #{n} adds the test workflow that the approved map waits for.", f"Review pull request #{n} of {e.repo} with review_run_round. {event}", same=pull["head"])
     e.checks, e.needs = "cody", f"Pull request #{n} adds a test workflow and cannot be merged: {'its checks are not green' if state != 'green' else text(done.get('reason'))} {last.get('url', '')}".strip()
     return True
 
@@ -631,7 +701,8 @@ def _stories(e: _Epic, board: dict, sync=None) -> list[dict]:
             unblocked = flow_story.goes_on(e, int(issue["number"]), known, issue.get("state") == "open", sync)
             out.append({"number": int(issue["number"]), "title": one_line(text(issue.get("title"))), "map": _field(header, "map"), "demo": _field(header, "demo"), "needs": _refs(header, "dependencies", e.repo), "hours": _field(header, "size_hours"),
                         "phase": known.get("phase"), "since": text(known.get("updatedAt")), "done": known.get("state") == "done" or (issue.get("state") == "closed" and not known), "state": text(known.get("state")),
-                        # Blocked: a person makes it go on. Lost twice: it is tried anew after a while.
+                        # Blocked: a person makes it go on. Lost twice: it is tried anew after a while, and after the last time only when the team answered.
+                        "stopped": flow_story.gave_up(e.marks(int(issue["number"]))) if known.get("state") == "released" else False,
                         "held": ("blocked" in labels_of(issue) and not unblocked) or flow_story.held(e.repo, issue, known, e.marks)})
         if len(batch) < 100:
             return sorted(out, key=lambda s: s["number"])
@@ -712,7 +783,7 @@ def _review(e: _Epic, said: str) -> None:
     reports, attempts = _reports(e)
     key = digest(f"{e.go}")[:32]
     if attempts["stopped"] and e.go and _iso(e.go) > attempts["stopped_at"] and (GONE_ON, key) not in {(st, k) for st, k, _ in e.marks(epic)}:
-        e._write(epic, GONE_ON, key, "The team told Flo to go, so the epic goes on.", go=_iso(e.go))
+        e.goes_on(epic, e.go, "The team wrote to Flo, so the epic goes on.")
         reports, attempts = _reports(e)
     here = [r for r in reports if r[0]["text_sha256"] == sha]
     last, url = here[-1] if here else ({}, "")
@@ -742,7 +813,7 @@ def _review(e: _Epic, said: str) -> None:
     # Passed and not in the portal, or failed: each is another reason to ask than a text nobody looked at.
     about = f"{sha} {'record' if outcome == 'pass_to_approval' else url}"
     e.wake("epic_review", "rev", epic, about, f"the current text of epic #{epic} {'was reviewed, and the portal does not have the review' if outcome == 'pass_to_approval' else 'has no clean review'}.",
-           f"Review epic #{epic} of {e.repo} with review_run_epic_round and product_id {product}. {event}")
+           f"Review epic #{epic} of {e.repo} with review_run_epic_round and product_id {product}. {event}", same=sha)
 
 
 def _phase(e: _Epic, shape: dict, phase: int, stories: list[dict]) -> int:
@@ -828,7 +899,7 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
                f"Save the epic of the approved map as an issue of {e.repo} with plan_ops_save_epic. One that is there already is not made twice. {_data(task='save-epic', **e.names)} Then wake Flo with repo, epic, product_id and map_id.")
     issue = read_issue(e.repo, e.number)
     if issue.get("state") != "open" and not flow_story.closed_as_done(e, issue):
-        e.tell("epic_closed", e.number, "closed", f"This epic is closed, so nothing is built from its map. Open it again if it is still wanted. {GOES_ON}")
+        e.tell("epic_closed", e.number, "closed", f"This epic is closed, so nothing is built from its map. If it is still wanted, open it again and then {NOW}: she does not look by herself at a closed epic.")
     # The map was drawn before its epic had an issue, so the epic it is saved for decides and not a number on it.
     # A late wake can name a map that a later one of the same epic has replaced.
     now = epic_maps.from_portal(e.repo, e.number)
@@ -875,7 +946,7 @@ def _tell_portal(e: _Epic, found: dict) -> None:
     if found["do"] != "again":
         if e.turn:
             e.turn.rest()  # what is told now ends the turn, and nothing may take it again behind it
-        _say(e.ids, found["step"], found["do"], found["why"][:600], list(e.waits.values()), **({"did": e.did[-1][:200]} if e.did else {}), **({"on": f"{e.repo}#{int(found['said_on'])}"} if found.get("said_on") else {}))
+        _say(e.ids, found["step"], found["do"], found["why"][:600], list(e.waits.values()), **({"did": e.did[-1][:200]} if e.did else {}), **({"on": f"{e.repo}#{int(found['said_on'])}"} if found.get("said_on") else {}), **({"acted": _iso(e.acted)} if e.acted else {}))
         e.turn = None
     _end_turn(e)
 
@@ -913,6 +984,7 @@ def _take_turn(e: _Epic) -> None:
         if got.get("turn") is not False:
             e.last = rec(got.get("last"))
             e.ended, e.out_of_steps = rec(got.get("ended")), got["out_of_steps"] if isinstance(got.get("out_of_steps"), list) else []
+            e.stopped = rec(got.get("stopped"))
             e.turn = _Turn(e.ids) if got.get("turn") is True else None
             return
         if _now() >= until:

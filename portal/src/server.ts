@@ -21,7 +21,7 @@ import { gateCountedQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
-import { FileStoryBoard, StoryBoard } from './stories/board.ts';
+import { FileStoryBoard, movedAt, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
 import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, keptStory, knownStories } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
@@ -194,12 +194,12 @@ import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEp
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
-import { goPanel, withGoPanel, type MapWatchView } from './maps/go-panel.ts';
+import { goPanel, withGoPanel, type MapBlockedView, type MapWatchView } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
 import { lookForMissed, type Missed } from './fleet/missed-runs.ts';
-import { LostWork, type MapFacts, type WakeAnswer } from './fleet/lost-work.ts';
+import { LostWork, type MapFacts, type WakeAnswer, type Wrote } from './fleet/lost-work.ts';
 import { FlowHook } from './setup/flow-hook.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
@@ -1595,14 +1595,22 @@ export function createPortal(deps: PortalDeps) {
     'flo', ...installedFleetAgents().keys(),
   ].map((name) => name.toLowerCase()));
   const clockNow = () => (deps.runChecks?.clock ?? systemClock).now();
-  /** What is known about the map's work, when Flo was told to go and nothing else is in the way of waking her. */
-  const mapFacts = async (productId: string, mapId: string): Promise<MapFacts | null> => {
+  /** What is known about the map's work, when Flo was told to go. A text: why nobody may be started for it, and who changes that. Null: she was not told to. */
+  const mapFacts = async (productId: string, mapId: string): Promise<MapFacts | string | null> => {
     const lock = locks.get(productId, mapId);
     const product = lock && (lock.flow.runId || lock.flow.state === 'unknown' || lock.flow.later) ? await deps.registry.get(productId) : null;
-    if (!lock || !product || mainRepoWaited(product)) return null;
+    if (!lock || !product) return null;
+    const waited = mainRepoWaited(product);
+    if (waited) return `The work stands still, because the repo ${waited} is not connected to ${product.name} yet. An admin of that repo connects it on the product's page, and the work then goes on by itself.`;
     const maps = approvedMaps(productId);
     const map = currentMaps(maps).find((m) => m.mapId === mapId);
-    if (!map || (map.contentHash && hashContent(map.data) !== map.contentHash)) return null;
+    if (!map) {
+      return maps.some((m) => m.mapId === mapId) ? 'A later approved map of the same epic took the place of this one, so nothing more is built from this one. The work goes on with the later map, on its own page.'
+        : 'The work stands still, because the portal cannot find the approved map in its data folder. A fleet admin puts the folder back from its backup, or the team has Archie draw the map again and approves it.';
+    }
+    if (map.contentHash && hashContent(map.data) !== map.contentHash) {
+      return 'The work stands still, because the map that the portal holds is not the one that was approved. A fleet admin puts the approved one back from the backup of the data folder, or the team has Archie draw the map again and approves it. Nothing is built from a map that nobody approved.';
+    }
     const all = stories.list(productId);
     const records = currentRecords(demoRecords.get(productId), maps);
     const planned = planMap(map, all, records);
@@ -1615,11 +1623,12 @@ export function createPortal(deps: PortalDeps) {
       ...(product.flowRun && product.flowRun.runId !== lock.flow.runId ? { productRun: product.flowRun } : {}),
       demos: [...planned.demos.values()], needs: planned.needs, stories: own,
       progress: [
-        lock.lockedAt, ...own.flatMap((s) => [s.startedAt, s.updatedAt]), ...(review ? [review.recordedAt] : []),
+        lock.lockedAt, ...own.map(movedAt), ...(review ? [review.recordedAt] : []),
         ...[...records.changes, ...records.checks, ...records.signOffs].filter((x) => x.map === mapId).map((x) => x.at),
       ],
-      heard: [...own.flatMap((s) => (s.checkedAt ? [s.checkedAt] : [])), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
+      heard: [...own.flatMap((s) => [s.startedAt, s.updatedAt, ...(s.checkedAt ? [s.checkedAt] : [])]), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
       waits: flowTurns.awaited(`${productId}::${mapId}`, clockNow()), looking: flowTurns.looking(`${productId}::${mapId}`, clockNow()),
+      cancelled: flowTurns.awaited(`${productId}::${mapId}`, clockNow()).flatMap((w) => (w.cancelled && !w.passed ? [{ who: w.agent, ...w.cancelled }] : [])).sort((a, b) => a.at.localeCompare(b.at)).at(-1),
       acted: [...records.signOffs, ...records.changes].filter((x) => x.map === mapId).map((x) => x.at).sort().at(-1),
       ended: flowTurns.endedAt(`${productId}::${mapId}`, clockNow()), missed: missed.get(`${productId}::${mapId}`),
       agents: agentNames,
@@ -1641,7 +1650,7 @@ export function createPortal(deps: PortalDeps) {
             try {
               await lookAtWoken(productId, mapId, reads).catch((e) => failed(`whether the run Flo waits for on ${mapId} of ${productId} has ended`, e));
               const facts = await mapFacts(productId, mapId);
-              if (!facts) continue;
+              if (!facts || typeof facts === 'string') continue;
               // What the check before found is only for the page: it may be over by now.
               facts.missed = await lookAtMissed(facts, reads).catch((e) => { failed(`what Flo missed on ${mapId} of ${productId}`, e); return undefined; });
               if (facts.missed) missed.set(`${productId}::${mapId}`, facts.missed); else missed.delete(`${productId}::${mapId}`);
@@ -1652,7 +1661,7 @@ export function createPortal(deps: PortalDeps) {
       }
       return out;
     },
-    wake: (map, at) => wakeForMap(map, at),
+    wake: (map, at, wrote) => wakeForMap(map, at, wrote),
   }) : null;
   /** Reads whether the agents Flo waits for on this map still work, each list once in a check round (`reads`), with the rights of someone of the team where the portal has no token. */
   const lookAtWoken = async (productId: string, mapId: string, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<void> => {
@@ -1664,7 +1673,7 @@ export function createPortal(deps: PortalDeps) {
   /** What Flo missed on the map, unless it is finished, waits for a person or is left alone. */
   const lookAtMissed = async (facts: MapFacts, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<Missed | undefined> => {
     const { productId, mapId } = facts, key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
-    if (!lostWork || !lock || ['finished', 'person'].includes(lostWork.standing(facts).state)) return undefined;
+    if (!lostWork || !lock || ['finished', 'person', 'stopped', 'resting'].includes(lostWork.standing(facts).state)) return undefined;
     const looked = flowTurns.looked(clockNow()), runs = looked && await runsReader(productId, lock, reads);
     return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, ...looked, ...runs })) || undefined;
   };
@@ -1681,15 +1690,17 @@ export function createPortal(deps: PortalDeps) {
       return known;
     } } : null;
   };
-  const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string): Promise<WakeAnswer> => productLock.run(productId, async () => {
+  const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, wrote?: Wrote): Promise<WakeAnswer> => productLock.run(productId, async () => {
     const [lock, product] = [locks.get(productId, mapId), await deps.registry.get(productId)];
     // A person's go, or a repo that is being set up, comes first.
     if (!lock || !product || lock.flow.runId !== flow.runId || goInFlight.has(`${productId}::${mapId}`) || githubRepoSetup?.busy(productId)) return { kind: 'not-sent' as const };
     let input: Record<string, unknown>;
+    // What somebody wrote to her counts as the team's word, as a go does: what waited for them is settled.
+    const goAt = wrote?.at ?? lock.flow.goAt;
     try {
       input = goAgainInput({
         product, mapId, revision: lock.revision, approvedBy: lock.approvedBy, approvedRole: lock.role, lockedAt: lock.lockedAt,
-        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at: lock.flow.goAt,
+        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at: goAt, ...(wrote ? { wrote } : {}),
       });
     } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
     const team = await productTeams?.known(productId) ?? {};
@@ -1697,7 +1708,7 @@ export function createPortal(deps: PortalDeps) {
     const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, team.teamId);
     if (answer.kind !== 'started' || !answer.runId) return answer;
     const started: FlowRunRecord = applyRunState({
-      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(lock.flow.goAt ? { goAt: lock.flow.goAt } : {}), ...(team.teamId ? { teamId: team.teamId } : {}),
+      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(goAt ? { goAt } : {}), ...(team.teamId ? { teamId: team.teamId } : {}),
     }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow());
     locks.setFlow(productId, mapId, started);
     // The go is recorded on the product too, unless Flo was started for something else since.
@@ -1739,11 +1750,12 @@ export function createPortal(deps: PortalDeps) {
     return at === undefined ? {} : { at, now: clockNow() };
   };
   /** What goes on with the map and what the portal does about it, for its page. */
-  const watchOf = async (productId: string, mapId: string): Promise<MapWatchView | null> => {
+  const watchOf = async (productId: string, mapId: string): Promise<MapWatchView | MapBlockedView | null> => {
     const facts = lostWork ? await mapFacts(productId, mapId) : null;
     if (!lostWork || !facts) return null;
+    if (typeof facts === 'string') return { blocked: facts };
     const broken = Boolean(flowHook?.broken());
-    return { standing: lostWork.standing(facts), wakes: Boolean(flowHook?.ready()) && !broken, broken, github: githubWebOrigin() };
+    return { standing: lostWork.standing(facts), wakes: Boolean(flowHook?.ready()) && !broken, broken, github: githubWebOrigin(), now: clockNow() };
   };
   /** An agent asked or said something about these maps: the one that is named, that of an epic, or those of the stories. */
   const heard = async (productId: string, about: { map?: string; epics?: number[]; stories?: unknown[] }): Promise<void> => {
@@ -4508,6 +4520,28 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
       }
 
+      // Somebody of the team writes to Flo on the map's page (docs/flow-handoff.md, "Lost wakes"): what waited for the team is settled, and she is started with it.
+      if (parts[3] === 'maps' && parts[5] === 'write-to-flo' && parts.length === 6 && req.method === 'POST') {
+        const mapId = parts[4] ?? '', back = `/ui/products/${id}/maps/${mapId}`;
+        const wantsPage = isForm(req);
+        if (!session) return wantsPage ? html(res, 401, signInPage(back)) : send(res, 401, SIGN_IN_FIRST);
+        if (!(product.team ?? []).some((member) => member.id === session.principal)) return send(res, 404, { error: 'comment_forbidden' });
+        const raw = wantsPage ? new URLSearchParams(await rawBody(req)).get('message') : ((await jsonBody(req)) as { message?: unknown } | null)?.message;
+        const message = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+        if (!message || message.length > 2000) return send(res, 400, { error: 'validation_failed', errors: ['message is what you write to Flo, in 1 to 2000 characters'] });
+        if (findSecrets(message).length) return send(res, 400, { error: 'secret_rejected', errors: ['The message looks like it holds a secret, so it was not sent. Leave it out.'] });
+        const lock = locks.get(id, mapId);
+        if (!lock) return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you write to Flo about its work'] });
+        if (!lostWork || !wasTold(lock)) return send(res, 409, { error: 'not_told_to_go', errors: [lostWork ? 'Flo was not told to go on this map yet. Tell her to go first.' : 'Flo does not run in a factory here, so nobody reads it.'] });
+        const facts = await mapFacts(id, mapId);
+        if (typeof facts === 'string') return send(res, 409, { error: 'map_stands_still', errors: [facts] });
+        if (!flowHook?.ready()) return send(res, 409, { error: 'flow_cannot_be_started', errors: ['The portal cannot start Flo by itself yet. A fleet admin lets it, once, in fleet setup under "Lost work is picked up by itself".'] });
+        lostWork.write({ productId: id, mapId }, session.principal, message);
+        // She is started right away where nothing is in the way; else at the next check.
+        void lostWork.check().catch((e) => console.log(`Lost work: Flo could not be started for what ${session.principal} wrote (${e instanceof Error ? e.message : String(e)})`));
+        return wantsPage ? redirect(res, back) : send(res, 202, { productId: id, mapId, sent: true });
+      }
+
       // The talk with Archie on a draft map's page (docs/archie-intent-map.md, section 12).
       if (parts[3] === 'maps' && parts[5] === 'talk' && parts.length === 6 && (req.method === 'GET' || req.method === 'POST')) {
         if (!session) return send(res, 401, SIGN_IN_FIRST);
@@ -4864,7 +4898,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const mapId = parts[4] ?? '';
         const lock = locks.get(id, mapId);
         if (!lock) return send(res, 404, { error: 'map_not_approved' });
-        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown; waits?: unknown; did?: unknown; on?: unknown } | null;
+        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown; waits?: unknown; did?: unknown; on?: unknown; acted?: unknown } | null;
         const run = caller?.kind === 'agent' ? caller.run : undefined;
         const turn = `${id}::${mapId}`;
         // No step has a name like these, so a portal from before the turns refuses them, and Flo's tool then does without.
@@ -4879,6 +4913,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         flowTurns.found(turn, run, { step: said.step, do: said.do, waits: waitsIn(said.waits) }, clockNow(), lock.flow.goAt);
         lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said'),
           ...(typeof said.did === 'string' && said.did.trim() ? { did: keptText(said.did.replace(/\s+/g, ' ').trim(), 200, 'What Flo did') } : {}),
+          ...(typeof said.acted === 'string' && Date.parse(said.acted) ? { acted: said.acted } : {}),
           ...(typeof said.on === 'string' && /^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9}$/.test(said.on) ? { on: said.on } : {}) });
         // The factory signs which run is calling: this one is about to end, which a portal without a token cannot read.
         if (caller?.kind === 'agent' && caller.run === lock.flow.runId && isUnfinished(lock.flow.state)) {

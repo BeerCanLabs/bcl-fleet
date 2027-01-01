@@ -131,7 +131,7 @@ the story standing.
 
 | What is there | What happens |
 |---|---|
-| Cody's run ended, as he or the factory says, and left no pull request that is ready | he is woken once more with what stopped him; the second time the story gives its place back, and Flo starts it again by herself after 30 minutes, at most three times in a day. A comment of the team on the story starts it at once. The same holds for a repair whose two runs left no new commit |
+| Cody's run ended, as he or the factory says, and left no pull request that is ready | he is woken once more with what stopped him; the second time the story gives its place back, and Flo starts it again by herself after 30 minutes, at most three times in a day. After five such runs in all with nothing new between them it stops, on whatever days they were, and the team is told once. A comment of the team on the story starts it again with a fresh count. The same holds for a repair whose two runs left no new commit |
 | a pull request that is ready | Flo wakes Rev, whose tool waits up to 20 minutes for its checks |
 | a check failed, none runs, Rev sent it back, or its branch is behind | Flo wakes Cody with the findings, within the story's budget of rounds and as often as `max_retry_loops` allows |
 | Rev approved and the checks are green | the tool merges through the merge gate |
@@ -147,7 +147,7 @@ the story standing.
 | the team says that a demo is not right | its last story starts again, with what they wrote |
 
 A story that is stopped or waits for a person holds up no other one. Nobody presses anything when it is settled: where GitHub shows it, Flo sees it at her next look, and where it
-does not, the person says so in a comment on the story or its pull request. She writes that down there once (`story_goes_on`), and what was asked and counted before is settled. So a story or epic that stopped for its failed attempts starts again with a fresh count. Every wake is written on the issue or pull request first, so asking twice wakes nobody twice.
+does not, the person says so in a comment on the story or its pull request, or writes to Flo on the map's page. She writes that down there once (`story_goes_on`), and what was asked and counted before is settled. So a story or epic that stopped for its failed attempts starts again with a fresh count. Every wake is written on the issue or pull request first, so asking twice wakes nobody twice.
 
 Tests: `portal/test/approved-map-stories.test.ts`, and those of `tessa_test_story` and `thanos_wait_deployed` in their skills.
 
@@ -158,8 +158,8 @@ when the portal says that the product has no infrastructure or no job (`setup` i
 first story is built ([thanos-environments.md](thanos-environments.md), section 4e), and wakes her.
 
 - Until they are there a pull request that is ready to merge waits (`story_waits_for_cloud`). Building and reviews go on.
-- His run is taken as lost after 40 minutes, or when the factory says that it ended. He is woken at most three times in a day.
-- What only a person can settle is said once on the epic and on the map's page. Flo asks him again by herself after an hour, then after twice as long each time and once a day at most, or as soon as somebody of the team wrote on the epic. When no cloud is connected, he is not woken;
+- His run is taken as lost after 40 minutes, or when the factory says that it ended. He is woken at most three times in a day, and five times in all.
+- What only a person can settle is said once on the epic and on the map's page. Flo asks him again by herself after an hour, then after twice as long each time and once a day at most, five times in all, or as soon as somebody of the team wrote on the epic. When no cloud is connected, he is not woken;
   it goes on at the next look after a fleet admin connected one.
 - Code: `skills/flow-ops/flow_cloud.py`.
 
@@ -182,14 +182,16 @@ told only what is theirs: one plain sentence that says who does what, on GitHub,
 | GitHub refuses the merge because the branch is behind | Flo | takes the default branch in, once a day; checks and Rev look at the new commit |
 | Rev sent the approved map back (`map_sent_back`) | product team | tells them: a changed map, or a merge by hand. Agents may not change what was approved |
 | the map in the repo was changed by someone, or its approval is for another epic (`map_changed_by_someone`, `map_of_another_epic`) | product team | tells them |
-| a person closed the epic, or someone a pull request of Flo's (`epic_closed`, `map_pull_closed`) | whoever wants it built | tells them to open it again |
+| a person closed the epic, or someone a pull request of Flo's (`epic_closed`, `map_pull_closed`) | whoever wants it built | tells them to open it again and then to write to Flo on the map's page; the portal does not start her to look at it |
 | Rev's GitHub login is not set, two agents share one app, a draft, no allowed merge method, a rule that refuses the merge (`map_not_merged`) | fleet admin or repo admin, named for each | tells them which setting |
 | the epic failed too many rounds, or Rev asks for a decision (`epic_held`, `epic_needs_a_person`) | product team | tells them; the limit is the product's `max_retry_loops` |
 | Thanos or Cody says that a person has to act, for example a missing permission or credential | the one the agent names | tells them in the agent's words |
 | an agent was woken three times in a day for the same thing, or the checks were started three times (`...-stuck`) | Flo, later | says which agent and what for, and asks it again by herself when the day is over |
-| a story's run was lost (`story_retry`, `story_lost`) | Cody, once more; then later again | wakes him with what stopped him; then says what it was, and starts the story again after 30 minutes, three times in a day at most |
+| an agent was woken five times in all for the same thing, over any number of days, or the checks were started five times (`...-stopped`) | product team | says it once, and asks that agent again only when somebody of the team answered: a comment there, or a message to Flo on the map's page |
+| a person stopped the agent's run in the factory (`...-cancelled`) | whoever stopped it, or the team | starts nobody for it; it goes on when somebody of the team answers |
+| a story's run was lost (`story_retry`, `story_lost`) | Cody, once more; then later again | wakes him with what stopped him; then says what it was, and starts the story again after 30 minutes, three times in a day at most. After five such runs in all (`story_lost-stopped`) the story stops until the team answers |
 | a story used up its rounds or failed too often (`story_held`, `story_stopped`), or Rev asks for a decision (`story_needs_a_person`) | product team | tells them on the pull request; the other stories go on |
-| a merged story cannot be deployed for want of a permission, a credential or quota (`story_deploy`) | the one it names | tells them in Thanos's words, and has the deploy tried again after an hour, then after twice as long each time and once a day at most |
+| a merged story cannot be deployed for want of a permission, a credential or quota (`story_deploy`) | the one it names | tells them in Thanos's words, and has the deploy tried again after an hour, then after twice as long each time and once a day at most, five times in all |
 | no cloud is connected, the environment was removed, or Thanos could not make the place to deploy (`cloud_missing`, `cloud_removed`, `cloud_needs_a_person`) | a fleet admin, or the one it names | tells them on the epic; stories are built and not merged |
 | a merged story is in a repo of the product that is not deployed (`story_repo_not_deployed`) | product team | says on the story's issue what is missing and what they can do |
 | a phase issue cannot be read or changed | time | the stories of the other phases start all the same; the next look does the rest |
@@ -209,7 +211,7 @@ merge gate decides as always. This happens at most three times in a day for a pu
 
 #### Lost wakes
 
-**Intent.** A person tells Flo to go once. Work that stops is continued by the system, with no person and no button. Only a real cause for a person waits for one, and then the page says for whom and for what.
+**Intent.** A person tells Flo to go once. Work that stops is continued by the system, with no person and no button. Only a real cause for a person waits for one, and then the page says for whom and for what. Every start costs money, so nothing that always fails is started without end, and nobody is started only to look whether a person has acted more than once a day.
 
 At the end of each run check (section 7, every 90 seconds) the portal looks at every approved map that counts now and for which a person told Flo to go. When nobody is at work on it, it starts Flo, and her tool finds the step.
 It is one mechanism for all of these:
@@ -223,25 +225,34 @@ It is one mechanism for all of these:
 | Flo found nobody to wake, and nobody is at work | the portal starts Flo | 3 minutes, then 6, 12, 24 ... |
 | The factory could not start her (not reached, overloaded, paused, budget spent), on the go or later | the portal tries again | 5 minutes, then 10, 20, 40, then every hour |
 | The factory did not answer a start | the portal sends the same call again, which starts one run however often it is sent | every check |
-| An agent was woken three times in a day for the same thing and did not manage it (`...-stuck`) | Flo asks it again | when the day is over; the portal looks after an hour, then less and less often |
-| Cody's runs for a story came to nothing twice (`story_lost`) | Flo starts the story again | 30 minutes, three times in a day; then the next day |
-| A deploy, or the place to deploy, needed something from a person (`story_not_deployed`, `cloud_needs_a_person`) | Flo has Thanos try again | an hour, then twice as long each time, a day at most; at once after a comment of the team |
-| A person has to act (Flo said `tell_team`) | Flo looks whether it is done | 15 minutes, then twice as long each time, 6 hours at most |
+| An agent was woken three times in a day for the same thing and did not manage it (`...-stuck`) | Flo asks it again, five times in all | when the day is over |
+| Cody's runs for a story came to nothing twice (`story_lost`) | Flo starts the story again | 30 minutes, three times in a day, five runs in all; then a person decides |
+| A deploy, or the place to deploy, needed something from a person (`story_not_deployed`, `cloud_needs_a_person`) | Flo has Thanos try again, five times in all | an hour, then twice as long each time, a day at most |
+| A person has to act (Flo said `tell_team`) | Flo looks whether it is done | once a day; within minutes when somebody writes to her on the map's page |
 | A person signed a demo off, or said that it is not right, and Flo was not told | the portal starts Flo | 3 minutes |
-| A demo waits for the team to try it | nobody; a sign-off is seen in the portal | a look once a day |
+| A demo waits for the team to try it | the sign-off, which the portal sees itself | 3 minutes after it; else a look once a day |
 | A story stopped after its failed attempts (`max_retry_loops`, 5 at first), or a phase's budget is spent | a person decides: a comment on the pull request, or a higher budget | Flo looks as for any person |
 | Nothing says how it stopped, for example because the portal cannot read the factory's runs | the portal starts Flo | an hour without any sign on the map, or `stories.check_after_minutes` while a story is built, when that is longer |
-| Nothing at all happened for a week | the portal starts Flo | once a day |
+| The epic, or a pull request of Flo's, was closed | a person opens it again and writes to Flo | no start until then |
+| A person stopped the run of Flo or of the agent she waits for in the factory | somebody of the team writes to Flo | no start until then |
+| For a week nothing came further and nobody of the team did anything | somebody of the team writes to Flo: the map rests | no start until then |
 
-- **Pauses and limits.** Each start without progress makes the next pause twice as long, up to 6 hours. There is no last one. Whatever the reason, the portal starts Flo at most 6 times in an hour for one map, and for one
-  map at a check. Progress starts the pauses anew: a step her tool had not found before, a story that starts or changes, a demo's check or sign-off, Rev's review of the epic, or a person who did what they had to. A call of an agent
+- **Pauses and limits.** Each start without progress makes the next pause twice as long, up to a day. Whatever the reason, the portal starts Flo at most 6 times in an hour for one map, and for one
+  map at a check. Progress starts the pauses anew: a step her tool had not found before, a story that starts or changes, a demo's check or sign-off, Rev's review of the epic, or a person who did what they had to. A start, of Flo or of a story, is no progress, and neither is a look of hers that finds what she found before. A call of an agent
   only shows that somebody is there. Access, budgets and the stop after five failed attempts hold as for any run.
+- **A map rests** when for 7 days nothing came further and nobody of the team did anything: no go, no sign-off, no answer and no message. The portal then starts nobody for it. That holds for a map that is as old when the portal is upgraded, too.
+  The page says since when it rests and how it goes on.
+- **Write to Flo.** Where a map waits for a person, rests, or a run was stopped, its page has a box to write to her (`POST /api/products/:id/maps/:map/write-to-flo` with `message`, for somebody of the team; an AI sends it only when the person told it to).
+  It says that what waited for the team is settled, so it counts like their comment, and the portal starts Flo with it at once, or when her run of that moment has ended. It approves nothing and changes nothing that was approved.
+- **What happens on GitHub** is not told to the portal: no webhook of GitHub reaches it. So a comment or an issue that is opened again there is found at Flo's next look, a day later at most, and for a closed epic or a map that rests only after a message to her.
+- **Five in all.** The count stands on GitHub, in what Flo wrote on the issue or pull request, so it holds over days, restarts and new portals. A new commit or text that an agent looked at starts it anew for the story, and so does an answer of the team. A start does not.
+- **When the map itself stands still**, the page says why and who changes it: the product's main repo is not connected, a later approved map took its place, or the map the portal holds is missing or is not the one that was approved.
 - **Never** while the portal knows that a run of Flo's for the product is live, while the run of an agent she waits for is seen at work, when all demos are done, when a later map took its place, or when the stored map is not the one that was approved.
 - **Which run has ended.** Flo's tool tells the portal with its step everybody it waits for or wakes, for each story. At each run check the portal looks on the factory for the run that Flo's run woke
   (`GET /api/v1/runs?agent=<agent>`, where `actor` names the run that woke it). It counts as ended when neither its helpers nor a run it woke still works; when Flo woke one agent twice in one run, when both have. Her tool then wakes that agent once more without waiting for the hour.
   A wake that Flo may not have sent counts as ended two minutes after the later of her run's end and that agent's last run's end, because it may have joined a run that was already live. A lost wake of Cody for the checks of the map waits for his two hours, because Rev still looks at his repair.
 - **Which run of Flo's missed a step.** Her tool tells the portal which run found one. A run of hers that ended without, and woke nobody, is the one the portal or a person started last for the map, or one that an agent's run woke. Which map that one was for
-  follows from the runs: one of Flo's runs that found a step on this map woke the agent, whose run, or one after it, woke her. A run that a person stopped is no reason to start anybody.
+  follows from the runs: one of Flo's runs that found a step on this map woke the agent, whose run, or one after it, woke her. A run that a person stopped is no reason to start anybody. The page says that, and who it was where the factory's run names it (`cancelledBy`).
 - **With which rights it reads.** With the portal's token (`PORTAL_FACTORY_SERVICE_TOKEN_FILE`), else with the rights of somebody of the team who is signed in (who gave the go, else who looked at the product last, else who opened its demos last).
   When nobody is, it cannot see that another agent's run ended, and the hour holds. So give the portal the token where nobody is signed in all day.
 - **One of her runs at a time looks at a map.** Before she looks, her tool asks the portal for the turn at the same address (`step: turn:start`), and waits while another run has it
@@ -267,7 +278,7 @@ with the rights of a signed-in person who may, and keeps its copy in `flow-hook.
 or presses **Let the portal wake Flo when work stands still** in fleet setup. A secret that the factory no longer accepts is made anew in the same way.
 Until it is set up, the work on a map stops when an agent's run is lost. Fleet setup says so in "Lost work is picked up by itself", and so does the map's page; once it is set up, the work goes on by itself.
 
-Code: `portal/src/fleet/lost-work.ts`, `portal/src/fleet/awaited-runs.ts`, `portal/src/fleet/missed-runs.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/missed-runs.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
+Code: `portal/src/fleet/lost-work.ts`, `portal/src/fleet/awaited-runs.ts`, `portal/src/fleet/missed-runs.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/missed-runs.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`, and `portal/test/paid-runs.test.ts`, which lets fourteen days pass for each way a map can stand still and counts the runs.
 
 ## Design
 

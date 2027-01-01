@@ -21,6 +21,7 @@ import { keptAgent, type KnownFleetStore } from './known-fleet.ts';
 import { planNewProduct, repoClaimedText, type NewProductDefaults } from './new-product.ts';
 import { buildSdlcYaml } from './sdlc-yaml.ts';
 import { TeamStart, type TeamSource } from './product-teams.ts';
+import { stoppedBy } from '../fleet/awaited-runs.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
 import { fitChat, wakeFits, wakeInput } from './wake-message.ts';
 import { openedJsonBlocks, ranOutOfSteps, resultTexts } from '../intake/archie-result.ts';
@@ -198,11 +199,12 @@ const fitted = (input: Record<string, unknown>): Record<string, unknown> =>
 
 /** The same as a go, for when the work stands still. It names who told Flo to go, and carries nobody's rights. `at` is when that person did, and never
  * now: a wake of the portal's own must not pass for a go, which starts a stopped story again. */
-export function goAgainInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; by: string; at?: string }): Record<string, unknown> {
-  const { by, at, ...map } = o;
+export function goAgainInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; by: string; at?: string; /** What somebody of the team wrote to her on the map's page. */ wrote?: { by: string; text: string } }): Record<string, unknown> {
+  const { by, at, wrote, ...map } = o;
   const input = fitted(approvedMapInput({
     ...map, go: { by, ...(at ? { at } : {}), again: true },
-    message: `Nothing has happened for a while on epic map ${o.mapId} revision ${o.revision} for ${o.product.name}, so the Product Portal wakes you again by itself. ${o.approvedBy} approved the map and ${by} told Flo to go. Please look at what is there and take the next step.`,
+    message: `${wrote ? `${wrote.by} wrote to you on the page of epic map ${o.mapId} revision ${o.revision} for ${o.product.name}: "${wrote.text}". It says that what waited for the team is settled, and it changes nothing that was approved.`
+      : `Nothing has happened for a while on epic map ${o.mapId} revision ${o.revision} for ${o.product.name}, so the Product Portal wakes you again by itself.`} ${o.approvedBy} approved the map and ${by} told Flo to go. Please look at what is there and take the next step.`,
   }));
   assertNoSecrets(input);
   return input;
@@ -371,7 +373,8 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
   }
   if (END_FAILED.has(state)) {
     const err = typeof run.error === 'string' && run.error ? run.error : state;
-    return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: keptText(err, 500, 'The reason the factory gave') };
+    const by = state === 'CANCELLED' ? stoppedBy(run) : undefined;
+    return { ...base, ...(by ? { watch: { ...base.watch!, stoppedBy: by } } : {}), state: 'failed', progress: `Flo's run ${id} in the factory ended ${state}.`, failure: keptText(err, 500, 'The reason the factory gave') };
   }
   if (state === 'QUEUED') return { ...base, state: 'queued', progress: `Flo is queued in the factory (run ${id}).` };
   if (state.startsWith('BLOCKED')) return { ...base, state: 'running', progress: `Flo's run ${id} in the factory is ${state}.` };

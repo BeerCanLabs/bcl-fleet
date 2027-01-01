@@ -65,6 +65,7 @@ export const WHAT: Readonly<Record<string, (a: Asked) => string>> = {
   'POST /api/products/:product/costs/:run/approve': ({ path }) => `Approve the cost of run ${shown(path.run)} of ${shown(path.product)}`,
   'POST /api/products/:product/maps/:map/approve': (a) => `Approve ${map(a)}, revision ${shown(a.body.revision)}`,
   'POST /api/products/:product/maps/:map/go': (a) => `Tell Flo to go on ${map(a)}`,
+  'POST /api/products/:product/maps/:map/write-to-flo': (a) => `Write to Flo about ${map(a)}: ${shown(a.body.message, 300)}`,
   'POST /api/products/:product/team': ({ path, body }) => [
     ...(body.add ? [`Add ${shown(body.add)} to the team of ${shown(path.product)}`] : []), ...(body.remove ? [`Take ${shown(body.remove)} off the team of ${shown(path.product)}`] : []),
   ].join('. ') || `Change the team of ${shown(path.product)}, without saying who`,

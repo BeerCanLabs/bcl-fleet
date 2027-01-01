@@ -73,7 +73,7 @@ test('how her run ended is said as it was', async () => {
     [await as({}, { asked: ['f2'] }), /before her tool had found the next step\./]] as const) {
     const { w, lost } = world(facts({ missed: missed! })), page = panel(w.facts, lost);
     assert.match(page, says);
-    assert.match(page, /The portal starts her again by itself at <time/);
+    assert.match(page, /The portal starts her again by itself (at <time|within minutes)/);
     assert.doesNotMatch(page, /<button|Tell Flo/);
   }
 });
@@ -131,7 +131,7 @@ function world(f: MapFacts) {
   const pass = async (minutes: number) => { for (const end = w.t + minutes * 60_000; w.t < end;) { w.t += 90_000; await lost.check(); } };
   return { w, lost, pass };
 }
-const panel = (f: MapFacts, lost: LostWork, wakes = true) => goPanel({ productId: 'shop', mapId: 'epic-1', lock: { revision: 1, lockedAt: at(0), flow: f.flow } as MapLock, canGo: true, factoryRunner: true, told: true, watch: { standing: lost.standing(f), wakes } });
+const panel = (f: MapFacts, lost: LostWork, wakes = true, now = START) => goPanel({ productId: 'shop', mapId: 'epic-1', lock: { revision: 1, lockedAt: at(0), flow: f.flow } as MapLock, canGo: true, factoryRunner: true, told: true, watch: { standing: lost.standing(f), wakes, now } });
 
 test('she is woken within five minutes, and once her tool finds a step nothing more is done', async () => {
   const { w, lost, pass } = world(facts({ missed: { kind: 'empty', at: at(30) } }));
@@ -152,12 +152,12 @@ test('her model keeps giving no answer: she is started further and further apart
   w.each = () => { w.facts = { ...w.facts, missed: { kind: 'empty', at: new Date(w.t).toISOString() } }; };
   await pass(24 * 60);
   const gaps = w.woken.map((m, n) => m - (w.woken[n - 1] ?? 30));
-  for (const [n, want] of [3, 6, 12, 24, 48, 96, 192, 360, 360].entries()) assert.ok(gaps[n]! >= want && gaps[n]! <= want + 1.5, `${gaps}`);
+  for (const [n, want] of [3, 6, 12, 24, 48, 96, 192, 384].entries()) assert.ok(gaps[n]! >= want && gaps[n]! <= want + 1.5, `${gaps}`);
   assert.equal(lost.standing(w.facts).state, 'moving');
-  assert.match(panel(w.facts, lost), /Work is going on\..*Flo's last run ended at .*starts her again by itself at/);
+  assert.match(panel(w.facts, lost), /Nobody is at work right now\..*Flo's last run ended at .*starts her again by itself at/);
   // The cause is gone: the next start goes on.
   w.each = () => lost.note(w.facts, { step: 'story_review', do: 'wake', why: 'Rev.' });
-  await pass(360);
+  await pass(24 * 60);
   assert.doesNotMatch(panel(w.facts, lost), /flow-missed/);
 });
 
@@ -179,10 +179,8 @@ test('an agent that asks about another story does not put it off, and a person\'
   const told = world(facts());
   told.lost.note(told.w.facts, { step: 'epic_closed', do: 'tell_team', why: 'Closed.' });
   told.w.facts.missed = { kind: 'empty', at: at(31) };
-  await told.pass(10);
-  assert.deepEqual(told.w.woken, [], 'a person decides, and Flo looks after a quarter of an hour');
-  await told.pass(10);
-  assert.equal(told.w.woken.length, 1);
+  await told.pass(3 * 24 * 60);
+  assert.deepEqual(told.w.woken, [], 'only a person gets a closed epic open again');
 });
 
 test('two portals find the same: one wakes her', async () => {
