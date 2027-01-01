@@ -1993,6 +1993,8 @@
       dl.appendChild(dd);
     });
     card.appendChild(dl);
+    // Connecting the product is the yes for this one file (docs/guided-setup.md, "The board of an existing product").
+    if (a.kind === 'existing' && a.repos.length) card.appendChild(el('p', '', 'If ' + a.repos[0] + ' has no sdlc.yaml, Flo creates a board for the product and adds that one file to it: she opens a pull request and merges it when the repo\'s own rules let her. An sdlc.yaml that is there stays as it is.'));
     var save = el('button', 'save', 'Save');
     save.type = 'button';
     save.addEventListener('click', doSave);
@@ -2094,7 +2096,7 @@
     }
     if (q.kind === 'prove') {
       say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
-        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.'));
+        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there.') + (q.board ? '\n' + q.board : ''));
       chips([
         p.connectUrl ? { label: 'Connect on GitHub', cls: 'primary', go: function () { goTo(p.connectUrl); } } : { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
@@ -2216,9 +2218,13 @@
       else sayPermission(help);
     }
     if (b.repoQuestion) return askRepo(p, b.repoQuestion);
-    if (mayStartFlowAgain(run)) {
+    // All that is missing is her open pull request: nobody starts her again, and "Look now" only makes her look at once.
+    var open = (b.lookNow || !mayStartFlowAgain(run)) && b.startAgain;
+    if (b.lookNow) say(open, { links: [{ label: 'Open the pull request', url: b.lookNow }] });
+    else if (open) say('Flo did not finish setting the product up: ' + open, { cls: 'warn' });
+    if (open || mayStartFlowAgain(run)) {
       var planned = run.onboarding && run.onboarding.planned && run.onboarding.planned.repo;
-      chips([{ label: 'Start Flo again', cls: 'primary', go: async function () {
+      chips([{ label: b.lookNow ? 'Look now' : 'Start Flo again', cls: 'primary', go: async function () {
         busy = true;
         var r = await repoApi(p, { action: 'retry' });
         busy = false;

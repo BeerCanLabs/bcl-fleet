@@ -353,6 +353,81 @@ test('an existing product: only a yes sends Flo the protection request, and what
   assert.doesNotMatch(s.fake.wakes[0]!.input.message, /protect_default_branch|said yes/);
 });
 
+test('the board of an existing product: asked for while none is known, recorded from what her tool said, and without one the run has failed with the reason', async () => {
+  const wake = async (defaults: NewProductDefaults, more: object = {}) => {
+    const s = await setup();
+    const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
+    await s.runner.start({ product: { ...product, ...more }, authorization: s.auth, defaults, askBoard: true });
+    return { s, product, input: s.fake.wakes[0]!.input };
+  };
+  const { input } = await wake({ ...DEFAULTS, board_template_project: 'example-org/projects/2' });
+  assert.deepEqual(Object.keys(input.boardSetup), ['repo', 'title', 'columns', 'template_project', 'content', 'message', 'registered']);
+  assert.match(ONBOARD_SKILL, /call find_or_make_board with everything boardSetup holds, each value unchanged/);
+  assert.match(input.boardSetup.content, /base_branch: __default_branch__[\s\S]*project: __board__/);
+  assert.ok(input.branchCheck && input.fleetWorkflows, 'the rest of what she looks at stays');
+  // What only a new repo needs may be missing in the fleet configuration. With Jira she only reads.
+  assert.equal((await wake({})).input.boardSetup.title, 'Widget Shop');
+  assert.deepEqual((await wake({ ...DEFAULTS, backlog_tool: 'jira' })).input.boardSetup, { repo: SHOP, registered: true });
+  assert.equal((await wake(DEFAULTS, { board: 'example-org/projects/3' })).input.boardSetup, undefined);
+  assert.equal((await wake(DEFAULTS, { mainRepo: 'example-org/other', reposToProve: ['example-org/other'] })).input.boardSetup, undefined, 'the main repo is not the team\'s yet');
+
+  const ready = { repo: SHOP, branch: 'main', state: 'ready', board: 'other-org/projects/3', boardUrl: 'https://github.com/orgs/other-org/projects/3', commit: SHA };
+  for (const [said, board, failure] of [
+    [ready, 'other-org/projects/3', undefined],
+    [{ ...ready, repo: 'example-org/another' }, undefined, /did not say which board example-org\/widget-shop uses/],
+    [{ ...ready, commit: 'not a commit' }, undefined, /did not say which board/],
+    [{ repo: SHOP, state: 'failed', reason: 'sdlc.yaml names\nno board.' }, undefined, /^sdlc\.yaml names no board\.$/],
+    [undefined, undefined, /did not say which board/],
+  ] as const) {
+    const { s, product } = await wake(DEFAULTS);
+    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { branches: [{ repo: SHOP, protected: true }], boardSetup: said } }) };
+    const saved = (await s.registry.get(product.productId))!;
+    const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
+    const now = (await s.registry.get(product.productId))!;
+    assert.deepEqual([now.board, flow.state, now.branchLook?.protected], [board, board ? 'succeeded' : 'failed', true], 'what she saw of the branch is kept either way');
+    if (failure) assert.match(flow.failure!, failure);
+    else assert.deepEqual([now.boardUrl, now.sdlcCommit], [ready.boardUrl, SHA]);
+  }
+  // Her open pull request is kept with what it waits for, and the run is no failure. What she says next about the same one keeps the time.
+  const { s, product } = await wake(DEFAULTS);
+  const url = 'https://github.com/example-org/widget-shop/pull/4';
+  const after = async (boardSetup: object) => {
+    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { boardSetup } }) };
+    const saved = (await s.registry.get(product.productId))!;
+    const flow = await s.runner.refreshRun({ ...saved.flowRun!, state: 'running', onboarding: { boardFor: product.productId } }, s.auth, saved);
+    return { state: flow.state, pull: (await s.registry.get(product.productId))!.boardPull };
+  };
+  const first = await after({ repo: SHOP, state: 'pull-request', url, waits: 'checks', reason: 'Its checks still run.' });
+  assert.deepEqual([first.state, first.pull], ['succeeded', { url, waits: 'checks', why: 'Its checks still run.', since: first.pull!.since, looks: 0 }]);
+  await s.registry.recordBoardPull(product.productId, { ...first.pull!, looks: 2, since: '2027-01-01T00:00:00.000Z' });
+  const next = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
+  assert.deepEqual(next.pull, { url, waits: 'person', why: 'The branch asks for an approval.', since: '2027-01-01T00:00:00.000Z', looks: 2 });
+  const over = await after({ repo: SHOP, state: 'closed', url, reason: 'It was closed.' });
+  assert.deepEqual([over.state, over.pull], ['failed', undefined]);
+});
+
+test('Flo may merge sdlc.yaml only where an admin of the repo connected the product', async () => {
+  const s = await setup();
+  const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
+  const proof = { repo: SHOP, provenBy: 'user:pat', githubLogin: 'pat', issue: 1, provenAt: 'x', codeSha256: 'x', issuedAt: 'x', expiresAt: 'x' };
+  const setUp = { repo: SHOP, by: 'user:pat', at: 'x', createdNow: false, apps: [] };
+  for (const [more, may] of [
+    [{}, undefined], [{ repoOwnership: proof }, true], [{ repoOwnership: { ...proof, permission: 'write' } }, undefined],
+    [{ repoSetups: [setUp] }, true], [{ repoSetups: [{ ...setUp, refused: 'not_repo_admin' }] }, undefined], [{ repoSetups: [{ ...setUp, repo: 'example-org/else' }] }, undefined],
+  ] as const) {
+    await s.runner.start({ product: { ...product, ...more } as Product, authorization: s.auth, defaults: DEFAULTS, askBoard: true });
+    assert.equal(s.fake.wakes.at(-1)!.input.boardSetup.admin_connected, may, JSON.stringify(more));
+  }
+});
+
+test('only a start that asks for a board needs the skills that can find one', async () => {
+  const s = await setup('STARTING', [{ id: 'rules', version: '0.4.15' }, { id: 'onboard-product', version: '0.6.7' }, { id: 'flow-ops', version: '9.0.0' }]);
+  const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
+  const old = await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS, askBoard: true });
+  assert.match(old.failure!, /onboard-product 0\.6\.7 \(needs 0\.6\.8\)/);
+  assert.equal((await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS })).state, 'running');
+});
+
 const SHOP = 'example-org/widget-shop', SHOP_API = 'example-org/widget-api';
 const show = (product: Product) => productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product });
 const saw = (...branches: unknown[]) => JSON.stringify({ onboarding: { branches } });

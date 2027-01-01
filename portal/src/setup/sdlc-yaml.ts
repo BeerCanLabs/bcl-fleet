@@ -14,6 +14,8 @@ export interface SdlcYamlInput {
   pm: string;
   techLead: string;
   purpose?: string;
+  /** The repo was there before the fleet. */
+  existing?: true;
 }
 
 export function buildSdlcYaml(input: SdlcYamlInput): string {
@@ -45,7 +47,7 @@ export function buildSdlcYaml(input: SdlcYamlInput): string {
     },
   };
   assertNoSecrets(doc);
-  const header = `# SDLC config for ${input.repo}, written by Flo as the first commit. Names repos and steps only; never tokens.\n`
+  const header = `# SDLC config for ${input.repo}, written by Flo${input.existing ? '' : ' as the first commit'}. Names repos and steps only; never tokens.\n`
     + '# test_command: the full test command of the repo on one line, for example npm test. Cody runs it before review (process/self-check.md).\n';
   return header + stringify(doc);
 }

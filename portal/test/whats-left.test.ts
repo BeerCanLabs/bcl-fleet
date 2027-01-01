@@ -136,6 +136,35 @@ test('the call of a step works as it is given, once its marks are filled in', as
   assert.equal((await w.call(w.ada, 'PUT', call.path, (await w.call(w.ada, 'GET', call.path)).json.settings)).status, 200);
 });
 
+test('the defaults: the call shows the values that count, and sending it just as it is changes none of them', async (t) => {
+  const w = await world(t);
+  const own = { company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1' }, new_product: { github_org: 'acme', backlog_tool: 'github', repo_name_rule: 'app-{scope_id}' }, draft: { answer: 'already-adopted', drafting_table: 'acme/drafts' }, thanos: { deploys: 'no' } };
+  assert.equal((await w.call(w.ada, 'PUT', '/portal-api/fleet-settings', own)).status, 200);
+  const before = (await w.call(w.ada, 'GET', '/portal-api/fleet-settings')).json.settings;
+  const stored = await w.adminSettings.get();
+  const { call, state } = step(await w.call(w.ada, 'GET', '/api/setup/status'), 'choose-defaults');
+  assert.notEqual(state, 'done');
+  assert.deepEqual([call.body.new_product.repo_name_rule, call.body.new_product.board_title_rule, call.body.new_product.board_columns, call.body.cloud.environment], ['app-{scope_id}', '{name}', ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], 'dev']);
+  // Only the one value that is missing is filled in.
+  assert.match(call.body.repo_creation.who, /^<.*>$/);
+  const { toldByPerson: _, ...body } = { ...call.body, repo_creation: { ...call.body.repo_creation, who: 'any-product-team' } };
+  const sent = await w.call(w.ada, call.method, call.path, body);
+  assert.equal(sent.status, 200, sent.text);
+  const plain = ({ updated: _u, repo_creation: _r, ...rest }: any) => rest;
+  assert.deepEqual(plain((await w.call(w.ada, 'GET', call.path)).json.settings), plain(before));
+  assert.deepEqual(plain(await w.adminSettings.get()), plain(stored), 'a default is not stored as a choice');
+});
+
+test('the list is asked afresh: what somebody did at the factory a moment ago is on it', async (t) => {
+  const w = await world(t);
+  const look = async () => (await w.call(w.ada, 'GET', '/api/setup/status')).text;
+  const all = w.said.agents;
+  w.said.agents = all.slice(1);
+  const before = await look();
+  w.said.agents = all;
+  assert.notEqual(await look(), before);
+});
+
 test('models: when the factory offers none, the step says so and names who changes it', async (t) => {
   const w = await world(t);
   w.said.models = false;

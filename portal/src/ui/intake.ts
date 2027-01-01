@@ -247,12 +247,13 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
         + `${r.createdBy && !(went?.kind === 'done' && went.repos.some((x) => x.createdNow)) ? ` It was created by ${escapeHtml(r.createdBy)}.` : ''}</p>${drop}`;
     };
     parts.push(...s.repos.map(repoPart));
+    if (s.board && !s.create && !s.floWorking) parts.push(`<p>${escapeHtml(s.board)}</p>`);
     for (const org of new Set(s.repos.map((r) => r.repo.split('/')[0]!))) {
       const off = new Map(s.repos.filter((r) => r.repo.startsWith(`${org}/`)).flatMap((r) => r.agents.filter((x) => x.state === 'not-installed')).map((x) => [x.name, x]));
       if (off.size) parts.push(`<p>Fleet setup is not finished: ${escapeHtml(listOf([...off.keys()]))} ${off.size === 1 ? 'is' : 'are'} not installed on ${escapeHtml(org)}. An organization owner installs ${off.size === 1 ? 'it' : 'them'} once: ${[...off.values()].map((x) => link(x, escapeHtml(x.name))).join(', ')}. The others are not held up by it.</p>`);
     }
     if (s.repos.some((r) => linksOn(r) && r.agents.some((x) => x.state === 'missing' && x.url))) parts.push('<p class="sub">An admin of the repo can add an agent that is missing: open its link, choose "Only select repositories", pick the repo and press Save. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>');
-    if (many) parts.push('<p class="sub">The board, the stories and the test and deploy jobs are on the main repo. The agents can work in all of them.</p>');
+    if (many) parts.push(`<p class="sub">${p?.board ? 'The board, the stories' : 'The stories'} and the test and deploy jobs are on the main repo. The agents can work in all of them.${p && !p.board ? ' The portal has no board on record for this product.' : ''}</p>`);
     if (s.floWorking) parts.push('<p>Flo is working on this product now.</p>');
     else if (s.create && !(went?.kind === 'problem' && went.repoExists) && !(went?.kind === 'done' && !outcome!.floWaits)) {
       const repo = escapeHtml(s.create.repo);

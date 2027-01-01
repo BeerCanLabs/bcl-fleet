@@ -207,6 +207,7 @@ export class ProductTeams implements TeamSource {
     let id = was?.id ?? '';
     let had = was?.has;
     let workspaces = was?.workspaces;
+    let jobs = was?.jobs;
     let answer: Answer | null = null;
     let problem = '';
     for (const next of await this.ids(product)) {
@@ -217,6 +218,7 @@ export class ProductTeams implements TeamSource {
         id = next;
         had = { members: b.members, repositories: b.repositories ?? had?.repositories ?? [] };
         const open = teamOf(said).workspaces;
+        jobs = jobsOf(teamOf(said).ciJobs) ?? jobs;
         if (Array.isArray(open)) workspaces = [...new Set(open.map((w) => String(rec(w).repository)))];
         return said;
       };
@@ -244,7 +246,7 @@ export class ProductTeams implements TeamSource {
       if (code !== 'team_id_used' && code !== 'team_exists') break;
       if (code === 'team_id_used') await this.o.send(sessionId, 'DELETE', `${this.path}/teams/${next}`);
       id = '';
-      ({ had, workspaces } = {} as { had?: typeof had; workspaces?: typeof workspaces });
+      ({ had, workspaces, jobs } = {} as { had?: typeof had; workspaces?: typeof workspaces; jobs?: typeof jobs });
     }
     const took = Boolean(answer && done(answer));
     // Some refusals are not a product's problem. That the factory still has who left, or not who came, is one.
@@ -257,7 +259,7 @@ export class ProductTeams implements TeamSource {
     else if (gone.length && problem === UNSENT) problem += ` ${still} until then.`;
     if (!problem && id && took) {
       this.unsure.delete(productId);
-      await this.o.registry.recordFactoryTeam(productId, { id, told, has: had, ...(workspaces ? { workspaces } : {}) });
+      await this.o.registry.recordFactoryTeam(productId, { id, told, has: had, ...(workspaces ? { workspaces } : {}), ...(jobs ? { jobs } : {}) });
       return '';
     }
     const inUse = this.kept.given || await this.used();
@@ -267,7 +269,7 @@ export class ProductTeams implements TeamSource {
     const kept = problem && (id || codeOf(answer) === 'new_teams_paused' || inUse) ? problem : '';
     if (was || kept) {
       await this.o.registry.recordFactoryTeam(productId, {
-        ...(id ? { id, ...(was?.told ? { told: was.told } : {}), ...(had ? { has: had } : {}), ...(workspaces ? { workspaces } : {}) } : {}),
+        ...(id ? { id, ...(was?.told ? { told: was.told } : {}), ...(had ? { has: had } : {}), ...(workspaces ? { workspaces } : {}), ...(jobs ? { jobs } : {}) } : {}),
         ...(!id && (was?.id || was?.lost) ? { lost: true as const } : {}), ...(kept ? { problem: kept } : {}),
       });
     }
@@ -497,6 +499,12 @@ function teamBody(p: Product): { name: string; members: string[]; repositories: 
 
 const has = (repos: readonly string[], repo: string): boolean => repos.some((r) => r.toLowerCase() === repo.toLowerCase());
 const teamOf = (a: Answer): Record<string, unknown> => { const body = rec((a as FactoryAnswer).body); return body.team ? rec(body.team) : body; };
+/** The jobs the factory says it added for the team. Undefined when it does not say. */
+function jobsOf(said: unknown): Array<{ repository: string; workflow: string; ref: string }> | undefined {
+  if (!Array.isArray(said)) return undefined;
+  const all = said.map(rec).map((j) => ({ repository: String(j.repository ?? ''), workflow: String(j.workflow ?? ''), ref: String(j.ref ?? '') }));
+  return all.filter((j, i) => j.repository && j.workflow && j.ref && all.findIndex((x) => isDeepStrictEqual(x, j)) === i);
+}
 const UNSENT = 'The factory does not know yet who and what belongs to this product now. The portal tells it again at the next change or start.';
 const NOT_READ = 'The factory did not show whether Flo and Archie remember their products';
 const NOT_FINISHED: Done = { status: 503, message: 'Approved. The portal could not finish it. Press Approve again.' };

@@ -235,6 +235,9 @@ test('the check fails closed when the factory refuses or cannot be reached', asy
       assert.deepEqual([no.status, (await no.json() as { error: string }).error], [503, 'identity_not_confirmed'], 'nobody is told that they are no admin');
       ff.opts.whoamiStatus = undefined; // refused answers are not kept, so the next request asks again
       assert.equal((await guided(base, cookie)).isAdmin, true);
+      const other = await factorySignIn(base);
+      ff.opts.whoamiStatus = 403; // it does not accept the person, as `confirm` reads it too
+      assert.equal((await fleetSettings(base, other)).status, 401);
     } finally { await closeAll(app, ff.server); }
   });
   await withAdmins(undefined, async () => {

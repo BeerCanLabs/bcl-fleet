@@ -158,7 +158,11 @@ async function register(base: string, cookie: string) {
 }
 
 const PRD = readFileSync(new URL('../../docs/ga-test-product/PRD.md', import.meta.url), 'utf8');
-const epicExample = () => JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/epic-18-grooming.json', import.meta.url), 'utf8'));
+/** The sample names the fleet's own repo; here it is the product's map. */
+const epicExample = () => {
+  const map = JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/epic-18-grooming.json', import.meta.url), 'utf8'));
+  return { ...map, epic: { ...map.epic, repo: 'example-org/pantry-list' } };
+};
 const epic = (n: number, title: string) => {
   const e = epicExample();
   e.epic.number = n;

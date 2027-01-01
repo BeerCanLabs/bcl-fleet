@@ -35,6 +35,10 @@ export class TeamsFactory {
   readonly unreachable = new Set<string>();
   /** Agents with a workspace of their own, and its settings. */
   readonly workspaces = new Map<string, Body>();
+  /** What each agent may start, as its own policy on the factory has it: the only thing the factory asks when a job starts. */
+  readonly ciJobs = new Map<string, Body[]>();
+  /** The default branch of a repo, where it is not main. */
+  readonly branches = new Map<string, string>();
   readonly requests: string[] = [];
   readonly admins = new Set(['user:ada.admin']);
 
@@ -53,7 +57,8 @@ export class TeamsFactory {
       if (!this.admins.has(who)) return [403, { error: 'forbidden' }];
       if (method === 'PUT' && this.noImage) return [409, { error: 'workspace_not_configured' }];
       if (method === 'PUT') this.workspaces.set(policy[1]!, body.workspace);
-      return [200, { ...(this.workspaces.has(policy[1]!) ? { workspace: this.workspaces.get(policy[1]!) } : {}), revision: 'p1:1' }];
+      if (method === 'PUT' && body.ciJobs) this.ciJobs.set(policy[1]!, body.ciJobs);
+      return [200, { ...(this.ciJobs.has(policy[1]!) ? { ciJobs: this.ciJobs.get(policy[1]!) } : {}), ...(this.workspaces.has(policy[1]!) ? { workspace: this.workspaces.get(policy[1]!) } : {}), revision: 'p1:1' }];
     }
     if (path === '/api/v1/registry/agents') return [200, AGENTS.map((id) => ({ id, state: 'SLEEPING' })) as unknown as Body];
     const at = /^\/api\/v1\/addons\/fleet\/(.+)$/.exec(path);
@@ -105,7 +110,15 @@ export class TeamsFactory {
     const open = (this.approval?.agents as Body[] | undefined)?.filter((a) => a.workspace).flatMap((a) => (body.repositories ?? []).map((repository: string) => ({ agent: a.agent as string, repository }))) ?? [];
     const workspaces = [...(team?.workspaces ?? []).filter((w) => repositories.includes(w.repository) && !open.some((o: Body) => o.repository === w.repository)), ...open];
     this.teams.set(id, { name: body.name ?? team?.name, members, repositories, createdBy, workspaces, ...(team?.creatorJoined || members.includes(createdBy) ? { creatorJoined: true } : {}), ...(team?.hook ? { hook: true } : {}) });
-    return [team ? 200 : 201, { team: { id, workspaces } }];
+    // As the factory does: the approved jobs of the team's repos go into the agents' own policies, and out again with the repo.
+    const jobs = ((this.approval?.agents ?? []) as Body[]).flatMap((a) => (a.workflows as string[]).flatMap((workflow) => repositories.map((repository) => ({ agent: a.agent as string, repository, workflow, ref: this.branches.get(repository) ?? 'main' }))));
+    const gone = (team?.repositories ?? []).filter((r) => !repositories.includes(r));
+    for (const a of (this.approval?.agents ?? []) as Body[]) {
+      const had = (this.ciJobs.get(a.agent) ?? []).filter((j) => !gone.includes(j.repository));
+      const add = jobs.filter((j) => j.agent === a.agent && !had.some((h) => h.repository === j.repository && h.workflow === j.workflow && h.ref === j.ref)).map(({ agent: _agent, ...j }) => j);
+      if (had.length + add.length || this.ciJobs.has(a.agent)) this.ciJobs.set(a.agent, [...had, ...add]);
+    }
+    return [team ? 200 : 201, { team: { id, workspaces, ciJobs: jobs } }];
   }
 
   private hooks(): boolean { return Boolean(this.approval?.agents.some((a: Body) => a.hookTeams)); }

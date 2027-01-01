@@ -282,7 +282,7 @@ export class FactoryArchieRunner {
       used.id = archie;
     }
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`));
-    const old = skillsTooOld('archie', 'Archie', adopted, again, chat);
+    const old = skillsTooOld('archie', 'Archie', adopted, again, chat ? 'chat' : '');
     if (old) return failed('Archie was not started.', old);
     if (skillsUnread('archie', adopted)) used.skillsUnread = true;
     const row = adopted?.find((r) => (r.id ?? r.skillId) === SKILL.id);

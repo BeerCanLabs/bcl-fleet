@@ -2,7 +2,7 @@
 // A session's refresh token is used by one refresh at a time: factories replace it on use, so two at once would
 // sign the person out (docs/flow-handoff.md, section 6).
 
-import type { FactoryGrant, SessionStore } from '../session.ts';
+import type { FactoryGrant, Renewed, SessionStore } from '../session.ts';
 
 /** An object to read fields from; anything else reads as empty. */
 export const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -20,12 +20,6 @@ export interface FactoryClientOptions {
   /** The portal's own token for reading runs when nobody is signed in (docs/flow-handoff.md, section 7). */
   serviceToken?: () => string | undefined;
 }
-
-/**
- * `refused`: the factory does not renew this sign-in any more. `unknown`: it could not say, such as while it restarts; the
- * sign-in is kept there, so the same renewal can work in a moment.
- */
-export type Renewed = FactoryGrant | 'refused' | 'unknown';
 
 const refreshing = new WeakMap<SessionStore, Map<string, Promise<Renewed>>>();
 
@@ -46,7 +40,8 @@ export async function renewFactoryGrant(o: Omit<FactoryClientOptions, 'factoryUr
   if (going) return going;
   const held = o.sessions.get(sessionId)?.factoryGrant;
   if (held && held.accessToken !== used.accessToken) return held;
-  const job = requestGrant(o, sessionId, held ?? used).finally(() => mine.delete(sessionId));
+  const ask = (grant: FactoryGrant) => requestGrant(o, sessionId, grant);
+  const job = (o.sessions.renewAlone ? o.sessions.renewAlone(sessionId, held ?? used, ask) : ask(held ?? used)).finally(() => mine.delete(sessionId));
   mine.set(sessionId, job);
   return job;
 }

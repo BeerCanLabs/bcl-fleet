@@ -15,7 +15,13 @@ export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = 
 /** The rules with how to answer in the portal's chats (process/portal-wakes.md, "idea-chat" and "map-chat"). Only a chat asks for them. */
 export const CHAT_SKILLS: Record<'flow' | 'archie', Record<string, string>> = { flow: { rules: '0.4.13' }, archie: { rules: '0.4.13' } };
 
-const neededFor = (role: 'flow' | 'archie', chat: boolean): Record<string, string> => ({ ...NEEDED_SKILLS[role], ...(chat ? CHAT_SKILLS[role] : {}) });
+/** Flo's tool that finds or makes the board of an existing product. Only a start that asks for that needs it. */
+export const BOARD_SKILLS: Record<string, string> = { rules: '0.4.16', 'onboard-product': '0.6.8' };
+
+/** What the agent is asked for beyond its usual steps. */
+type Asked = '' | 'chat' | 'board';
+
+const neededFor = (role: 'flow' | 'archie', asked: Asked): Record<string, string> => ({ ...NEEDED_SKILLS[role], ...(asked === 'chat' ? CHAT_SKILLS[role] : asked === 'board' ? BOARD_SKILLS : {}) });
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 
@@ -44,14 +50,14 @@ export function skillsUnread(role: 'flow' | 'archie', adopted: Array<Record<stri
 }
 
 /** For an answer the portal cannot read, from an agent whose versions it could not read either. */
-export function maybeOldSkills(role: 'flow' | 'archie', name: string, chat = false): string {
-  const needed = Object.entries(neededFor(role, chat)).map(([id, v]) => `${id} ${v}`).join(' and ');
+export function maybeOldSkills(role: 'flow' | 'archie', name: string, asked: Asked = ''): string {
+  const needed = Object.entries(neededFor(role, asked)).map(([id, v]) => `${id} ${v}`).join(' and ');
   return ` A possible cause: the factory did not say which skill versions ${name} has, and with skills older than ${needed} ${name} does not know how to answer. A factory admin can check this and run factory fleet upgrade.`;
 }
 
 /** Why the agent cannot be started yet, or undefined. A factory that does not say which versions it has stops nobody. */
-export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string, chat = false): string | undefined {
-  const old = Object.entries(neededFor(role, chat)).flatMap(([id, needed]) => {
+export function skillsTooOld(role: 'flow' | 'archie', name: string, adopted: Array<Record<string, unknown>> | undefined, again: string, asked: Asked = ''): string | undefined {
+  const old = Object.entries(neededFor(role, asked)).flatMap(([id, needed]) => {
     const versions = (adopted ?? []).filter((r) => (r.id ?? r.skillId) === id && typeof r.version === 'string').map((r) => String(r.version));
     return versions.length && versions.every((v) => olderVersion(v, needed)) ? [`${id} ${versions[0]} (needs ${needed})`] : [];
   });

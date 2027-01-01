@@ -64,6 +64,8 @@ export interface RunReconcilerOptions {
   costs?: () => Promise<void>;
   /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
   lostWork?: () => Promise<void>;
+  /** Wakes Flo to look again at her pull requests that name a product's board. */
+  boards?: () => Promise<void>;
   onAlert?: (alert: RaisedAlert) => void | Promise<void>;
   log?: (line: string) => void;
   clock?: ReconcilerClock;
@@ -152,6 +154,11 @@ export class RunReconciler {
       await this.o.lostWork?.();
     } catch (e) {
       this.log(`Lost work: could not be looked for (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.boards?.();
+    } catch (e) {
+      this.log(`Boards: could not be looked at (${e instanceof Error ? e.message : String(e)})`);
     }
   }
 

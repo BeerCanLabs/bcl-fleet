@@ -10,6 +10,7 @@ import { FactorySignIn } from '../src/factory-signin.ts';
 import { FileProductRegistry, InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
 import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, type PortalSession } from '../src/session.ts';
+import { agentJobsItem } from '../src/setup/agent-jobs.ts';
 import { ProductTeams, type ProductTeamsOptions, teamId } from '../src/setup/product-teams.ts';
 import type { ReadinessItem } from '../src/setup/guided.ts';
 import { PACKAGE_SITES } from '../../access/workspace-policy.ts';
@@ -60,6 +61,34 @@ test('one approval: a second product gets its team, agents and jobs from its own
   assert.deepEqual([w.factory.worksIn('acme-cody'), w.factory.worksIn('acme-rev'), await w.teams.codyRepos()], [['acme/shop', 'acme/billing'], [], ['acme/shop', 'acme/billing']]);
   assert.deepEqual(await w.teams.forJob(as(SAM), 'billing'), { teamId: 'fleet-billing' });
   assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
+});
+
+test('the CI jobs a product\'s team is allowed count for that product and no other, and only while the factory has them', async () => {
+  const w = world();
+  const item = async () => (await agentJobsItem(async (path) => { const [status, body] = w.factory.handle('GET', path, {}, ADMIN)!; return { status, body }; }, { tessa: 'acme-tessa', thanos: 'acme-thanos' }, await w.registry.list(), 'main'))!;
+  // A product from before the approval has no team, and nobody allowed its jobs.
+  await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: SAM, pm: SAM, owner: SAM }, 5);
+  w.factory.approval = approvalOf();
+  w.factory.branches.set('acme/shop', 'trunk');
+  await w.add('Shop');
+  const one = await item();
+  assert.equal(one.canAllow, true);
+  assert.match(one.detail, /Tessa \(acme-tessa\): repository acme\/old, .*Thanos \(acme-thanos\): repository acme\/old, /);
+  assert.doesNotMatch(one.detail, /repository acme\/shop/, 'its default branch is trunk, as the factory found');
+  // With its own team the other one is allowed too, and no admin is asked.
+  await w.teams.sync(as(SAM), 'old');
+  assert.equal((await item()).canAllow, undefined);
+  // What an admin allowed on another branch beside it takes nothing away.
+  w.factory.ciJobs.get('acme-tessa')!.unshift({ repository: 'acme/shop', workflow: 'fleet-tessa.yml', ref: 'main' });
+  assert.equal((await item()).canAllow, undefined);
+  // The team's record alone is not enough: the factory starts only what is in the agent's own policy.
+  w.factory.ciJobs.set('acme-thanos', w.factory.ciJobs.get('acme-thanos')!.filter((j) => j.repository !== 'acme/shop'));
+  const gone = await item();
+  assert.equal(gone.canAllow, true);
+  assert.match(gone.detail, /does not let them start: Thanos \(acme-thanos\): repository acme\/shop, workflow fleet-thanos\.yml, branch trunk\. Someone/);
+  // Another job in the same repo is not this one.
+  w.factory.ciJobs.get('acme-thanos')!.push({ repository: 'acme/shop', workflow: 'fleet-tessa.yml', ref: 'trunk' }, { repository: 'acme/shop', workflow: 'fleet-thanos.yml', ref: 'other' });
+  assert.equal((await item()).canAllow, true);
 });
 
 test('a factory that does not include the repos Cody works in: the rest is approved, what is left is said, and after its update Approve does it', async () => {

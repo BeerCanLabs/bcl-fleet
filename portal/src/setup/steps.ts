@@ -9,7 +9,8 @@ import { nothingToApprove, waitText } from '../../../installer/src/approvals.ts'
 import type { FleetApprovalsView } from './fleet-approvals.ts';
 import { ONLY_SELECTED } from './app-permissions.ts';
 import type { FleetAppRow } from './factory-readiness.ts';
-import type { onboardingOf } from './flow-run.ts';
+import { boardConsent, nextLookText, type BoardLook } from './board-looks.ts';
+import type { Onboarding } from './flow-run.ts';
 import { listOf, repoSetupPath, type RepoSetupState } from './github-repo-setup.ts';
 import type { ReadinessItem } from './guided.ts';
 import type { SetupApprovalView } from './product-teams.ts';
@@ -44,7 +45,10 @@ interface Draft extends Omit<Step, 'state'> { state: 'done' | 'open' | 'working'
 function inTurn(drafts: Draft[]): Step[] {
   const done = (id: string) => drafts.find((d) => d.id === id)?.state === 'done';
   const next = drafts.find((d) => d.state === 'open' && (d.after ?? []).every(done));
-  return drafts.map(({ after: _after, ...d }) => ({ ...d, state: d.state === 'open' ? (d.id === next?.id ? 'next' as const : 'later' as const) : d.state }));
+  // What is done, or what an agent is at, is nobody's to do: no call and nothing to click that reads as if it were.
+  const nothingToDo = ({ call: _call, link: _link, click: _click, ...d }: Omit<Draft, 'after'>): Omit<Draft, 'after'> => d;
+  // What is blocked and has no call is for a person: an AI could only look at it.
+  return drafts.map(({ after: _after, ...d }) => ({ ...(d.state === 'done' || d.state === 'working' ? nothingToDo(d) : d), ...(d.state === 'blocked' && !d.call && d.link ? { ai: 'person only' as const } : {}), state: d.state === 'open' ? (d.id === next?.id ? 'next' as const : 'later' as const) : d.state }));
 }
 
 const blocked = (why: string) => ({ state: 'blocked' as const, why });
@@ -59,8 +63,6 @@ const names = (rows: readonly { name: string }[]): string => listOf(rows.map((r)
 const HELD_CLICK = 'This page shows how far Flo is.';
 const rename = (product: string) => ({ method: 'POST', path: `/portal-api/products/${product}/repo`, body: { action: 'rename', repoName: '<another name for the repo>' } });
 const INSTALL_GUIDE = 'https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/it/install.md';
-
-type Onboarding = NonNullable<ReturnType<typeof onboardingOf>>;
 
 export interface FleetFacts {
   /** The portal's address, without a slash at its end. */
@@ -77,6 +79,7 @@ export interface FleetFacts {
   /** The portal can send a person to GitHub to create an app. */
   canCreateApps: boolean;
   readiness: ReadinessItem[];
+  /** As they count now: a setting nobody chose has the fleet's default, never an empty value. */
   settings: Record<string, unknown>;
   /** What the fleet configuration still misses, by its key. */
   missing: Array<{ key: string; label: string }>;
@@ -101,9 +104,9 @@ export interface FleetFacts {
   approval: SetupApprovalView | null;
 }
 
-/** The settings as they are, with a mark at each one that is missing: the body that saves them. */
+/** The settings as they are, the fleet's defaults among them, so that sending them changes nothing else. With a mark at each one that is missing: the body that saves them. */
 export function settingsBody(settings: Record<string, unknown>, missing: FleetFacts['missing']): Record<string, unknown> {
-  const body = structuredClone(settings);
+  const { updated: _updated, ...body } = structuredClone(settings);
   for (const { key, label } of missing) {
     const [a, b] = key.split('.') as [string, string?];
     if (!b) body[a] = `<${label}>`;
@@ -165,7 +168,7 @@ export function fleetSteps(f: FleetFacts): Step[] {
     if (off.length) {
       const first = off.find((r) => r.installUrl);
       const rest = off.filter((r) => r !== first);
-      return { ...step, state: 'open', ...(first ? { link: first.installUrl!, click: `Choose ${f.org}. ${ONLY_SELECTED} Then press Install. This is ${first.name}'s app.${rest.length ? ` Then do the same for ${names(rest)}; ${appsPage} has each link.` : ''}` } : { click: `Install the app of ${names(off)} on ${f.org}. ${ONLY_SELECTED}` }) };
+      return { ...step, state: 'open', ...(first ? { link: first.installUrl!, click: `Choose ${f.org}. ${ONLY_SELECTED} Then press Install. This is ${first.name}'s app.${rest.length ? ` Then do the same for ${names(rest)}; ${appsPage} has each link.` : ''} It can take up to a minute until this list shows it.` } : { click: `Install the app of ${names(off)} on ${f.org}. ${ONLY_SELECTED}` }) };
     }
     const short = rows.filter((r) => r.state === 'missing-permissions');
     if (short.length) {
@@ -219,6 +222,8 @@ export function fleetSteps(f: FleetFacts): Step[] {
       return { ...step, ...say, state: 'open', title: 'Connect the cloud account for Thanos: say whether he may create and deploy' };
     }
     if (thanos?.cloudReport === 'working') return { ...step, ...again, ...working(thanos.detail, CLOUD_WAIT) };
+    // Nobody asked him yet, and only a person writes to an agent on the factory. The record is there, so there is nothing to send.
+    if (thanos?.cloudReport === 'none' && f.thanosChat) return { ...step, ai: 'person only', link: f.thanosChat, click: `Write to Thanos there: "Create the environment ${t.environment.environment} of ${FLEET_TEST_PRODUCT_ID}."`, ...blocked(thanos.detail) };
     if (thanos?.cloudReport) return { ...step, ...again, ...(f.thanosChat ? { link: f.thanosChat, click: `Write to Thanos there: "Create the environment ${t.environment.environment} of ${FLEET_TEST_PRODUCT_ID}." The call is for another account, region or credential.` } : {}), ...blocked(thanos.detail) };
     return { ...step, ...again, ...blocked(thanos?.state === 'not-reachable' ? `Thanos can't use the cloud account yet. Whoever runs the cloud account puts it right, or a fleet admin sends the call with what is right. ${thanos.detail}` : `It is not known whether Thanos can use the cloud account. ${thanos?.detail ?? ''} Ask again in a moment.`) };
   };
@@ -283,9 +288,13 @@ export interface ProductFacts {
   /** The last PRD or idea sent to Archie: none, he works on it, it did not work out, or its map is there. */
   idea: { state: 'none' | 'working' | 'failed'; detail?: string } | { state: 'drawn' };
   /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
-  maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean }>;
+  maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean; /** The repo it names, when that is none of the product's. */ strangeRepo?: string }>;
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
+  /** When Flo looks next at the pull request the setup waits for. */
+  boardLook?: BoardLook;
+  /** The main repo of a product that was there before and has no known board yet. */
+  boardFor?: string;
   /** Why Flo's run, whatever it is about, gets no further by itself. */
   held?: string;
   /** The sign-in created its repo, which is the product's only once Flo reported it. */
@@ -304,6 +313,8 @@ export function productSteps(f: ProductFacts): Step[] {
   const repos = g.repos.filter((r) => !r.problem);
   const waiting = p.reposToProve ?? [];
   const connected = p.repos.length > 0 && !waiting.length;
+  /** Connecting the product is the yes for it, so it is said where that is done. */
+  const consent = f.boardFor ? ` ${boardConsent(f.boardFor)}` : '';
 
   /** Flo did not finish setting a brand-new product up: her reason, and the call that starts her again. Null when that is not so. */
   const startAgain = (step: Draft): Draft | null => {
@@ -313,8 +324,21 @@ export function productSteps(f: ProductFacts): Step[] {
     const why = `Flo did not finish setting the product up: ${s.why}`;
     // No call here: it would be refused.
     if (s.state === 'held' || f.mayNotStart) return { ...page, click: HELD_CLICK, ...blocked(`${why}${s.state === 'failed' ? ` To start her again: ${f.mayNotStart}` : ''}`) };
-    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".` };
+    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".${s.board ? ` ${boardConsent(s.board)}` : ''}` };
   };
+
+  /** Flo's pull request with sdlc.yaml is open: she waits for its checks, or a person merges it. */
+  const boardPull = (step: Draft): Draft | null => {
+    const pull = f.setup?.state === 'failed' ? f.setup.pull : undefined;
+    if (!pull) return null;
+    const look = f.boardLook ?? { off: true as const };
+    const text = `${pull.why} ${nextLookText(pull, look)}`;
+    const now = { call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } } };
+    if (pull.waits === 'checks' && look.at !== undefined && !pull.trouble) return { ...step, title: `Flo waits for the checks of ${pull.url}`, ...working(text, Math.min(300, Math.max(AGENT_WAIT, Math.ceil((look.at - (look.now ?? 0)) / 1000)))) };
+    if (pull.waits === 'checks') return { ...step, ...now, title: 'Look now whether Flo can merge her pull request', who: 'product team', ai: 'may', link: pull.url, state: 'open', click: text };
+    return { ...step, ...now, title: `Merge Flo's pull request in ${p.repos[0]}`, link: pull.url, state: 'open', click: `Press "Merge pull request" there, or give it the approval it asks for. ${text}` };
+  };
+
 
   /** Flo's run is held up, so nobody can go on with the repo until that is put right. */
   const heldUp = (step: Draft): Draft | null => (f.setup?.state === 'held' ? startAgain(step)
@@ -346,11 +370,11 @@ export function productSteps(f: ProductFacts): Step[] {
     const add = g.addFlo?.[0];
     if (add) {
       const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
-      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${add.click}${more} Then open ${githubPage} and press "Sign in with GitHub".${add.unsure ? ' You can skip the first part if Flo is on it already.' : ''}` };
+      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${add.click}${more} Then open ${githubPage} and press "Sign in with GitHub".${add.unsure ? ' You can skip the first part if Flo is on it already.' : ''}${consent}` };
     }
-    if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.` };
+    if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.${consent}` };
     // The factory has no GitHub sign-in: Flo asks for a one-time code in an issue.
-    return { ...step, state: 'open', link: url(f.base, `/ui/setup/product?repo=${id}`), click: `Show Flo that ${listOf([...waiting])} is your team's: she gives a code, and an admin of the repo opens an issue with it.` };
+    return { ...step, state: 'open', link: url(f.base, `/ui/setup/product?repo=${id}`), click: `Show Flo that ${listOf([...waiting])} is your team's: she gives a code, and an admin of the repo opens an issue with it.${consent}` };
   };
 
   const add = (): Draft => {
@@ -370,16 +394,16 @@ export function productSteps(f: ProductFacts): Step[] {
     if (on('not-installed').length) return { ...step, ...blocked(`Not installed on the organization: ${each('not-installed')}. A GitHub owner installs them. That is part of fleet setup.`) };
     // The repo is connected and the agents are on it, and yet the product has no board or no sdlc.yaml.
     if (f.setup?.state === 'working') return { ...step, ...working(f.setup.why, AGENT_WAIT) };
-    const again = startAgain({ ...step, state: 'open' });
+    const again = boardPull({ ...step, state: 'open' }) ?? startAgain({ ...step, state: 'open' });
     if (again) return again;
     if (on('unknown').length) return { ...step, ...blocked(`The portal can't see whether these are on the repo: ${each('unknown')}. A fleet admin can look.`) };
     if (g.problem || !repos.length) return { ...step, ...blocked(g.problem ?? 'The portal can\'t see the agents on the repo.') };
-    if (g.floCanStart) return { ...step, title: 'Start Flo on the connected repo', who: 'product team', ai: 'may', state: 'open', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: 'Press "Start Flo".' };
+    if (g.floCanStart) return { ...step, title: 'Start Flo on the connected repo', who: 'product team', ai: 'may', state: 'open', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: `Press "Start Flo".${consent}` };
     return { ...step, title: `${step.title}: ${listOf(repos.map((r) => r.repo))}`, state: 'done' };
   };
 
   const idea = (): Draft => {
-    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } } };
+    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go.' };
     // A map that is approved, or waits for it, counts whatever became of a later idea.
     if (f.idea.state === 'working' || f.idea.state === 'drawn' || f.maps.length) return { ...step, state: 'done' };
     return { ...step, ...(f.idea.state === 'failed' ? { title: `Send the PRD again: ${f.idea.detail || 'Archie could not draw a map from it'}` } : {}), state: 'open' };
@@ -395,6 +419,11 @@ export function productSteps(f: ProductFacts): Step[] {
     const last = open ?? approved[0];
     const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
       : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
+    if (open?.strangeRepo) {
+      const of = listOf([...p.repos, ...waiting]);
+      return { ...step, state: 'open', title: `Have Archie correct the intent map: ${open.title}`, ai: 'may', link: mapLink(open.mapId), call: { method: 'POST', path: `/api/products/${id}/maps/${open.mapId}/talk`, body: { action: 'say', message: `The map names the repo ${open.strangeRepo}, but this product's is ${of}. Correct it.` } },
+        click: `The map names the repo ${open.strangeRepo}, which is not this product's, so it cannot be approved. Tell Archie there that it is ${of}.` };
+    }
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
     if (approved.length) return { ...step, ...call, state: 'done' };
     if (f.idea.state === 'working') return { ...step, ...call, ...working('Archie is drawing the map. That takes some minutes.', AGENT_WAIT) };
@@ -408,10 +437,7 @@ export function productSteps(f: ProductFacts): Step[] {
       ...(shown ? { call: { method: 'POST', path: `/api/products/${id}/maps/${shown.mapId}/go`, body: { ...TOLD } }, link: mapLink(shown.mapId) } : { link: `${productPage}/maps` }), click: 'Press "Tell Flo to go" on the approved map.',
     };
   };
-  const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may', call: { method: 'POST', path: '/portal-api/products', body: {
-    name: '<the product\'s name>', kind: '<new: the repo is created; existing: its repos are there>', techLead: '<how the tech lead signs in: person in an AI\'s token answer is your own>',
-    repos: ['<only for existing: a repo, as owner/name>'], productId: '<only for new: an id in small letters with dashes>',
-  } } };
+  const register: Draft = { id: 'register-product', title: 'Register the product and its team', state: 'done', who: 'product team', ai: 'may' };
   const steps = inTurn([register, connect(), add(), idea(), approve(), go()]);
   if (!f.outside) return steps;
   const team = f.outside.length ? ` On the team: ${listOf([...f.outside])}.` : '';

@@ -338,6 +338,8 @@ export interface RepoSetupState {
   setUp?: { board?: string; sdlcCommit?: string; protected?: boolean | null; jobs?: { state: string; url?: string } };
   /** What came of the authorization this person gave a moment ago. */
   result?: RepoSetupOutcome;
+  /** What Flo does in the main repo of a product that was there before, while its board is not known. Connecting it is the yes for that. */
+  board?: string;
   problem?: string;
 }
 

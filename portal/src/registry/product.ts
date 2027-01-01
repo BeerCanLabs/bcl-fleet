@@ -134,6 +134,7 @@ export interface FlowOnboardingReport {
   /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
   branches?: Array<{ repo: string; protected: boolean | null }>;
   jobs?: AgentJobsReport;
+  boardSetup?: BoardSetupReport;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** The run ended and its result held no onboarding answer. */
@@ -145,7 +146,15 @@ export interface FlowOnboardingReport {
 /** The two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md), as Flo's tool found or put them. */
 export interface AgentJobsReport { repo: string; branch: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; url?: string }
 
+/** What Flo's tool found out or did about the board of an existing product. `ready`: sdlc.yaml on the default branch names it. */
+export interface BoardSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; board?: string; boardUrl?: string; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string }
+
+/** Flo's open pull request with sdlc.yaml, which names the product's board. `looks`: how many of the looks at it are behind her (setup/board-looks.ts). */
+export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** Why she could not be woken for the last look. */ trouble?: string }
+
 export interface FlowOnboardingRecord {
+  /** The existing product this run is to find or make the board of. */
+  boardFor?: string;
   /** The product this run adds the workflow files of Tessa and Thanos for. */
   jobsFor?: string;
   /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
@@ -172,6 +181,8 @@ export interface Product extends RegistrationInput {
   /** `org/projects/N` of the board linked to the product repo. */
   board?: string;
   boardUrl?: string;
+  /** What the board of an existing product still waits for. */
+  boardPull?: BoardPull;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
   /** Whether the default branch was protected when Flo set the product up or was asked to protect it. Not known when left out. */
@@ -211,6 +222,8 @@ export interface FactoryTeamRecord {
   has?: { members: string[]; repositories: string[] };
   /** The repos Cody may work in because they are this team's, as the factory said. Nobody has to allow those. */
   workspaces?: string[];
+  /** The CI jobs the factory added for this team, as it said: each repo on its default branch. */
+  jobs?: Array<{ repository: string; workflow: string; ref: string }>;
   /** It had a team, and that one is gone. Its jobs wait for the next one. */
   lost?: true;
   /** What keeps the team from being as it should be, for the people of the product. */
@@ -234,6 +247,13 @@ const isRepo = (repo: string) => (r: string): boolean => r.toLowerCase() === rep
 /** The repo that is to be the product's main repo and is not connected yet. Flo waits for it, because the board, sdlc.yaml and the stories are there. */
 export function mainRepoWaited(p: Product): string | undefined {
   return p.mainRepo ?? (p.repos.length ? undefined : p.reposToProve?.[0]);
+}
+
+/** An admin of the repo connected it to the product, by signing in to GitHub or with the one-time code. GitHub lets nobody else do the first. */
+export function adminConnected(p: Product, repo: string): boolean {
+  const same = isRepo(repo);
+  if (p.repoOwnership && same(p.repoOwnership.repo)) return p.repoOwnership.permission !== 'write';
+  return Boolean(p.repoSetups?.some((s) => same(s.repo) && !s.refused && s.createdNow !== undefined));
 }
 
 /** Whether the default branch of one of the product's repos is protected, as last reported. Null: nobody has said so. */
@@ -445,15 +465,18 @@ export class InMemoryProductRegistry implements ProductRegistry {
   /** Product ids in registration order. Recovery walks this with a cursor; it does not load every product's GitHub state. */
   async listIds(): Promise<string[]> { return [...this.products.keys()]; }
 
-  /** Records the board, first sdlc.yaml commit, and Cody/Rev visibility after a brand-new product repo is set up. */
+  /** Records the board, first sdlc.yaml commit, and Cody/Rev visibility after a brand-new product repo is set up, and the board of an existing product. */
   async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
     assertNoSecrets(setup);
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
-    const look = lookAtOthers(current);
-    if (look) next.branchLook = look;
-    else delete next.branchLook;
+    delete next.boardPull;
+    if (setup.branchProtected !== undefined) {
+      const look = lookAtOthers(current);
+      if (look) next.branchLook = look;
+      else delete next.branchLook;
+    }
     this.products.set(productId, next);
     return next;
   }
@@ -541,6 +564,16 @@ export class InMemoryProductRegistry implements ProductRegistry {
     const next: Product = { ...withRepo(current, repo), floToTell: [...(current.floToTell ?? []).filter((r) => !same(r)), repo] };
     this.products.set(productId, next);
     this.byRepo.set(repo.toLowerCase(), productId);
+    return structuredClone(next);
+  }
+
+  /** What the board of an existing product waits for, or null when it is no open pull request any more. */
+  async recordBoardPull(productId: string, pull: BoardPull | null): Promise<Product> {
+    const current = this.products.get(productId);
+    if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
+    const { boardPull: _before, ...rest } = current;
+    const next: Product = pull ? { ...rest, boardPull: pull } : rest;
+    this.products.set(productId, next);
     return structuredClone(next);
   }
 
@@ -750,6 +783,10 @@ export class FileProductRegistry extends InMemoryProductRegistry {
 
   override async claimAdminRepo(productId: string, repo: string): Promise<Product> {
     return this.change(() => super.claimAdminRepo(productId, repo));
+  }
+
+  override async recordBoardPull(productId: string, pull: BoardPull | null): Promise<Product> {
+    return this.change(() => super.recordBoardPull(productId, pull));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {

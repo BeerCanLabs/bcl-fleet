@@ -20,6 +20,9 @@ export function publishOwnMaps(drafts: DraftStore, productId: string): DraftStor
   for (const card of initiative.epics ?? []) {
     if (card.number === 40) card.epic_map = 'epic-40.json';
   }
+  // The sample is the fleet's own map and names the fleet's repo. A product's map does not.
+  const epic = example('epic-40-engagement-loop.json');
+  delete epic.epic.repo;
   drafts.publishFromArchie({
     productId,
     sessionId: 'fixture-session',
@@ -27,7 +30,7 @@ export function publishOwnMaps(drafts: DraftStore, productId: string): DraftStor
     prdTitle: 'Fixture PRD',
     runId: 'fixture-run',
     initiative,
-    epics: [{ epicNumber: 40, json: example('epic-40-engagement-loop.json') }],
+    epics: [{ epicNumber: 40, json: epic }],
   });
   return drafts;
 }

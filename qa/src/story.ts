@@ -57,12 +57,22 @@ const PATH = /(?:^|[\s"'`(])(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)/;
 // An apostrophe inside a word opens no quote: "the customer's orders".
 const QUOTED = /"([^"]+)"|(?<![A-Za-z0-9])'([^']+)'(?![A-Za-z0-9])/g;
 /** What a person does on the page after it is open. Without `browser` steps nobody does it here. */
-const ACTS = /\b(click|press|tap|send|submit|enter|fill|type|add|save|delete|remove|change|edit|choose|select|upload|search|sign|log)(s|es|ed|ing)?\b/i;
+const ACTS = /\b(?:(?:click|press|tapp?|send|submitt?|enter|fill|add|edit|select|upload|search|sign|logg?|pay|mark|clear)(?:s|es|ed|ing)?|(?:typ|sav|delet|remov|chang|choos)(?:e|es|ed|ing)|sent|paid|chosen?)\b/i;
 
 export function extractPath(text: string): string | undefined {
   const m = PATH.exec(text);
   // The sentence goes on after it: "they open /pantry, then".
   return m?.[1]?.replace(/(?<=.)[.,;:!?)\]'"`]+$/, '');
+}
+
+/** Whether the criterion is about what comes after an action. A word in the address is none: "they open /search". */
+export function actsOnPage(ac: AcceptanceCriterion): boolean {
+  return ACTS.test(ac.when.replace(new RegExp(PATH, 'g'), ' '));
+}
+
+/** The browser only opens this page: the action, and what it leads to, are left to the story's own test. */
+export function onlyOpened(ac: AcceptanceCriterion): boolean {
+  return !ac.browser?.length && actsOnPage(ac);
 }
 
 export function extractQuoted(text: string): string[] {
@@ -89,8 +99,8 @@ export function deriveSteps(ac: AcceptanceCriterion): BrowserStep[] {
   const path = extractPath(ac.when) ?? extractPath(ac.given) ?? '/';
   steps.push({ action: 'goto', path });
   // What the page shows after a click is proven by the story's own test. Looking for it on a page nobody touched would fail a good page.
-  if (!ACTS.test(ac.when)) for (const text of extractQuoted(ac.then)) steps.push({ action: 'expect_text', text });
-  if (!ACTS.test(ac.when) && /\bvisible\b/i.test(ac.then) && extractQuoted(ac.then).length === 0) {
+  if (!actsOnPage(ac)) for (const text of extractQuoted(ac.then)) steps.push({ action: 'expect_text', text });
+  if (!actsOnPage(ac) && /\bvisible\b/i.test(ac.then) && extractQuoted(ac.then).length === 0) {
     steps.push({ action: 'expect_text', text: ac.then });
   }
   // Nothing to look for: at least the page has to show something, not only to answer.

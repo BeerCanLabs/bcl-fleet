@@ -146,6 +146,7 @@ cases('telling Flo to go on a map allows the jobs of a product from before, with
   w.maySet.add('tok-pat');
   w.flo.jobs = { repo: 'acme/old-shop', branch: 'master', state: 'pull-request', url: 'https://github.com/acme/old-shop/pull/4' };
   await w.registry.register({ name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:pat', pm: 'user:pat', team: [{ id: 'user:pat', role: 'product_owner' }] });
+  await w.registry.recordNewProductSetup('old-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
   const map = '/api/products/old-shop/maps/epic-40';
   assert.equal((await w.call('pat', 'POST', `${map}/approve`, { revision: 1 })).status, 201);
   assert.deepEqual(w.puts, [], 'approving a map allows nothing');

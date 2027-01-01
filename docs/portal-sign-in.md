@@ -87,10 +87,32 @@ redirect URI `<portal>/auth/callback`.
 When `PORTAL_FACTORY_URL` or `PORTAL_PUBLIC_URL` is missing, the portal creates no sessions at all
 and the sign-in page says sign-in is not configured.
 
+### After a restart or an update
+
+People stay signed in, and an AI they let in goes on, when the portal starts again on the same data folder. For that the
+folder `sign-ins` holds one file for each session and one for each AI, readable only by the portal's own user (0600):
+
+- **What is in it.** When it began, when it was last used and when it ends; for an AI also its name and its person. The
+  session's cookie and the AI's token are there only as SHA-256 hashes. The person's factory authorization is encrypted
+  (AES-256-GCM) with a key made from the cookie, and the cookie for an AI with a key made from its token. Those keys are in the
+  browser and with the AI, never in the folder, so a copy of the folder signs nobody in. The factory gives an add-on no secret of its
+  own, and none is needed. Who can read the portal's memory, or a request on its way, can still read them.
+- **What is not.** What a person may do. The first request after a restart asks the factory again who they are.
+- **When it goes.** With the sign-in: at sign-out, **End now**, a refused renewal, or when the time is up. A file that cannot be
+  read, was changed, or is of another factory counts as signed out. What nobody comes back for is removed within about a minute
+  of its end; the factory is then not told, as the portal cannot read the authorization without the cookie.
+- **Two portals at once.** The factory stops the old portal before it starts the new one. Should two run on one folder, only one at
+  a time renews an authorization: it takes a lock, reads the file again and uses what the other one wrote, because the
+  factory takes a second use of a refresh token for theft. A portal that stops waits for a renewal on its way. Each looks at
+  most one second later whether the other ended a session. Only a portal killed between the factory's answer and the write loses
+  that one sign-in.
+
+Codes that wait for an approval are only in memory: after a restart the AI asks for a new one.
+
 ### When access ends
 
 - **Sessions run out**: after an hour without use and twelve hours after sign-in, unless the settings above say otherwise.
-  A restart ends them all.
+  A restart of the portal does not end them ("After a restart or an update", below).
 - **Decisions ask the factory again.** Before an approval, a go, a team or config change, or a fleet admin's change, the
   portal asks the factory's `whoami` who the person is. If the factory no longer accepts their sign-in, or knows them as
   someone else, the session ends and nothing is changed (401 `session_ended`). If the factory cannot be asked, nothing is
@@ -128,7 +150,7 @@ products, the same team rules, a fleet admin only if they are one. A cookie on t
 
 **When it ends.** After 8 hours, or with the person's session if that ends sooner (12 hours after they signed in). At once when the person presses
 **End now**, signs out of the portal in any browser, is no longer known to the factory (asked before every decision,
-and otherwise every five minutes), or when the portal restarts. While it lasts every page of the portal says "An AI agent
+and otherwise every five minutes). A restart of the portal does not end it. While it lasts every page of the portal says "An AI agent
 acts for you until 6:00 PM" with **End now**, in any browser where the person is signed in. The AI does not keep that browser
 signed in: an hour without use ends it there as before. `/ui/ai` lists who acts for the person and what they told it to
 approve. `GET /api/ai/access` says the same to the AI, and `POST /api/ai/end` lets it end itself.
@@ -440,8 +462,7 @@ person's factory session and must sign people in itself, as described above.
   browser sends them only to the Portal, never to the rest of the factory.
 - **Data.** Products, team and config, approvals, grooming records, maps and comments, drafts, setup answers,
   known people, the fleet state Thanos and Tessa share, and the Intent Map copy are kept under `ADDON_DATA_DIR`.
-  A restart, or a new image started with the same folder, keeps them. Sign-in sessions are kept in memory, so
-  after a restart people sign in again.
+  A restart, or a new image started with the same folder, keeps them, and people stay signed in.
 - **Settings the Portal fills in.** When they are not set, the Portal sets `PORTAL_BASE_PATH` from
   `ADDON_BASE_PATH`, `PORTAL_FACTORY_URL` from `FACTORY_PUBLIC_URL`, `PORTAL_PUBLIC_URL` from `FACTORY_PUBLIC_URL`
   plus the base path, `PORTAL_FACTORY_INTERNAL_URL` from `FACTORY_URL`, `PORTAL_DATA_DIR` from `ADDON_DATA_DIR`,

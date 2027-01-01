@@ -1,6 +1,6 @@
 // Map browser and load fragments into the pinned qa-result Flo gates on.
 
-import { criterionText } from './story.ts';
+import { onlyOpened, criterionText } from './story.ts';
 import type { AcceptanceCriterion } from './types.ts';
 import type { QaBrowserResult } from './types.ts';
 import { classifyCriterion } from './classify.ts';
@@ -51,6 +51,9 @@ function clip(text: string, max = 500): string {
   if (trimmed.length <= max) return trimmed || 'no evidence recorded';
   return `${trimmed.slice(0, max - 1)}…`;
 }
+
+/** Said of a page that was looked at without the action its criterion is about (skills/qa/tessa_story.py knows it by these words). */
+export const ONLY_OPENED = 'the page was only opened: what it shows after the action is proven by the test of the story, not here';
 
 function evidence(kind: EvidenceKind, summary: string, ref?: string): QaEvidence {
   const item: QaEvidence = { kind, summary: clip(summary) };
@@ -117,7 +120,10 @@ export function assembleQaResult(input: {
         id: ac.id,
         criterion: text,
         result: failed ? 'fail' : 'pass',
-        evidence: browserEvidence(report, input.browser.blocked_reason ?? 'browser check did not run'),
+        evidence: [
+          ...browserEvidence(report, input.browser.blocked_reason ?? 'browser check did not run'),
+          ...(!failed && onlyOpened(ac) ? [evidence('other', ONLY_OPENED)] : []),
+        ],
       };
     }
     if (kind === 'load') {

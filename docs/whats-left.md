@@ -27,6 +27,7 @@ Both answer `{"steps": [...]}`, in the order to do them:
 - **call.** `path` is below the portal's address, so with the portal at `https://factory.example/fleet` the path `/api/x` is
   `https://factory.example/fleet/api/x`. A value such as `<GitHub organization>` is for the caller to fill in. An AI that sends one back as it is gets
   400 `placeholder_left`, and nothing is changed.
+- A step that is `done` or `working` has no call, link or click: there is nothing to do.
 - **ai.** What a person's own AI may do with it ([portal-sign-in.md](portal-sign-in.md), "Your AI signs in as you").
 
 ## Fleet setup
@@ -109,15 +110,15 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 |---|---|
 | `register-product` | The product is there. |
 | `connect-github` | Each repo is connected to the product. |
-| `add-agents` | All six agents are on each repo, and Flo finished setting a new product up. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`; `working` while she runs, and for 15 minutes when the factory did not confirm that she started. `blocked` with the reason when she is stuck or has no budget left. |
-| `send-prd` | A PRD or a chat reached Archie, or a map is there. |
-| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`. |
+| `add-agents` | All six agents are on each repo, and Flo finished: with a new product, its repo, board and `sdlc.yaml` are recorded, whatever her last run was about; with the product's own repos, her first look at them ended well and its board is known ([guided-setup.md](guided-setup.md), "The board of an existing product"). One she was told to go on before is not opened again for a missing board. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`. When all it waits for is her pull request with `sdlc.yaml`, it has the link to that, says when she looks at it next, and the same call makes her look now; while the checks of it run it is `working`. It is also `working` while she runs, and for 15 minutes when the factory did not confirm that she started. `blocked` with the reason when she is stuck or has no budget left. |
+| `send-prd` | A PRD or a chat reached Archie, or a map is there. It can be sent before the steps above it are done: Archie only draws, and nothing is built before the go. |
+| `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`. A map that names a repo of somebody else can't be approved (`409 map_repo_not_yours`); the step then has the call that tells Archie. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |
 
 For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds
 the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
 ([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
-is why an open `add-agents` is for a person only.
+is why an open `add-agents` is for a person only. So is merging a pull request where the repo's rules ask for a person: an AI may only send the call to look now.
 
 If Flo's run ended before she reported the repo that the sign-in created, `connect-github` has that same call instead.
 

@@ -144,7 +144,9 @@ export class RepoOwnership {
 
 export type RepoQuestion = { kind: 'exists' | 'not-proven' | 'claimed' | 'protect' | 'prove'; repo: string; tried?: true;
   /** One GitHub sign-in of a repo admin answers it, on this page. No code is needed then. */
-  signIn?: string };
+  signIn?: string;
+  /** What Flo then does in the repo for the product's board: answering is the yes for it. */
+  board?: string };
 
 /**
  * What the product team still has to say about the product's repo, or null. `exists`: the planned repo is there and

@@ -3,8 +3,8 @@
 // The factory is asked with the signed-in person's own factory authorization. A read wakes no agent.
 // Tokens are never logged and never written to disk.
 
-import type { FactoryGrant, PortalSession, SessionStore } from '../session.ts';
-import { renewFactoryGrant, type Renewed } from '../setup/factory-client.ts';
+import type { FactoryGrant, PortalSession, Renewed, SessionStore } from '../session.ts';
+import { renewFactoryGrant } from '../setup/factory-client.ts';
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -103,7 +103,7 @@ export class FactoryAdminCheck {
     // No answer in time: not known, and the next requests do not each wait for it too. An answer that comes later
     // replaces this. A refusal is not kept, so the next request asks again.
     if (!answer) this.cache.set(session.id, { standing: 'unknown', until: this.now() + FLEET_ADMIN_FAILURE_MS });
-    return answer?.status === 401 ? 'ended' : 'unknown';
+    return answer?.status === 401 || answer?.status === 403 ? 'ended' : 'unknown';
   }
 
   /** The factory's answer, or null when there is none within the wait. */

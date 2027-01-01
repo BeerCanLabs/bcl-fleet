@@ -73,6 +73,8 @@ export function goPanel(opts: {
   mapId: string;
   lock: MapLock;
   canGo: boolean;
+  /** Why Flo cannot be told to go yet. */
+  notYet?: string;
   factoryRunner: boolean;
   /** A story of this map is being built or done. */
   workBegun: boolean;
@@ -96,7 +98,9 @@ export function goPanel(opts: {
   }
   if (idle && !still) lines.push(`<p id="flow-go-idle">No story of this map is being built yet. The other agents may still be preparing them. ${opts.watch?.wakes && !opts.watch.standing.refused ? 'When nothing has happened for an hour, the portal wakes Flo again by itself. You can also press Tell Flo to go' : 'When nothing has come after an hour, press Tell Flo to go'}: she looks at what is there and takes the next step from it.</p>`);
   if (opts.watch) lines.push(...standingLines(opts.watch));
-  if (!started && opts.canGo) {
+  if (!started && opts.notYet) {
+    lines.push(`<p id="flow-go-not-yet"><strong>Flo cannot be told to go yet.</strong> ${escapeHtml(opts.notYet)} <a href="/ui/products/${encodeURIComponent(opts.productId)}">Open the product</a></p>`);
+  } else if (!started && opts.canGo) {
     lines.push(`<form method="post" action="${action}"><button type="submit" id="flow-go">Tell Flo to go</button></form>`);
   } else if (!started) {
     lines.push(`<p class="hint">A team member whose role holds decision authority tells Flo to go.</p>`);

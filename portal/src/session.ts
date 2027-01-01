@@ -3,13 +3,14 @@
 
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { refOf, type SignInFolder } from './sign-in-folder.ts';
 
 export const SESSION_COOKIE = 'portal_session';
 
 /**
  * The signed-in person's own factory authorization, kept on the server for the life of the portal session
  * (docs/flow-handoff.md). Used to start Flo in the factory as that person. Never sent to the browser, never
- * written to disk, never logged.
+ * logged, and on disk only encrypted with a key that the disk does not hold (sign-in-folder.ts).
  */
 export interface FactoryGrant {
   accessToken: string;
@@ -20,6 +21,12 @@ export interface FactoryGrant {
   tokenEndpoint: string;
   resource: string;
 }
+
+/**
+ * `refused`: the factory does not renew this sign-in any more. `unknown`: it could not say, such as while it restarts; the
+ * sign-in is kept there, so the same renewal can work in a moment.
+ */
+export type Renewed = FactoryGrant | 'refused' | 'unknown';
 
 export interface PortalSession {
   id: string;
@@ -41,6 +48,14 @@ export interface SessionStore {
   hold?(id: string, until: number): void;
   /** When the session ends whatever anyone does. */
   endsAt?(id: string): number;
+  /** It comes from before a restart, and the factory has not been asked about the person since. */
+  unconfirmed?(id: string): boolean;
+  confirmed?(id: string): void;
+  /**
+   * Renews the session's factory authorization with `ask`, so that no other portal on the same data folder does it at the
+   * same time. `used` is the one that no longer works. Without it every caller renews for itself.
+   */
+  renewAlone?(id: string, used: FactoryGrant, ask: (grant: FactoryGrant) => Promise<Renewed>): Promise<Renewed>;
 }
 
 export interface SessionLimits {
@@ -77,16 +92,36 @@ export function sessionLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): Sess
   return limits;
 }
 
+/** How often the person's last use is written down. */
+const WRITE_USE_MS = MINUTE;
+/** How long this portal relies on a session being in the folder before it looks again: another portal may have ended it. */
+const LOOK_AGAIN_MS = 1_000;
+
+interface Entry {
+  session: PortalSession;
+  ref: string;
+  startedAt: number;
+  usedAt: number;
+  heldUntil?: number;
+  /** It is in the folder, and was last seen there then. */
+  kept?: { seenAt: number; usedAt: number };
+  unconfirmed?: true;
+}
+
+/** Sessions in memory, and with `keep` also in a folder, from which a portal that started again takes them. */
 export class MemorySessionStore implements SessionStore {
-  private sessions = new Map<string, { session: PortalSession; startedAt: number; usedAt: number; heldUntil?: number }>();
+  private sessions = new Map<string, Entry>();
+  private readonly keep?: SignInFolder;
+  private readonly renewing = new Set<Promise<unknown>>();
   private readonly limits: SessionLimits;
   private readonly now: () => number;
   private sweptAt = 0;
   /** Called with each session the store ended itself: it ran out, or made room for a newer one. */
   onEnd?: (session: PortalSession) => void;
 
-  constructor(opts: Partial<SessionLimits> & { now?: () => number } = {}) {
-    const { now, ...limits } = opts;
+  constructor(opts: Partial<SessionLimits> & { now?: () => number; keep?: SignInFolder } = {}) {
+    const { now, keep, ...limits } = opts;
+    this.keep = keep;
     this.limits = { ...SESSION_LIMITS, ...limits };
     this.now = now ?? Date.now;
   }
@@ -95,21 +130,55 @@ export class MemorySessionStore implements SessionStore {
 
   private idle(entry: { usedAt: number }): boolean { return this.now() - entry.usedAt >= this.limits.idleMs; }
 
-  private ended(entry: { startedAt: number; usedAt: number; heldUntil?: number }): boolean {
+  private over(startedAt: number, usedAt: number, heldUntil: number): boolean {
     const now = this.now();
-    return (this.idle(entry) && now >= (entry.heldUntil ?? 0)) || now - entry.startedAt >= this.limits.absoluteMs;
+    return (this.idle({ usedAt }) && now >= heldUntil) || now - startedAt >= this.limits.absoluteMs;
+  }
+
+  /** What another portal on the folder wrote counts too: there the person may still be at work. */
+  private idleEverywhere(entry: Entry): boolean {
+    if (!this.idle(entry)) return false;
+    if (entry.kept) entry.usedAt = Math.max(entry.usedAt, this.keep!.usedAt(entry.ref));
+    return this.idle(entry);
+  }
+
+  private ended(entry: Entry): boolean {
+    const now = this.now();
+    if (entry.kept && now - entry.kept.seenAt >= LOOK_AGAIN_MS) {
+      if (!this.keep!.hasSession(entry.ref)) return true;
+      entry.kept.seenAt = now;
+    }
+    if (!this.over(entry.startedAt, entry.usedAt, entry.heldUntil ?? 0)) return false;
+    this.idleEverywhere(entry);
+    return this.over(entry.startedAt, entry.usedAt, Math.max(entry.heldUntil ?? 0, entry.kept ? this.keep!.heldUntil(entry.ref) : 0));
+  }
+
+  /** The session, also when only the folder has it. */
+  private entry(id: string): Entry | undefined {
+    const here = this.sessions.get(id);
+    if (here || !this.keep || !id || id.length > 200) return here;
+    const was = this.keep.openSession(id);
+    if (!was) return undefined;
+    const now = this.now();
+    const entry: Entry = {
+      session: { id, principal: was.principal, createdAt: was.createdAt, ...(was.grant ? { factoryGrant: was.grant } : {}) },
+      ref: refOf(id), startedAt: was.startedAt, usedAt: was.usedAt, kept: { seenAt: now, usedAt: was.usedAt }, unconfirmed: true,
+    };
+    this.sessions.set(id, entry);
+    return entry;
   }
 
   private end(id: string): void {
     const entry = this.sessions.get(id);
     if (!entry) return;
-    this.sessions.delete(id);
+    this.delete(id);
     this.onEnd?.(entry.session);
   }
 
   private sweep(): void {
     this.sweptAt = this.now();
     for (const [id, entry] of this.sessions) if (this.ended(entry)) this.end(id);
+    this.keep?.sweep(this.sweptAt, (startedAt, usedAt, held) => this.over(startedAt, usedAt + WRITE_USE_MS, held), new Set([...this.sessions.values()].map((e) => e.ref)));
   }
 
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession {
@@ -123,14 +192,21 @@ export class MemorySessionStore implements SessionStore {
     }
     const at = this.now();
     const session: PortalSession = { id: randomUUID(), principal, createdAt: new Date(at).toISOString(), ...(factoryGrant ? { factoryGrant } : {}) };
-    this.sessions.set(session.id, { session, startedAt: at, usedAt: at });
+    const entry: Entry = { session, ref: refOf(session.id), startedAt: at, usedAt: at };
+    if (this.keep?.saveSession(session.id, this.forFolder(entry))) entry.kept = { seenAt: at, usedAt: at };
+    this.sessions.set(session.id, entry);
     return session;
+  }
+
+  private forFolder(e: Entry): { principal: string; createdAt: string; startedAt: number; usedAt: number; grant?: FactoryGrant } {
+    const { principal, createdAt, factoryGrant } = e.session;
+    return { principal, createdAt, startedAt: e.startedAt, usedAt: e.usedAt, ...(factoryGrant ? { grant: factoryGrant } : {}) };
   }
 
   get(id: string): PortalSession | null {
     // Sessions nobody comes back to are dropped too, so their factory authorization does not stay in memory.
     if (this.now() - this.sweptAt >= MINUTE) this.sweep();
-    const entry = this.sessions.get(id);
+    const entry = this.entry(id);
     if (!entry) return null;
     if (this.ended(entry)) { this.end(id); return null; }
     return entry.session;
@@ -138,16 +214,19 @@ export class MemorySessionStore implements SessionStore {
 
   forBrowser(id: string): PortalSession | null {
     const session = this.get(id);
-    return session && !this.idle(this.sessions.get(id)!) ? session : null;
+    return session && !this.idleEverywhere(this.sessions.get(id)!) ? session : null;
   }
 
   touch(id: string): void {
     const entry = this.sessions.get(id);
-    if (entry && !this.ended(entry) && !this.idle(entry)) entry.usedAt = this.now();
+    if (entry && !this.ended(entry) && !this.idle(entry)) {
+      entry.usedAt = this.now();
+      if (entry.kept && entry.usedAt - entry.kept.usedAt >= WRITE_USE_MS && this.keep!.used(entry.ref, entry.usedAt)) entry.kept.usedAt = entry.usedAt;
+    }
   }
 
   hold(id: string, until: number): void {
-    const entry = this.sessions.get(id);
+    const entry = this.entry(id);
     if (entry) entry.heldUntil = until;
   }
 
@@ -158,6 +237,50 @@ export class MemorySessionStore implements SessionStore {
 
   delete(id: string): void {
     this.sessions.delete(id);
+    this.keep?.dropSession(refOf(id));
+  }
+
+  unconfirmed(id: string): boolean { return Boolean(this.sessions.get(id)?.unconfirmed); }
+  confirmed(id: string): void { const e = this.sessions.get(id); if (e) delete e.unconfirmed; }
+
+  renewAlone(id: string, used: FactoryGrant, ask: (grant: FactoryGrant) => Promise<Renewed>): Promise<Renewed> {
+    const job = this.renew(id, used, ask);
+    this.renewing.add(job);
+    return job.finally(() => this.renewing.delete(job));
+  }
+
+  /** When no renewal is on its way any more. A portal that stops waits for it: the new authorization must not be lost. */
+  async settled(): Promise<void> { while (this.renewing.size) await Promise.allSettled([...this.renewing]); }
+
+  private async renew(id: string, used: FactoryGrant, ask: (grant: FactoryGrant) => Promise<Renewed>): Promise<Renewed> {
+    const entry = this.sessions.get(id);
+    if (!entry?.kept) return ask(used);
+    const release = await this.keep!.lock(entry.ref);
+    if (!release) return 'unknown';
+    try {
+      // Another portal may have renewed it, or ended the session, before this one had its turn. The factory takes a
+      // refresh token once: a second use counts as theft there and ends the sign-in.
+      const now = this.keep!.openSession(id);
+      if (!now?.grant) return 'refused';
+      if (now.grant.accessToken !== used.accessToken) return entry.session.factoryGrant = now.grant;
+      if (release === 'broken') {
+        // A full or read-only disk: this session goes on in memory only.
+        this.keep!.dropSession(entry.ref);
+        delete entry.kept;
+      }
+      const got = await ask(now.grant);
+      if (got === 'unknown') return got;
+      if (got !== 'refused') {
+        entry.session.factoryGrant = got;
+        // Ended meanwhile: it does not come back.
+        if (!entry.kept || !this.keep!.hasSession(entry.ref)) return got;
+        if (this.keep!.saveSession(id, { ...this.forFolder(entry), usedAt: Math.max(entry.usedAt, now.usedAt) })) return got;
+      }
+      // Refused, or the new one could not be written: what the folder has is worth nothing any more.
+      this.keep!.dropSession(entry.ref);
+      delete entry.kept;
+      return got;
+    } finally { if (release !== 'broken') release(); }
   }
 }
 

@@ -3,6 +3,11 @@
 // (mcp.ts) are made from that table and add these words. test/calls.test.ts fails when an address has no words here, when
 // words are left over, or when something a person can press on a page has no call.
 
+import { boardConsent } from './setup/board-looks.ts';
+
+/** Said at every call that can start Flo on a product that was there before: it is the yes for it. */
+const BOARD = boardConsent('its main repo');
+
 type Schema = Record<string, unknown>;
 export interface CallWords {
   /** The name of the MCP tool, and the operationId in OpenAPI. */
@@ -87,12 +92,12 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /portal-api/new-product/plan': { name: 'plan_product_chat', does: 'The same plan, in the words of the setup chat.', query: plan },
   'GET /portal-api/scope-available': { name: 'check_product_id', does: 'Whether a product id is free.', query: { 'id!': text('The product id.') } },
   'POST /portal-api/repo-check': { name: 'check_repo', does: 'Whether the agents are on a repo.', body: { 'repo!': text('The repo, as owner/name.'), connect: yes('True to hear only whether one GitHub sign-in will do it all.') } },
-  'POST /portal-api/products': { name: 'register_product', does: 'Registers a product. You are its first team member. Then ask what is left.', body: {
+  'POST /portal-api/products': { name: 'register_product', does: `Registers a product. You are its first team member. Then ask what is left. Connecting an existing product is the yes to this: ${BOARD}`, body: {
     ...productName, 'kind!': oneOf('new: the repo is created. existing: the repos are there.', 'new', 'existing'), repos: list('For an existing product: its repos, as owner/name.'),
     'techLead!': text('How the tech lead signs in, such as user:pat.'), pm: text('How the product manager signs in. You, without it.'), productId: text('The product\'s id, in small letters with dashes. Needed for a new product.'),
     purpose: text('What it is for.'), protectBranch: yes('Existing product with one repo: true lets Flo protect its default branch. An AI sends true only with toldByPerson.'), costCenter: text('The cost center, with the cost package.'),
   } },
-  'POST /api/products': { name: 'register_product_plain', does: 'Registers a product with repos that are there, with a whole team.', body: { ...productName, 'repos!': list('Its repos, as owner/name.'), 'techLead!': text('How the tech lead signs in.'), 'pm!': text('How the product manager signs in.'), team }, more: true },
+  'POST /api/products': { name: 'register_product_plain', does: `Registers a product with repos that are there, with a whole team. On a factory it is the yes to this: ${BOARD}`, body: { ...productName, 'repos!': list('Its repos, as owner/name.'), 'techLead!': text('How the tech lead signs in.'), 'pm!': text('How the product manager signs in.'), team }, more: true },
 
   // A product.
   'GET /portal-api/products': { name: 'my_products', does: 'The products you are on the team of.' },
@@ -100,9 +105,9 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /api/products': { name: 'products', does: 'Every product you may see.' },
   'GET /api/products/:product': { name: 'product', does: 'A product, with its costs when the cost package is on.' },
   'GET /portal-api/products/:product/github': { name: 'product_github', does: 'Each repo of the product with the agents that are on it and those that are missing, and what comes next.' },
-  'POST /portal-api/products/:product/github': { name: 'change_product_github', does: 'Starts Flo, or adds a repo or leaves one out. The GitHub sign-in itself is for the person, on the page.', body: { 'action!': oneOf('What to do.', 'flo', 'add-repo', 'leave-out'), repo: text('For add-repo and leave-out: owner/name.') } },
-  'POST /portal-api/products/:product/repo': { name: 'answer_about_repo', does: 'Answers what Flo asked about the product\'s repo.', body: {
-    'action!': oneOf('code: get a one-time code that shows the repo is yours. check: Flo looks for it. rename: another name for the new repo. other-repo: another repo instead. drop-repo: without it. retry: again. leave: do not protect the branch.', 'code', 'check', 'rename', 'other-repo', 'drop-repo', 'retry', 'leave'),
+  'POST /portal-api/products/:product/github': { name: 'change_product_github', does: `Starts Flo, or adds a repo or leaves one out. The GitHub sign-in itself is for the person, on the page. Starting Flo on an existing product is the yes to this: ${BOARD}`, body: { 'action!': oneOf('What to do.', 'flo', 'add-repo', 'leave-out'), repo: text('For add-repo and leave-out: owner/name.') } },
+  'POST /portal-api/products/:product/repo': { name: 'answer_about_repo', does: `Answers what Flo asked about the product's repo. For an existing product, check and retry are the yes to this: ${BOARD}`, body: {
+    'action!': oneOf('code: get a one-time code that shows the repo is yours. check: Flo looks for it. rename: another name for the new repo. other-repo: another repo instead. drop-repo: without it. retry: start Flo again, or let her look now at her open pull request. leave: do not protect the branch.', 'code', 'check', 'rename', 'other-repo', 'drop-repo', 'retry', 'leave'),
     repoName: text('For rename.'), repo: text('For other-repo: owner/name.'), protectBranch: yes('For check: true lets Flo protect the default branch. An AI sends true only with toldByPerson.') } },
   'POST /portal-api/products/:product/prd': { name: 'send_prd', does: 'Sends a PRD to Archie, who draws the map from it.', body: { 'prd!': text('The PRD as text.') } },
   'GET /portal-api/products/:product/chat': { name: 'idea_chat', does: 'The chat with Flo about an idea, as it is now.' },

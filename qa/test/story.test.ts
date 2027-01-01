@@ -45,6 +45,12 @@ test('what a page shows only after an action is not looked for on a page that no
   assert.deepEqual(steps('a guest opens /pay and sends the form', 'the page shows "Order paid"'), [{ action: 'goto', path: '/pay' }, shows]);
 });
 
+test('a word in the address is no action, and every way to say an action is one', () => {
+  for (const when of ['they open /search', 'a guest opens /pay and waits', 'they open /orders/edit']) assert.equal(steps(when, 'the page shows "Hello"').length, 2, when);
+  for (const act of ['pays', 'paid', 'is paying', 'marks it done', 'clears the list', 'is submitting the form', 'submitted it', 'is typing', 'saving it', 'tapped it', 'logged in', 'chose one'])
+    assert.deepEqual(steps(`a guest on /shop ${act}`, 'the page shows "Hello"'), [{ action: 'goto', path: '/shop' }, shows], act);
+});
+
 test('punctuation after a path and an apostrophe in a word are no part of what is checked', () => {
   assert.deepEqual(steps('a guest opens /pay, then waits.', "the customer's orders are under the shop's name"), [{ action: 'goto', path: '/pay' }, shows]);
   assert.equal(steps('they open /pantry.', 'x')[0]?.path, '/pantry');

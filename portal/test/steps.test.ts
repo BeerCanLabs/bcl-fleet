@@ -28,13 +28,15 @@ const at = (steps: Step[], id: string) => steps.find((s) => s.id === id)!;
 function check(steps: Step[]): Step[] {
   assert.ok(steps.filter((s) => s.state === 'next').length <= 1, 'one step is next');
   for (const s of steps) {
-    assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
+    if (s.state === 'done' || s.state === 'working') assert.deepEqual([s.call, s.link, s.click], [undefined, undefined, undefined], `${s.id} has nothing to do`);
+    else assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
     assert.equal(Boolean(s.why), s.state === 'blocked' || s.state === 'working', `${s.id} says why when it is blocked or working, and only then`);
     assert.equal(Number(s.waitSeconds) > 0, s.state === 'working', `${s.id} says how long to wait when something is working, and only then`);
     assert.ok(!('after' in s));
     // An approval by an AI always carries the word that the person told it to.
     if (s.call && s.ai === 'when told') assert.ok('toldByPerson' in s.call.body, s.id);
-    if (s.ai === 'person only') assert.ok(s.link, s.id);
+    if (s.ai === 'person only' && s.state !== 'done' && s.state !== 'working') assert.ok(s.link, s.id);
+    if (s.state === 'blocked' && !s.call) assert.equal(s.ai, 'person only', `${s.id}: there is nothing an AI could send`);
   }
   return steps;
 }
@@ -133,13 +135,19 @@ test('the test product whose repo name is taken: another name, not the same star
   assert.match(s.title, /acme\/fleet-test-product is taken/);
   assert.match(s.click!, /already exists\. Choose another name, or show/);
   const held = at(fleet({ testProduct: { environment: ENV, setup: { state: 'held', why: 'No budget.' } } }), 'connect-cloud');
-  assert.deepEqual([held.state, held.call], ['blocked', undefined]);
+  assert.deepEqual([held.state, held.call, held.ai], ['blocked', undefined, 'person only']);
 });
 
 test('the cloud account: a credential only Thanos\'s own runs get is judged by what he reports', () => {
   const at2 = (cloudReport: 'none' | 'working' | 'failed') => at(fleet({ readiness: [READY[0]!, { id: 'thanos', label: '', state: 'not-checked', detail: 'As he reports.', cloudReport }] }), 'connect-cloud');
   assert.deepEqual([at2('none').state, at2('none').why], ['blocked', 'As he reports.']);
   assert.deepEqual([at2('failed').state, at2('failed').why], ['blocked', 'As he reports.']);
+  // Nobody asked him yet: only a person can write to him. After a failure the call can name another account.
+  const chat = 'https://f.example/?view=workbench&agent=acme-thanos';
+  const asked = (cloudReport: 'none' | 'failed') => at(fleet({ thanosChat: chat, readiness: [READY[0]!, { id: 'thanos', label: '', state: 'not-checked', detail: 'As he reports.', cloudReport }] }), 'connect-cloud');
+  assert.deepEqual([asked('none').ai, asked('none').call, asked('none').link], ['person only', undefined, chat]);
+  assert.match(asked('none').click!, /^Write to Thanos there: "Create the environment .* of fleet-test-product\."$/);
+  assert.deepEqual([asked('failed').ai, asked('failed').call?.method], ['when told', 'PUT']);
   assert.deepEqual([at2('working').state, at2('working').why, at2('working').waitSeconds], ['working', 'As he reports.', 120]);
 });
 
@@ -267,10 +275,13 @@ test('a second map that waits for approval is shown while the first is built, or
   assert.deepEqual([at(steps, 'tell-flo-to-go').state, at(steps, 'tell-flo-to-go').call!.path, at(steps, 'approve-map').state], ['next', '/api/products/widget-shop/maps/epic-3/go', 'later']);
 });
 
-test('the call that registers a product has every required field and says what may stand there', () => {
-  const { path, body } = at(product(), 'register-product').call!;
-  for (const name of [...fieldsOf(CALLS[`POST ${path}`]!.body).required, 'repos', 'productId']) assert.ok(name in body, name);
-  assert.match(String(body.kind), /new.*existing/);
+test('the call that registers a product says what may stand in each field, and its step, done by then, names no call', () => {
+  const register = at(product(), 'register-product');
+  assert.deepEqual([register.state, register.call], ['done', undefined]);
+  const { required, properties } = fieldsOf(CALLS['POST /portal-api/products']!.body) as { required: string[]; properties: Record<string, { description?: string; enum?: string[] }> };
+  for (const name of ['name', 'kind', 'techLead']) assert.ok(required.includes(name), name);
+  for (const name of [...required, 'repos', 'productId']) assert.ok(properties[name]?.description, name);
+  assert.deepEqual(properties.kind!.enum, ['new', 'existing']);
 });
 
 test('someone who is not on the team, such as a fleet admin, is not told to do what only the team can', () => {
@@ -302,4 +313,28 @@ test('the product\'s page shows that something is working, how long to wait, and
   assert.match(row, /data-state="working"/);
   assert.match(row, /Archie is drawing the map\. That takes some minutes\. Look again in a minute\./);
   assert.doesNotMatch(row, /class="who"/);
+});
+
+test('Flo\'s open pull request with the board: a person merges it, or her checks run; either way it says when she looks next, and the call is to look now', () => {
+  const made = { ...shop.product, kind: 'existing' as const, repos: ['acme/web'], reposToProve: undefined } as ProductFacts['product'];
+  const since = '2027-01-01T10:00:00.000Z', at0 = Date.parse(since);
+  const github = { ...shop.github, repos: [{ repo: 'acme/web', registered: true, agents: [{ name: 'Flo', state: 'on' as const }] }] } as unknown as ProductFacts['github'];
+  const step = (waits: 'checks' | 'person', boardLook: ProductFacts['boardLook'], more: object = {}) => {
+    const pull = { url: 'https://github.com/acme/web/pull/3', waits, why: 'Flo opened it.', since, looks: 0, ...more };
+    return product({ product: made, github, setup: { state: 'failed', why: pull.why, unsure: true, pull }, boardLook }).find((s) => s.id === 'add-agents')!;
+  };
+  const soon = { at: at0 + 15 * 60_000, now: at0 };
+  const look = { method: 'POST', path: `/portal-api/products/${made.productId}/repo`, body: { action: 'retry' } };
+  const person = step('person', soon);
+  assert.deepEqual([person.state, person.ai, person.link, person.call], ['next', 'person only', 'https://github.com/acme/web/pull/3', look]);
+  assert.match(person.click!, /Flo looks again on 2027-01-01 at 10:15 UTC and goes on by herself when it is merged\. "Look now" makes her look at once\.$/);
+  assert.doesNotMatch(person.click!, /[Ss]tart/);
+  const checks = step('checks', soon);
+  assert.deepEqual([checks.state, checks.waitSeconds, checks.call], ['working', 300, undefined], 'nobody has anything to do');
+  assert.match(checks.why!, /10:15 UTC/);
+  // Nobody wakes her there, she looked for a week, or she could not be woken.
+  for (const [s, said] of [[step('checks', { off: true }), /portal cannot wake Flo by itself/], [step('checks', {}), /looked for a week/], [step('checks', soon, { trouble: 'her budget is spent' }), /not be woken for the last look: her budget is spent\./]] as const) {
+    assert.deepEqual([s.state, s.ai, s.call], ['next', 'may', look]);
+    assert.match(s.click!, said);
+  }
 });

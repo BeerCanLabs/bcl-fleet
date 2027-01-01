@@ -87,6 +87,20 @@ as `check_repo_access` does before it offers anything. When the default branch h
 pull request with them (`pull-request`, with its `url`), which a person merges. A pull request a person closed is not opened again (`closed`).
 The text of the files is in `fleet_workflows.py`; a new text makes a new pull request.
 
+**The board of an existing product.** Flo keeps the stories on the board that `sdlc.yaml` on the default branch names (`backlog.project`). While the portal has no board
+recorded for an existing product, its wake holds `boardSetup: {repo, registered?, admin_connected?, ownership?, title?, columns?, template_project?, content?, message?}`, and
+Flo calls `find_or_make_board` with it. The answer is `boardSetup: {repo, branch, state, board?, boardUrl?, commit?, url?, waits?, reason?}`:
+
+- `sdlc.yaml` names a board that Flo can see: `ready`, with the board and the file's commit. Nothing is changed.
+- `sdlc.yaml` names none, or one she cannot see: `failed`, with what to correct. The file is never overwritten.
+- There is no `sdlc.yaml`: she makes a board linked to the repo (or takes the linked one with that title; the columns of one that holds items stay), opens one
+  pull request with the file from `fleet/sdlc-yaml`, and merges it: `ready`. Connecting the product is the yes for this one file, and the portal says so where a product is connected.
+
+She merges it only when all of this is true: an admin of the repo connected the product (`admin_connected`, or the one-time code of an admin), the pull request is as she opened it
+(one commit, one new file, from her branch), no check failed or still runs, and GitHub calls it `clean`. She changes no protection and goes around none. Otherwise the answer is
+`pull-request` with its `url`, `waits` (`checks`: she looks again; `person`: a person merges it) and the `reason`. The portal sends the same wake again later, and once the file is on
+the default branch the answer is `ready`. A pull request a person closed is not opened again (`closed`).
+
 **A test workflow for a repo that has none.** Flo merges nothing without a check. When an approved map waits in a repo without a workflow, she calls
 `add_test_workflow` `{repo, registered}`. It opens one pull request with the starter workflow, on `fleet/test-workflow`. Rev reviews it and the merge gate decides, as for
 any other. It answers `state` and, when it could not, `checks` and `needs` for `flow_ops_next_step`. One that a person closed is not opened again.

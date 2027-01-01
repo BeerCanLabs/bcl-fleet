@@ -3,7 +3,7 @@
 // authorization. It never creates repos or boards, never stores a token on a record, and never does Flo's work.
 
 import { isDeepStrictEqual } from 'node:util';
-import { RegistrationError, mainRepoWaited, repoProtected, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type AgentJobsReport, type Product } from '../registry/product.ts';
+import { RegistrationError, adminConnected, mainRepoWaited, repoProtected, type BoardSetupReport, type FlowOnboardingReport, type FlowRunRecord, type InMemoryProductRegistry, type AgentJobsReport, type Product } from '../registry/product.ts';
 import type { SessionStore } from '../session.ts';
 import { FactoryClient } from './factory-client.ts';
 import { sameRun, sawMissing, sawState } from '../fleet/run-watch.ts';
@@ -79,6 +79,28 @@ function productContext(p: Product): Record<string, unknown> {
  * builds the file. The onboard-product skill's commit_sdlc_yaml puts the board (org/projects/N) there (#202).
  */
 export const SDLC_BOARD_PLACEHOLDER = '__board__';
+
+/** The same for the base branch of a repo that was there before: only GitHub knows what its default branch is called. */
+export const SDLC_BRANCH_PLACEHOLDER = '__default_branch__';
+
+/**
+ * What Flo's find_or_make_board needs for an existing product, each value as the tool takes it. Without `title` she makes no board and only
+ * reads what sdlc.yaml names: the backlog tool is Jira.
+ */
+export function boardSetupInput(p: Product, repo: string, defaults: NewProductDefaults): { repo: string; title?: string; columns?: string[]; template_project?: string; content?: string; message?: string } {
+  // The fleet configuration need not hold what only a new repo needs.
+  const plan = planNewProduct({ ...defaults, github_org: repo.split('/')[0]!, repo_name_rule: '{scope_id}', board_title_rule: /\{scope_id\}|\{name\}/.test(defaults.board_title_rule ?? '') ? defaults.board_title_rule : '{name}' }, { name: p.name, scope_id: p.productId });
+  if (!plan.configured) return { repo };
+  return {
+    repo, title: plan.boardTitle!, columns: plan.boardColumns ?? [], ...(plan.boardTemplate ? { template_project: plan.boardTemplate } : {}),
+    content: buildSdlcYaml({
+      // The fleet's checks are those of a repo Flo makes. Here the gate goes by whatever checks run.
+      repo, baseBranch: SDLC_BRANCH_PLACEHOLDER, requiredChecks: [], board: SDLC_BOARD_PLACEHOLDER, existing: true,
+      scopeId: p.productId, name: p.name, pm: p.pm, techLead: p.techLead, purpose: p.purpose,
+    }),
+    message: `Add sdlc.yaml for ${p.name}`,
+  };
+}
 
 /**
  * What Flo needs to onboard a brand-new product with the onboard-product skill, computed from the fleet
@@ -210,6 +232,34 @@ function jobsReport(v: unknown): AgentJobsReport | undefined {
   return { repo: j.repo, branch: j.branch, state, ...(url ? { url } : {}) };
 }
 
+/** What Flo's tool said about the board, each part checked as in jobsReport. */
+function boardReport(v: unknown): BoardSetupReport | undefined {
+  const b = rec(v);
+  const text = (k: string, is: RegExp) => (typeof b[k] === 'string' && is.test(b[k] as string) ? b[k] as string : undefined);
+  const repo = text('repo', REPO_RE);
+  const state = (['ready', 'pull-request', 'closed', 'failed'] as const).find((s) => s === b.state);
+  if (!repo || !state) return undefined;
+  const parts = {
+    board: text('board', BOARD_RE), boardUrl: text('boardUrl', /^https:\/\/[^\s]{1,300}$/), commit: text('commit', COMMIT_RE),
+    url: text('url', /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/), waits: text('waits', /^(checks|person)$/), reason: text('reason', /\S/)?.replace(/\s+/g, ' ').trim().slice(0, 500),
+  };
+  return { repo, state, ...Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) };
+}
+
+/** What lets Flo's tool work on a repo of the product. She merges only where an admin of it connected the product. */
+const registered = (p: Product, repo: string) => ({ registered: true, ...(adminConnected(p, repo) ? { admin_connected: true } : {}) });
+
+/** What wakes Flo to look again at her pull request with sdlc.yaml: the same as when the product was saved, and nothing else. */
+export function boardLookInput(p: Product, by: string, defaults: NewProductDefaults): Record<string, unknown> {
+  const repo = p.repos[0]!;
+  return {
+    event: { type: 'product-saved', product: p.productId }, source: 'product-portal', savedBy: by,
+    product: { ...productContext(p), techLead: p.techLead, pm: p.pm },
+    boardSetup: { ...boardSetupInput(p, repo, defaults), ...registered(p, repo) },
+    message: `Your pull request ${p.boardPull?.url ?? ''} for the product ${p.name} was still open. Please look again with the onboard-product skill which board ${repo} uses.`,
+  };
+}
+
 export type OnboardingReport = FlowOnboardingReport;
 
 /** Fields of the `onboarding` that Flo is given, which her answer never has. */
@@ -231,11 +281,13 @@ export function onboardingReport(result: unknown): OnboardingReport {
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
     const jobs = jobsReport(src.jobs);
+    const boardSetup = boardReport(src.boardSetup);
     // The repo alone is no answer: she was given its name, and may only be quoting it.
-    if (!(r.board || r.sdlcCommit || stopped || branches.length || jobs || typeof src.repoExisted === 'boolean' || typeof src.branchProtected === 'boolean' || Object.keys(rec(src.ownership)).length)) return null;
+    if (!(r.board || r.sdlcCommit || stopped || branches.length || jobs || boardSetup || typeof src.repoExisted === 'boolean' || typeof src.branchProtected === 'boolean' || Object.keys(rec(src.ownership)).length)) return null;
     for (const k of Object.keys(r) as Array<keyof OnboardingReport>) if (r[k] === undefined) delete r[k];
     if (branches.length) r.branches = branches;
     if (jobs) r.jobs = jobs;
+    if (boardSetup) r.boardSetup = boardSetup;
     if (typeof src.repoExisted === 'boolean') r.repoExisted = src.repoExisted;
     if (typeof src.branchProtected === 'boolean') r.branchProtected = src.branchProtected;
     if (stopped && /^[a-z_]{1,60}$/.test(stopped)) r.stopped = stopped;
@@ -390,7 +442,7 @@ export class FactoryFlowRunner implements FlowRunner {
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(flow)}/skills`));
     // On a go Flo's first step is often to wake Archie, and with old skills he would stop there unseen.
     const archie = what === 'go' && flow.endsWith('-flow') ? flow.replace(/-flow$/, '-archie') : null;
-    const old = skillsTooOld('flow', 'Flo', adopted, again, what === 'chat')
+    const old = skillsTooOld('flow', 'Flo', adopted, again, what === 'chat' ? 'chat' : input.boardSetup ? 'board' : '')
       ?? (archie ? skillsTooOld('archie', 'Archie', adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`)), again) : undefined);
     if (old) return this.failure(by, 'Flo was not started.', old);
     if (skillsUnread('flow', adopted)) extra = { ...extra, skillsUnread: true };
@@ -484,6 +536,9 @@ export class FactoryFlowRunner implements FlowRunner {
     const main = mainRepoWaited(p) ?? p.repos[0] ?? repo;
     // The other runs that work on a registered repo, or on one that is shown to be the team's first.
     const jobs = yes || asked ? jobsFor(p, main, asked && sameRepo(main, asked) ? ownership : p.repos.length ? undefined : ownership) : undefined;
+    // In the main repo, once it is the team's or is shown to be in this run.
+    const askBoard = input.askBoard && !onboarding && p.kind !== 'new' && !p.board && main && (p.repos.some((r) => sameRepo(r, main)) || sameRepo(asked, main));
+    const board = askBoard ? { payload: { boardSetup: { ...boardSetupInput(p, main, input.defaults), ...(p.repos.some((r) => sameRepo(r, main)) ? registered(p, main) : { ownership }) } }, mark: { boardFor: p.productId } } : undefined;
     const payload = {
       event: { type: 'product-saved', product: p.productId },
       source: 'product-portal',
@@ -498,6 +553,7 @@ export class FactoryFlowRunner implements FlowRunner {
       ...(asked ? { repoAccess: { repo: asked, ownership } } : {}),
       ...look?.payload,
       ...jobs?.payload,
+      ...board?.payload,
       message: !onboarding && input.proveOwnership ? checkRepoMessage(by, p) : added ? addedReposMessage(by, p, added) : p.kind === 'new' && !onboarding ? checkRepoMessage(by, p) : savedMessage(by, p),
     };
     const marks: Partial<FlowRunRecord> = onboarding
@@ -505,6 +561,7 @@ export class FactoryFlowRunner implements FlowRunner {
       : asked ? { purpose: 'onboarding', onboarding: { checksRepo: asked, ...ownershipBy, ...look?.mark.onboarding, ...jobs!.mark } }
       : yes ? { purpose: 'onboarding', onboarding: { ...ownershipBy, ...jobs!.mark } }
         : look?.mark.onboarding ? { purpose: 'onboarding', ...look.mark } : {};
+    if (board) Object.assign(marks, { purpose: 'onboarding', onboarding: { ...marks.onboarding, ...board.mark } });
     let run = await this.wake(input.authorization, payload, 'start', `save:${p.productId}`, marks);
     if (asked && run.state === 'succeeded') run = await this.finishRepoAccess(p, { ...marks, ...run });
     else if (yes && run.state === 'succeeded') run = await this.finishProtection(p, { ...marks, ...run });
@@ -516,8 +573,38 @@ export class FactoryFlowRunner implements FlowRunner {
     run = nameOldSkills(run);
     await this.noteTold(run, p);
     await this.noteJobs(run);
+    run = await this.finishBoard(run);
     await this.o.registry.recordFlowRun(p.productId, run);
     return run;
+  }
+
+  /**
+   * Flo was asked for the board of an existing product. It is recorded when she says which one sdlc.yaml names. Without it she would stop at the
+   * first story, so a run that ended otherwise well has failed, with her reason, unless it waits for her pull request: then she looks again.
+   */
+  private async finishBoard(run: FlowRunRecord): Promise<FlowRunRecord> {
+    const id = run.onboarding?.boardFor;
+    const product = id && (run.state === 'succeeded' || run.state === 'failed') ? await this.o.registry.get(id) : null;
+    const main = product && !mainRepoWaited(product) ? product.repos[0] : undefined;
+    if (!product || !main || product.board) return run;
+    const said = run.onboarding?.report?.boardSetup;
+    const got = said && sameRepo(said.repo, main) ? said : undefined;
+    if (got?.state === 'ready' && got.board && got.commit) {
+      await this.o.registry.recordNewProductSetup(product.productId, {
+        board: got.board, boardUrl: got.boardUrl ?? `https://github.com/orgs/${got.board}`, sdlcCommit: got.commit });
+      return { ...run, progress: `${run.progress} Its board is ${got.board}.` };
+    }
+    if (run.state === 'failed') return run;
+    if (got?.state === 'pull-request' && got.url) {
+      const before = product.boardPull?.url === got.url ? product.boardPull : undefined;
+      const why = got.reason ?? `Flo opened ${got.url}, which adds sdlc.yaml with the board.`;
+      await this.o.registry.recordBoardPull(product.productId, { url: got.url, waits: got.waits as 'checks' | undefined ?? 'person', why, since: before?.since ?? new Date(this.now()).toISOString(), looks: before?.looks ?? 0 });
+      return { ...run, progress: `${run.progress} ${why}` };
+    }
+    // An answer that says nothing about it leaves the pull request as it was.
+    if (got && product.boardPull) await this.o.registry.recordBoardPull(product.productId, null);
+    return { ...run, state: 'failed', progress: `${run.progress} ${product.name} has no board the fleet can use yet.`,
+      failure: got?.reason ?? `Flo did not say which board ${main} uses; her answer may say why.` };
   }
 
   /** The repos she has now looked at or set up need no start of their own any more. */
@@ -773,6 +860,7 @@ export class FactoryFlowRunner implements FlowRunner {
     if (next !== record) {
       await this.noteTold(next, product);
       await this.noteJobs(next);
+      return this.finishBoard(next);
     }
     return next;
   }

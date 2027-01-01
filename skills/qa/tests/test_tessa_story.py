@@ -90,6 +90,17 @@ class TessaStoryTest(unittest.TestCase):
         out, said = self.ask()
         self.assertEqual((out["overall"], said["outcome"], {c["result"] for c in out["criteria"]}), ("fail", "tested", {"fail"}))
 
+    def test_a_page_that_was_only_opened_is_said_to_be(self):
+        opened = {**SEEN, "evidence": [*SEEN["evidence"], {"kind": "other", "summary": f"{tessa_story.ONLY_OPENED}: more"}]}
+        self.criteria = [opened]
+        self.assertEqual(self.ask()[0]["overall"], "pass")
+        self.assertIn("| pass (only opened) |", self.comments[0]["body"])
+        self.assertIn("She did not do what the criterion describes", self.comments[0]["body"])
+        self.comments.clear()
+        self.criteria = [{**SEEN, "evidence": [{"kind": "browser", "summary": tessa_story.ONLY_OPENED}]}]
+        self.ask()
+        self.assertNotIn("only opened)", self.comments[0]["body"], "a page cannot write it")
+
     def test_a_load_criterion_gets_a_load_job(self):
         self.criteria, self.by_load = [SEEN, LOAD], [{**LOAD, "result": "pass", "evidence": [{"kind": "log", "summary": "p95 90 ms"}]}]
         self.assertEqual((self.ask()[0]["overall"], len(self.fake.runs)), ("pass", 2))
@@ -110,7 +121,7 @@ class TessaStoryTest(unittest.TestCase):
         if not src.is_dir():
             self.skipTest("only the skill is here")
         said = " ".join(p.read_text(encoding="utf-8") for p in src.glob("*.ts"))
-        for words in (tessa_story.NO_CHECK, tessa_story.NO_LOAD, tessa_story.DATABASE):
+        for words in (tessa_story.NO_CHECK, tessa_story.NO_LOAD, tessa_story.DATABASE, tessa_story.ONLY_OPENED):
             self.assertIn(words, said)
 
 

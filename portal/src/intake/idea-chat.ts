@@ -320,7 +320,7 @@ export class IdeaChats {
       const { failure: _f, ...ended } = seen.run;
       if (seen.error !== undefined) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s run ended without an answer.', failure: seen.error } });
       const answer = floAnswer(seen.result);
-      if (!answer) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s answer could not be read.', ...(run.skillsUnread ? { failure: maybeOldSkills('flow', 'Flo', true).trim() } : {}) } });
+      if (!answer) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s answer could not be read.', ...(run.skillsUnread ? { failure: maybeOldSkills('flow', 'Flo', 'chat').trim() } : {}) } });
       const { skillsUnread: _s, ...done } = ended;
       if ('question' in answer) chat.messages.push({ from: 'flo', text: answer.question, at: now });
       else {
