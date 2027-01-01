@@ -245,6 +245,27 @@ test('a folder that takes nothing leaves the sign-ins as they were: in memory', 
   assert.ok(a.sessions.get(s.id));
 });
 
+test('on a full disk a renewal leaves the person\'s AIs alone, and a session that another portal ended takes its AIs with it', async (t) => {
+  for (const full of [true, false]) {
+    const dir = folder(t), clock = { now: Date.now() }, f = tokens(), a = portal(dir, clock);
+    const s = a.sessions.create('user:one', grant(1)), token = a.letIn(s);
+    if (full) {
+      const inside = (a.sessions as unknown as { keep: { write(kind: string, ref: string, v: object): boolean } }).keep, write = inside.write;
+      inside.write = function (kind, ...rest) { return kind === 's' ? false : write.call(this, kind, ...rest); };
+      assert.equal((await renewFactoryGrant({ sessions: a.sessions, fetch: f.fetchImpl }, s.id, grant(1)) as FactoryGrant).accessToken, 'at-2');
+      assert.equal(files(dir, 's-').length, 0, 'the old one is worth nothing');
+    } else {
+      // Only the session's file goes: the other portal stopped before it came to the AIs.
+      portal(dir, clock).sessions.delete(s.id);
+      assert.equal(files(dir, 'a-').length, 1);
+    }
+    for (let i = 0; i < 3; i += 1) { clock.now += MIN; a.sessions.get(full ? s.id : 'nobody'); }
+    assert.deepEqual([a.desk.find(token)?.sessionId, a.sessions.get(s.id)?.factoryGrant?.accessToken, files(dir, 'a-').length], full ? [s.id, 'at-2', 1] : [undefined, undefined, 0]);
+    // In memory only, it still ends when the person signs out.
+    if (full) { a.desk.endSession(s.id); a.sessions.delete(s.id); assert.deepEqual([a.desk.find(token), files(dir)], [null, []]); }
+  }
+});
+
 test('the portal process itself keeps them', async (t) => {
   const dir = folder(t), port = await freePort(), base = `http://127.0.0.1:${port}`;
   const env = { PATH: process.env.PATH, HOME: dir, PORTAL_PORT: String(port), PORTAL_DATA_DIR: dir, PORTAL_DEV_TYPED_LOGIN: '1', BCL_FLEET_STATE_DIR: join(dir, 'state') };

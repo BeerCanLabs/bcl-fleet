@@ -288,7 +288,7 @@ export interface ProductFacts {
   /** The last PRD or idea sent to Archie: none, he works on it, it did not work out, or its map is there. */
   idea: { state: 'none' | 'working' | 'failed'; detail?: string } | { state: 'drawn' };
   /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
-  maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean; /** The repo it names, when that is none of the product's. */ strangeRepo?: string }>;
+  maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean; /** The repo it names, when that is none of the product's. */ strangeRepo?: string; /** Archie answers a message about it or revises it now: what he is at. */ archie?: string }>;
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
   /** When Flo looks next at the pull request the setup waits for. */
@@ -419,6 +419,8 @@ export function productSteps(f: ProductFacts): Step[] {
     const last = open ?? approved[0];
     const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
       : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
+    // Before anything else: what he brings can be another revision, and nobody sends him the same again meanwhile.
+    if (open?.archie) return { ...step, title: `Approve the intent map: ${open.title}`, link: mapLink(open.mapId), ...working(open.archie, AGENT_WAIT) };
     if (open?.strangeRepo) {
       const of = listOf([...p.repos, ...waiting]);
       return { ...step, state: 'open', title: `Have Archie correct the intent map: ${open.title}`, ai: 'may', link: mapLink(open.mapId), call: { method: 'POST', path: `/api/products/${id}/maps/${open.mapId}/talk`, body: { action: 'say', message: `The map names the repo ${open.strangeRepo}, but this product's is ${of}. Correct it.` } },

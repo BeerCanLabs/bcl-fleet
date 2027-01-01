@@ -237,11 +237,15 @@ export class SignInFolder {
     return Math.max(0, ...(this.aiRefs() ?? []).map((r) => this.readAi(r)).filter((a) => a?.session === session).map((a) => a!.endsAt));
   }
 
-  /** Removes what ended while nobody was there to end it. `live`: sessions this portal has open and ends itself. `over`: whether a session with these times has ended. */
-  sweep(now: number, over: (startedAt: number, usedAt: number, heldUntil: number) => boolean, live: ReadonlySet<string>): void {
+  /**
+   * Removes what ended while nobody was there to end it. `live`: sessions this portal has open and ends itself, with whether
+   * each is in the folder. One that is not, because the disk took no file, goes on in memory, and so do its AIs. One that
+   * should have a file and has none was ended by another portal. `over`: whether a session with these times has ended.
+   */
+  sweep(now: number, over: (startedAt: number, usedAt: number, heldUntil: number) => boolean, live: ReadonlyMap<string, boolean>): void {
     for (const ref of this.aiRefs() ?? []) {
       const a = this.readAi(ref);
-      if (a && (now >= a.endsAt || !this.hasSession(a.session))) this.dropAi(ref);
+      if (a && (now >= a.endsAt || (live.get(a.session) !== false && !this.hasSession(a.session)))) this.dropAi(ref);
     }
     for (const ref of this.names('s') ?? []) {
       if (live.has(ref)) continue;

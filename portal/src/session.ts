@@ -179,7 +179,7 @@ export class MemorySessionStore implements SessionStore {
   private sweep(): void {
     this.sweptAt = this.now();
     for (const [id, entry] of this.sessions) if (this.ended(entry)) this.end(id);
-    this.keep?.sweep(this.sweptAt, (startedAt, usedAt, held) => this.over(startedAt, usedAt + WRITE_USE_MS, held), new Set([...this.sessions.values()].map((e) => e.ref)));
+    this.keep?.sweep(this.sweptAt, (startedAt, usedAt, held) => this.over(startedAt, usedAt + WRITE_USE_MS, held), new Map([...this.sessions.values()].map((e) => [e.ref, Boolean(e.kept)])));
   }
 
   create(principal: string, factoryGrant?: FactoryGrant): PortalSession {

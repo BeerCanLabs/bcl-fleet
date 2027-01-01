@@ -3,6 +3,7 @@
 
 import { AI_PAGE_PATH, type AiAccess, type AskedView } from '../ai-access.ts';
 import { AiRecords, type AiApproval } from '../ai-records.ts';
+import { putIn } from '../base-path.ts';
 import { escapeHtml } from './html.ts';
 import { shell } from './intake.ts';
 
@@ -34,12 +35,10 @@ export function actsForYouLine(list: readonly AiAccess[], back: string): string 
 /** Puts that line below a page's header, or at its top when it has none, such as a map. */
 export function withActsForYou(page: string, line: string): string {
   if (!line) return page;
-  // On a map page only the portal's own parts get the base path in their addresses.
-  const part = page.includes('<!--portal-->') ? `<!--portal-->${line}<!--/portal-->` : line;
   const header = page.indexOf('</header>');
   const body = header >= 0 ? null : /<body\b[^>]*>/.exec(page);
   const at = header >= 0 ? header + 9 : body ? body.index + body[0].length : -1;
-  return at < 0 ? page : page.slice(0, at) + part + page.slice(at);
+  return at < 0 ? page : putIn(page, at, line);
 }
 
 interface Person { company: string; principal: string; isAdmin: boolean }

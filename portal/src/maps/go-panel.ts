@@ -1,6 +1,7 @@
 // The owner's "Tell Flo to go" panel on a locked epic map (docs/flow-handoff.md, #105).
 // Added by the portal after the map page is rendered, so the shared map renderer stays unchanged.
 
+import { putIn } from '../base-path.ts';
 import { endedWithoutWork, mayStartAgain } from '../fleet/run-watch.ts';
 import { isLive, type Standing } from '../fleet/lost-work.ts';
 import { escapeHtml } from '../ui/html.ts';
@@ -115,9 +116,6 @@ export function goPanel(opts: {
 /** Put the panel on the page, above what is there. */
 export function withGoPanel(page: string, panel: string): string {
   const here = page.indexOf(PANELS_HERE);
-  if (here >= 0) return page.slice(0, here + PANELS_HERE.length) + panel + page.slice(here + PANELS_HERE.length);
-  const m = page.match(/<body[^>]*>/i);
-  if (!m || m.index === undefined) return panel + page;
-  const at = m.index + m[0].length;
-  return page.slice(0, at) + panel + page.slice(at);
+  const body = /<body[^>]*>/i.exec(page);
+  return putIn(page, here >= 0 ? here + PANELS_HERE.length : body ? body.index + body[0].length : 0, panel);
 }
