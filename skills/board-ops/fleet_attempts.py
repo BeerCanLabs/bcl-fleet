@@ -223,7 +223,6 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     # A failure counts wherever the story was named; a comment restarts it only where people speak about the story.
     closes = {**(_pulls_of(repo, story, trusted) if story else {}), pull["number"]: True}
     pulls = sorted(closes)
-    closing = [n for n in pulls if closes[n]]
     posts: list[tuple[str, int, dict]] = []
     for number in pulls:
         posts += [(text(r.get("submitted_at")), number, r) for r in read_all(f"/repos/{repo}/pulls/{number}/reviews")]
@@ -236,6 +235,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     comments: list[tuple[int, dict]] = []
     gos: list[tuple[int, str, dict]] = []  # where in the events, the last failure before it, the post
     failed_at = ""
+    failed_on: set[int] = set()
     for at, number, post in sorted(posts, key=lambda p: p[0]):
         user, body = rec(post.get("user")), text(post.get("body"))
         failure = failure_of(body, number) if number else None
@@ -247,12 +247,16 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
         elif failure or stop:
             if trusted(user):
                 failed_at = at
+                if failure:
+                    failed_on.add(number)
                 agents.add(text(user.get("login")).lower())
                 events += ([failure] if failure else []) + ([{"kind": "stop"}] if stop else [])
         elif closes.get(number, True) and body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
     restarts = [where for where, user in comments if text(user.get("login")).lower() not in agents and trusted(user)]
+    # A pull request that failed for the story holds its code, also when its closing line was taken out since.
+    closing = [n for n in pulls if closes[n] or n in failed_on]
     wrote = authors(repo, closing) if gos else set()
     restarts += [where for where, last, post in gos if go_of(post, agents, wrote) > last and trusted(rec(post.get("user")))]
     for where in sorted(restarts, reverse=True):

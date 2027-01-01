@@ -116,6 +116,15 @@ class AttemptsTest(unittest.TestCase):
                 got = attempts(answers)
                 self.assertEqual((got["stopped"], got["pulls"], got["closing"]), (stopped, [6, PR], [6, PR] if stopped else [PR]))
 
+    def test_taking_out_the_closing_line_does_not_let_who_wrote_the_code_restart_it(self):
+        go = format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": 1, "go": "2026-01-01T00:04:30Z"})
+        failed, said = [(REV, verdict("send_back", 1, pr=6))], f"Story #{STORY}"
+        answers = github([*FIVE, (CODY, go)], others=[(6, failed, CODY, said)])
+        answers[f"/repos/{REPO}/pulls/6"] = {"state": "closed", "body": said, "user": CODY}
+        answers[f"/repos/{REPO}/pulls/{PR}"]["user"] = {"login": "acme-other[bot]", "type": "Bot"}
+        got = attempts(answers)
+        self.assertEqual((got["stopped"], got["closing"]), (True, [6, PR]))
+
     def test_a_comment_on_the_story_itself_restarts_it(self):
         answers = github(FIVE)
         answers[f"/repos/{REPO}/issues/{STORY}/comments{PAGE}"] = [{"user": DEV, "body": "try again", "created_at": "2026-01-01T01:00:00Z"}]
