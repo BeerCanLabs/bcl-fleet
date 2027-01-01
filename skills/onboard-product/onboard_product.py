@@ -1188,14 +1188,15 @@ def _settings_of(text: str) -> dict:
 
 def _what_differs(have: str, want: str) -> str:
     a, b = _settings_of(have), _settings_of(want)
-    names = [n for n in [*b, *(n for n in a if n not in b)] if a.get(n) != b.get(n)]
+    # What the file sets and she would not comes first: a person reads this before they merge, and only six are named.
+    names = [n for n in a if a[n] != b.get(n)] + [n for n in b if n not in a]
     return ", ".join(names[:6]) + (" and more" if len(names) > 6 else "") if names else "how it is written"
 
 
 def _blob(text: str) -> str:
-    """git's own name for a file with this text. A link to a file with this text has another."""
+    """git's own name for a file with this text: a link to such a file has another. It proves nothing; the text itself is compared."""
     raw = text.encode("utf-8")
-    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
 
 
 def _offered_board(repo: str) -> tuple[str, str]:

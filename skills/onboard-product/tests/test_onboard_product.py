@@ -938,6 +938,9 @@ class OnboardProductSkillTest(unittest.TestCase):
                 out = self.board_setup()["boardSetup"]
                 self.assertEqual((out["state"], out["waits"]), ("pull-request", "person"))
                 self.assertIn(f"she merges only that. This differs: {said[:-1]}. Read it first.", out["reason"])
+        # A short file of somebody else: what it sets is named before what it leaves out.
+        self.gh.files[(repo, head)] = ("required_checks: []\nreview:\n  reviewer_login: mallory\n", "b")
+        self.assertRegex(self.board_setup()["boardSetup"]["reason"], r"This differs: [^.]*review\.reviewer_login.* and more\.")
         # A link to a file with the same text: what it points to can be changed later.
         self.gh.files[(repo, head)] = (ours, "b")
         self.gh.pull = {"files": [{"filename": "sdlc.yaml", "status": "added", "sha": "0" * 40}]}

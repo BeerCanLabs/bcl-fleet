@@ -99,7 +99,7 @@ folder `sign-ins` holds one file for each session and one for each AI, readable 
   browser and with the AI, never in the folder, so a copy of the folder signs nobody in. The factory gives an add-on no secret of its
   own, and none is needed. Who can read the portal's memory, or a request on its way, can still read them.
 - **What is not.** What a person may do. The first request after a restart asks the factory again who they are.
-- **When it goes.** With the sign-in: at sign-out, **End now**, a refused renewal, or when the time is up. A file that cannot be
+- **When it goes.** With the sign-in: at sign-out, **End now**, a refused renewal, or when the time is up. A file that
   makes no sense, was changed, or is of another factory counts as signed out. A disk that cannot be read for a moment signs nobody
   out. If a file cannot be deleted, this portal still does not accept it any more, tries again every minute, and says so: `POST
   /api/ai/end` answers with `notDeleted` and a `message`, and the page shows the same, because a restart could bring that sign-in
