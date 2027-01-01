@@ -53,8 +53,9 @@ export class ChainWorld {
   readonly runs: Run[] = [];
   /** Every wake an agent sent, also one that was lost. */
   readonly woken: Wake[] = [];
-  /** A wake for which this is true never starts a run. */
-  lose: (wake: Wake) => boolean = () => false;
+  /** A wake for which this is true never starts a run. `by`: the run that sent it. */
+  lose: (wake: Wake, by: string) => boolean = () => false;
+  private by = '';
   /** What a juror finds in the approved map. */
   mapFinding: Json | null = null;
   /** What each juror finds in the epic, instead of the finding that is fixed once. */
@@ -174,6 +175,9 @@ export class ChainWorld {
   /** What the portal started on the factory as a person, as it was sent. */
   get started(): Json[] { return this.factory.calls.filter((c) => c.method === 'POST').map((c) => c.body as Json); }
 
+  /** What the factory lists of the agents' runs, when a test gives it. */
+  set agentRuns(rows: NonNullable<Awaited<ReturnType<typeof fakeFactory>>['agents']['rows']>) { this.factory.agents.rows = rows; }
+
   /** Flo's webhook on the factory. */
   get hook() { return this.factory.hook; }
 
@@ -206,7 +210,7 @@ export class ChainWorld {
   private wake(agent: string, message: string): void {
     const wake = { agent, message };
     this.woken.push(wake);
-    if ((this.build || dataOf(message).task !== 'build-story') && !this.lose(wake)) this.queue.push(wake);
+    if ((this.build || dataOf(message).task !== 'build-story') && !this.lose(wake, this.by)) this.queue.push(wake);
   }
 
   /** The steps Flo was given, in order. */
@@ -218,6 +222,7 @@ export class ChainWorld {
 
   private async run(wake: Wake): Promise<Run> {
     const run: Run = { ...wake, rounds: 0, tools: [], answer: {} };
+    this.by = `run:acme-${wake.agent}:${wake.runId ?? 'run-of-a-wake'}`;
     // One round of the model: the tools it calls together.
     const round = async (...calls: Array<[string, string, Json]>): Promise<Json[]> => {
       run.rounds++;

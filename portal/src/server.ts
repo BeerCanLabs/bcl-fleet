@@ -44,9 +44,10 @@ import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type Arch
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
 import { endedWithoutWork, heldUpText, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
-import { FactoryClient, rec as recordOf } from './setup/factory-client.ts';
+import { FactoryClient, rec as recordOf, type FactoryAnswer } from './setup/factory-client.ts';
 import { ProductTeams } from './setup/product-teams.ts';
-import { FlowTurns } from './stories/flow-turns.ts';
+import { FlowTurns, waitsIn } from './stories/flow-turns.ts';
+import { lookAtAwaited } from './fleet/awaited-runs.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
@@ -1561,6 +1562,7 @@ export function createPortal(deps: PortalDeps) {
         ...[...records.changes, ...records.checks, ...records.signOffs].filter((x) => x.map === mapId).map((x) => x.at),
       ],
       heard: [...own.flatMap((s) => (s.checkedAt ? [s.checkedAt] : [])), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
+      ended: flowTurns.endedAt(`${productId}::${mapId}`, clockNow()),
       agents: agentNames,
       checkAfterMinutes: resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).stories.check_after_minutes,
     };
@@ -1572,12 +1574,13 @@ export function createPortal(deps: PortalDeps) {
     dataDir: deps.lostWorkDir, now: clockNow, log: (line) => console.log(line),
     ready: () => Boolean(flowHook?.ready()),
     maps: async () => {
-      const out: MapFacts[] = [];
+      const out: MapFacts[] = [], reads = new Map<string, Promise<FactoryAnswer | null>>();
       for (const productId of await deps.registry.listIds()) {
         const failed = (what: string, e: unknown) => console.log(`Lost work: ${what} could not be looked at (${e instanceof Error ? e.message : String(e)})`);
         try {
           for (const { mapId } of locks.list(productId)) {
             try {
+              await lookAtWoken(productId, mapId, reads).catch((e) => failed(`whether the run Flo waits for on ${mapId} of ${productId} has ended`, e));
               const facts = await mapFacts(productId, mapId);
               if (facts) out.push(facts);
             } catch (e) { failed(`${mapId} of ${productId}`, e); }
@@ -1588,6 +1591,20 @@ export function createPortal(deps: PortalDeps) {
     },
     wake: (map, at) => wakeForMap(map, at),
   }) : null;
+  /** Reads whether the agents Flo waits for on this map still work, each list once in a check round (`reads`), with the rights of someone of the team where the portal has no token. */
+  const lookAtWoken = async (productId: string, mapId: string, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<void> => {
+    const key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
+    if (!lock || !factoryUrl || !isFactoryFlowRunner(flowRunner) || !flowTurns.awaited(key, clockNow()).some((w) => !w.ended && !w.passed)) return;
+    const product = serviceToken?.() ? null : await deps.registry.get(productId);
+    const auth = serviceToken?.() ? SERVICE_READER : product && rightsFor(product, lock.flow.startedBy);
+    const client = new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt });
+    const grant = auth && client.readerGrant(auth);
+    if (grant) await lookAtAwaited({ turns: flowTurns, map: key, now: clockNow(), agentId: (role) => flowRunner.flowAgentId.replace(/flow$/, role), read: (path) => {
+      const as = `${auth.sessionId} ${path}`, known = reads.get(as) ?? client.read(auth.sessionId, grant, path);
+      reads.set(as, known);
+      return known;
+    } });
+  };
   const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, forGo = false): Promise<WakeAnswer> => productLock.run(productId, async () => {
     const [lock, product] = [locks.get(productId, mapId), await deps.registry.get(productId)];
     // A person's go, or a repo that is being set up, comes first.
@@ -3481,7 +3498,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const who = { company: settings.company_name, principal: session.principal, isAdmin: admin };
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
         const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
-          const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...(p && boardFor(p) ? { board: boardConsent(boardFor(p)!) } : {}), ...view };
+          const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...(p && boardFor(p) && !p.boardPull?.closed ? { board: boardConsent(boardFor(p)!) } : {}), ...view };
           return asJson ? send(res, status, req.method === 'GET' ? state : { ...(state.problem ? { error: 'github_step_refused', errors: [state.problem] } : {}), ...state }, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p } : {}) }), noStore);
         };
         const state = isReturn ? url.searchParams.get('state') ?? '' : '';
@@ -4791,11 +4808,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const mapId = parts[4] ?? '';
         const lock = locks.get(id, mapId);
         if (!lock) return send(res, 404, { error: 'map_not_approved' });
-        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown } | null;
+        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown; waits?: unknown } | null;
         const run = caller?.kind === 'agent' ? caller.run : undefined;
         const turn = `${id}::${mapId}`;
         // No step has a name like these, so a portal from before the turns refuses them, and Flo's tool then does without.
-        if (said?.step === 'turn:start') return send(res, 200, flowTurns.take(turn, run, clockNow()));
+        if (said?.step === 'turn:start') return send(res, 200, flowTurns.take(turn, run, clockNow(), lock.flow.goAt));
         if (said?.step === 'turn:end') {
           flowTurns.end(turn, run, clockNow());
           return send(res, 200, { turn: false });
@@ -4803,7 +4820,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
           return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
         }
-        flowTurns.found(turn, run, { step: said.step, do: said.do }, clockNow());
+        flowTurns.found(turn, run, { step: said.step, do: said.do, waits: waitsIn(said.waits) }, clockNow(), lock.flow.goAt);
         lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said') });
         // The factory signs which run is calling: this one is about to end, which a portal without a token cannot read.
         if (caller?.kind === 'agent' && caller.run === lock.flow.runId && isUnfinished(lock.flow.state)) {

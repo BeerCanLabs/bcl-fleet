@@ -426,35 +426,59 @@ def _start_more(e, s: dict) -> dict:
 
 # --- the demos ----------------------------------------------------------------------------------------------------
 
+def number_of(story: dict) -> int:
+    """The issue of a story as the portal names it: 12 or owner/name#12."""
+    n = str(story.get("story")).rpartition("#")[2]
+    return int(n) if n.isdigit() else 0
+
+
 def demos(e, board: dict, stories: list[dict]) -> list[dict]:
     """The demos whose stories are done: says that their checks passed, sends one that is not right back, and hands one to try to who may. The wakes."""
     wakes, by_number = [], {s["number"]: s for s in stories}
     for d in [d for m in records(board.get("maps")) if m.get("map") == e.ids["map"] for d in records(m.get("demos"))]:
-        name, mine = text(d.get("demo")), [by_number[n] for x in records(d.get("stories")) if (n := int(str(x.get("story")).rpartition("#")[2])) in by_number]
+        name, mine = text(d.get("demo")), [by_number[n] for x in records(d.get("stories")) if (n := number_of(x)) in by_number]
+        # The portal may not know a story yet. While one that names this demo is open, the demo is not built.
+        built = all(s["done"] for s in stories if s["demo"] == name)
         if d.get("not_right") and mine:
             _not_right(e, d, mine)
-        elif d.get("to_check") is True and (mine or not records(d.get("stories"))):
-            commit, where = _seen(e, mine or [s for s in stories if s["done"]])
+        elif built and d.get("to_check") is True and (mine or not records(d.get("stories"))):
+            commit, where, pr = _seen(e, mine or [s for s in stories if s["done"]])
             if commit:
-                seen = {"map": e.ids["map"], "demo": name, "passed": True, "commit": commit, "evidence": where}
+                seen = {"map": e.ids["map"], "demo": name, "passed": True, "commit": commit, "evidence": where, **({"address": at} if (at := _address(e, pr, commit)) else {})}
                 got = flow_next._asked(lambda: fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/demo-check", seen))
                 e.did.append(f"the checks of the demo \"{text(d.get('name'))}\" passed")
                 d = rec(got.get("demo"))
-        if d.get("try_it"):
+        if built and d.get("try_it"):
             wakes += _to_try(e, d)
     return wakes
 
 
-def _seen(e, stories: list[dict]) -> tuple[str, str]:
-    """(the last merged commit of these stories, where its result stands). Each of them passed Tessa's checks where it is deployed, or it would not be done."""
+def _seen(e, stories: list[dict]) -> tuple[str, str, int]:
+    """(the last merged commit of these stories, where its result stands, its pull request). Each of them passed Tessa's checks where it is deployed, or it would not be done."""
     found = []
     for s in stories:
         pull = next((p for p in pulls_of(e.repo, s["number"]) if p.get("merged_at")), None)
         commit = text(rec(pull).get("merge_commit_sha"))
         if pull and re.fullmatch(r"[0-9a-f]{40}", commit):
             qa = qa_of(e.repo, s["number"], int(pull["number"]), commit)
-            found.append((text(pull.get("merged_at")), commit, text(rec(qa[1] if qa else {}).get("html_url")) or f"The checks of {text(pull.get('html_url'))} are green."))
-    return max(found)[1:] if found else ("", "")
+            found.append((text(pull.get("merged_at")), commit, text(rec(qa[1] if qa else {}).get("html_url")) or f"The checks of {text(pull.get('html_url'))} are green.", int(pull["number"])))
+    return max(found)[1:] if found else ("", "", 0)
+
+
+def _address(e, pr: int, commit: str) -> str:
+    """Where Thanos deployed this commit, or a later one that holds it, from his status on that, so that people can open the product.
+    '' when it is not known: it is only a link."""
+    try:
+        sha = next((key.split(" ")[1] for st, key, _ in reversed(e.marks(pr)) if st == DEPLOYED and key.startswith(commit)), "-")
+        said = [] if sha == "-" else read(f"/repos/{e.repo}/commits/{sha}/statuses?per_page=100", (404,))
+    except GateReadError:
+        return ""
+    for s in records(said):  # newest first
+        name, by = text(s.get("context")), rec(s.get("creator"))
+        if name.startswith("thanos/deploy/") and not name.startswith("thanos/deploy/pr-") and by.get("type") == "Bot" and text(by.get("login")).lower() != "github-actions[bot]":
+            at = text(s.get("target_url"))
+            return at if s.get("state") == "success" and at.startswith("https://") else ""
+    return ""
 
 
 def _not_right(e, d: dict, mine: list[dict]) -> None:

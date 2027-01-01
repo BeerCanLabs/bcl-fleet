@@ -1415,7 +1415,10 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].ai], ['next', 'Reopen and merge Flo\'s pull request in acme/old-shop', pull.url, 'person only']);
   assert.match(s['add-agents'].click, /^Press "Reopen pull request" there, then "Merge pull request"/);
   assert.doesNotMatch(s['add-agents'].click, /creates a board/);
+  const consent = async () => /creates a board for the product/.test((await w.send('pat', 'GET', '/ui/products/widget-shop/github')).text);
+  assert.equal(await consent(), false, 'a closed pull request is not opened again');
   await w.registry.recordBoardPull('widget-shop', pull);
+  assert.equal(await consent(), true);
   const no = await go();
   assert.deepEqual([no.status, no.json.error, no.json.errors[0].includes(merge)], [409, 'product_not_set_up', true], no.text);
   // From before the portal asked for a board: told to go already. Nothing is opened again and nothing is refused.

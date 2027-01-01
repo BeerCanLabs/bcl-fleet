@@ -494,6 +494,19 @@ test('Flo and Archie remember only once every product has its team; the others n
   assert.deepEqual(memory(), { flow: 'team-member', archie: 'team-member', cody: 'purpose-built', rev: 'purpose-built', tessa: 'purpose-built', thanos: 'purpose-built' });
 });
 
+test('the factory refuses what is new about a team: the answer to Approve names it, and does not say that all is well', async () => {
+  const w = world();
+  await w.teams.approve(admin, 20);
+  await w.add('Shop');
+  await w.add('Billing');
+  w.factory.unreachable.add('acme/billing');
+  const said = await w.teams.approve(admin, 20);
+  assert.equal(said.status, 200);
+  assert.match(said.message, /^Approved\. The factory refused the team of Billing \(The fleet's GitHub Apps cannot reach acme\/billing yet.*[^.]\)\.$/);
+  w.factory.unreachable.clear();
+  assert.match((await w.teams.approve(admin, 20)).message, /^Approved\. Each product has its own team/);
+});
+
 test('an approval that is withdrawn: products keep their team, a new one and another repo wait, and the text says who acts', async () => {
   const w = world();
   await w.teams.approve(admin, 20);
@@ -827,6 +840,25 @@ test('one run of Flo\'s has the turn at a map; another map or product does not w
   turns.found('shop::epic-1', 'run-1', { step: 'epic_missing', do: 'wake' }, 2 * minute);
   assert.deepEqual(turns.take('shop::epic-1', 'run-2', 3 * minute), { turn: true, last: { step: 'epic_missing', at: new Date(2 * minute).toISOString() } });
   assert.equal(turns.take('shop::epic-1', 'run-4', 24 * minute).turn, true);
+});
+
+test('whom Flo waits for is over when that run ended, until she wakes it again; something else she finds passes it by; a go starts the count anew', () => {
+  const turns = new FlowTurns(), map = 'shop::epic-1', minute = 60_000, iso = (m: number) => new Date(m * minute).toISOString();
+  const found = (m: number, woken: boolean, ref = 'epic_missing:0:', go?: string) => turns.found(map, `run-${m}`, { step: ref.split(':')[0]!, do: woken ? 'wake' : 'wait', waits: [{ agent: 'archie', ref, woken }] }, m * minute, go);
+  found(0, true);
+  const first = turns.awaited(map, 0)[0]!;
+  turns.ended(map, first, 1 * minute, 2 * minute);
+  assert.deepEqual([turns.take(map, 'x', 3 * minute).ended, turns.endedAt(map, 3 * minute)], [{ 'epic_missing:0:': iso(1) }, iso(1)]);
+  found(4, false, 'map_review:7:ab');
+  assert.deepEqual([turns.take(map, 'x', 4 * minute).ended, turns.endedAt(map, 4 * minute)], [{ 'epic_missing:0:': iso(1) }, undefined]);
+  found(5, false);
+  assert.equal(turns.endedAt(map, 5 * minute), iso(1), 'she still waits for it');
+  found(6, true);
+  turns.ended(map, first, 6 * minute, 6 * minute);
+  assert.deepEqual(turns.take(map, 'x', 6 * minute), { turn: true, last: { step: 'epic_missing', at: iso(6), times: 2 } }, 'that was the run before');
+  assert.equal(turns.take(map, 'x', 7 * minute, iso(7)).last?.times, undefined);
+  found(8, true, 'epic_missing:0:', iso(7));
+  assert.equal(turns.take(map, 'x', 8 * minute).last?.times, undefined);
 });
 
 test('a run that works keeps its turn past 20 minutes, and a restart of the portal does not give it away', (t) => {

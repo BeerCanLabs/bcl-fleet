@@ -260,6 +260,32 @@ class NextTest(unittest.TestCase):
                 e.wake("epic_missing", "archie", 0, "", "the epic is not on GitHub yet.", "Write it.")
             self.assertEqual(got.exception.step["do"], want, (last, again))
 
+    def test_a_run_that_ended_is_no_reason_to_wait_and_after_three_a_person_looks(self):
+        now = 1_000_000.0
+        at = lambda minutes: datetime.fromtimestamp(now - 60 * minutes, timezone.utc).isoformat()  # noqa: E731
+        written = [("epic_review", flow_next.digest("text")[:32], now - 300)]
+        for agent, on, over, times, want, woken in (("archie", 0, 1, 2, "wake", True), ("archie", 0, 6, 2, "wait", False), ("archie", 7, 6, 0, "wait", False), ("archie", 0, 1, 3, "tell_team", None), ("archie", 0, False, 3, "wait", False), ("archie", 7, 1, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, 1, 0, "wait", None)):
+            e = flow_next._Epic(REPO, IDS, False, None)
+            e.last = {"step": "epic_review", "at": at(5), "times": times}
+            e.ended = {f"epic_review:{on}:{written[0][1] if on else ''}": at(over)} if over else {}
+            with mock.patch.object(flow_next, "_now", return_value=now), mock.patch.object(e, "marks", return_value=written), mock.patch.object(e, "_write"), self.assertRaises(flow_next._Stop) as got:
+                e.wake("epic_review", agent, on, "text" if on else "", "it is not there.", "Do it.")
+            self.assertEqual((got.exception.step["do"], next((w["woken"] for w in e.waits.values()), None)), (want, woken), (agent, on, over, times))
+
+    def test_the_portal_hears_of_every_wait_of_a_call(self):
+        def walk(e, *_):
+            with mock.patch.object(e, "marks", return_value=[("story_test", flow_next.digest("b")[:32], flow_next._now() - 60)]), mock.patch.object(e, "_write"):
+                e.ask("story_review", "rev", 7, "a", "Because.")
+                e.ask("story_test", "tessa", 8, "b", "Because.")
+                e.ask("map_checks", "cody", 9, "c", "Because.")
+            e.stop("story_review", "wake", "Because.", wakes=[{"agent": "rev", "message": "m"}], **more)
+        for more in ({}, {"portal": {"step": "story_held", "do": "tell_team", "why": "A person."}}):
+            with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", return_value=(200, {})) as call:
+                flow_next.next_step(None, REPO, IDS["product"], IDS["map"], EPIC)
+            said = call.call_args_list[-1].args[2]
+            self.assertEqual(said["do"], "tell_team" if more else "wake")
+            self.assertEqual([(w["agent"], w["ref"].split(":")[:2], w["woken"]) for w in said["waits"]], [("rev", ["story_review", "7"], True), ("tessa", ["story_test", "8"], False)])
+
     def test_who_solves_a_check(self):
         for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):
             self.assertEqual(flow_checks.owner([check]), who, check)
@@ -400,6 +426,47 @@ class NextTest(unittest.TestCase):
             self.assertNotIn("branch", flow_story._cody(e, story, "Build it.", "build-story")["message"])
         with mock.patch.object(flow_story, "read", side_effect=GateReadError("github_failed", "GitHub answered 502")):
             self.assertIn("Repair it.", flow_story._cody(e, story, "Repair it.", "fix-story", pr=7)["message"])
+
+    def test_a_demo_with_an_open_story_that_the_portal_does_not_know_is_not_checked(self):
+        story = lambda n, demo, done: {"number": n, "map": "epic-1", "demo": demo, "done": done}  # noqa: E731
+        demo = {"demo": "add", "name": "Add an item", "stories": [], "to_check": True}
+        board = {"maps": [{"map": "epic-1", "demos": [demo]}]}
+
+        def checked(*stories, board=board):
+            e, sent = flow_next._Epic(REPO, {"product": "shop", "map": "epic-1"}, False, None), []
+
+            def portal(method, path, body=None):
+                sent.append(body)
+                return 200, {"demo": {**demo, "to_check": None}}
+            with mock.patch.object(fleet_portal, "call", portal), mock.patch.object(flow_story, "_seen", lambda *_: ("a" * 40, "https://x.example", 0)), \
+                    mock.patch.object(flow_story, "_address", lambda *_: ""), mock.patch.object(flow_story, "_to_try", lambda *_: [{"agent": "tessa"}]):
+                return flow_story.demos(e, board, list(stories)), len(sent)
+        self.assertEqual(checked(story(4, "list", True), story(5, "add", False)), ([], 0))
+        self.assertEqual(checked(story(4, "list", True))[1], 1, "a demo that truly has no stories is checked as before")
+        ready = {"maps": [{"map": "epic-1", "demos": [{**demo, "to_check": None, "try_it": {"steps": []}}]}]}
+        self.assertEqual(checked(story(5, "add", False), board=ready)[0], [], "nor offered to try")
+        self.assertEqual(checked(story(5, "add", True), board=ready)[0], [{"agent": "tessa"}])
+
+    def test_the_portal_is_told_the_demo_of_every_open_story_and_an_older_one_holds_up_nothing(self):
+        stories = [{"number": n, "map": "epic-1", "demo": d, "done": done} for n, d, done in ((4, "list", True), (5, "add", False), (6, "add", False), (7, "", False))]
+        before, after = {"maps": [{"map": "epic-1", "demos": [{"demo": "add", "stories": [{"story": "6"}]}]}]}, {"maps": []}
+        e = flow_next._Epic(REPO, {"product": "shop", "map": "epic-1"}, False, None)
+        for status, want in ((200, after), (400, before)):
+            sent = []
+            with mock.patch.object(fleet_portal, "call", lambda method, path, body=None: sent.append(body) or (status if method == "POST" else 200, after)):
+                self.assertEqual(flow_next._places(e, before, stories), want)
+            self.assertEqual(sent[0], {"stories": [{"story": f"{REPO}#5", "map": "epic-1", "demo": "add", "ready": False}]})
+
+    def test_the_address_of_a_demo_is_the_one_thanos_posted(self):
+        sha, later = "a" * 40, "b" * 40
+        status = lambda **more: {"context": "thanos/deploy/test", "state": "success", "target_url": "https://shop.example", "creator": {"login": "acme-thanos[bot]", "type": "Bot"}, **more}  # noqa: E731
+        e = flow_next._Epic(REPO, {"product": "shop", "map": "epic-1"}, False, None)
+        for mark, said, want in ((later, [status()], "https://shop.example"), ("-", [status()], ""), (later, [], ""), (later, [status(target_url="http://shop.example")], ""), (later, [status(state="failure")], ""),
+                                 (later, [status(creator={"login": "pat", "type": "User"})], ""), (later, [status(context="thanos/deploy/pr-7"), status()], "https://shop.example")):
+            asked = []
+            with mock.patch.object(e, "marks", lambda _: [(flow_story.DEPLOYED, f"{sha} {mark}", 1.0)]), mock.patch.object(flow_story, "read", lambda path, *_: asked.append(path) or said):
+                self.assertEqual(flow_story._address(e, 9, sha), want)
+            self.assertTrue(all(later in p for p in asked))
 
     def test_a_merged_repair_brings_flo_back_to_the_epic(self):
         hub = Hub()

@@ -101,7 +101,7 @@ test('a lost wake heals with nobody at the portal: it wakes Flo itself after an 
     const lines = t.mock.method(console, 'log').mock.calls;
     const w = await ChainWorld.start({ watch: true, token });
     t.after(() => w.stop());
-    for (const lost of ['rev', 'archie', 'flow']) w.lose = ((before) => { let once = true; return (wake) => before(wake) || (wake.agent === lost && w.steps().length >= 1 && once && !(once = false)); })(w.lose);
+    for (const lost of ['rev', 'archie', 'flow']) w.lose = ((before) => { let once = true; return (wake) => before(wake, '') || (wake.agent === lost && w.steps().length >= 1 && once && !(once = false)); })(w.lose);
     await w.go();
     await w.settle();
     let woken = 0;
@@ -116,6 +116,46 @@ test('a lost wake heals with nobody at the portal: it wakes Flo itself after an 
     t.mock.restoreAll();
     arrived(w);
     assert.match(w.runs.filter((r) => r.agent === 'flow').find((r) => r.message.includes('by itself'))!.message, /user:pat\.po told Flo to go/);
+  }
+});
+
+test('the run Flo woke ends without its result: that agent is woken again within minutes, twice at most, and then the page says who acts', async (t) => {
+  for (const [token, lost, step] of [[true, 'archie', 'epic_missing'], [false, 'archie', 'epic_missing'], [true, 'rev', 'map_review']] as const) {
+    const w = await ChainWorld.start({ watch: true, token }); // without a token it reads with the rights of who is signed in
+    t.after(() => w.stop());
+    const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString();
+    // The portal takes the company of the agents' ids from the address of this factory.
+    const rows: Array<{ agentId: string; state: string } & Record<string, unknown>> = [];
+    w.agentRuns = rows;
+    let ends = true;
+    w.lose = (wake, by) => ends && wake.agent === lost && Boolean(rows.push({ runId: `woken-${rows.length}`, agentId: `127-${lost}`, state: 'WORKING', trigger: 'agent', actor: by, createdAt: now(), updatedAt: now() }));
+    const end = () => Object.assign(rows.at(-1)!, { state: 'DONE', updatedAt: now(), ...(token ? { result: { stopped: 'step_limit' } } : {}) });
+    await w.go();
+    await w.settle();
+    assert.equal(w.steps().at(-1), step);
+    for (const woken of [2, 3]) {
+      assert.equal(await w.minutes(20), false, 'it still works');
+      end();
+      rows.push({ runId: 'helper', agentId: 'acme-juror', state: 'WORKING', actor: `run:acme-${lost}`, parentRunId: rows.at(-1)!.runId, createdAt: now(), updatedAt: now() });
+      assert.equal(await w.minutes(5), false, 'its helper still works');
+      rows.pop();
+      assert.equal(await w.minutes(5), true, 'the portal wakes her');
+      await w.settle();
+      assert.deepEqual([w.steps().at(-1), w.runs.at(-1)!.answer.do, rows.length], [step, 'wake', woken]);
+    }
+    end();
+    // Without a token it takes what the factory said last of Flo's own run for ten minutes.
+    assert.equal(await w.minutes(token ? 5 : 11), true);
+    await w.settle();
+    const name = lost === 'rev' ? 'Rev' : 'Archie';
+    assert.deepEqual([w.steps().at(-1), w.runs.at(-1)!.answer.do, rows.length], [`${step}-stuck`, 'tell_team', 3]);
+    assert.match(await w.page(), new RegExp(`This waits for a person</strong>[\\s\\S]*${name} was woken 3 times[^<]*\\.${token ? ' The last run used all the steps it is allowed before it was done\\.' : ''} Look at ${name}(&#39;|')s last runs in the factory, then, [\\s\\S]*id="flow-go"`));
+    for (const minutes of [5, 61, 300]) assert.equal(await w.minutes(minutes), false, 'nobody is woken for a person');
+    ends = false;
+    w.github.ahead += lost === 'rev' ? 24 * 3600 : 0; // what GitHub holds counts for a day
+    await w.go();
+    await w.settle();
+    arrived(w);
   }
 });
 

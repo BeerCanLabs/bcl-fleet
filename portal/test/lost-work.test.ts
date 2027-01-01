@@ -78,6 +78,20 @@ test('nothing moves: Flo is woken after an hour, then further apart, three times
   assert.deepEqual((await run(70)).map((m) => m - go), [60]);
 });
 
+test('the run Flo waits for has ended: she is woken minutes later, within the same three times, and never while a run of hers is live', async () => {
+  const { w, lost, run } = world({ facts: facts({ ended: at(5) }) });
+  w.t = START + 7 * MINUTE;
+  await lost.check();
+  assert.deepEqual(w.sent, [], 'its answer may still be on its way');
+  w.t = START;
+  assert.deepEqual(await run(600), [10, 20, 30]);
+  assert.equal(lost.standing(w.facts).state, 'stopped');
+  const live = world({ facts: facts({ ended: at(5), flow: { ...facts().flow, state: 'running', watch: { since: at(0), readAt: at(60) } } }) });
+  live.w.t = START + 60 * MINUTE;
+  await live.lost.check();
+  assert.deepEqual(live.w.sent, []);
+});
+
 test('a step Flo\'s tool had not found before is progress, one it finds again is not', async () => {
   const { w, lost, run } = world();
   lost.note(w.facts, { step: 'map_review', do: 'wait', why: 'Rev was woken.' });

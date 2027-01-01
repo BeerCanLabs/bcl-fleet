@@ -80,7 +80,7 @@ export function runCostsItem(costs: Pick<FactoryCosts, 'on' | 'problem'> | null,
   return costs.problem ? item('not-ready', `Not ready: ${costs.problem.replace(/^Run costs: /, '')}.`) : item('ready', 'Ready: the portal reads what each run cost from the factory\'s ledger.');
 }
 
-const ENDED = new Set(['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
+export const ENDED: ReadonlySet<string> = new Set(['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISSING_SECRET']);
 /** A run's last model calls can reach the ledger just after it ended. */
 export const SETTLE_MS = 2 * 60_000;
 /** How long a run that ended is kept while nothing says which product it was for. */

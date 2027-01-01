@@ -26,7 +26,7 @@ export interface StoryWait { story: string; on: string; reason: string; since: s
 export interface StoryHold { story: string; reason: string; since: string }
 
 /** The demo's own checks, run once its stories were done. */
-export interface DemoCheck { map: string; demo: string; passed: boolean; commit: string; evidence: string; at: string; /** When they last failed. */ failedAt?: string }
+export interface DemoCheck { map: string; demo: string; passed: boolean; commit: string; evidence: string; at: string; /** Where the product ran then. */ address?: string; /** When they last failed. */ failedAt?: string }
 
 export interface Signer { kind: 'person' | 'agent'; id: string }
 
@@ -89,7 +89,7 @@ export interface DemoProgress {
   /** Its stories are done and nobody has said yet whether the demo's own checks pass. */
   to_check?: true;
   /** For an interactive demo that is ready to try: what to do, and who may do it besides the team. */
-  try_it?: { steps: string[]; delegates: Signer[]; /** Which check it is about, sent back with a sign-off. */ checked: string };
+  try_it?: { steps: string[]; delegates: Signer[]; /** Which check it is about, sent back with a sign-off. */ checked: string; /** Where the product runs (https), when Flo knew it. */ address?: string };
   signed_off?: SignOff;
   /** Somebody tried it since its last check, and it is not right. */
   not_right?: SignOff;
@@ -176,7 +176,7 @@ function demoProgress(mapId: string, demo: MapDemo, needs: DemoProgress[], stori
       ...base, state: 'waiting', waiting_on: [YOUR_TEAM, ...new Set(delegates.map((d) => d.id))].join(' or '),
       reason: last?.kind === 'withdrawn' ? `The last answer was taken back: ${last.note}` : 'Ready to try.',
       since: last?.kind === 'withdrawn' && last.at > check.at ? last.at : check.at,
-      try_it: { checked: check.at, steps: own ? [own] : demo.steps, delegates },
+      try_it: { checked: check.at, steps: own ? [own] : demo.steps, delegates, ...(check.address ? { address: check.address } : {}) },
     };
   }
   return { ...base, state: 'done', since: check.at };

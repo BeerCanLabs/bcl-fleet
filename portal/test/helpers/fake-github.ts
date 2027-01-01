@@ -20,6 +20,8 @@ export class FakeGitHub {
   readonly branches = new Map<string, Record<string, string>>([['main', {}]]);
   readonly writes: string[] = [];
   readonly missed: string[] = [];
+  /** What was posted on a commit, newest first. */
+  statuses: (sha: string) => unknown[] = () => [];
   /** Who holds which run token. */
   readonly tokens = new Map<string, User>();
   /** The checks of a head, asked each time; `look` counts how often for that head. */
@@ -116,6 +118,7 @@ export class FakeGitHub {
       this.looks.set(path[1]!, look);
       return { check_runs: this.checks(path[1]!, look) };
     }
+    if (path[0] === 'commits' && path[2] === 'statuses') return this.statuses(path[1]!);
     if (path[0] === 'commits' && path[2] === 'status') return { statuses: [] };
     if (at === 'pulls') return [...this.pulls.values()].filter((p) => (query.get('state') === 'all' || p.state === 'open') && (!query.get('head') || query.get('head')!.endsWith(`:${p.branch}`))).map((p) => this.pull(p));
     if (path[0] === 'pulls') {

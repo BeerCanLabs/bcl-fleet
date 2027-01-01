@@ -36,7 +36,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
   const calls: Call[] = [];
   const runs = new Map<string, Record<string, unknown>>();
   /** While `down`, a start is accepted by the network but gets no answer; the rest of the factory works. `key`: the key that start had. `list`: what the list of runs then holds. */
-  const agents: { down: boolean; key?: string; list?: unknown[] } = { down: false };
+  const agents: { down: boolean; key?: string; list?: unknown[]; /** The runs as agent-factory lists them, oldest first, for `agent` and `active`. */ rows?: Array<{ agentId: string; state: string } & Record<string, unknown>> } = { down: false };
   /** Flo's webhook: its secret, once stored, and each call that was accepted, by its delivery id. `mute`: accepted, and the answer is lost.
    * `starting`: the run takes longer to start than the portal waits, and the same call is a duplicate without a run id. `fails`: this HTTP status. */
   const hook = { secret: '', store: 201, down: false, mute: false, starting: false, fails: 0, claimed: new Set<string>(), calls: [] as Array<{ status: number; message: string }>, runs: new Map<string, string>(), teams: [] as Array<string | undefined>, projects: [] as Array<string | undefined> };
@@ -146,6 +146,11 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     }
     const wake = url.pathname.match(/^\/api\/v1\/agents\/([^/]+)\/wake$/);
     if (wake && agents.down) { agents.key = String(req.headers['idempotency-key']); return void req.socket.destroy(); }
+    if (agents.rows && url.pathname === '/api/v1/runs') {
+      if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
+      const [agent, active] = [url.searchParams.get('agent'), url.searchParams.get('active') === 'true'];
+      return json(200, agents.rows.filter((r) => (!agent || r.agentId === agent) && (!active || r.state === 'WORKING')));
+    }
     if (agents.list && url.pathname === '/api/v1/runs') return json(200, { runs: agents.list });
     if (wake && req.method === 'POST') {
       calls.push({ method: 'POST', path: url.pathname, auth: bearer, body: raw ? JSON.parse(raw) : null });

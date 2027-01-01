@@ -42,9 +42,10 @@ The story's header names the map and the demo ([flow-handoff.md](flow-handoff.md
 Flo passes both on when she asks what may start. A story without a place, or with one that is not on an approved map, is
 started as before. The team sees it under "Not on a map".
 
-Flo names every story of a demo, also one that is not Ready yet (`ready: false`), so a demo is not called finished while one
-of its stories is still to come. A story that will not be built is `dropped`, and its demo no longer waits for it. A demo
-that only shows what others built has no story. It is checked once the demos it needs are green, and again when one of them
+Flo names every open story of the epic as soon as she reads it, also one that is not Ready yet (`ready: false`) and before there
+is a phase, so the page lists the stories that have not started and a demo is not called finished while one of its stories is still
+to come. She has no demo checked while a story that names it is open. A story that will not be built is `dropped`, and its demo no longer waits for it. A demo
+that only shows what others built has no story that names it. It is checked once the demos it needs are green, and again when one of them
 is checked again. A demo without a story that other work waits for is named in `demos_without_stories`, so that Flo looks
 for its stories.
 
@@ -80,6 +81,8 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
   record too, and so is "it is not right yet": the demo is then in progress until it was checked again,
   or the team takes that answer back.
 - **What has to be tried:** the interactive steps on the map, unless the team writes its own words.
+- **Where to try it:** the page links to the running product when Flo knows its address. She takes it from the status
+  `thanos/deploy/<environment>` that Thanos posts on the deployed commit. Only an https address is shown.
 - **Delegating:** to a person, by the name they sign in with, or to an agent that has a tool for it (Tessa,
   `demo_sign_off` in `skills/qa`); for one demo or for every demo of the map. Anyone on the team can end it. What was
   signed before stays signed.
@@ -102,10 +105,10 @@ The rule is the owner's: [process/phases.md](../process/phases.md#when-a-demo-is
 | `POST /api/demos/:product/:map/delegations` | the team | `to` (`kind`, `id`), and `demo` for one demo |
 | `POST /api/demos/:product/:map/delegations/:id/end` | the team | |
 | `POST /api/products/:product/stories/waiting` | Flo | `story`, `on`, `reason`; `on: null` when it waits for nobody |
-| `POST /api/products/:product/stories/demo-check` | Flo | `map`, `demo`, `passed`, `commit`, `evidence` |
+| `POST /api/products/:product/stories/demo-check` | Flo | `map`, `demo`, `passed`, `commit`, `evidence`, and `address` of the running product when it is known |
 
 `POST .../stories/next` takes `map`, `demo` and `ready` for each story, and keeps a new story waiting while a demo its own demo needs
-is not done. `GET .../stories` has the states of every approved map that counts now in `maps`. `POST .../stories/finish` takes `reopened` and `dropped`.
+is not done. Without `phase` it only records which demos stories with `ready: false` are for. `GET .../stories` has the states of every approved map that counts now in `maps`. `POST .../stories/finish` takes `reopened` and `dropped`.
 
 Records: `<data folder>/map-progress/<product>.json`. Tests: `portal/test/map-progress.test.ts`.
 
