@@ -64,7 +64,7 @@ BCL Fleet only. Checked against the code on `main` (`c8e3a1dc`) on 28 December 2
 | R8 | Simultaneous saves cannot collide | Done |  |
 | R9 | The review tools accept normal findings | Done |  |
 | R10 | Flo may start Tessa and Thanos | Done | Existing fleets must run install or upgrade |
-| R11 | Fix-and-review loops always end | Done | Stops after 5 failed attempts; a comment from the team starts it again |
+| R11 | Fix-and-review loops always end | Done | Stops after 5 failed attempts; a comment or a go from the team starts it again. The time of the go reaches Flo only in the message of her wake, and the tool cannot check it against the portal. The tool does not know Flo's login, so her record of a go counts from any app but a workflow of the product and whoever writes the code |
 | R12 | Failed deploys leave accurate records | Done |  |
 | R13 | Upgrades notice changed content | Done | Rollback was dropped by the owner |
 | R14 | Failed onboarding can be repeated safely | Done |  |

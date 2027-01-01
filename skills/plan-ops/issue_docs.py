@@ -20,6 +20,16 @@ MEASURE = re.compile(r"\d|\"[^\"]+\"|'[^']+'|\b(shows?|lists?|returns?|redirect(
 PLACEHOLDER = re.compile(r"<[^<>\"]+>")
 AFTER = re.compile(r"(#\d+|[a-z0-9][a-z0-9-]*)( \(stubbed\))?")
 
+#: What a new product that deploys needs from its first story on (process/definition-of-done.md). The tool adds these; Archie does not write them.
+DEPLOY_CRITERIA = tuple({"given": given, "when": when, "then": then, "verify": "integration"} for given, when, then in (
+    ("the default branch of the repo", "the Dockerfile at the root of the repo is built", "it builds the whole product, and its base image is pinned to an exact version"),
+    ("the built image", "it is started", "the server listens on port 8080 on every address (0.0.0.0)"),
+    ("the started server and its database", "GET /health is called",
+     "it returns 200 with JSON where status is ok, sha is the value of BUILD_SHA and database is reachable; when the database does not answer it returns 503"),
+    ("the variables DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD", "the product starts",
+     "it connects to that database (port 5432 when DB_PORT is not set; DB_HOST can be a folder with a socket file) and the tables it needs are created"),
+))
+
 EPIC_EXAMPLE = {
     "outcome": "A guest can pay for a cart without making an account.", "success_measure": "Carts paid by guests are 20% of all paid carts a month after release.",
     "scope": {"in": ["Pay a cart as a guest"], "out": ["Returns"]}, "why": "Half of the carts are left at the account form.",

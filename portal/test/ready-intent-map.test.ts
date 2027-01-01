@@ -69,7 +69,7 @@ async function portal(map: unknown = v3(), dataDir?: string) {
     method: 'PUT', headers: { authorization: `Bearer ${revToken}` }, body: JSON.stringify({ outcome: 'pass_to_approval', text_sha256: hashTicketText(epicMd) }),
   })).status, 200);
   return {
-    locks, call, base, flowToken, archieToken,
+    registry, locks, call, base, flowToken, archieToken,
     /** The team approves another map of the same epic, as epic-<n>. */
     change: async (n: number, to: unknown, approve = true) => {
       const approved = drafts.current('widget-shop')!.maps.map((m) => ({ epicNumber: m.epicNumber, json: m.json as unknown as Record<string, unknown> }));
@@ -216,6 +216,19 @@ test('a lock file that cannot be read is reported as the portal\'s problem, not 
     writeFileSync(join(dir, 'map-locks', 'widget-shop.json'), 'not JSON');
     const answer = await p.call('POST', '/api/products/widget-shop/ready', { stories: [{ markdown: onMap, epic: epicMd }] });
     assert.equal(answer.status, 500);
+  } finally { p.close(); }
+});
+
+test('for a new product that deploys, the map approval says so, for the first story', async () => {
+  const p = await portal();
+  const ask = async () => (await p.call('GET', '/api/products/widget-shop/map-approvals/epic-104')).body;
+  try {
+    await p.approveMap();
+    assert.equal((await ask()).newDeploy, undefined, 'the product has its repo already');
+    (p.registry as unknown as { products: Map<string, { kind?: string }> }).products.get('widget-shop')!.kind = 'new';
+    assert.equal((await ask()).newDeploy, true);
+    assert.equal((await p.call('PUT', '/api/products/widget-shop/config', { deploy: { enabled: false } })).status, 200);
+    assert.equal((await ask()).newDeploy, undefined);
   } finally { p.close(); }
 });
 

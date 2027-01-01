@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import fleet_attempts
+import fleet_markers
 import fleet_issues
 import fleet_write
 import flow_ops
@@ -192,6 +193,18 @@ class RecordTest(unittest.TestCase):
         got = call(live, "flow_ops_record_qa", result=result())
         self.assertEqual((got["posted"], got["failed_attempts"]), (True, 1), got)
         self.assertEqual(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["failed_attempts"], 1)
+
+    def test_flos_record_of_a_go_after_the_stop_begins_a_new_count(self):
+        go = lambda at: fleet_markers.format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": 1, "go": at})  # noqa: E731
+        stop = (BOT, fleet_attempts.qa_comment(result(), True))
+        flo, workflow = ({"login": n, "type": "Bot"} for n in ("other-flo[bot]", "github-actions[bot]"))
+        after = "2026-01-01T00:04:30Z"
+        # BOT opened the story's pull request, so it wrote the code.
+        for who, at, posted, count in ((flo, "2025-12-31T00:00:00Z", False, 5), (flo, "9999-01-01T00:00:00Z", False, 5), (flo, "zzz", False, 5), (BOT, after, False, 5), (workflow, after, False, 5), (flo, after, True, 1)):
+            live = story(*map(failed, range(4)), stop, (who, go(at)))
+            got = call(live, "flow_ops_record_qa", result=result())
+            self.assertEqual((got["posted"], got["failed_attempts"]), (posted, count), got)
+            self.assertEqual(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["stopped"], not posted)
 
     def test_whose_label_it_is_decides_and_not_which_pull_request(self):
         issue, timeline = f"/repos/{REPO}/issues/{STORY}", f"/repos/{REPO}/issues/{STORY}/timeline{PAGE}"

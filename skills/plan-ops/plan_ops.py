@@ -10,6 +10,7 @@ import secrets
 from pathlib import Path
 
 import epic_maps
+import fleet_portal
 import issue_docs
 import issue_text
 from fleet_github import GateReadError, answer, is_dry, read, read_file, rec, records, segment, text
@@ -247,6 +248,54 @@ def _needs(said: dict) -> list[str]:
     return [*names, *([by.strip()] if isinstance(by, str) and by else [])]
 
 
+def _new_deploy(ids: dict) -> bool:
+    """Whether the portal says that the product is new and deploys. It says so beside the map's approval."""
+    try:
+        status, got = fleet_portal.call("GET", f"/api/products/{ids['product']}/map-approvals/{ids['map']}")
+    except fleet_portal.PortalError as err:
+        raise GateReadError(err.error, err.reason) from None
+    return status == 200 and rec(got).get("newDeploy") is True
+
+
+def _carries(issue: dict) -> bool:
+    """Whether the story has what a deploy needs. One that was closed as not planned carries nothing."""
+    return _counts(issue) and issue_docs.DEPLOY_CRITERIA[0]["then"] in text(issue.get("body"))
+
+
+def _deploy_stories(repo: str, epic: int, ids: dict, stories: list[dict], data: dict, demos: dict, old: dict) -> set[str]:
+    """The keys of the stories of this call that get what a new product that deploys needs: each that has it already, and one more while no story
+    of the repo carries it: of the demos that no demo comes before. Twice does no harm; never would. No call is refused over it."""
+    if not _new_deploy(ids):
+        return set()
+    has = {k for k, i in old.items() if _carries(i)}
+    later = {e.get("to") for e in records(data.get("edges"))}
+    starts = [d["id"] for d in sorted(records(data.get("demos")), key=lambda d: d["demo"] if is_int(d.get("demo")) else 0) if d.get("id") in demos and d["id"] not in later]
+    # An open story of this epic counts only while its demo is still one of those: a changed map may have moved it behind another.
+    carried = any(_carries(i) and (i.get("state") != "open" or _record_in(i, "fleet-story").get("epic") != epic or issue_docs.demo_of(text(i.get("body"))) in starts)
+                  for i in [*_labelled(repo, 10), *_labelled(repo, 30, "story"), *old.values()] if _record_in(i, "fleet-story"))
+    if carried or read(f"/repos/{repo}/contents/Dockerfile?ref={segment(epic_maps.default_branch(repo))}", (404,)):
+        return has
+    keys, can = {s.get("key") for s in stories if isinstance(s.get("key"), str)}, []
+    for s in stories:
+        key = s.get("key")
+        if not isinstance(key, str) or (key in old and not (_counts(old[key]) and s.get("replaces_sha256") is not None)):
+            continue  # only a story that is made or changed now can get it
+        demo = s.get("demo") or _demo_for(key, demos) or issue_docs.demo_of(text(rec(old.get(key)).get("body")))
+        if demo in starts:
+            waits = isinstance(s.get("after"), list) and any(isinstance(a, str) and a.split(" ")[0] in keys for a in s["after"]) or rec(s.get("api_contract")).get("defined_by") in list(keys)
+            can.append((starts.index(demo), s.get("layer") != "backend", waits, key))
+    return has | ({min(can, key=lambda c: c[:3])[3]} if can else set())
+
+
+def _with_needs(said: dict) -> dict:
+    """The story with what a deploy needs among its criteria, once."""
+    criteria = said.get("acceptance_criteria")
+    if not isinstance(criteria, list):
+        return said
+    added = {c["then"] for c in issue_docs.DEPLOY_CRITERIA}
+    return {**said, "acceptance_criteria": [*(c for c in criteria if issue_docs.flat(rec(c).get("then")) not in added), *issue_docs.DEPLOY_CRITERIA]}
+
+
 def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     repo, epic = checked(repo, epic)
     given = epic_maps.portal_ids(product, map_id)
@@ -262,6 +311,8 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
         raise GateReadError("epic_unfinished", f"the text of {repo}#{epic} has no complete header for the product {ids['product']}, so none of its stories could be Ready. First save it with plan_ops_save_epic, with product_id {ids['product']}, map {ids['map']} and content, and with its text_sha256 {digest(text(issue.get('body')))} as replaces_sha256 after you read it.")
     old = {text(_record_in(i, "fleet-story").get("key")): i for i in reversed(_stories_of(repo, epic))}
     place = {"repo": repo, "epic": epic, "product": ids["product"], "map": ids["map"]}
+    needy = _deploy_stories(repo, epic, ids, stories, data, demos, old)
+    stories = [_with_needs(s) if isinstance(s.get("key"), str) and s["key"] in needy else s for s in stories]
     plans = _checked_stories(stories, demos, old, place)
     numbers, saved, made, stopped = {k: int(i["number"]) for k, i in old.items()}, [], {}, None
     for one in plans:
@@ -288,6 +339,7 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     after = {"do": f"save the stories of the demos {', '.join(missing)} with another call; Flo is woken only when every demo has one"} if missing else _wake(repo, epic, ids, "The stories of the epic are saved and listed on it.", sorted(now))
     kept, shut = ([s["key"] for s in saved if s["state"] == state] for state in ("kept", "closed"))
     notes = [*([f"{', '.join(kept)}: there already with another text, which was left as it is. To change one, read it and give its text_sha256 as replaces_sha256."] if kept else []),
+             *([f"{', '.join(k)}: the product is new and deploys, so the story has the acceptance criteria of what a deploy needs."] if (k := [s["key"] for s in saved if s["key"] in needy and s["state"] != "closed"]) else []),
              *([f"{', '.join(shut)}: closed as not planned, so it is no story of the epic. A new one for that demo has -2, -3 and so on behind the demo's id."] if shut else [])]
     return {"epic": epic, "stories": saved, "demos_without_stories": missing, "epic_text_sha256": sha,
             **({"note": " ".join(notes)} if notes else {}), "next": after}

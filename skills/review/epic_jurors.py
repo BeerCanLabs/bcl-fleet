@@ -13,7 +13,7 @@ import fleet_attempts
 from fleet_epic import _HEADING, changed_sections, hash_epic_text, sections
 from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
-from fleet_markers import is_int, parse_epic_verdict
+from fleet_markers import is_int, parse_epic_verdict, read_marker
 from jurors import (THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
@@ -80,16 +80,24 @@ def _before(repo: str, epic: int, limit: int) -> tuple[dict | None, dict]:
     reviewer = reviewer_login(read_settings(repo, text(rec(read(f"/repos/{repo}")).get("default_branch"))))
     if not reviewer:
         raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so earlier rounds can be found.")
-    last, events, team = None, [], {}
+    last, events, team, failed_at = None, [], {}, ""
+    agents, wrote = {reviewer.lower()}, None
     for post in sorted(read_all(f"/repos/{repo}/issues/{epic}/comments"), key=lambda c: text(c.get("created_at"))):
         user, body = rec(post.get("user")), text(post.get("body"))
         who = text(user.get("login"))
         if same_login(who, reviewer):
             record = parse_epic_verdict(body)
             if record and record["epic"] == epic:
-                events += [failure] if (failure := _failure(record)) else []
+                if failure := _failure(record):
+                    events.append(failure)
+                    failed_at = text(post.get("created_at"))
                 if record["outcome"] not in ("review_error", "not_ready"):
                     last = record
+        elif read_marker(body, "fleet-next-step") is not None and not fleet_attempts.is_go(body):
+            if may_write(repo, who) or user.get("type") == "Bot":
+                agents.add(who.lower())
+        elif fleet_attempts.is_go(body) and fleet_attempts.go_of(post, agents, wrote := fleet_attempts.coders(repo) if wrote is None else wrote) > failed_at and (user.get("type") == "Bot" or may_write(repo, who)):
+            events.append({"kind": "comment", "team": True})  # Flo's record of a person's go restarts a held epic
         elif who and body.strip() and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             if who not in team:
                 team[who] = may_write(repo, who)

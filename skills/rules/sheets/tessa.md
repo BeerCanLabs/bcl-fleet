@@ -447,7 +447,9 @@ Decided by Dale Sackrider, December 28, 2026.
   records on the story's pull requests, so no agent keeps it.
 - **A stopped story says why.** Flo posts how many attempts of each kind failed and adds the `blocked` label. No agent
   works on that story. Other stories carry on. This holds even when its pull request is still open.
-- **A comment from someone on the team restarts it with a fresh count**, on the pull request or on the story. The team
+- **A comment from someone on the team, or telling Flo to go, restarts it with a fresh count.** A go counts when it is
+  given after the last failure: Flo writes it on the pull request before she wakes anyone, and only such a record of an
+  agent counts. A comment counts on the pull request or on the story. The team
   is a person who may write to the repo. It has to be a normal comment, not a review or a reply inside one. A comment from anyone else, or from an agent or app, changes nothing, and
   neither does any comment before the story stops.
 

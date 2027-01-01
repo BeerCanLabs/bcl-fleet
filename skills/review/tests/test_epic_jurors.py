@@ -12,7 +12,7 @@ import epic_jurors
 import jurors
 import review
 from fleet_epic import changed_sections, hash_epic_text
-from fleet_markers import format_marker
+from fleet_markers import format_marker, with_marker
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
 from tests.test_attempts import CODY, DEV, PAGE, REPO, REV, STRANGER
@@ -92,6 +92,18 @@ class EpicRoundTest(unittest.TestCase):
         for previous in ({}, {"previous_text": "another text"}, same, {**same, "previous_map_text": "a: 2"}):
             got, _ = run(github([(REV, record("send_back"))]), nothing, previous_kept=[], **previous)
             self.assertEqual(got["changed_sections"], got["sections"])
+
+    def test_flos_record_of_a_go_after_the_stop_takes_up_a_held_epic(self):
+        flo = {"login": "acme-flo[bot]", "type": "Bot"}
+        go = lambda at: with_marker("The team told Flo to go.", format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": EPIC, "go": at}))  # noqa: E731
+        five = [(REV, record("send_back" if n % 2 else "review_error", n=n)) for n in range(1, 6)]
+        cody, workflow = ({"login": n, "type": "Bot"} for n in ("acme-cody[bot]", "github-actions[bot]"))
+        after = "2026-01-01T00:04:30Z"
+        for who_, at, held in ((flo, "2025-12-31T00:00:00Z", True), (DEV, after, True), (flo, "9999-01-01T00:00:00Z", True), (flo, "zzz", True), (cody, after, True), (workflow, after, True), (flo, after, False)):
+            answers = github([*five, (who_, go(at))])
+            answers[f"/repos/{REPO}/pulls?state=all&per_page=100"] = [{"user": cody, "body": "Closes #3"}, {"user": flo, "body": "The epic map"}]
+            got, factory = run(answers, nothing, previous_kept=[])
+            self.assertEqual((got["outcome"] == "epic_held", factory.started == []), (held, held), (who_, at))
 
     def test_an_epic_that_failed_five_times_is_held_until_the_team_comments(self):
         five = [(REV, record("send_back" if n % 2 else "review_error", n=n)) for n in range(1, 6)]

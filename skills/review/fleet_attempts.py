@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 
-from fleet_github import GateReadError, may_write, read_all, read_pull, rec, same_login, text
+from fleet_github import GateReadError, may_write, read, read_all, read_pull, rec, records, same_login, text
 from fleet_markers import format_marker, is_int, one_line, parse_qa_result, parse_verdict, read_marker, with_marker
 
 #: Code default of review.max_retry_loops in process/tunables.md; the agent passes the product's resolved value.
@@ -21,14 +22,14 @@ _CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https
 
 def why(by: dict, limit: int) -> str:
     parts = [f"{by[k]} {name}{'' if by[k] == 1 else 's'}" for k, name in KINDS]
-    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team starts it again with a fresh count."
+    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
 
 
 def count(events: list[dict], limit: int) -> dict:
     """`events` in time order: {kind: review|qa|juror, id?} for a failure, {kind: comment, team} for a comment,
     {kind: stop} for the record that the story stopped, whatever its limit was then.
 
-    The same id counts once. A stopped story starts again only with a comment from the team; before it stops, no
+    The same id counts once. A stopped story starts again only with a comment from the team or their go to Flo; before it stops, no
     comment changes the count. When the product has raised its limit since a recorded stop, the story goes on with its count, and the
     team's next comment still restarts it until another attempt has failed.
     """
@@ -134,6 +135,12 @@ def failure_of(body: str, pr: int) -> dict | None:
     return None
 
 
+def fails(body: str) -> bool:
+    """Whether a fleet record tells of a failed attempt or of the stop."""
+    record = parse_verdict(body) or parse_qa_result(body)
+    return read_marker(body, "fleet-story-stopped") is not None or bool(record and failure_of(body, record["pr"]))
+
+
 def _was_last(body: str) -> bool:
     """Whether the record of a failure says that it stopped the story."""
     return rec(parse_verdict(body)).get("outcome") == "close_rethink" or rec(parse_qa_result(body)).get("stopped") is True
@@ -142,6 +149,42 @@ def _was_last(body: str) -> bool:
 def qa_id(pr: int, head_sha: str) -> str:
     """One head fails QA once, however often its result is posted or gated."""
     return f"qa:{int(pr)}:{head_sha}"
+
+
+def is_go(body: str) -> bool:
+    mark = read_marker(body, "fleet-next-step")
+    return mark is not None and mark.get("step") == "story_goes_on"
+
+
+def is_record(body: str) -> bool:
+    """Whether only a fleet agent writes this: who posts it on a plain account is an agent."""
+    return any(read_marker(body, name) is not None for name in ("fleet-verdict", "fleet-qa-result", "fleet-story-stopped")) or (read_marker(body, "fleet-next-step") is not None and not is_go(body))
+
+
+def go_of(post: dict, agents: set[str], coders: set[str]) -> str:
+    """When a person told Flo to go, as Flo's `story_goes_on` record says it, or "". It is one only from an app or an agent account (`agents`): what
+    a person writes restarts as their comment does. Never from a workflow of the product or from who writes its code (`coders`), which could write
+    one for themselves. The time is a real one and not later than the comment. Logins are in lower case."""
+    body, user = text(post.get("body")), rec(post.get("user"))
+    who = text(user.get("login")).lower()
+    if not is_go(body) or who == "github-actions[bot]" or who in coders or not (user.get("type") == "Bot" or who in agents):
+        return ""
+    go = text(read_marker(body, "fleet-next-step").get("go"))
+    try:
+        datetime.strptime(go, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return ""
+    return go if len(go) == 20 and go <= text(post.get("created_at")) else ""
+
+
+def authors(repo: str, pulls: list[int]) -> set[str]:
+    """Who opened these pull requests, in lower case."""
+    return {text(rec(rec(read(f"/repos/{repo}/pulls/{int(n)}")).get("user")).get("login")).lower() for n in pulls} - {""}
+
+
+def coders(repo: str) -> set[str]:
+    """Who opens pull requests that close an issue, in lower case: where no one story is at hand, that is who writes the code."""
+    return {text(rec(p.get("user")).get("login")).lower() for p in records(read(f"/repos/{repo}/pulls?state=all&per_page=100")) if stories_of(text(p.get("body")), repo)} - {""}
 
 
 def check_limit(limit) -> int:
@@ -154,7 +197,8 @@ def check_limit(limit) -> int:
 def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int | None = None) -> dict:
     """The story's count, from GitHub. `pending` is a failure that is not posted yet; it is counted as the latest.
 
-    A record counts when an app installed on the repo or a person who may write to it posted it. A comment is the team's
+    A record counts when an app installed on the repo or a person who may write to it posted it. Flo's record of a person's go restarts a stopped
+    story as a comment of the team does, when the go was after the last failure (`stopped_at`). A comment is the team's
     when a person who may write to the repo wrote it themselves. A review's text is not taken as such a comment, because
     GitHub does not say whether an app wrote it. `story` is the story the caller knows of; the pull request must not name another.
     """
@@ -189,25 +233,35 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     events: list[dict] = []
     agents: set[str] = set()
     comments: list[tuple[int, dict]] = []
+    gos: list[tuple[int, str, dict]] = []  # where in the events, the last failure before it, the post
+    failed_at = ""
     for at, number, post in sorted(posts, key=lambda p: p[0]):
         user, body = rec(post.get("user")), text(post.get("body"))
         failure = failure_of(body, number) if number else None
         stop = read_marker(body, "fleet-story-stopped") is not None or (failure is not None and _was_last(body))
-        if failure or stop:
+        if closes.get(number, True) and "submitted_at" not in post and is_go(body):
+            gos.append((len(events), failed_at, post))
+        elif read_marker(body, "fleet-next-step") is not None and trusted(user):
+            agents.add(text(user.get("login")).lower())
+        elif failure or stop:
             if trusted(user):
+                failed_at = at
                 agents.add(text(user.get("login")).lower())
                 events += ([failure] if failure else []) + ([{"kind": "stop"}] if stop else [])
         elif closes.get(number, True) and body.strip() and "submitted_at" not in post and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in body:
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
-    for where, user in reversed(comments):
-        if text(user.get("login")).lower() not in agents and trusted(user):
-            events.insert(where, {"kind": "comment", "team": True})
+    restarts = [where for where, user in comments if text(user.get("login")).lower() not in agents and trusted(user)]
+    wrote = authors(repo, pulls) if gos else set()
+    restarts += [where for where, last, post in gos if go_of(post, agents, wrote) > last and trusted(rec(post.get("user")))]
+    for where in sorted(restarts, reverse=True):
+        events.insert(where, {"kind": "comment", "team": True})
     if pending:
         events.append(pending)
     alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
     waits = not_checked(pull)
-    return {"story": story, "pr": pull["number"], "pulls": pulls, **count(events, limit), **alone, **({"not_checked": waits} if waits else {})}
+    counted = count(events, limit)
+    return {"story": story, "pr": pull["number"], "pulls": pulls, **counted, **({"stopped_at": failed_at} if counted["stopped"] else {}), **alone, **({"not_checked": waits} if waits else {})}
 
 
 def stop_comment(attempts: dict) -> dict:

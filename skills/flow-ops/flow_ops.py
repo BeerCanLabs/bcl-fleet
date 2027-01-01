@@ -77,10 +77,16 @@ def _posts(repo: str, attempts: dict) -> list[dict]:
     return sorted((c for n in dict.fromkeys(numbers) for c in read_all(f"/repos/{repo}/issues/{n}/comments")), key=lambda c: text(c.get("created_at")))
 
 
-def _since_restart(repo: str, posts: list[dict]) -> list[dict]:
-    """Those after the last one a person of the team wrote: that restarts a stopped story."""
+def _since_restart(repo: str, posts: list[dict], pulls: list[int]) -> list[dict]:
+    """Those after the last one that restarts a stopped story: a comment of a person of the team, or Flo's record of a person's go."""
+    agents = {text(rec(p.get("user")).get("login")).lower() for p in posts if fleet_attempts.is_record(text(p.get("body"))) and trusted(repo, p)}
+    wrote = fleet_attempts.authors(repo, pulls) if any(fleet_attempts.is_go(text(p.get("body"))) for p in posts) else set()
     for i in reversed(range(len(posts))):
-        if rec(posts[i].get("user")).get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in text(posts[i].get("body")) and trusted(repo, posts[i]):
+        user, said = rec(posts[i].get("user")), text(posts[i].get("body"))
+        person = user.get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in said
+        go = fleet_attempts.go_of(posts[i], agents, wrote)
+        stops = [text(p.get("created_at")) for p in posts[:i] if fleet_attempts.fails(text(p.get("body"))) and trusted(repo, p)] if go else []
+        if (person or (go and go > max(stops, default=""))) and trusted(repo, posts[i]):
             return posts[i + 1:]
     return posts
 
@@ -93,7 +99,8 @@ def _record_qa(result, limit=None) -> dict:
         return {**decision, "posted": False}
     pr = int(result["pr"])
     failure = fleet_attempts.failure_of(said, pr)
-    for post in _since_restart(result["repo"], _posts(result["repo"], fleet_attempts.read_attempts(result["repo"], pr, limit, story=int(result["story"])))):
+    attempts = fleet_attempts.read_attempts(result["repo"], pr, limit, story=int(result["story"]))
+    for post in _since_restart(result["repo"], _posts(result["repo"], attempts), attempts["pulls"]):
         if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and trusted(result["repo"], post):
             return {**decision, "posted": False, "already": True}
     return {**decision, "posted": True, **comment(result["repo"], pr, said)}
@@ -107,7 +114,7 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     posts = _posts(repo, attempts)
     stop = lambda some: any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and trusted(repo, p) for p in some)
     if said:
-        if not stop(_since_restart(repo, posts)):
+        if not stop(_since_restart(repo, posts, attempts["pulls"])):
             out.update(posted=True, **comment(repo, attempts["pr"], said))
     if attempts["story"] and (said or stop(posts)):  # without a stop the label has another reason
         out["label_changed"] = set_label(repo, attempts["story"], BLOCKED, bool(said), own=True)  # one a person put there is theirs to take off
@@ -171,7 +178,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "flow_ops_sync_stop",
-            "description": "Counts the story's failed attempts (the same as board_ops_attempts) and makes GitHub say it: when the story has stopped it posts why, once, and puts the label blocked on the story; when someone on the team has restarted it, it takes the label off. Start no agent on the story while stopped is true.",
+            "description": "Counts the story's failed attempts (the same as board_ops_attempts) and makes GitHub say it: when the story has stopped it posts why, once, and puts the label blocked on the story; when someone on the team has restarted it, or told Flo to go, it takes the label off. Start no agent on the story while stopped is true.",
             "parameters": {"type": "object", "properties": {"repo": repo, "pr": pr, "max_retry_loops": limit, **dry}, "required": ["repo", "pr"]},
             "handler": _tool(_sync_stop, "repo", "pr", "max_retry_loops"),
         },

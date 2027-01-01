@@ -1512,7 +1512,7 @@ export function createPortal(deps: PortalDeps) {
     try {
       input = goAgainInput({
         product, mapId, revision: lock.revision, approvedBy: lock.approvedBy, approvedRole: lock.role, lockedAt: lock.lockedAt,
-        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at,
+        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at: lock.flow.goAt,
       });
     } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
     const team = await productTeams?.known(productId) ?? {};
@@ -1520,7 +1520,7 @@ export function createPortal(deps: PortalDeps) {
     const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, team.teamId);
     if (answer.kind !== 'started' || !answer.runId) return answer;
     const started: FlowRunRecord = applyRunState({
-      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(team.teamId ? { teamId: team.teamId } : {}),
+      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(lock.flow.goAt ? { goAt: lock.flow.goAt } : {}), ...(team.teamId ? { teamId: team.teamId } : {}),
     }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow());
     locks.setFlow(productId, mapId, started);
     // The go is recorded on the product too, unless Flo was started for something else since.
@@ -4478,7 +4478,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const found = resolveProductMap({ productId: id, mapId, drafts });
         const lock = locks.get(id, mapId);
         if (!lock && found?.map.kind !== 'epic-map') return send(res, 404, { error: 'map_not_found' });
-        return send(res, 200, mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data));
+        // Archie's stories tool reads this: a new product that deploys needs more from its first story (process/definition-of-done.md).
+        const newDeploy = product.kind === 'new' && config.deploy.enabled;
+        return send(res, 200, { ...mapApproval(id, mapId, lock, revisions.stored(id, mapId), found?.data), ...(newDeploy ? { newDeploy } : {}) });
       }
       // What Flo's tool found to be the next step, so that the portal knows when a person has to decide.
       if (req.method === 'POST' && parts[3] === 'map-steps' && parts.length === 5) {

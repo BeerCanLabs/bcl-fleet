@@ -298,8 +298,8 @@ def _line(f: dict) -> str:
 
 PULL_SCOPE = "Scope: previous kept findings and only the lines changed since the last reviewed head."
 EPIC_SCOPE = "Scope: previous kept findings and only the sections changed since the last reviewed text."
-STORY_STOPS = "The story stops here: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
-EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team starts it again with a fresh count."
+STORY_STOPS = "The story stops here: it reached the limit of failed attempts. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+EPIC_STOPS = "The epic is held for a person: it reached the limit of failed attempts. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
 EPIC_OUTCOMES = {"approve": "pass_to_approval", "close_rethink": "needs_human", "send_back": "send_back", "review_error": "review_error"}
 _HANDOFF = {"pass_to_approval": "\n\nPassed to the team for approval.", "send_back": "\n\nSent back to Archie with the surviving findings.",
             "needs_human": "\n\nHeld for a person after the limit of failed attempts."}
