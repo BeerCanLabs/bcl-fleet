@@ -87,7 +87,8 @@ export async function thanosReadiness(stateDir: string, product?: string, checke
     : infra?.status === 'applying' || infra?.status === 'destroying' ? ` Infrastructure is being ${infra.status === 'applying' ? 'created or updated' : 'destroyed'}, or that was interrupted.`
     : infra ? ` Infrastructure created ${infra.appliedAt} (${infra.resources.length} resources).` : ' Infrastructure not created yet.';
   const blockers = [env.cloud === 'local' ? undefined : await switchProblem(stateDir, product), opts.portal ? environmentNeeds(env)?.text : inboundProblem(env)].filter((x) => x !== undefined);
-  if (opts.portal && c.undelivered) {
+  // The portal's own image has no cloud CLI, so it can't try any other credential either, and goes by the reports there too.
+  if (opts.portal && (c.undelivered || (c.status === 'not-checked' && (infra || !blockers.length)))) {
     const r = await reported(stateDir, env, where, blockers.length ? blockers.map((x) => endSentence(x[0]!.toUpperCase() + x.slice(1))).join(' Also: ') : undefined);
     return { ...item('thanos', label, r.state, r.detail), ...(r.cloudReport ? { cloudReport: r.cloudReport } : {}) };
   }
