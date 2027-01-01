@@ -35,8 +35,11 @@ export interface Awaited {
 export interface Waits { agent: string; ref: string; woken: boolean }
 interface Kept { held: Record<string, { run: string; until: number }>; woke: Record<string, LastWake>; awaited: Record<string, Awaited[]> }
 
-/** What a step says about whom it waits for; undefined when it says nothing that can be used. */
-export function waitsIn(said: unknown): Waits | undefined {
+/** What a step says about everybody it waits for; what cannot be used is left out. */
+export function waitsIn(said: unknown): Waits[] {
+  return Array.isArray(said) ? said.slice(0, 100).flatMap((one) => waitIn(one) ?? []) : [];
+}
+function waitIn(said: unknown): Waits | undefined {
   const w = (said ?? {}) as Partial<Record<keyof Waits, unknown>>;
   return typeof w.agent === 'string' && /^[a-z]{1,20}$/.test(w.agent) && typeof w.ref === 'string' && /^[\w:-]{1,200}$/.test(w.ref) ? { agent: w.agent, ref: w.ref, woken: w.woken === true } : undefined;
 }
@@ -51,15 +54,15 @@ export class FlowTurns {
   constructor(o: { dataDir?: string } = {}) { this.file = o.dataDir ? join(o.dataDir, 'flow-turns.json') : null; }
 
   /** `run` may look now, or another one is looking. The same run asks again to keep its turn. `last`: whom Flo was last told to wake, also when GitHub has no place yet to write it on.
-   * `ended`: the waits of hers that are over, because the agent's run has ended, `out_of_steps` those of them whose run had no steps left. `go`: a person's last go, which starts the count anew. */
-  take(map: string, run: string | undefined, now: number, go?: string): { turn: boolean; last?: LastWake; ended?: string[]; out_of_steps?: string[] } {
+   * `ended`: the waits of hers that are over, each with when, because the agent's run has ended, `out_of_steps` those of them whose run had no steps left. `go`: a person's last go, which starts the count anew. */
+  take(map: string, run: string | undefined, now: number, go?: string): { turn: boolean; last?: LastWake; ended?: Record<string, string>; out_of_steps?: string[] } {
     return this.change(now, (k) => {
       const other = k.held[map];
       if (run && other && other.run !== run && other.until > now) return { turn: false };
       if (run) k.held[map] = { run, until: now + HELD_MS };
       const woke = k.woke[map], { times, ...last } = woke ?? {};
-      const over = (k.awaited[map] ?? []).filter((w) => w.ended), ended = over.map((w) => w.ref), steps = over.filter((w) => w.outOfSteps).map((w) => w.ref);
-      return { turn: true, ...(woke ? { last: { ...last as LastWake, ...(times && !after(go, woke.at) ? { times } : {}) } } : {}), ...(ended.length ? { ended } : {}), ...(steps.length ? { out_of_steps: steps } : {}) };
+      const over = (k.awaited[map] ?? []).filter((w) => w.ended), steps = over.filter((w) => w.outOfSteps).map((w) => w.ref);
+      return { turn: true, ...(woke ? { last: { ...last as LastWake, ...(times && !after(go, woke.at) ? { times } : {}) } } : {}), ...(over.length ? { ended: Object.fromEntries(over.map((w) => [w.ref, w.ended!])) } : {}), ...(steps.length ? { out_of_steps: steps } : {}) };
     }) ?? { turn: false }; // another portal is writing: Flo asks again in a few seconds
   }
 
@@ -68,15 +71,13 @@ export class FlowTurns {
   }
 
   /** The step was found, so the next one may look. */
-  found(map: string, run: string | undefined, step: { step: string; do: string; waits?: Waits }, now: number, go?: string): void {
+  found(map: string, run: string | undefined, step: { step: string; do: string; waits?: Waits[] }, now: number, go?: string): void {
     this.change(now, (k) => {
-      const at = new Date(now).toISOString(), was = k.woke[map], { waits } = step;
+      const at = new Date(now).toISOString(), was = k.woke[map], waits = new Map((step.waits ?? []).map((w) => [w.ref, w]));
       if (step.do === 'wake') k.woke[map] = { step: step.step, at, ...(was?.step === step.step && !after(go, was.at) ? { times: (was.times ?? 1) + 1 } : {}) };
-      const others = (k.awaited[map] ?? []).filter((w) => w.ref !== waits?.ref).map((w) => ({ ...w, passed: true as const }));
-      const before = k.awaited[map]?.find((w) => w.ref === waits?.ref);
-      const mine: Awaited | undefined = waits?.woken ? (run ? { agent: waits.agent, ref: waits.ref, run, at } : undefined) : before;
-      if (mine) delete mine.passed;
-      k.awaited[map] = [...others, ...(mine ? [mine] : [])];
+      // Who is woken now has a new run, so what was known of the one before is over.
+      const before = (k.awaited[map] ?? []).filter((w) => !waits.get(w.ref)?.woken).map(({ passed: _passed, ...w }) => (waits.has(w.ref) ? w : { ...w, passed: true as const }));
+      k.awaited[map] = [...before, ...(run ? [...waits.values()].flatMap((w) => (w.woken ? [{ agent: w.agent, ref: w.ref, run, at }] : [])) : [])];
       if (k.held[map]?.run === run) delete k.held[map];
     });
   }

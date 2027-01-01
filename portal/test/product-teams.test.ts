@@ -844,13 +844,13 @@ test('one run of Flo\'s has the turn at a map; another map or product does not w
 
 test('whom Flo waits for is over when that run ended, until she wakes it again; something else she finds passes it by; a go starts the count anew', () => {
   const turns = new FlowTurns(), map = 'shop::epic-1', minute = 60_000, iso = (m: number) => new Date(m * minute).toISOString();
-  const found = (m: number, woken: boolean, ref = 'epic_missing:0:', go?: string) => turns.found(map, `run-${m}`, { step: ref.split(':')[0]!, do: woken ? 'wake' : 'wait', waits: { agent: 'archie', ref, woken } }, m * minute, go);
+  const found = (m: number, woken: boolean, ref = 'epic_missing:0:', go?: string) => turns.found(map, `run-${m}`, { step: ref.split(':')[0]!, do: woken ? 'wake' : 'wait', waits: [{ agent: 'archie', ref, woken }] }, m * minute, go);
   found(0, true);
   const first = turns.awaited(map, 0)[0]!;
   turns.ended(map, first, 1 * minute, 2 * minute);
-  assert.deepEqual([turns.take(map, 'x', 3 * minute).ended, turns.endedAt(map, 3 * minute)], [['epic_missing:0:'], iso(1)]);
+  assert.deepEqual([turns.take(map, 'x', 3 * minute).ended, turns.endedAt(map, 3 * minute)], [{ 'epic_missing:0:': iso(1) }, iso(1)]);
   found(4, false, 'map_review:7:ab');
-  assert.deepEqual([turns.take(map, 'x', 4 * minute).ended, turns.endedAt(map, 4 * minute)], [['epic_missing:0:'], undefined]);
+  assert.deepEqual([turns.take(map, 'x', 4 * minute).ended, turns.endedAt(map, 4 * minute)], [{ 'epic_missing:0:': iso(1) }, undefined]);
   found(5, false);
   assert.equal(turns.endedAt(map, 5 * minute), iso(1), 'she still waits for it');
   found(6, true);

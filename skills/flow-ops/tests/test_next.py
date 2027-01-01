@@ -264,13 +264,27 @@ class NextTest(unittest.TestCase):
         now = 1_000_000.0
         at = lambda minutes: datetime.fromtimestamp(now - 60 * minutes, timezone.utc).isoformat()  # noqa: E731
         written = [("epic_review", flow_next.digest("text")[:32], now - 300)]
-        for agent, on, over, times, want, woken in (("archie", 0, True, 2, "wake", True), ("archie", 0, True, 3, "tell_team", False), ("archie", 0, False, 3, "wait", False), ("archie", 7, True, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, True, 0, "wait", None)):
+        for agent, on, over, times, want, woken in (("archie", 0, 1, 2, "wake", True), ("archie", 0, 6, 2, "wait", False), ("archie", 7, 6, 0, "wait", False), ("archie", 0, 1, 3, "tell_team", False), ("archie", 0, False, 3, "wait", False), ("archie", 7, 1, 0, "wake", True), ("archie", 7, False, 0, "wait", False), ("cody", 7, 1, 0, "wait", None)):
             e = flow_next._Epic(REPO, IDS, False, None)
             e.last = {"step": "epic_review", "at": at(5), "times": times}
-            e.ended = [f"epic_review:{on}:{written[0][1] if on else ''}"] if over else []
+            e.ended = {f"epic_review:{on}:{written[0][1] if on else ''}": at(over)} if over else {}
             with mock.patch.object(flow_next, "_now", return_value=now), mock.patch.object(e, "marks", return_value=written), mock.patch.object(e, "_write"), self.assertRaises(flow_next._Stop) as got:
                 e.wake("epic_review", agent, on, "text" if on else "", "it is not there.", "Do it.")
-            self.assertEqual((got.exception.step["do"], e.waits.get("woken")), (want, woken), (agent, on, over, times))
+            self.assertEqual((got.exception.step["do"], next((w["woken"] for w in e.waits.values()), None)), (want, woken), (agent, on, over, times))
+
+    def test_the_portal_hears_of_every_wait_of_a_call(self):
+        def walk(e, *_):
+            with mock.patch.object(e, "marks", return_value=[("story_test", flow_next.digest("b")[:32], flow_next._now() - 60)]), mock.patch.object(e, "_write"):
+                e.ask("story_review", "rev", 7, "a", "Because.")
+                e.ask("story_test", "tessa", 8, "b", "Because.")
+                e.ask("map_checks", "cody", 9, "c", "Because.")
+            e.stop("story_review", "wake", "Because.", wakes=[{"agent": "rev", "message": "m"}], **more)
+        for more in ({}, {"portal": {"step": "story_held", "do": "tell_team", "why": "A person."}}):
+            with mock.patch.object(flow_next, "_walk", side_effect=walk), mock.patch.object(fleet_portal, "call", return_value=(200, {})) as call:
+                flow_next.next_step(None, REPO, IDS["product"], IDS["map"], EPIC)
+            said = call.call_args_list[-1].args[2]
+            self.assertEqual(said["do"], "tell_team" if more else "wake")
+            self.assertEqual([(w["agent"], w["ref"].split(":")[:2], w["woken"]) for w in said["waits"]], [("rev", ["story_review", "7"], True), ("tessa", ["story_test", "8"], False)])
 
     def test_who_solves_a_check(self):
         for check, who in (({"name": "x", "app": "google-cloud-build"}, "thanos"), ({"name": "AWS CodeBuild us-east-1 (shop)"}, "thanos"), ({"name": "preview / deploy"}, "thanos"), ({"name": "widget-shop-pr (my-project)", "conclusion": "never reported"}, "thanos"), ({"name": "lint", "app": "github-actions"}, "cody"), ({"name": "build"}, "cody"), ({"name": "build-pr (node 20)", "app": "github-actions"}, "cody")):

@@ -2,7 +2,7 @@
 // and the tools are the real ones, and the agents are scripts that do what a tool's answer or a message says.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChainWorld, MAP_ID } from './helpers/chain-world.ts';
+import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 
 async function building(t: TestContext, opts: Parameters<typeof ChainWorld.start>[0] = {}): Promise<ChainWorld> {
   const w = await ChainWorld.start(opts);
@@ -67,6 +67,48 @@ test('a demo whose stories have not started is not checked nor offered to try, a
   }
   assert.deepEqual(early, []);
   assert.deepEqual((await demos(w)).filter((d) => d.state !== 'done'), []);
+});
+
+test('two stories in parallel: nobody is woken again for one while the latest run for it works, whatever Flo finds for the other', async (t) => {
+  for (const agent of ['rev', 'thanos', 'tessa']) for (const other of ['waits', 'person']) {
+    const w = await building(t, { watch: true });
+    const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString();
+    const rows: Array<{ agentId: string; state: string } & Record<string, unknown>> = [];
+    w.agentRuns = rows;
+    const of = (pr: number) => rows.filter((r) => r.pr === pr);
+    let lost = true, runs = 0;
+    w.lose = (wake, by) => {
+      if (wake.agent === 'flow') { wake.runId = `flo-${++runs}`; return false; }
+      const pr = /"pr": ?(\d+)/.exec(wake.message)?.[1];
+      if (!lost || wake.agent !== agent || !pr || !/"story": ?\d+/.test(wake.message)) return false;
+      assert.deepEqual(of(Number(pr)).filter((r) => r.state === 'WORKING'), [], `${agent} still works on #${pr}`);
+      rows.push({ runId: `woken-${rows.length}`, agentId: `127-${agent}`, state: 'WORKING', trigger: 'agent', actor: by, pr: Number(pr), createdAt: now(), updatedAt: now() });
+      return true;
+    };
+    // In the second case the other story waits for a person, so the portal hears `tell_team` beside the wakes.
+    const look = async () => { w.queue.push({ agent: 'flow', message: `Look again: ${JSON.stringify({ repo: REPO, product_id: 'widget-shop', map_id: MAP_ID })}`, runId: `flo-${++runs}` }); await w.settle(); };
+    let first = 0;
+    if (other === 'person') w.cody = (data) => ((first ||= data.story) === data.story ? null : { outcome: 'failed', needs: 'workspace_open: push_unavailable' });
+    await w.go();
+    await w.settle();
+    const prs = [...new Set(rows.map((r) => r.pr as number))];
+    assert.equal(prs.length, other === 'person' ? 1 : 2, `${agent} is at ${prs}`);
+    const a = prs[0]!;
+    await w.minutes(5);
+    await w.settle();
+    // Two that one run of Flo's woke cannot be told apart, so nothing is over while one of them works.
+    const both = rows.filter((r) => r.actor === of(a)[0]!.actor);
+    for (const r of both) {
+      await look();
+      assert.equal(rows.length, prs.length);
+      Object.assign(r, { state: 'DONE', updatedAt: now() });
+    }
+    for (let n = 0; n < 4 && of(a).length < 2; n++) { await w.minutes(4); await w.settle(); if (n) await look(); }
+    assert.equal(of(a).length, 2, 'woken once more');
+    for (let n = 0; n < 4; n++) { await w.minutes(4); await w.settle(); await look(); }
+    assert.equal(of(a).length, 2);
+    lost = false;
+  }
 });
 
 const blocker = { severity: 'blocker', file: '', line: 1, finding: 'It loses the last item.', suggested_fix: 'Keep it.' };
