@@ -20,6 +20,8 @@ export interface AcceptanceCriterion {
   verify: string;
   evidence?: string;
   browser?: BrowserStep[];
+  /** The story is a front-end story. */
+  page?: boolean;
 }
 
 export interface StoryHeader {

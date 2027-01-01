@@ -23,7 +23,7 @@ acceptance_criteria:
   - id: AC1
     given: a signed-in customer with 25 orders
     when: they open /account
-    then: the 20 newest orders are listed, newest first, each with date, total and status
+    then: the page shows "Your orders" and the 20 newest orders are listed, newest first, each with date, total and status
     verify: e2e
     evidence: e2e/account-orders.spec.ts "lists 20 newest"
   - id: AC2
@@ -41,7 +41,7 @@ lenses:
   design: New list section under the profile card; empty and loading states per design file v3. Accessibility WCAG 2.2 AA; keyboard and screen reader can reach each row.
   architecture: Reads existing GET /orders?limit=20; no schema change; rollback is reverting the UI commit.
   security: personal data (order history); only the owner's orders, enforced server-side. Strict review.
-  testability: Two e2e specs, one visual check of the empty state, and one integration test; preview link on the PR; smoke check in DevSpace opens /account as the seeded test user.
+  testability: Two e2e specs, one visual check of the empty state, and one integration test; Tessa does the browser check where it is deployed; smoke check in DevSpace opens /account as the seeded test user.
 signatures:
   - role: product_owner
     signer: pat.po

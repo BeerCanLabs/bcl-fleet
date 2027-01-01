@@ -482,7 +482,7 @@ class RoundTest(unittest.TestCase):
             return 0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": []}
         for stage, more, said in (("review", {}, "never report that a browser run"), ("vote", {"head_sha": HEAD, "voter_list": [{"id": "m1", **BUG}]}, "asks only for a browser run")):
             told = run(repo(), finds, stage=stage, **more)[1].started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0]
-            self.assertIn("Tessa checks each criterion with verify e2e, visual or manual in a real browser", told, stage)
+            self.assertIn("Tessa checks each criterion with verify e2e or visual in a real browser", told, stage)
             self.assertIn(said, told, stage)
             self.assertEqual("run the page's own script with data" in told, stage == "review")
 

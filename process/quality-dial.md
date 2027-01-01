@@ -52,9 +52,8 @@ Rev's own review, because Rev does not review.
    ([review-loop.md](review-loop.md#when-a-story-stops)).
 
 The round report names, for each finding, who raised it, each vote, and who kept it.
-9. On a front-end story, Rev also requires a test that runs the page ([frontend.md](frontend.md)). Where the product deploys,
-   Tessa checks the page in a real browser after the merge, and no finding asks for a browser run or a preview link
-   on the PR. Where it does not, a missing preview link or browser check is a kept bug: the PR goes back to Cody.
+9. On a front-end story, Rev also requires a test that runs the page ([frontend.md](frontend.md)). Nobody asks for a browser
+   run or a preview link on the PR: Tessa checks the page where it is deployed, or the team sees it in the demo.
 10. When a kept finding contradicts the previous round (same file and rule, opposite change), the gate stops
     spending send-backs on it, applies the safe default, and records an open question for the owner
     ([review-loop.md](review-loop.md)).

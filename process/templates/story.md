@@ -35,7 +35,7 @@ lenses:
   design: "<what the user sees; accessibility on frontend stories; or 'no user-facing change'>"
   architecture: "<modules touched, data/API changes, rollback>"
   security: "<none | auth | secrets | personal data | permissions | egress | deploy: which rule>"
-  testability: "<how each AC is verified; frontend: visual or browser check, where the product is deployed or on a preview; smoke check if the product deploys>"
+  testability: "<how each AC is verified; frontend: visual or browser check, where the product is deployed or in the demo; smoke check if the product deploys>"
 signatures: []              # filled by the portal / signers; agents never edit
 ---
 

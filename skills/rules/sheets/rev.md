@@ -285,9 +285,8 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
-10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it, and was
-   checked in a real browser: by Tessa where the product is deployed, or on the pull request's preview when the product
-   does not deploy. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it. When the product
+   deploys, Tessa's browser check of the deployed page passed. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
 
 ## definition-of-done.md: What a product that deploys looks like [agent]
 
@@ -379,23 +378,14 @@ that a signer accepted:
 The Design / UX lens on a front-end story names the accessibility bar (default: WCAG 2.2 AA) and any
 exception.
 
-## frontend.md: Conventions Cody follows > Preview deploys [agent]
+## frontend.md: Conventions Cody follows > Who checks the page in a browser [agent]
 
-**If the product deploys** (`deploy.enabled`), no preview is needed. Tessa checks the page in a real browser where it is
-deployed, after the merge ([qa-browser.md](qa-browser.md)), and a failed check goes back to Cody. What the pull request needs
-is in "Ready and Done" below.
+- **The product deploys** (`deploy.enabled`): Tessa opens the page in a real browser where the story is deployed, after the
+  merge ([qa-browser.md](qa-browser.md)). A failed check goes back to Cody.
+- **The product does not deploy:** the team sees the page in the demo ([phases.md](phases.md#when-a-demo-is-green)).
 
-**If the product does not deploy**, a front-end story is reviewed against a **preview** of that PR head, not only against the diff:
-
-- The product (or its adopter) declares how previews are built: the host, the URL shape, and who can open
-  it. This repo does not name a vendor. Examples an adopter might use: a pull-request preview on the
-  product's static host, a preview environment, or a local browser run when the product has no preview
-  host yet.
-- Cody puts the preview link in the pull request body, on its own line: `Preview: https://…`.
-- If the product has no preview host, the pull request still carries a link a reviewer can open: a
-  recorded browser run, a hosted screenshot set, or a documented local URL the harness can serve. The
-  link is required either way.
-- Secrets never go in the preview URL, the PR body, or screenshots ([secrets-rule.md](secrets-rule.md)).
+Either way the pull request needs the test of "Ready and Done" below, and nobody asks for a browser run, a screenshot or a
+preview link on it. Cody may add one; a preview link never holds a secret ([secrets-rule.md](secrets-rule.md)).
 
 ## frontend.md: Front-end stories: Ready and Done [agent]
 
@@ -404,19 +394,17 @@ On top of the usual Definition of Ready, a `frontend` story:
 - has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
   browser check);
 - names accessibility in the Design / UX lens;
-- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or on the preview.
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
+- names in each such criterion the page's path, and in quotes the words a person then sees. Tessa looks for exactly those.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
 1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
    page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
    page's source text proves nothing about it. Cody installs no browser for this.
-2. **The page was checked in a real browser.**
-   - The product deploys: Tessa does it where the story is deployed, after the merge. So nobody asks for a browser run, a
-     screenshot or a preview link on the pull request, and a review finding that asks for one does not count.
-   - The product does not deploy: the check ran against the PR head (a browser test, a screenshot review or a recorded
-     manual pass), and the PR body links it and the preview (`Preview: https://…`). Flo does not treat the story as
-     Done without them. The reference checker is `portal/src/dor/frontend.ts`.
+2. **Tessa's browser check passed** where the story is deployed, when the product deploys.
+
+A review finding that asks for a browser run, a screenshot or a preview link on the pull request does not count.
 
 ## phases.md: Budget caps spend [owner]
 
@@ -558,9 +546,8 @@ Rev's own review, because Rev does not review.
    ([review-loop.md](review-loop.md#when-a-story-stops)).
 
 The round report names, for each finding, who raised it, each vote, and who kept it.
-9. On a front-end story, Rev also requires a test that runs the page ([frontend.md](frontend.md)). Where the product deploys,
-   Tessa checks the page in a real browser after the merge, and no finding asks for a browser run or a preview link
-   on the PR. Where it does not, a missing preview link or browser check is a kept bug: the PR goes back to Cody.
+9. On a front-end story, Rev also requires a test that runs the page ([frontend.md](frontend.md)). Nobody asks for a browser
+   run or a preview link on the PR: Tessa checks the page where it is deployed, or the team sees it in the demo.
 10. When a kept finding contradicts the previous round (same file and rule, opposite change), the gate stops
     spending send-backs on it, applies the safe default, and records an open question for the owner
     ([review-loop.md](review-loop.md)).

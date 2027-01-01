@@ -56,7 +56,7 @@ def guide() -> str:
         f"`content` of plan_ops_save_epic (title and outcome come from the map when you leave them out; give draft_architecture_check when the fleet uses DRAFT; details is free text for whatever else Rev or the team asks for):\n\n```json\n{say(EPIC_EXAMPLE)}\n```\n\n"
         "`stories` of plan_ops_save_stories. The key is the id of the demo the story is for; a further story of the same demo is that id with -2, -3 and so on. "
         "after names the stories it needs, by key, or #number for one of another epic; add \" (stubbed)\" when a stub is enough. "
-        "defined_by is the key of the story that defines the API. Every `then` names something a person or a test can see. A frontend story has a criterion with verify visual, e2e or manual, "
+        "defined_by is the key of the story that defines the API. Every `then` names something a person or a test can see. A frontend story has a criterion with verify visual, e2e or manual, whose `when` has the page's path and whose `then` has in quotes the words a person then sees (Tessa looks for exactly those), "
         "says accessibility in its design lens, and says in its testability lens that Tessa checks the page in a browser where it is deployed:\n\n"
         f"```json\n{say(STORY_EXAMPLE)}\n```\n")
 
@@ -133,8 +133,8 @@ def _layer(h: dict, at: str) -> list[str]:
         out.append(f"{at}.acceptance_criteria: a frontend story needs one with verify visual, e2e or manual")
     if front and not says("design", r"\b(accessib\w*|a11y|wcag|keyboard|screen reader)\b"):
         out.append(f"{at}.lenses.design: a frontend story names accessibility here")
-    if front and not (says("testability", r"\b(preview|deploy\w*)\b") and says("testability", r"\b(visual|browser|playwright|e2e|screenshot)\b")):
-        out.append(f"{at}.lenses.testability: a frontend story names the visual or browser check here, and where it runs: where the product is deployed, or on the preview")
+    if front and not (says("testability", r"\b(preview|demo|deploy\w*)\b") and says("testability", r"\b(visual|browser|playwright|e2e|screenshot)\b")):
+        out.append(f"{at}.lenses.testability: a frontend story names the visual or browser check here, and where it runs: where the product is deployed, or in the demo")
     return out
 
 

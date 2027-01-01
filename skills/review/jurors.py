@@ -68,10 +68,10 @@ You see only what this pull request changes, and not every product deploys. So n
 DEPLOYS_REVIEW = "A previous finding that asks for removing these, or for moving them to another story, no longer counts and is not repeated."
 DEPLOYS_VOTE = "A finding that asks for removing these, or for moving them to another story, no longer counts, and a vote on one is drop."
 #: Only Tessa has a browser. Jurors asked Cody for browser tests that he cannot run, for a page that she checks anyway.
-PAGES = "How a page is checked (process/frontend.md): Tessa checks each criterion with verify e2e, visual or manual in a real browser, after the merge, where the product is deployed."
-PAGES_REVIEW = ("So never report that a browser run, a Playwright test, a screenshot or a preview link is missing, also when the story names one. "
+PAGES = "How a page is checked (process/frontend.md): Tessa checks each criterion with verify e2e or visual in a real browser, after the merge, where the product is deployed. Otherwise the team sees the page in the demo."
+PAGES_REVIEW = ("So never report that a browser run, a Playwright test, a screenshot or a preview link is missing, also when the story names one; a previous finding that asks for one no longer counts and is not repeated. "
                 "Do report a changed page that no test runs: a test has to run the page's own script with data and look at what a person would see (jsdom is enough), not only read the page's source text.")
-PAGES_VOTE = "A finding that asks only for a browser run, a Playwright test, a screenshot or a preview link does not count, and a vote on one is drop."
+PAGES_VOTE = "A finding that asks only for a browser run, a Playwright test, a screenshot or a preview link does not count, and a vote on one is drop, also when its file is not shown."
 #: The last words of each prompt.
 THIS_IS_A_REVIEW = "This is a review: answer with findings. Do not vote."
 THIS_IS_A_VOTE = "This is a vote: answer with votes. Do not report new findings."

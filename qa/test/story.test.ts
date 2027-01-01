@@ -28,3 +28,17 @@ test('unit and integration criteria are not UI checks unless they carry browser 
   assert.equal(isUiCriterion({ id: 'AC3', given: 'x', when: 'y', then: 'z', verify: 'unit' }), false);
   assert.equal(isUiCriterion({ id: 'AC1', given: 'x', when: 'they open /', then: 'shows "Hi"', verify: 'e2e' }), true);
 });
+
+test('a visual criterion, and any manual one of a front-end story, is looked at in the browser', () => {
+  const visual = { id: 'AC1', given: 'x', when: 'they open the page', then: 'the page shows the items', verify: 'visual' };
+  assert.equal(isUiCriterion(visual), true);
+  const story = (layer: string) => parseStory(`---\nlayer: ${layer}\nacceptance_criteria:\n  - {id: AC1, given: x, when: y, then: z, verify: manual}\n---\n`).acceptance_criteria[0]!;
+  assert.equal(isUiCriterion(story('frontend')), true);
+  assert.equal(isUiCriterion(story('backend')), false);
+});
+
+test('a page whose criterion names nothing to look for has to show something at least', () => {
+  const steps = (then: string) => deriveSteps({ id: 'AC1', given: 'x', when: 'they open /pantry', then, verify: 'e2e' });
+  assert.deepEqual(steps('the page shows the items'), [{ action: 'goto', path: '/pantry' }, { action: 'expect_visible', selector: 'body' }]);
+  assert.deepEqual(steps('the page shows "Milk"'), [{ action: 'goto', path: '/pantry' }, { action: 'expect_text', text: 'Milk' }]);
+});

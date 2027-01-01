@@ -565,9 +565,8 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
-10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it, and was
-   checked in a real browser: by Tessa where the product is deployed, or on the pull request's preview when the product
-   does not deploy. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it. When the product
+   deploys, Tessa's browser check of the deployed page passed. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
 
 ## definition-of-done.md: What a product that deploys looks like [agent]
 
@@ -879,19 +878,17 @@ On top of the usual Definition of Ready, a `frontend` story:
 - has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
   browser check);
 - names accessibility in the Design / UX lens;
-- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or on the preview.
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
+- names in each such criterion the page's path, and in quotes the words a person then sees. Tessa looks for exactly those.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
 1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
    page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
    page's source text proves nothing about it. Cody installs no browser for this.
-2. **The page was checked in a real browser.**
-   - The product deploys: Tessa does it where the story is deployed, after the merge. So nobody asks for a browser run, a
-     screenshot or a preview link on the pull request, and a review finding that asks for one does not count.
-   - The product does not deploy: the check ran against the PR head (a browser test, a screenshot review or a recorded
-     manual pass), and the PR body links it and the preview (`Preview: https://…`). Flo does not treat the story as
-     Done without them. The reference checker is `portal/src/dor/frontend.ts`.
+2. **Tessa's browser check passed** where the story is deployed, when the product deploys.
+
+A review finding that asks for a browser run, a screenshot or a preview link on the pull request does not count.
 
 ## grooming.md: Grooming: PRD proposals, role views, recorded decisions, and the approved-epics gate [owner]
 

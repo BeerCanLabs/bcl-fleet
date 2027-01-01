@@ -29,6 +29,7 @@ function asStep(raw: unknown, criterionId: string, index: number): BrowserStep {
 
 export function parseStory(markdown: string): StoryHeader {
   const header = parseFrontMatter(markdown);
+  const page = header.layer === 'frontend';
   const raw = header.acceptance_criteria;
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('story has no acceptance_criteria');
   const acceptance_criteria: AcceptanceCriterion[] = raw.map((item, i) => {
@@ -44,6 +45,7 @@ export function parseStory(markdown: string): StoryHeader {
       verify: String(ac.verify ?? ''),
       evidence: ac.evidence === undefined ? undefined : String(ac.evidence),
       browser,
+      ...(page ? { page } : {}),
     };
   });
   return {
@@ -73,8 +75,8 @@ export function extractQuoted(text: string): string[] {
 export function isUiCriterion(ac: AcceptanceCriterion): boolean {
   if (ac.browser?.length) return true;
   const verify = ac.verify.toLowerCase();
-  if (verify === 'e2e' || verify === 'ui' || verify === 'browser') return true;
-  if (verify === 'manual' && (extractQuoted(ac.then).length > 0 || extractPath(ac.when) || extractPath(ac.given))) return true;
+  if (verify === 'e2e' || verify === 'visual' || verify === 'ui' || verify === 'browser') return true;
+  if (verify === 'manual' && (ac.page || extractQuoted(ac.then).length > 0 || extractPath(ac.when) || extractPath(ac.given))) return true;
   return false;
 }
 
@@ -88,6 +90,8 @@ export function deriveSteps(ac: AcceptanceCriterion): BrowserStep[] {
   if (/\bvisible\b/i.test(ac.then) && extractQuoted(ac.then).length === 0) {
     steps.push({ action: 'expect_text', text: ac.then });
   }
+  // The story names nothing to look for: at least the page has to show something, not only to answer.
+  if (steps.length === 1) steps.push({ action: 'expect_visible', selector: 'body' });
   return steps;
 }
 
