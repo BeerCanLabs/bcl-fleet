@@ -3493,9 +3493,12 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         try {
           const held = archieRunner ? archieRevisions.unconfirmed(product.productId, mapId, clockNow()) : null;
+          const now = fromMapOn(approvedMaps(product.productId), mapId).at(-1)?.mapId;
+          const progress = progressNow(product.productId).find((p) => p.map === now);
           const page = await renderPortalMap({
             productId: product.productId,
             mapId,
+            ...(progress && now === mapId ? { progress } : {}),
             actor: session.principal,
             revision,
             revisions,
@@ -3514,8 +3517,6 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ? locks.get(product.productId, mapId)
             : null;
           if (!lock) return html(res, 200, shownPage);
-          const now = fromMapOn(approvedMaps(product.productId), mapId).at(-1)?.mapId;
-          const progress = progressNow(product.productId).find((p) => p.map === now);
           if (progress) shownPage = withGoPanel(shownPage, progressPanel(product.productId, progress, mapId));
           let shownLock = lock;
           if (flowRunner.refreshRun && (lock.flow.runId || lock.flow.state === 'unknown')) {

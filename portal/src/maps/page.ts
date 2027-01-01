@@ -6,6 +6,7 @@ import type { DraftRevision, DraftStore } from '../intake/drafts.ts';
 import { holdsDecisionAuthority } from '../approval/authority.ts';
 import type { TeamMember } from '../registry/product.ts';
 import { mapPage } from './map-page.ts';
+import { mapDrawer } from './draw.ts';
 import { getCatalogMap, type CatalogMap } from './catalog.ts';
 import { changesMap, listProductMaps, parentProductInitiative, resolveProductMap } from './resolve.ts';
 import type { MapProgress } from './progress.ts';
@@ -110,6 +111,32 @@ function lockedData(data: unknown, lock: MapLock | null): unknown {
   return next;
 }
 
+/**
+ * The approved map with what its demos have come to, in the fields the skill draws: a check on a done demo, and a sign on one that is being built
+ * or waits. Only for drawing. What is stored, sent to Archie and compared stays as it was approved.
+ */
+export function withProgress(data: unknown, progress: MapProgress | undefined): unknown {
+  const map = data as { template?: unknown; demos?: unknown } | null;
+  if (!progress || !map || map.template !== 'epic-map-v3' || !Array.isArray(map.demos)) return data;
+  const states = new Map(progress.demos.map((d) => [d.demo, d]));
+  return {
+    ...map,
+    demos: map.demos.map((demo: unknown) => {
+      if (!demo || typeof demo !== 'object' || Array.isArray(demo)) return demo;
+      // A map never says itself how far its demos are; the portal's records do.
+      const { completed: _c, progress: _p, sign_off: _s, ...rest } = demo as Record<string, unknown>;
+      const now = states.get(String(rest.id)), since = now?.since ? { since: now.since } : {};
+      if (now?.state === 'done') {
+        const by = now.signed_off;
+        return { ...rest, completed: true, ...(by ? { sign_off: { by: by.by.kind === 'agent' ? `the agent ${by.by.id}` : by.by.id, at: by.at, ...(by.delegation ? { on_behalf_of: 'the team' } : {}), ...(by.note.trim() ? { note: by.note } : {}) } } : {}) };
+      }
+      if (now?.state === 'in_progress') return { ...rest, progress: { state: 'in_progress', ...since } };
+      if (now?.state === 'waiting') return { ...rest, progress: { state: 'waiting', waiting_on: now.waiting_on ?? 'nobody yet', reason: now.reason ?? 'The demo page says more.', ...since } };
+      return rest;
+    }),
+  };
+}
+
 export async function renderPortalMap(opts: {
   productId: string;
   mapId: string;
@@ -122,6 +149,8 @@ export async function renderPortalMap(opts: {
   authorityRoles?: string[];
   /** While Archie's start is not confirmed: the button that sends the comments is "Try again", or there is none. */
   send?: 'retry' | 'none';
+  /** How far the demos of this approved map are. */
+  progress?: MapProgress | undefined;
 }): Promise<string | null> {
   const found = resolveProductMap({ productId: opts.productId, mapId: opts.mapId, drafts: opts.drafts });
   if (!found) return null;
@@ -223,7 +252,8 @@ export async function renderPortalMap(opts: {
       links.initiativeTitle = parent.map.title;
     }
   }
-  const page = await mapPage(data, links);
+  const shown = lock && revision?.revision === lock.revision ? withProgress(data, opts.progress) : data;
+  const page = await mapPage(data, links, mapDrawer, shown);
   return opts.send === 'retry' ? page.replace('id="send-archie">Send comments to Archie<', 'id="send-archie">Try again<') : page;
 }
 

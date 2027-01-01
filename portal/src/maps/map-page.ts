@@ -421,11 +421,12 @@ export function aroundSkillPage(page: string, map: NormalizedMap, links: PageLin
 /**
  * The page for a stored map. The skill draws only maps that follow the map rules; one stored before
  * them, or drafted by the local stand-in, is shown in the portal's earlier design, and the page says so. Any other map the skill cannot draw is a MapDrawError.
+ * `shown`: the same map with how far its demos are, for drawing only.
  */
-export async function mapPage(data: unknown, links: PageLinks = {}, drawer: MapDrawer = mapDrawer): Promise<string> {
+export async function mapPage(data: unknown, links: PageLinks = {}, drawer: MapDrawer = mapDrawer, shown: unknown = data): Promise<string> {
   if (!checkMap(data, { stored: true }).ok)
     return withGoPanel(renderMapHtml(data, undefined, links), note('This map does not follow today\'s map rules, so the intent map skill cannot draw it. It is shown in the earlier design.'));
-  const drawn = await drawer.draw(data);
+  const drawn = await drawer.draw(shown);
   return aroundSkillPage(drawn.html, normalizeMap(data), links, drawn.refused);
 }
 
