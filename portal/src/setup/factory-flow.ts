@@ -587,10 +587,10 @@ export class FactoryFlowRunner implements FlowRunner {
       return { ...run, progress: `${run.progress} Its board is ${got.board}.` };
     }
     if (run.state === 'failed') return run;
-    if (got?.state === 'pull-request' && got.url) {
+    if ((got?.state === 'pull-request' || got?.state === 'closed') && got.url) {
       const before = product.boardPull?.url === got.url ? product.boardPull : undefined;
       const why = got.reason ?? `Flo opened ${got.url}, which adds sdlc.yaml with the board.`;
-      await this.o.registry.recordBoardPull(product.productId, { url: got.url, waits: got.waits as 'checks' | undefined ?? 'person', why, since: before?.since ?? new Date(this.now()).toISOString(), looks: before?.looks ?? 0 });
+      await this.o.registry.recordBoardPull(product.productId, { url: got.url, waits: got.waits as 'checks' | undefined ?? 'person', why, since: before?.since ?? new Date(this.now()).toISOString(), looks: before?.looks ?? 0, ...(got.state === 'closed' ? { closed: true as const } : {}) });
       return { ...run, progress: `${run.progress} ${why}` };
     }
     // An answer that says nothing about it leaves the pull request as it was.

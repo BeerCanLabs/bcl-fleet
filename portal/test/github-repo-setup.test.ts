@@ -1405,6 +1405,13 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].call, s['add-agents'].ai], ['next', 'Merge Flo\'s pull request in acme/old-shop', pull.url, RETRY, 'person only']);
   assert.match(s['add-agents'].click, /^Press "Merge pull request" there.* the portal cannot wake Flo by itself, so she looks again only when somebody presses "Look now"/);
+  // A person closed it: only a person can reopen it, so an AI is not sent round in circles.
+  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].ai], ['next', 'Reopen and merge Flo\'s pull request in acme/old-shop', pull.url, 'person only']);
+  assert.match(s['add-agents'].click, /^Press "Reopen pull request" there, then "Merge pull request"/);
+  assert.doesNotMatch(s['add-agents'].click, /creates a board/);
+  await w.registry.recordBoardPull('widget-shop', pull);
   const no = await go();
   assert.deepEqual([no.status, no.json.error, no.json.errors[0].includes(merge)], [409, 'product_not_set_up', true], no.text);
   // From before the portal asked for a board: told to go already. Nothing is opened again and nothing is refused.

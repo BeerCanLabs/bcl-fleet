@@ -403,7 +403,11 @@ test('the board of an existing product: asked for while none is known, recorded 
   const next = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
   assert.deepEqual(next.pull, { url, waits: 'person', why: 'The branch asks for an approval.', since: '2027-01-01T00:00:00.000Z', looks: 2 });
   const over = await after({ repo: SHOP, state: 'closed', url, reason: 'It was closed.' });
-  assert.deepEqual([over.state, over.pull], ['failed', undefined]);
+  assert.deepEqual([over.state, over.pull], ['succeeded', { ...next.pull, why: 'It was closed.', closed: true }]);
+  const open = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
+  assert.deepEqual(open.pull, next.pull, 'reopened');
+  const lost = await after({ repo: SHOP, state: 'failed', reason: 'GitHub said no.' });
+  assert.deepEqual([lost.state, lost.pull], ['failed', undefined]);
 });
 
 test('Flo may merge sdlc.yaml only where an admin of the repo connected the product', async () => {

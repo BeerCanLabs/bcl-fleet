@@ -154,7 +154,7 @@ export interface AgentJobsReport { repo: string; branch: string; state: 'ready' 
 export interface BoardSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; board?: string; boardUrl?: string; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string }
 
 /** Flo's open pull request with sdlc.yaml, which names the product's board. `looks`: how many of the looks at it are behind her (setup/board-looks.ts). */
-export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** Why she could not be woken for the last look. */ trouble?: string }
+export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** A person closed it, and she opens no other. */ closed?: true; /** Why she could not be woken for the last look. */ trouble?: string }
 
 export interface FlowOnboardingRecord {
   /** The existing product this run is to find or make the board of. */

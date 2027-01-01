@@ -3,10 +3,10 @@
 # SKILL.md, references/, cli/, core/, render/, schemas/ and tests/ are that repo's files, with local-changes.patch where it applies.
 # The version comes from the commit's time and the package revision (fleet/intent-map-source.ts, packageVersion). Raise the
 # revision when a file in factory/intent-map changes.
-# Package revision: 2
+# Package revision: 3
 spec: 1
 id: intent-map
-version: 3.20261231.5144802
+version: 3.20261231.5144803
 name: Intent Map
 description: Turn a PRD into an intent map (an epic map, or an initiative map with its epic maps); validate, derive, convert and render maps with the intent map skill's own code.
 language: python

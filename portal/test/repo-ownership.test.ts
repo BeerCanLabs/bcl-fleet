@@ -102,7 +102,7 @@ def request(method, path, body=None, org=None):
     if rest.startswith("pulls/"):
         pull = hub["pulls"][full][int(parts[5]) - 9]
         if rest.endswith("/files"):
-            return 200, [{"filename": "sdlc.yaml", "status": "added", "sha": skill._blob(hub["offeredSdlc"])}]
+            return 200, [{"filename": "sdlc.yaml", "status": "added", "patch": _patch(hub["offeredSdlc"])}]
         if rest.endswith("/merge"):
             hub["sdlc"][full] = hub["offeredSdlc"]
             pull["state"] = "closed"
@@ -128,6 +128,9 @@ def request(method, path, body=None, org=None):
         hub["files"][full + "/" + rest[9:]] = skill.base64.b64decode(body["content"]).decode()
         return 201, {"commit": {"sha": "0123456789abcdef0123456789abcdef01234567"}, "content": {"sha": "b"}}
     return 404, {}
+def _patch(text):
+    lines = text.rstrip("\\n").split("\\n")
+    return f"@@ -0,0 +1,{len(lines)} @@\\n" + "\\n".join("+" + line for line in lines)
 skill._request = request
 call = {t["name"]: (lambda h: lambda **a: json.loads(h(a, {})))(t["handler"]) for t in skill.tools()}
 def onboard():
@@ -654,11 +657,11 @@ for (const [name, hook, close] of [['where the portal cannot wake Flo, a person 
       await w.round();
       seen = await w.look('old-shop');
       if (close) {
-        assert.deepEqual([w.hooked.length, seen.product.boardPull, seen.flowRun.state, seen.lookNow], [1, undefined, 'failed', undefined]);
-        assert.match(seen.flowRun.failure, /was closed.*start Flo again/);
+        assert.deepEqual([w.hooked.length, seen.product.boardPull.closed, seen.lookNow], [1, true, seen.product.boardPull.url]);
+        assert.match(seen.startAgain, /was closed.*A person reopens and merges it.*goes on by herself when it is merged/);
         w.later(60 * 60_000);
         await w.round();
-        assert.equal(w.hooked.length, 1);
+        assert.equal(w.hooked.length, 2, 'she looks whether it was reopened and merged');
       } else {
         assert.equal(w.hooked.length, 0);
         assert.match(seen.startAgain, /the portal cannot wake Flo by itself/);

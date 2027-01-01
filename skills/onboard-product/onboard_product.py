@@ -1413,7 +1413,7 @@ def _existing_board(arguments: dict, context: dict) -> str:
                                "It holds no secret and runs nothing. Connecting the product in the Product Portal is the yes for this one file, so Flo merges this herself when the "
                                "rules of the branch let her and no check fails. Otherwise a person merges it. Nothing has to be started again after that.")
         if state == "closed":
-            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed, or the file was removed after it was merged, so Flo opened no other. Reopen and merge it, or add the file, then start Flo again.")
+            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed, or the file was removed after it was merged, so Flo opens no other. A person reopens and merges it, or adds the file.")
         try:
             done = _merge_sdlc_pull(info, repo, branch, url, text) if by_admin else {"waits": "person", "why": "the portal does not know that an admin of the repo connected this product after being told about this file"}
         except GitHubError as err:

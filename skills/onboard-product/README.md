@@ -112,7 +112,7 @@ She merges it only when all of this is true:
 
  She changes no protection and goes around none. Otherwise the answer is
 `pull-request` with its `url`, `waits` (`checks`: she looks again; `person`: a person merges it) and the `reason`. The portal sends the same wake again later, and once the file is on
-the default branch the answer is `ready`. A pull request a person closed is not opened again (`closed`).
+the default branch the answer is `ready`. A pull request a person closed is not opened again (`closed`): a person reopens and merges it, and the portal has Flo look in the same way.
 
 **A test workflow for a repo that has none.** Flo merges nothing without a check. When an approved map waits in a repo without a workflow, she calls
 `add_test_workflow` `{repo, registered}`. It opens one pull request with the starter workflow, on `fleet/test-workflow`. Rev reviews it and the merge gate decides, as for
