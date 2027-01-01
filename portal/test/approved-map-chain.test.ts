@@ -1,8 +1,9 @@
 // From a person's go on an approved map to Cody's first story (docs/flow-handoff.md, "From the go to the first story"), with
 // the real portal and the real tools of the skills. The agents are scripts that do what a tool's answer or a message says, so
 // what is proven here is that those answers are enough; a real model and a real factory are not part of it.
-import { test, type TestContext } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from './helpers/in-parts.ts';
 import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 
 async function world(t: TestContext): Promise<ChainWorld> {

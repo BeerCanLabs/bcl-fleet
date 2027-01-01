@@ -1,7 +1,8 @@
 // What an approved map costs when nothing on it comes further (docs/flow-handoff.md, "Lost wakes"): fourteen days pass on a clock that is moved, and
 // every run that would be paid for is counted. The portal and the tools are the real ones, as in approved-map-chain.test.ts.
-import { test, type TestContext } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from './helpers/in-parts.ts';
 import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 import { LostWork, type MapFacts } from '../src/fleet/lost-work.ts';
 

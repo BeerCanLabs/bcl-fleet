@@ -29,10 +29,13 @@ const NEEDS_NETWORK = {
 
 // Longest first, so a long file does not start last and keep one CPU busy alone. Order only; every file still runs.
 const SLOW = [
-  'fleet-skill-packages.test.ts', 'approved-map-stories.test.ts', 'approved-map-chain.test.ts', 'skill-access.test.ts', 'scan.test.ts', 'python-parity.test.ts',
+  'python-parity.test.ts', 'fleet-skill-packages.test.ts', 'approved-map-stories.test.ts', 'approved-map-chain.test.ts', 'paid-runs.test.ts', 'skill-access.test.ts', 'scan.test.ts',
   'grooming-portal-sees-cli-approvals-live.test.ts', 'tessa.test.ts', 'containment.test.ts', 'install.test.ts', 'saved-signin.test.ts',
   'thanos.test.ts', 'environment.test.ts', 'installer-saved-signin.test.ts', 'review124.test.ts', 'server.test.ts',
 ];
+
+// Files too long for one job: each runs as this many jobs, which share its tests (portal/test/helpers/in-parts.ts).
+const PARTS = { 'portal/test/approved-map-stories.test.ts': 4, 'portal/test/approved-map-chain.test.ts': 2, 'portal/test/paid-runs.test.ts': 2 };
 
 function walk(dir, match, out = []) {
   if (!existsSync(dir)) return out;
@@ -67,7 +70,13 @@ function allJobs() {
   for (const { suite, cwd, dirs } of NODE_SUITES) {
     for (const file of dirs.flatMap((d) => walk(join(root, d), NODE_TEST))) {
       claimed.add(file);
-      jobs.push({ suite, kind: 'node', name: relative(root, file), cwd: join(root, cwd), cmd: process.execPath, args: ['--test', '--test-reporter=tap', file] });
+      const name = relative(root, file), parts = PARTS[name] ?? 1;
+      for (let n = 1; n <= parts; n++) {
+        jobs.push({
+          suite, kind: 'node', name: parts > 1 ? `${name} (part ${n} of ${parts})` : name, cwd: join(root, cwd), cmd: process.execPath,
+          args: ['--test', '--test-reporter=tap', file], env: parts > 1 ? { TEST_PART: `${n}/${parts}` } : {},
+        });
+      }
     }
   }
   for (const skill of skills) {
@@ -161,7 +170,7 @@ function offline(env) {
 export function runJob(job) {
   return new Promise((done) => {
     const started = Date.now();
-    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' };
+    const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', ...job.env };
     delete env.NODE_TEST_CONTEXT;
     const reached = job.kind === 'typecheck' || NEEDS_NETWORK[job.name] ? () => [] : offline(env);
     // Its own process group, so a job that runs out of time takes its browsers and servers with it.
@@ -257,7 +266,7 @@ async function main(argv) {
   const delegated = rerunUnprivileged(argv);
   if (delegated !== undefined) return delegated;
 
-  const rank = (j) => { const i = SLOW.indexOf(basename(j.name)); return i < 0 ? SLOW.length : i; };
+  const rank = (j) => { const i = SLOW.indexOf(basename(j.name).replace(/ \(part .*/, '')); return i < 0 ? SLOW.length : i; };
   const queue = [...jobs].sort((a, b) => rank(a) - rank(b));
   // Most slow tests wait on a timeout or a server, so one and a half jobs per CPU keeps the CPUs busy without overloading them.
   const limit = Math.max(1, Number(process.env.CI_JOBS) || Math.floor(availableParallelism() * 1.5));

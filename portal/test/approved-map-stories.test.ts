@@ -1,9 +1,10 @@
 // From Cody's first story to demos the team signed off (docs/flow-handoff.md, "From the first story to done"). As in approved-map-chain.test.ts, the portal
 // and the tools are the real ones, and the agents are scripts that do what a tool's answer or a message says.
-import { test, type TestContext } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { test } from './helpers/in-parts.ts';
 import { ChainWorld, MAP_ID, REPO } from './helpers/chain-world.ts';
 
 async function building(t: TestContext, opts: Parameters<typeof ChainWorld.start>[0] = {}): Promise<ChainWorld> {
