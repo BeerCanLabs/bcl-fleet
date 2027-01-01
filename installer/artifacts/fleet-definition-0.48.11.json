@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.48.11",
-  "bclFleetCommit": "fc682c9ea8b3a299e41165eb6593b5e75ab9e1cc",
+  "bclFleetCommit": "04650d8b520eb972191e76da23fb0245baaa4881",
   "roles": [
     {
       "role": "flow",
@@ -324,7 +324,7 @@
         },
         {
           "id": "plan-ops",
-          "version": "0.3.5",
+          "version": "0.3.6",
           "addon": "fleet"
         },
         {
