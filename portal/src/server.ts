@@ -39,7 +39,7 @@ import { parsePrd } from './grooming/prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
 import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
-import { againText, gaveUp, orAgain, OUT_OF_STEPS, waitsForStart, type Again } from './intake/again.ts';
+import { againText, orAgain, OUT_OF_STEPS, waitsForStart, type Again } from './intake/again.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord, type ArchieStartResult, type LaterTry } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
@@ -50,7 +50,7 @@ import { FlowTurns } from './stories/flow-turns.ts';
 import { factoryPrices, roleAgentsFrom } from './setup/factory-prices.ts';
 import { SERVICE_READER, type FlowRunAuthorization } from './setup/flow-run.ts';
 import { StartAttempts } from './setup/start-attempts.ts';
-import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, resultTexts, saidBy } from './intake/archie-result.ts';
+import { IntentMapResultError, intentMapFromResult, approvalIsFor, epicIdOf, epicNumberIn, ranOutOfSteps, saidBy } from './intake/archie-result.ts';
 import { archieSessionPage, draftPage, intakeForbiddenPage, productPage, productsPage, repoSetupPage } from './ui/intake.ts';
 import { renderMapHtml, type PageLinks } from '../../packages/map-design-system/src/render.ts';
 import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalStore } from './approval/store.ts';
@@ -1024,7 +1024,7 @@ async function refreshArchieRevisionOnce(opts: {
     try {
       const stored = opts.revisions.stored(record.productId, record.mapId);
       const said = talk ? talkAnswer(read.result) : null;
-      if (talk && !said) throw new IntentMapResultError(resultTexts(read.result).some(gaveUp) ? OUT_OF_STEPS : 'it holds no answer the portal can read');
+      if (talk && !said) throw new IntentMapResultError(ranOutOfSteps(read.result) ? OUT_OF_STEPS : 'it holds no answer the portal can read');
       // A question is answered in words; only a changed map is a new revision.
       if (said && !said.map) return opts.store.put({ ...record, state: 'succeeded', answer: said.answer, progress: `Archie answered (run ${id}).` });
       const map = intentMapFromResult(said ? said.map : read.result);

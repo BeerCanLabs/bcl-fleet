@@ -97,12 +97,12 @@ def request(method, path, body=None, org=None):
         have = hub["pulls"].setdefault(full, [])
         if method == "GET":
             return 200, [p for p in have if path.endswith(skill.urllib.parse.quote(p["head"], safe=""))]
-        have.append({"state": "open", "head": body["head"], "html_url": f"https://github.com/{full}/pull/{9 + len(have)}"})
+        have.append({"state": "open", "user": {"type": "Bot", "login": "acme-flow[bot]"}, "head": body["head"], "html_url": f"https://github.com/{full}/pull/{9 + len(have)}"})
         return 201, have[-1]
+    if rest == "commits/" + "d" * 40:
+        return 200, {"parents": [{"sha": "c" * 40}], "files": [{"filename": "sdlc.yaml", "status": "added", "patch": _patch(hub["offeredSdlc"])}]}
     if rest.startswith("pulls/"):
         pull = hub["pulls"][full][int(parts[5]) - 9]
-        if rest.endswith("/files"):
-            return 200, [{"filename": "sdlc.yaml", "status": "added", "patch": _patch(hub["offeredSdlc"])}]
         if rest.endswith("/merge"):
             hub["sdlc"][full] = hub["offeredSdlc"]
             pull["state"] = "closed"
@@ -638,7 +638,7 @@ test('a repo whose rules ask for a person: once that person merged, the portal n
   } finally { w.close(); }
 });
 
-for (const [name, hook, close] of [['where the portal cannot wake Flo, a person makes her look', false, false], ['a pull request that a person closed ends the looks, with what to do', true, true]] as const) {
+for (const [name, hook, close] of [['where the portal cannot wake Flo, a person makes her look', false, false], ['a pull request that a person closed: what to do, and she looks once a day whether that was done', true, true]] as const) {
   test(name, async () => {
     const w = await world(ANY, undefined, { hook });
     try {
@@ -659,9 +659,22 @@ for (const [name, hook, close] of [['where the portal cannot wake Flo, a person 
       if (close) {
         assert.deepEqual([w.hooked.length, seen.product.boardPull.closed, seen.lookNow], [1, true, seen.product.boardPull.url]);
         assert.match(seen.startAgain, /was closed.*A person reopens and merges it.*goes on by herself when it is merged/);
+        w.later(23 * 60 * 60_000);
+        await w.round();
+        assert.equal(w.hooked.length, 1, 'not every hour');
         w.later(60 * 60_000);
         await w.round();
         assert.equal(w.hooked.length, 2, 'she looks whether it was reopened and merged');
+        assert.match(w.wakes.at(-1)!.message, /was closed by a person\. Please look again/);
+        // It was merged after all, and somebody removed the file: nothing can be reopened.
+        (w.hub.pulls['acme/old-shop'] as any[]).forEach((p) => { p.merged_at = '2027-01-01T00:00:00Z'; });
+        w.later(24 * 60 * 60_000);
+        await w.round();
+        await w.round();
+        seen = await w.look('old-shop');
+        assert.equal(seen.product.boardPull.removed, true);
+        assert.match(seen.startAgain, /was removed later, so Flo adds it no second time\. A person adds sdlc\.yaml with backlog:.*goes on by herself when the file is there/);
+        assert.doesNotMatch(seen.startAgain, /reopen/);
       } else {
         assert.equal(w.hooked.length, 0);
         assert.match(seen.startAgain, /the portal cannot wake Flo by itself/);
@@ -701,6 +714,8 @@ test('the looks: 5, 15, 30 and 60 minutes, then hourly for a day, then daily for
   assert.deepEqual([minutes.slice(0, 6), minutes[27], minutes[28], minutes.at(-1)], [[5, 15, 30, 60, 120, 180], 25 * 60, 49 * 60, (25 + 7 * 24) * 60]);
   assert.deepEqual([dueLook(pull, 4 * 60_000), dueLook(pull, 5 * 60_000), dueLook(pull, 40 * 60_000), dueLook({ ...pull, looks: 3 }, 40 * 60_000)], [undefined, 1, 3, undefined]);
   assert.deepEqual([nextLook({ ...pull, looks: 3 }), nextLook({ ...pull, looks: LOOKS.length }), dueLook({ ...pull, looks: LOOKS.length }, 1e12)], [60 * 60_000, undefined, undefined]);
+  const closed = { ...pull, closed: true as const }, day = 24 * 60 * 60_000;
+  assert.deepEqual([nextLook(closed), dueLook(closed, day - 1), dueLook(closed, 2.5 * day), nextLook({ ...closed, looks: 6 }), nextLook({ ...closed, looks: 7 })], [day, undefined, 2, 7 * day, undefined], 'one that a person closed: once a day for a week');
 });
 
 cases('a repo added to a brand-new product gets the one-time code like one of an existing product', ANY, async (w) => {

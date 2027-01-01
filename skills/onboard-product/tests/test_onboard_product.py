@@ -236,14 +236,12 @@ class FakeGitHub:
             if self.refuse_pull:
                 return self.refuse_pull, {"message": "Resource not accessible by integration"}
             have = self.pulls.setdefault(m.group(1), [])
-            have.append({**body, "state": "open", "html_url": f"https://github.com/{m.group(1)}/pull/{len(have) + 1}"})
+            have.append({**body, "state": "open", "user": {"type": "Bot", "login": "acme-flow[bot]"}, "html_url": f"https://github.com/{m.group(1)}/pull/{len(have) + 1}"})
             return 201, have[-1]
-        m = re.match(r"^/repos/([^/]+/[^/]+)/pulls/(\d+)(/files|/merge)?$", path)
+        m = re.match(r"^/repos/([^/]+/[^/]+)/pulls/(\d+)(/merge)?$", path)
         if m:
             repo, pull = m.group(1), self.pulls[m.group(1)][int(m.group(2)) - 1]
             sha = "e" * 40
-            if m.group(3) == "/files":
-                return 200, self.pull.get("files", [{"filename": "sdlc.yaml", "status": "added", "patch": added(self.files[(repo, pull["head"])][0])}])
             if m.group(3) == "/merge":
                 if self.refuse_merge:
                     return self.refuse_merge.pop(0), {"message": "Not allowed"}
@@ -256,6 +254,11 @@ class FakeGitHub:
         m = re.match(r"^/repos/([^/]+/[^/]+)/commits/([^/]+)/(check-runs|status)$", path)
         if method == "GET" and m:
             return 200, {"total_count": len(self.checks), "check_runs": self.checks} if m.group(3) == "check-runs" else {"statuses": self.statuses}
+        m = re.match(r"^/repos/([^/]+/[^/]+)/commits/(e{40})$", path)
+        if method == "GET" and m:
+            repo = m.group(1)
+            return 200, {"sha": m.group(2), "parents": self.pull.get("parents", [{"sha": "a" * 40}]),
+                         "files": self.pull.get("files", [{"filename": "sdlc.yaml", "status": "added", "patch": added(self.files[(repo, self.pulls[repo][-1]["head"])][0])}])}
         m = re.match(r"^/repos/([^/]+/[^/]+)/commits$", path)
         if method == "GET" and m:
             sha = self.commits.get((m.group(1), (query.get("path") or [""])[0]))
@@ -875,6 +878,9 @@ class OnboardProductSkillTest(unittest.TestCase):
             ({"user": {"type": "User", "login": "acme-flow"}}, [], [], "person", "not as Flo opened it"),
             ({"user": {"type": "Bot", "login": "else[bot]"}}, [], [], "person", "not as Flo opened it"),
             ({"commits": 2}, [], [], "person", "not as Flo opened it"),
+            # A merge commit can show one file and take back what is on the branch.
+            ({"parents": [{"sha": "a" * 40}, {"sha": "b" * 40}]}, [], [], "person", "not as Flo opened it"),
+            ({"files": [{"filename": "sdlc.yaml", "status": "added"}]}, [], [], "person", "GitHub does not show the lines of sdlc.yaml"),
             ({"head": {"ref": "fleet/sdlc-yaml", "sha": "e" * 40, "repo": {"full_name": "else/acme-widgets"}}}, [], [], "person", "not as Flo opened it"),
             ({}, [run("test", "failure"), run("lint", None)], [], "person", "this failed: test"),
             ({}, [], [{"context": "ci/old", "state": "error"}], "person", "this failed: ci/old"),
@@ -938,19 +944,22 @@ class OnboardProductSkillTest(unittest.TestCase):
             (ours + "review:\n  reviewer_login: somebody\n", "review, review.reviewer_login."),
             (ours.replace("    board: acme", "    board: else"), "product.backlog.board."),
             (ours.replace("# test_command", "# Test_command"), "how it is written."),
+            (ours + '"review":\n  "reviewer_login": somebody\n', "lines she cannot name."),
+            (ours.replace("required_checks: []", "required_checks: [x]") + "{a: b}\n", "required_checks, and lines she cannot name."),
+            (ours.replace("Acme: Widgets", "Old name"), "product.name."),
         ):
             with self.subTest(said=said):
                 self.gh.files[(repo, head)] = (text, "b")
                 out = self.board_setup()["boardSetup"]
                 self.assertEqual((out["state"], out["waits"]), ("pull-request", "person"))
-                self.assertIn(f"she merges only that. This differs: {said[:-1]}. Read it first.", out["reason"])
+                self.assertIn(f"she merges only that. This differs: {said[:-1]}. Somebody changed the file, or the product's name, people or tests changed since she opened it. Read it first.", out["reason"])
         # A short file of somebody else: what it sets is named before what it leaves out.
         self.gh.files[(repo, head)] = ("required_checks: []\nreview:\n  reviewer_login: mallory\n", "b")
         self.assertRegex(self.board_setup()["boardSetup"]["reason"], r"This differs: [^.]*review\.reviewer_login.* and more\.")
         # A link to a file with the same text: what it points to can be changed later.
         self.gh.files[(repo, head)] = (ours, "b")
         self.gh.pull = {"files": [{"filename": "sdlc.yaml", "status": "added", "patch": "@@ -0,0 +1 @@\n+docs/other.yaml\n\\ No newline at end of file"}]}
-        self.assertIn("how it is written", self.board_setup()["boardSetup"]["reason"])
+        self.assertIn("is not a plain file", self.board_setup()["boardSetup"]["reason"])
         self.gh.pull = {"files": None}
         del self.gh.pull["files"]
         self.assertEqual(self.merges(), [])
@@ -964,8 +973,37 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.files[(repo, head)] = (onboard_product._sdlc_text(repo, "main", "acme/projects/1", product, ""), "b")
         out = self.board_setup()["boardSetup"]
         self.assertEqual((out["state"], out["waits"]), ("pull-request", "person"))
-        self.assertIn("This differs: backlog.project, product.backlog.board. Read it first", out["reason"])
+        self.assertIn("This differs: backlog.project, product.backlog.board. Somebody changed", out["reason"])
         self.assertEqual(self.merges(), [])
+
+    def test_the_board_of_the_branch_counts_only_with_flos_own_open_pull_request(self):
+        """Any board that is linked to the repo could be named there by whoever may write to it."""
+        repo, head = "acme/acme-widgets", onboard_product.SDLC_BRANCH
+        self.gh.add_repo(repo)
+        self.gh.pull = {"mergeable_state": "blocked"}
+        self.board_setup()
+        self.gh.add_project("acme", "Another team's")["linked"].add("R_acme-widgets")
+        ours = self.gh.files[(repo, head)][0]
+        self.gh.files[(repo, head)] = (ours.replace("acme/projects/1", "acme/projects/2"), "b")
+        self.gh.pulls[repo][0]["user"] = {"type": "User", "login": "mallory"}
+        self.assertIn("This differs: backlog.project", self.board_setup()["boardSetup"]["reason"])
+
+    def test_a_pull_request_that_is_over_makes_no_board_and_says_what_a_person_can_still_do(self):
+        repo = "acme/acme-widgets"
+        self.gh.add_repo(repo)
+        self.gh.pull = {"mergeable_state": "blocked"}
+        self.board_setup()
+        next(iter(self.gh.projects.values()))["title"] = "Renamed by the team"
+        pull = self.gh.pulls[repo][0]
+        pull["state"] = "closed"
+        out = self.board_setup()["boardSetup"]
+        self.assertEqual((out["state"], out.get("merged"), len(self.gh.projects)), ("closed", None, 1))
+        self.assertIn("A person reopens and merges it, or adds sdlc.yaml with backlog:", out["reason"])
+        pull["merged_at"] = "2027-01-01T00:00:00Z"
+        out = self.board_setup()["boardSetup"]
+        self.assertEqual((out["state"], out["merged"], len(self.gh.projects)), ("closed", True, 1))
+        self.assertNotIn("reopen", out["reason"])
+        self.assertIn("A person adds sdlc.yaml with backlog:", out["reason"])
 
     def test_the_file_takes_nothing_from_outside_but_the_products_id_name_and_people(self):
         self.gh.add_repo("acme/acme-widgets", default_branch="1.0")

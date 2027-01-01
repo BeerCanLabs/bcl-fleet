@@ -403,9 +403,11 @@ test('the board of an existing product: asked for while none is known, recorded 
   const next = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
   assert.deepEqual(next.pull, { url, waits: 'person', why: 'The branch asks for an approval.', since: '2027-01-01T00:00:00.000Z', looks: 2 });
   const over = await after({ repo: SHOP, state: 'closed', url, reason: 'It was closed.' });
-  assert.deepEqual([over.state, over.pull], ['succeeded', { ...next.pull, why: 'It was closed.', closed: true }]);
+  // She looks at a closed one less often, so those looks are counted from when it was seen closed.
+  assert.deepEqual([over.state, { ...over.pull!, since: '' }], ['succeeded', { ...next.pull, why: 'It was closed.', closed: true, looks: 0, since: '' }]);
+  assert.notEqual(over.pull!.since, next.pull!.since);
   const open = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
-  assert.deepEqual(open.pull, next.pull, 'reopened');
+  assert.deepEqual({ ...open.pull!, since: '' }, { ...next.pull!, looks: 0, since: '' }, 'reopened: looked at from the start');
   const lost = await after({ repo: SHOP, state: 'failed', reason: 'GitHub said no.' });
   assert.deepEqual([lost.state, lost.pull], ['failed', undefined]);
 });

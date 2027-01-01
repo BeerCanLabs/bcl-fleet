@@ -336,6 +336,7 @@ export function productSteps(f: ProductFacts): Step[] {
     const now = { call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } } };
     if (pull.waits === 'checks' && look.at !== undefined && !pull.trouble) return { ...step, title: `Flo waits for the checks of ${pull.url}`, ...working(text, Math.min(300, Math.max(AGENT_WAIT, Math.ceil((look.at - (look.now ?? 0)) / 1000)))) };
     if (pull.waits === 'checks') return { ...step, ...now, title: 'Look now whether Flo can merge her pull request', who: 'product team', ai: 'may', link: pull.url, state: 'open', click: text };
+    if (pull.removed) return { ...step, ...now, title: `Add sdlc.yaml to ${p.repos[0]} again`, link: pull.url, state: 'open', click: text };
     if (pull.closed) return { ...step, ...now, title: `Reopen and merge Flo's pull request in ${p.repos[0]}`, link: pull.url, state: 'open', click: `Press "Reopen pull request" there, then "Merge pull request". ${text}` };
     return { ...step, ...now, title: `Merge Flo's pull request in ${p.repos[0]}`, link: pull.url, state: 'open', click: `Press "Merge pull request" there, or give it the approval it asks for. ${text}` };
   };

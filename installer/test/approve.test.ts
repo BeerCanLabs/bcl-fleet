@@ -88,6 +88,18 @@ test('that list is approved with the person\'s words, each agent starts again on
   });
 });
 
+test('an agent the factory does not deploy again with what was approved is named, with the reason', async () => {
+  const apply = { 'acme-archie': { status: 'skipped', reason: 'policy_required' }, 'acme-tessa': { status: 'pending' }, 'acme-cody': { status: 'unchanged', reason: 'image_matches' }, 'acme-rev': { status: 'failed', reason: 'skill_missing' }, 'acme-thanos': {} };
+  await installed({ approvals: { apply } }, async (_f, run) => {
+    const list = await listed(run);
+    const r = await run('approve', '--list', list.id, '--told-by-person', TOLD);
+    assert.equal(r.code, 0, 'all of it is approved');
+    for (const said of [/acme-archie: .*approved, but the factory did not deploy acme-archie again with it: policy_required\. Deploy acme-archie on the factory/, /acme-tessa: .*a deployment of acme-tessa runs already, and the factory deploys it again/,
+      /acme-cody: .*was not deployed again, because the factory says it runs with this already: image_matches/, /acme-rev: .*was not started again with it: skill_missing/, /acme-thanos: .*did not say that it deploys acme-thanos again/]) assert.match(r.out, said);
+    assert.doesNotMatch(r.out, /acme-flow: [^\n]*(deploy|started)/, 'started as asked');
+  });
+});
+
 test('anything that changed since the list was read is not approved: the new list is shown', async () => {
   await installed({}, async (f, run) => {
     const changes: Array<[string, () => void]> = [

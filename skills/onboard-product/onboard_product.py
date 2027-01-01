@@ -700,14 +700,20 @@ def _job_file(repo: str, branch: str, name: str) -> tuple[str | None, str] | Non
     return text, str(body.get("sha") or "")
 
 
-def _one_pull(repo: str, branch: str, head: str, put, title: str, body: str) -> tuple[str, str]:
-    """(open or closed, address) of the one pull request from this branch of Flo's. It is made when there never was one."""
+def _last_pull(repo: str, branch: str, head: str) -> dict | None:
+    """The newest pull request from this branch of Flo's, open or closed."""
     owner = repo.split("/")[0]
     status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(owner + ':' + head, safe='')}")
     if status != 200 or not isinstance(pulls, list):
         raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
-    if pulls:
-        return "open" if pulls[0].get("state") == "open" else "closed", str(pulls[0].get("html_url") or "")
+    return pulls[0] if pulls and isinstance(pulls[0], dict) else None
+
+
+def _one_pull(repo: str, branch: str, head: str, put, title: str, body: str) -> tuple[str, str]:
+    """(open or closed, address) of the one pull request from this branch of Flo's. It is made when there never was one."""
+    had = _last_pull(repo, branch, head)
+    if had:
+        return "open" if had.get("state") == "open" else "closed", str(had.get("html_url") or "")
     if _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(head, safe='')}")[0] == 404:
         got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
         sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
@@ -1171,9 +1177,10 @@ def _sdlc_text(repo: str, branch: str, board: str, product: dict, command: str) 
     ))
 
 
-def _settings_of(text: str) -> dict:
-    """Each setting of an sdlc.yaml by its full name, such as review.reviewer_login, with all that is written below it. Only to say what differs."""
-    found, above = {}, []
+def _settings_of(text: str) -> tuple[dict, list[str]]:
+    """Each setting of an sdlc.yaml by its full name, such as review.reviewer_login, with all that is written below it, and the lines that set
+    something in a way this cannot name, such as a quoted key. Only to say what differs."""
+    found, above, unnamed = {}, [], []
     for line in text.splitlines():
         key = re.match(r"^([ ]*)([A-Za-z0-9_.-]{1,40})[ \t]*:(.*)$", line)
         if key:
@@ -1181,20 +1188,26 @@ def _settings_of(text: str) -> dict:
             above = [(d, n) for d, n in above if d < depth] + [(depth, key.group(2))]
             name = ".".join(n for _, n in above)
             found[name] = found.get(name, "") + key.group(3).strip()
-        elif line.strip() and not line.lstrip().startswith("#") and above:
-            found[".".join(n for _, n in above)] += "\n" + line.strip()
-    return found
+        elif line.strip() and not line.lstrip().startswith("#"):
+            if not above or (":" in line and not line.lstrip().startswith("- ")):
+                unnamed.append(line.strip())
+            else:
+                found[".".join(n for _, n in above)] += "\n" + line.strip()
+    return found, unnamed
 
 
 def _what_differs(have: str, want: str) -> str:
-    a, b = _settings_of(have), _settings_of(want)
+    (a, unnamed), (b, _) = _settings_of(have), _settings_of(want)
     # What the file sets and she would not comes first: a person reads this before they merge, and only six are named.
     names = [n for n in a if a[n] != b.get(n)] + [n for n in b if n not in a]
-    return ", ".join(names[:6]) + (" and more" if len(names) > 6 else "") if names else "how it is written"
+    said = ", ".join(names[:6]) + (" and more" if len(names) > 6 else "")
+    if unnamed:  # the file Flo writes has none
+        return f"{said}, and lines she cannot name" if said else "lines she cannot name"
+    return said or "how it is written"
 
 
 def _adds(patch: object) -> str:
-    """The text of a new file as the pull request shows it. For a link that is the place it points to, and not what can be read there."""
+    """The text of a new file as the commit shows it. For a link that is the place it points to, and not what can be read there."""
     head, _, lines = str(patch or "").partition("\n")
     if not head.startswith("@@ -0,0 +1"):
         return ""
@@ -1298,16 +1311,26 @@ def _merge_sdlc_pull(info: dict, repo: str, branch: str, url: str, text: str) ->
     sha = str(head.get("sha") or "")
     if pull.get("merged") is True:
         return {"merged": str(pull.get("merge_commit_sha") or "")}
-    status, files = _request("GET", f"/repos/{repo}/pulls/{number}/files?per_page=100")
-    only = isinstance(files, list) and [(f.get("filename"), f.get("status")) for f in files] == [(SDLC_PATH, "added")]
+    # What the commit itself does, and not the pull request: that one may hold another commit by the time it is read. With one parent both are the same.
+    status, commit = _request("GET", f"/repos/{repo}/commits/{sha}") if sha else (0, None)
+    if sha and status != 200:
+        raise GitHubError("github_failed", status, f"GitHub did not show the commit of {url} (status {status})")
+    commit = commit if isinstance(commit, dict) else {}
+    files = commit.get("files") or []
+    only = len(commit.get("parents") or []) == 1 and [(f.get("filename"), f.get("status")) for f in files] == [(SDLC_PATH, "added")]
     if (status != 200 or not only or pull.get("state") != "open" or pull.get("commits") != 1 or not _opened_by_flo(pull, repo.split("/")[0]) or head.get("ref") != SDLC_BRANCH
             or str((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower() or base.get("ref") != branch or not sha):
         return person("it is not as Flo opened it, and she merges only that")
     got, have = _sdlc_on(repo, sha)
     if got != 200:
         raise GitHubError("github_failed", got, f"GitHub did not show {SDLC_PATH} of {url} (status {got})")
-    if have != text or _adds(files[0].get("patch")) != text:
-        return person(f"its {SDLC_PATH} is not the one Flo writes, and she merges only that. This differs: {_what_differs(have, text)}. Read it first")
+    if have != text:
+        return person(f"its {SDLC_PATH} is not the one Flo writes now, and she merges only that. This differs: {_what_differs(have, text)}. "
+                      "Somebody changed the file, or the product's name, people or tests changed since she opened it. Read it first")
+    if not files[0].get("patch"):
+        return person(f"GitHub does not show the lines of {SDLC_PATH} in it, for example because of a rule in .gitattributes, and she merges only what she can compare")
+    if _adds(files[0].get("patch")) != text:
+        return person(f"its {SDLC_PATH} is not a plain file with the text Flo writes, and she merges only that. Read it first")
     failed, running, seen = _checks_on(repo, sha)
     if failed:
         return person(f"this failed: {', '.join(failed[:5])}")
@@ -1401,7 +1424,14 @@ def _existing_board(arguments: dict, context: dict) -> str:
             return answer("failed", reason=f"GitHub did not show {SDLC_PATH} of {repo} (status {got}).")
         if not title:
             return answer("failed", reason=f"{repo} has no {SDLC_PATH}, and the fleet's backlog tool is not GitHub Projects, so Flo made no board. Add {SDLC_PATH} with backlog: and project: <organization>/projects/<number> below it.")
-        board, address = _offered_board(repo)
+        offered = _last_pull(repo, branch, SDLC_BRANCH)
+        if offered and offered.get("state") != "open":
+            url, by_hand = str(offered.get("html_url") or ""), f"{SDLC_PATH} with backlog: and project: <organization>/projects/<number> below it"
+            if offered.get("merged_at"):
+                return answer("closed", url=url, merged=True, reason=f"The pull request {url} was merged, and {SDLC_PATH} was removed later, so Flo adds it no second time. A person adds {by_hand}; the pull request has the text.")
+            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed, so Flo opens no other. A person reopens and merges it, or adds {by_hand}.")
+        # Anybody who may write to the repo can make a branch of that name. Only what Flo offered herself keeps its board.
+        board, address = _offered_board(repo) if offered and _opened_by_flo(offered, repo.split("/")[0]) else ("", "")
         if not board:
             made = json.loads(_linked_board(repo.split("/")[0], repo, title, columns, template, keep_used=True))
             if not made["ok"]:
@@ -1413,7 +1443,7 @@ def _existing_board(arguments: dict, context: dict) -> str:
                                "It holds no secret and runs nothing. Connecting the product in the Product Portal is the yes for this one file, so Flo merges this herself when the "
                                "rules of the branch let her and no check fails. Otherwise a person merges it. Nothing has to be started again after that.")
         if state == "closed":
-            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed, or the file was removed after it was merged, so Flo opens no other. A person reopens and merges it, or adds the file.")
+            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed just now, so Flo opens no other. A person reopens and merges it, or adds the file.")
         try:
             done = _merge_sdlc_pull(info, repo, branch, url, text) if by_admin else {"waits": "person", "why": "the portal does not know that an admin of the repo connected this product after being told about this file"}
         except GitHubError as err:

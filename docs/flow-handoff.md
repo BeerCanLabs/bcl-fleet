@@ -32,6 +32,7 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - `GET /api/v1/runs/:id` reads a run (`runs.read`). Run states are `QUEUED`, `STARTING`, `WORKING`,
   `BLOCKED_BUDGET_EXCEEDED`, `BLOCKED_FOR_HUMAN`, `BLOCKED_UNHEALTHY`, and the end states `DONE`, `FAILED`,
   `TIMED_OUT`, `CANCELLED` and `PRE_FLIGHT_MISSING_SECRET`. A finished run carries `result` or `error`.
+  `DONE` with `stopped: "step_limit"` and no reply means the agent used all its steps: the portal takes it as not finished, says so, and it can be started again.
 - The fleet installer already wakes agents this way (`installer/src/verify.ts`).
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".

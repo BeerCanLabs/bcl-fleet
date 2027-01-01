@@ -23,7 +23,7 @@ import { buildSdlcYaml } from './sdlc-yaml.ts';
 import { TeamStart, type TeamSource } from './product-teams.ts';
 import { adoptedSkills, maybeOldSkills, skillsTooOld, skillsUnread } from './skill-versions.ts';
 import { fitChat, wakeFits, wakeInput } from './wake-message.ts';
-import { openedJsonBlocks, resultTexts } from '../intake/archie-result.ts';
+import { openedJsonBlocks, ranOutOfSteps, resultTexts } from '../intake/archie-result.ts';
 
 /** Reads the approved map revision the owner approved, to hand to Flo. */
 export type MapDataReader = (productId: string, mapId: string, revision: number) => unknown;
@@ -235,7 +235,7 @@ function boardReport(v: unknown): BoardSetupReport | undefined {
     board: text('board', BOARD_RE), boardUrl: text('boardUrl', /^https:\/\/[^\s]{1,300}$/), commit: text('commit', COMMIT_RE),
     url: text('url', /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/), waits: text('waits', /^(checks|person)$/), reason: text('reason', /\S/)?.replace(/\s+/g, ' ').trim().slice(0, 500),
   };
-  return { repo, state, ...Object.fromEntries(Object.entries(parts).filter(([, x]) => x)) };
+  return { repo, state, ...Object.fromEntries(Object.entries(parts).filter(([, x]) => x)), ...(state === 'closed' && b.merged === true ? { merged: true as const } : {}) };
 }
 
 /** What lets Flo's tool work on a repo of the product. She merges only where an admin of it connected the product and was told about the file before. */
@@ -248,7 +248,7 @@ export function boardLookInput(p: Product, by: string, defaults: NewProductDefau
     event: { type: 'product-saved', product: p.productId }, source: 'product-portal', savedBy: by,
     product: { ...productContext(p), techLead: p.techLead, pm: p.pm },
     boardSetup: { ...boardSetupInput(p, repo, defaults), ...registered(p, repo) },
-    message: `Your pull request ${p.boardPull?.url ?? ''} for the product ${p.name} was still open. Please look again with the onboard-product skill which board ${repo} uses.`,
+    message: `Your pull request ${p.boardPull?.url ?? ''} for the product ${p.name} ${p.boardPull?.removed ? 'was merged, and sdlc.yaml was removed later' : p.boardPull?.closed ? 'was closed by a person' : 'was still open'}. Please look again with the onboard-product skill which board ${repo} uses.`,
   };
 }
 
@@ -269,7 +269,8 @@ export function onboardingReport(result: unknown): OnboardingReport {
     // A tool's own answer copied in whole holds the same value one level down.
     const of = (k: string, field: string) => { const v = rec(src[k])[field]; return typeof v === 'string' && v.trim() ? v.trim() : undefined; };
     const r: OnboardingReport = { repo: str('repo') ?? of('repo', 'fullName'), board: str('board') ?? of('board', 'board'), boardUrl: str('boardUrl') ?? of('board', 'url'), sdlcCommit: str('sdlcCommit') };
-    const stopped = str('stopped');
+    // That word is the factory's, about a run without an answer (ranOutOfSteps), and no reason of hers.
+    const stopped = str('stopped') === 'step_limit' ? undefined : str('stopped');
     const branches = Array.isArray(src.branches) ? src.branches.slice(0, 50).map(rec).filter((b) => typeof b.repo === 'string' && REPO_RE.test(b.repo))
       .map((b) => ({ repo: b.repo as string, protected: typeof b.protected === 'boolean' ? b.protected : null })) : [];
     const jobs = jobsReport(src.jobs);
@@ -341,6 +342,9 @@ const END_FAILED = new Set(['FAILED', 'TIMED_OUT', 'CANCELLED', 'PRE_FLIGHT_MISS
 const reportOf = (result: unknown): OnboardingReport =>
   Object.fromEntries(Object.entries(onboardingReport(result)).filter(([, v]) => !findSecrets(v).length));
 
+/** Why a run of hers brought nothing when she had used all the steps the factory gives her. */
+export const FLO_OUT_OF_STEPS = 'Flo ran out of steps before she finished.';
+
 /** Map a factory run record onto the portal's Flo run record. */
 export function applyRunState(current: FlowRunRecord, run: Record<string, unknown>, flow: string, now = Date.now()): FlowRunRecord {
   const state = String(run.state ?? '');
@@ -357,6 +361,10 @@ export function applyRunState(current: FlowRunRecord, run: Record<string, unknow
     const text = resultTexts(result).join('\n') || (result && typeof result === 'object' ? JSON.stringify(result) : '');
     // An onboarding run's report is read from the whole result before it is cut: Flo's json block comes last.
     const onboarding = current.purpose === 'onboarding' || current.onboarding?.branchCheck ? { onboarding: { ...current.onboarding, report: reportOf(result) } } : {};
+    if (ranOutOfSteps(result) && !Object.keys(onboarding.onboarding?.report ?? {}).length) {
+      delete base.skillsUnread;
+      return { ...base, state: 'failed', progress: `Flo's run ${id} in the factory ended before she was done.`, failure: FLO_OUT_OF_STEPS, ...onboarding };
+    }
     // Only an answer that was asked for and cannot be read may come from older skills.
     if (Object.keys(onboarding.onboarding?.report ?? { none: 1 }).length) delete base.skillsUnread;
     return { ...base, state: 'succeeded', progress: `Flo's run ${id} in the factory finished.`, ...(text ? { result: keptText(text, 2000, 'What Flo answered') } : {}), ...onboarding };
@@ -588,9 +596,10 @@ export class FactoryFlowRunner implements FlowRunner {
     }
     if (run.state === 'failed') return run;
     if ((got?.state === 'pull-request' || got?.state === 'closed') && got.url) {
-      const before = product.boardPull?.url === got.url ? product.boardPull : undefined;
+      // One that was closed or opened again since is looked at from the start.
+      const before = product.boardPull?.url === got.url && Boolean(product.boardPull.closed) === (got.state === 'closed') ? product.boardPull : undefined;
       const why = got.reason ?? `Flo opened ${got.url}, which adds sdlc.yaml with the board.`;
-      await this.o.registry.recordBoardPull(product.productId, { url: got.url, waits: got.waits as 'checks' | undefined ?? 'person', why, since: before?.since ?? new Date(this.now()).toISOString(), looks: before?.looks ?? 0, ...(got.state === 'closed' ? { closed: true as const } : {}) });
+      await this.o.registry.recordBoardPull(product.productId, { url: got.url, waits: got.waits as 'checks' | undefined ?? 'person', why, since: before?.since ?? new Date(this.now()).toISOString(), looks: before?.looks ?? 0, ...(got.state === 'closed' ? { closed: true as const, ...(got.merged ? { removed: true as const } : {}) } : {}) });
       return { ...run, progress: `${run.progress} ${why}` };
     }
     // An answer that says nothing about it leaves the pull request as it was.

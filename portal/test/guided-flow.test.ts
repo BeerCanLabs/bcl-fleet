@@ -80,6 +80,22 @@ test('a run that ends without an answer says so plainly', async () => {
   assert.match(run.failure!, /give this run id to a factory admin/);
 });
 
+test('a run that used all its steps says so, also in the factory\'s older words, and still names a missing permission', async () => {
+  for (const result of [{ output: { stopped: 'step_limit' } }, { stopped: 'step_limit' }, { reply: 'I could not finish that within the steps I am allowed.' }]) {
+    const s = await setup(WITH);
+    await s.start();
+    const run = await s.later({ state: 'DONE', result });
+    assert.equal(run.state, 'failed');
+    assert.match(run.failure!, /^Flo ran out of steps before she finished, so the portal cannot tell whether she created example-org\/notes.*Start Flo again/);
+    const t = await setup(WITH);
+    await t.start();
+    t.fake.permissions = WITHOUT;
+    const no = await t.later({ state: 'DONE', result });
+    assert.match(no.failure!, /^Flo ran out of steps before she finished, and her GitHub App does not have Administration/);
+    assert.equal(no.onboarding?.permission?.kind, 'add');
+  }
+});
+
 test('a reply in words without an onboarding answer is shown', async () => {
   const s = await setup(WITH);
   await s.start();

@@ -104,8 +104,9 @@ export class FleetApprovals {
       }
       const refused = done.results.filter((x) => x.status !== 'approved');
       const why = refused.filter((x) => x.detail).slice(0, 3).map((x) => `${x.agent ? `${x.agent}: ` : ''}${x.what}: ${x.detail}`).join('. ');
-      return done.status === 'done' ? { status: 200, body: { message: 'Approved.', results: done.results } }
-        : { status: done.status === 'partly' ? 207 : whyStatus(why), body: { message: `${outcomeHeadline(done)} ${why}`, results: done.results } };
+      const notes = done.results.filter((x) => x.status === 'approved' && x.detail).map((x) => ` ${x.what} for ${x.agent}: ${x.detail}.`).join('');
+      return done.status === 'done' ? { status: 200, body: { message: `Approved.${notes}`, results: done.results } }
+        : { status: done.status === 'partly' ? 207 : whyStatus(why), body: { message: `${outcomeHeadline(done)} ${why}${notes && why ? '.' : ''}${notes}`, results: done.results } };
     } catch (e) {
       if (done) return { status: 503, body: { message: `${done.status === 'changed' ? 'Nothing was approved: the list has changed since it was read.' : outcomeHeadline(done)} The portal could not write that down: ${e instanceof Error ? e.message : String(e)}.`, results: done.results } };
       return { status: 503, body: { message: `The portal could not read what is to approve, so nothing was approved: ${e instanceof Error ? e.message : String(e)}.` } };

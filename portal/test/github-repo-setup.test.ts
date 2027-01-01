@@ -1406,6 +1406,10 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].call, s['add-agents'].ai], ['next', 'Merge Flo\'s pull request in acme/old-shop', pull.url, RETRY, 'person only']);
   assert.match(s['add-agents'].click, /^Press "Merge pull request" there.* the portal cannot wake Flo by itself, so she looks again only when somebody presses "Look now"/);
   // A person closed it: only a person can reopen it, so an AI is not sent round in circles.
+  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true, removed: true });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].ai], ['next', 'Add sdlc.yaml to acme/old-shop again', 'person only']);
+  assert.doesNotMatch(s['add-agents'].click, /Reopen/);
   await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true });
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].ai], ['next', 'Reopen and merge Flo\'s pull request in acme/old-shop', pull.url, 'person only']);

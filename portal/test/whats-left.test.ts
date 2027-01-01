@@ -185,11 +185,11 @@ test('without a sign-in, an answer and the sign-in page say how an AI starts, an
   assert.ok(page.text.includes('POST /api/ai/sign-in') && page.text.includes(guide));
 });
 
-test('a product whose name is too short: whoever asks puts it right, not the fleet admin', async (t) => {
+test('a product whose name is too short or too long: whoever asks puts it right, not the fleet admin', async (t) => {
   const w = await world(t);
-  for (const kind of ['new', 'existing']) for (const name of ['x', '', '!!']) {
+  for (const kind of ['new', 'existing']) for (const name of ['x', '', '!!', 'n'.repeat(201)]) {
     const r = await w.call(w.ana, 'POST', '/portal-api/products', { name, kind, techLead: ANA, repos: kind === 'new' ? [] : ['acme/shop'] });
-    assert.deepEqual([r.status, r.json.error, r.json.errors], [400, 'registration_invalid', ['The product\'s name needs at least two letters or digits.']], `${kind} "${name}"`);
+    assert.deepEqual([r.status, r.json.error, r.json.errors], [400, 'registration_invalid', [name.length > 200 ? 'The product\'s name can have at most 200 characters.' : 'The product\'s name needs at least two letters or digits.']], `${kind} "${name}"`);
   }
   // A name that is fine still says what the fleet misses.
   assert.equal((await w.call(w.ada, 'POST', '/portal-api/products', { name: 'Widget Shop', kind: 'new', techLead: ADA, repos: [] })).status, 409);

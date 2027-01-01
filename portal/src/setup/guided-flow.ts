@@ -7,7 +7,7 @@ import { isHidden, keptText } from '../secrets/kept.ts';
 import type { FlowRunRecord, Product } from '../registry/product.ts';
 import { flowAppOn, permissionHelp, type PermissionHelp } from './app-permissions.ts';
 import { FactoryClient } from './factory-client.ts';
-import { FactoryFlowRunner, onboardingInput, type FactoryFlowOptions } from './factory-flow.ts';
+import { FactoryFlowRunner, FLO_OUT_OF_STEPS, onboardingInput, type FactoryFlowOptions } from './factory-flow.ts';
 import { toOnboard } from './flow-run.ts';
 import type { FlowRunAuthorization, StartFlowRunInput } from './flow-run.ts';
 import { githubWebOrigin } from './github-urls.ts';
@@ -164,19 +164,20 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
     }
     if (Object.keys(got).length) return run;
     const help = helpOf(await this.setupPermission(auth, planned.org));
+    const ended = run.failure === FLO_OUT_OF_STEPS ? run.failure.replace(/\.$/, '') : `Flo's run ${run.runId} ended without an answer`;
     if (help?.kind === 'add') {
       return {
         ...run,
-        failure: `Flo's run ${run.runId} ended without an answer, and her GitHub App${appName(help)} does not have Administration (write), which she needs to create or set up ${planned.repo}. Add it on GitHub, accept the change on ${help.org}, then start Flo again.`,
+        failure: `${ended}, and her GitHub App${appName(help)} does not have Administration (write), which she needs to create or set up ${planned.repo}. Add it on GitHub, accept the change on ${help.org}, then start Flo again.`,
         onboarding: { ...o, report: { noAnswer: true, stopped: 'app_cannot_create_repos' }, permission: help },
       };
     }
-    const words = wordsOf(run.result);
+    const words = run.failure === FLO_OUT_OF_STEPS ? '' : wordsOf(run.result);
     return {
       ...run,
       failure: words
         ? `Flo's run ${run.runId} ended without an onboarding answer the portal can read, so nothing was recorded for ${p.name}. ${isHidden(words) ? words : `She said: "${words}"`} Put that right and start Flo again; each step is safe to repeat.`
-        : `Flo's run ${run.runId} ended without an answer, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
+        : `${ended}, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
       onboarding: { ...o, report: { noAnswer: true } },
     };
   }

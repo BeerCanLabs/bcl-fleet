@@ -563,11 +563,12 @@ failed, still runs or may still start, and only the commit she looked at. She ch
 - When the repo's rules ask for a person, or a check failed, `add-agents` has the link to the pull request and what to press.
 - While checks run, `add-agents` is `working`.
 - A portal cannot read a repo's files, so Flo looks again. With the run checks (docs/flow-handoff.md, "Lost wakes") the portal wakes her by her webhook after 5, 15, 30 and 60
-  minutes, then hourly for a day, then once a day for a week, and stops when it is merged or closed. The step says when she looks next. Only the run checks start a look, never a `GET`.
+  minutes, then hourly for a day, then once a day for a week, and stops when it is merged. The step says when she looks next. Only the run checks start a look, never a `GET`.
 - "Look now" makes her look at once. It is the same call that starts her again. Where the webhook is not set up, the step says so, and that is the only way.
 - The portal reads what she found with its service credential. Without one it reads it when somebody opens the product.
 
-When the pull request is closed without a merge, she opens no other, and `add-agents` says what to do.
+When a person closed the pull request, she opens no other. `add-agents` then says to reopen and merge it, or, when it was merged and `sdlc.yaml` was removed later, to add the
+file again. The portal wakes her once a day for a week to see whether that was done. "Look now" works too.
 
 The portal records the board, its address and the file's commit as for a new product. Until then telling her to go on a map is refused (409 `product_not_set_up`), because she would
 stop at the first story. A product whose map she was told to go on before, or whose stories are under way, is left as it is. This start creates no repo and protects none, so the

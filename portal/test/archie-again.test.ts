@@ -99,7 +99,7 @@ async function toMap(x: World): Promise<string> {
 test('a PRD Archie did not get done is given to him again by the checks, with what was wrong, and the step says so', async (t) => {
   const x = await world(t);
   assert.ok((await x.pat('POST', PRD, { prd: '# Late books\n\nMembers see their late books.' })).status < 300);
-  x.w.ends('DONE', { result: NO_STEPS });
+  x.w.ends('DONE', { result: { output: { stopped: 'step_limit' } } });
   await x.w.round();
   assert.equal(x.w.wakes().length, 2, 'nobody had a page open');
   const told = x.w.told();

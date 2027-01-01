@@ -151,10 +151,10 @@ export interface FlowOnboardingReport {
 export interface AgentJobsReport { repo: string; branch: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; url?: string }
 
 /** What Flo's tool found out or did about the board of an existing product. `ready`: sdlc.yaml on the default branch names it. */
-export interface BoardSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; board?: string; boardUrl?: string; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string }
+export interface BoardSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; board?: string; boardUrl?: string; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string; /** `closed`: it was merged, and the file was removed later. */ merged?: true }
 
 /** Flo's open pull request with sdlc.yaml, which names the product's board. `looks`: how many of the looks at it are behind her (setup/board-looks.ts). */
-export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** A person closed it, and she opens no other. */ closed?: true; /** Why she could not be woken for the last look. */ trouble?: string }
+export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** A person closed it, and she opens no other. */ closed?: true; /** With `closed`: it was merged, and sdlc.yaml was removed later, so it can't be opened again. */ removed?: true; /** Why she could not be woken for the last look. */ trouble?: string }
 
 export interface FlowOnboardingRecord {
   /** The existing product this run is to find or make the board of. */
@@ -348,7 +348,9 @@ export function slugify(name: string): string {
 
 /** Why a product can't have this name. Empty when it can. */
 export const productNameProblem = (name: unknown): string =>
-  (typeof name === 'string' && slugify(name).length >= 2 ? '' : 'The product\'s name needs at least two letters or digits.');
+  (typeof name !== 'string' || slugify(name).length < 2 ? 'The product\'s name needs at least two letters or digits.'
+    // Flo's tool writes it into sdlc.yaml and takes no longer one.
+    : [...name].length > 200 ? 'The product\'s name can have at most 200 characters.' : '');
 
 export function validateRegistration(input: Partial<RegistrationInput>, maxRepos = 1): string[] {
   const e: string[] = [];
