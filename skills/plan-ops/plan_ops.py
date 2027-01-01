@@ -105,12 +105,15 @@ def _next_version(was: str, number: int, make) -> str:
 
 def _no_second_epic(repo: str, said) -> None:
     """A text whose header has the number of an epic that is there is that epic's text. Saved under a key it would be a second one."""
-    head = re.match(r"---\n(.*?)\n---(\n|$)", said.replace("\r\n", "\n"), re.S) if isinstance(said, str) else None
-    for n in dict.fromkeys(re.findall(r"(?m)^(?:number:[ \t]*['\"]?|epic_map:.*/epic-)([1-9]\d{0,8})\b", head.group(1)) if head else []):
+    head = re.match(r"\s*---[ \t]*\n(.*?)\n---[ \t]*(\n|$)", said.replace("\r\n", "\n"), re.S) if isinstance(said, str) else None
+    # What stands behind a # of its own is a YAML comment.
+    lines = [re.sub(r"\s#.*", "", line) for line in head.group(1).split("\n")] if head else []
+    for n in dict.fromkeys(m.group(1) for line in lines if (m := re.match(r"""(?:number:[ \t]*['"]?#?|epic_map:.*/epic-)([1-9]\d{0,8})\b""", line))):
         there = rec(read(f"/repos/{repo}/issues/{n}", (404,)))
         if there and "pull_request" not in there and "epic" in labels_of(there):
             raise GateReadError("epic_known", f"this is the text of the epic {repo}#{n}, which is there already, so no second epic is made. To change one whose map was approved in the Product Portal give product_id, map and content, "
-                                "and no key, title or text. The tool writes its stories list from the real issues: their numbers are right, also where the map has others.")
+                                "and no key, title or text. The tool writes its stories list from the real issues: their numbers are right, also where the map has others. "
+                                "One that was saved under a key is changed with that same key and replaces_sha256. The header of a new epic has number: {{number}}.")
 
 
 def _save_epic(repo, key, title, said, replaces=None, product=None, map_id=None, content=None) -> dict:
