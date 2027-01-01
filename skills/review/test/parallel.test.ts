@@ -65,6 +65,18 @@ test('a juror that does not answer within juror_timeout_seconds is replaced at o
   assert.match(result.marker, /"id":"juror-2","pass":1,"status":"replaced"/);
 });
 
+test('with no free model, a juror that took all its time shares one at once', async () => {
+  const runtime = sandboxRuntime({ empty: true });
+  runtime.models = runtime.models.slice(0, 3);
+  const asked: string[] = [];
+  runtime.review = (task, model) => {
+    asked.push(`${task.juror}:${model}`);
+    return model === 'model-b' ? new Promise(() => {}) : Promise.resolve({ findings: [] });
+  };
+  await runRound(input({ config: { ...DEFAULT_REVIEW_CONFIG, juror_timeout_seconds: 0.05 } }), runtime);
+  assert.deepEqual(asked.filter((a) => a.startsWith('juror-2')), ['juror-2:model-b', 'juror-2:model-a']);
+});
+
 test('an unusable reply is asked for again, and a model that failed is asked last in the vote', async () => {
   const runtime = sandboxRuntime(), base = { review: runtime.review.bind(runtime), vote: runtime.vote.bind(runtime) };
   const asked: string[] = [];

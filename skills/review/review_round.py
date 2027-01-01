@@ -144,12 +144,17 @@ def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
     return {**done, "posted": True}
 
 
+def by_app(user) -> bool:
+    """Whether an app posted it. Any workflow of the repo writes as github-actions, which no agent does, so that says nothing."""
+    return rec(user).get("type") == "Bot" and text(rec(user).get("login")).lower() != "github-actions[bot]"
+
+
 def _approved_map(pull: dict) -> bool:
     """Whether this pull request does nothing but save an intent map the product team approved in the Product Portal: Flo's own branch, the map's
     file alone, and Flo's own record on the epic, which her tool writes only after the portal said that the map is approved. The team decided what
     is in it and it is locked, so nobody could act on a send-back (process/review-loop.md)."""
     repo, base = pull["repo"], f"/repos/{pull['repo']}"
-    if pull["changed_files"] != 1 or rec(pull["user"]).get("type") != "Bot":
+    if pull["changed_files"] != 1 or not by_app(pull["user"]):
         return False
     head = rec(rec(read(f"{base}/pulls/{pull['number']}")).get("head"))
     named = re.match(r"fleet/epic-map-(\d{1,9})-v", text(head.get("ref")))
@@ -160,7 +165,7 @@ def _approved_map(pull: dict) -> bool:
         return False
     # The last map named on the epic decides: one handed over on GitHub was approved by nobody.
     named_there = [(mark, c) for c in read_all(f"{base}/issues/{epic}/comments") if (mark := read_marker(text(rec(c).get("body")), "fleet-epic-map")) and mark.get("epic") == epic
-                   and (rec(c.get("user")).get("type") == "Bot" or may_write(repo, text(rec(c.get("user")).get("login"))))]
+                   and (by_app(c.get("user")) or may_write(repo, text(rec(c.get("user")).get("login"))))]
     return bool(named_there) and bool(rec(named_there[-1][0].get("portal")).get("map")) and same_login(text(rec(named_there[-1][1].get("user")).get("login")), pull["author"])
 
 

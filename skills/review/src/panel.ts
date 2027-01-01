@@ -81,10 +81,10 @@ export async function fillPanel<T>(
   const fillSlot = async (slot: number): Promise<PanelMember<T>> => {
     const id = `${idPrefix}-${slot + 1}`;
     let model = holds[slot]!, asked = 0, replaced = false;
-    let status: JurorStatus = 'failed', lost = false;
+    let status: JurorStatus = 'failed', lost = false, slow = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (lost || asked === 2) {
-        const instead = other(slot, false) ?? (asked === 2 ? other(slot, true) : undefined);
+        const instead = other(slot, false) ?? (slow || asked === 2 ? other(slot, true) : undefined);
         if (instead !== undefined || asked === 2) {
           model = instead ?? model;
           asked = 0;
@@ -92,7 +92,7 @@ export async function fillPanel<T>(
         }
       }
       asked += 1;
-      lost = false;
+      lost = slow = false;
       try {
         const value = await withTimeout(client.timeout_seconds, (signal) => client.run(id, model, signal));
         if (usable(value)) return { id, model, status: replaced ? 'replaced' : 'ok', value, replaced };
@@ -100,6 +100,7 @@ export async function fillPanel<T>(
       } catch (err) {
         status = err instanceof AttemptTimeout || (err instanceof Error && /timeout/i.test(err.message)) ? 'timeout' : 'failed';
         lost = err instanceof AttemptTimeout || err instanceof NoAnswer;
+        slow = err instanceof AttemptTimeout;
         if (lost) down.add(model);
       }
     }

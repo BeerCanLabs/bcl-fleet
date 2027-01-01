@@ -665,7 +665,7 @@ def _reports(e: _Epic) -> tuple[list[tuple[dict, str]], dict]:
     for post in sorted(read_all(f"/repos/{e.repo}/issues/{e.number}/comments"), key=lambda c: text(c.get("created_at"))):
         user, said = rec(post.get("user")), text(post.get("body"))
         who = text(user.get("login"))
-        if user.get("type") == "Bot" and read_marker(said, epic_maps.SHOWN):
+        if user.get("type") == "Bot" and who.lower() != "github-actions[bot]" and read_marker(said, epic_maps.SHOWN):
             e.stays = False  # another map needs another answer
         if same_login(who, reviewer):
             found = parse_epic_verdict(said)
