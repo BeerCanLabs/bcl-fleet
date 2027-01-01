@@ -31,8 +31,7 @@ Each finding names one severity and one section from SECTION NAMES."""
 #: The product team decides what is in the map, and nobody who works on the epic can change it (process/review-loop.md).
 APPROVED_MAP = ("The product team approved this map in the Product Portal, so it is locked, its stories may start, and nobody has to approve or sign anything more. Judge whether the epic's text and its stories fit the map, "
                 "and not what the team put into the map. In the map itself only a blocker counts. A tool writes the sections Epic map, Status and Signatures. "
-                "GitHub numbers the stories when they are saved, after the map was drawn: the numbers in the epic are the right ones, and a story fits the map by what it is about. "
-                "The epic only lists its stories, and each has its own text. In a new product that deploys, a tool writes the Dockerfile, the port, GET /health and the database connection into the first story's text, so do not report those as missing from the epic of such a product.")
+                "GitHub gives the stories their numbers later, so those in the epic are the right ones. Each story has its own text; for a new product that deploys, a tool puts the deploy needs there, so they are not missing here.")
 MAP_STAYS = "The team was asked about what a juror found in the map, and decided that the map stays as it is."
 
 
