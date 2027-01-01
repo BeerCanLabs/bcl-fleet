@@ -258,14 +258,44 @@ class NewProductTest(Case):
         got = self.stories(given)
         self.assertEqual([(s["key"], self.has(s["number"])) for s in got["stories"]], [("d1", True), ("d2", False)])
 
+    def needs(self, number):
+        return [n for n, stub in issue_docs.needs_of(self.body(number)) if not stub]
+
+    def test_the_other_stories_need_the_first_one(self):
+        self.ready_epic()
+        # d3 needs it through d2, d4 only as a stub, d5 has it, and d6 uses its API.
+        given = [a_story("d2"), a_story("d3", ["d2"]), a_story("d4", ["d1 (stubbed)"]), a_story("d5", ["d1"]),
+                 {**FRONT, "key": "d6", "after": [], "api_contract": {"role": "consumes", "name": "POST /payments", "defined_by": "d1"}}, a_story("d1")]
+        got = self.stories(given)
+        n = {s["key"]: s["number"] for s in got["stories"]}
+        first = f"#{n['d1']}"
+        self.assertEqual({k: self.needs(n[k]) for k in n}, {"d1": [], "d2": [first], "d3": [f"#{n['d2']}"], "d4": [first], "d5": [first], "d6": [first]})
+        self.assertNotIn("(stubbed)", self.body(n["d4"]))
+        writes = len(self.hub.writes)
+        self.assertEqual(({s["state"] for s in self.stories(given)["stories"]}, len(self.hub.writes)), ({"unchanged"}, writes))
+        # A later call of the same epic, with a story that needs nothing, one that needs an older one, and a changed one that lost its need.
+        later = self.stories([a_story("d7"), a_story("d8", [f"#{n['d3']}"]), a_story("d2", replaces_sha256=digest(self.body(n["d2"])))])
+        more = {s["key"]: s["number"] for s in later["stories"]}
+        self.assertEqual([self.needs(more[k]) for k in ("d7", "d8", "d2")], [[first], [f"#{n['d3']}"], [first]])
+
+    def test_the_first_story_never_waits_for_a_story_that_waits_for_it(self):
+        self.ready_epic()
+        n = self.stories([a_story("d1")])["stories"][0]["number"]
+        # Changed so that it needs a new story: that one cannot need the first one too.
+        got = self.stories([a_story("d2"), a_story("d3"), a_story("d1", ["d2"], replaces_sha256=digest(self.body(n)))])
+        self.assertTrue(got["ok"], got)
+        more = {s["key"]: s["number"] for s in got["stories"]}
+        self.assertEqual([self.needs(more[k]) for k in ("d2", "d1", "d3")], [[], [f"#{more['d2']}"], [f"#{n}"]])
+
     def test_any_other_product_is_left_as_it_is(self):
         for why, more, files in (("not new, or not deployed", {}, {}), ("the repo builds already", {"newDeploy": True}, {"Dockerfile": "FROM node:24.1.0"})):
             with self.subTest(why):
                 self.hub, self.more = Hub(ARCHIE), more
                 self.hub.files.update(files)
                 self.ready_epic()
-                got = self.stories([a_story("d1")])
+                got = self.stories([a_story("d1"), a_story("d2")])
                 self.assertFalse(self.has(got["stories"][0]["number"]))
+                self.assertEqual(self.needs(got["stories"][1]["number"]), [])
                 self.assertNotIn("note", got)
 
     def test_one_story_of_the_product_is_enough(self):

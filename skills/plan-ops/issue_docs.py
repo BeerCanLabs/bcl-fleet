@@ -250,6 +250,12 @@ def demo_of(said: str) -> str:
     return found.group(1) if found else ""
 
 
+def needs_of(said: str) -> list[tuple[str, bool]]:
+    """(#number, whether it is stubbed) of each dependency in a story these tools wrote."""
+    found = re.search(r"(?m)^dependencies: \[(.*)\]\s*$", said)
+    return [(n, bool(stub)) for n, stub in re.findall(r"(#\d+)( \(stubbed\))?", found.group(1))] if found else []
+
+
 def listed(said: str) -> list[str] | None:
     """The stories in the header of an epic these tools wrote. None for another text."""
     top = said.replace("\r\n", "\n")

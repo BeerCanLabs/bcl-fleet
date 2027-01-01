@@ -287,6 +287,48 @@ def _with_needs(said: dict) -> dict:
     return {**said, "acceptance_criteria": [*(c for c in criteria if issue_docs.flat(rec(c).get("then")) not in added), *issue_docs.DEPLOY_CRITERIA]}
 
 
+def _after_first(stories: list[dict], needy: str, old: dict) -> list[dict]:
+    """Every other story of the call needs the first one (process/definition-of-done.md). It is added to `after` unless the story needs it already,
+    itself or through another story, or the first one needs that story. A stubbed need does not count: Flo does not wait for it."""
+    given = {s["key"]: s for s in stories if isinstance(s.get("key"), str)}
+    numbers = {f"#{int(i['number'])}": k for k, i in old.items()}
+    new = {k for k, s in given.items() if k not in old or s.get("replaces_sha256") is not None}
+
+    def asked(key: str) -> dict[str, bool]:
+        """What this call says a story needs, by key where it is one of the epic, and whether Flo waits for it."""
+        after = given[key].get("after")
+        said = [m.groups() for a in (after if isinstance(after, list) else []) if isinstance(a, str) and (m := issue_docs.AFTER.fullmatch(a.strip()))]
+        stubbed = {n for n, stub in said if stub}
+        return {numbers.get(n, n): n not in stubbed for n in _needs(given[key])}
+
+    def needs(key: str) -> dict[str, bool]:
+        """The same for a story as it will be: one that is there and is not changed keeps what its text says."""
+        return asked(key) if key in new else {numbers.get(n, n): not stub for n, stub in issue_docs.needs_of(text(rec(old.get(key)).get("body")))}
+
+    before, left = set(), [needy]
+    while left:
+        more = set(needs(left.pop())) - before
+        before |= more
+        left += more
+
+    def reaches(key: str, seen: set) -> bool:
+        if key == needy or (key in new and key not in before):  # such a story gets it below, if it does not have it
+            return True
+        seen.add(key)
+        return any(firm and n not in seen and reaches(n, seen) for n, firm in needs(key).items())
+
+    def one(said: dict) -> dict:
+        key, after = said.get("key"), said.get("after") or []
+        if not isinstance(key, str) or key == needy or key in before or not isinstance(after, list):
+            return said
+        if any(firm and n != key and reaches(n, {key}) for n, firm in asked(key).items()):
+            return said
+        names = {needy, *(n for n, k in numbers.items() if k == needy)}
+        return {**said, "after": [*(a for a in after if not (isinstance(a, str) and a.strip().split(" ")[0] in names)), needy]}
+
+    return [one(s) for s in stories]
+
+
 def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     repo, epic = checked(repo, epic)
     given = epic_maps.portal_ids(product, map_id)
@@ -304,7 +346,7 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     place = {"repo": repo, "epic": epic, "product": ids["product"], "map": ids["map"]}
     needy = _deploy_story(repo, epic, ids, stories, demos, old)
     if needy:  # made before every other one, so that a call that stopped half way never leaves it out
-        stories = sorted((_with_needs(s) if s.get("key") == needy else s for s in stories), key=lambda s: s.get("key") != needy)
+        stories = sorted((_with_needs(s) if s.get("key") == needy else s for s in _after_first(stories, needy, old)), key=lambda s: s.get("key") != needy)
     plans = _checked_stories(stories, demos, old, place)
     numbers, saved, made, stopped = {k: int(i["number"]) for k, i in old.items()}, [], {}, None
     for one in plans:
@@ -331,7 +373,7 @@ def _save_stories(repo, epic, stories, product=None, map_id=None) -> dict:
     after = {"do": f"save the stories of the demos {', '.join(missing)} with another call; Flo is woken only when every demo has one"} if missing else _wake(repo, epic, ids, "The stories of the epic are saved and listed on it.", sorted(now))
     kept, shut = ([s["key"] for s in saved if s["state"] == state] for state in ("kept", "closed"))
     notes = [*([f"{', '.join(kept)}: there already with another text, which was left as it is. To change one, read it and give its text_sha256 as replaces_sha256."] if kept else []),
-             *([f"{needy}: the product is new and deploys, so this first story has the acceptance criteria of what a deploy needs."] if any(s["key"] == needy for s in saved) else []),
+             *([f"{needy}: the product is new and deploys, so this first story has the acceptance criteria of what a deploy needs, and the epic's other stories need it."] if any(s["key"] == needy for s in saved) else []),
              *([f"{', '.join(shut)}: closed as not planned, so it is no story of the epic. A new one for that demo has -2, -3 and so on behind the demo's id."] if shut else [])]
     return {"epic": epic, "stories": saved, "demos_without_stories": missing, "epic_text_sha256": sha,
             **({"note": " ".join(notes)} if notes else {}), "next": after}
