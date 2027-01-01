@@ -1110,10 +1110,10 @@
     if (v.message) say(v.message);
     if (v.going) return followTeams(v.going);
     if (v.pausedSince) say('New products are paused since ' + v.pausedSince.slice(0, 16).replace('T', ' ') + ' UTC, because more were added than that. Products that are there go on. Look at what was added before you switch it on again.', { cls: 'warn' });
-    if (v.missing.length) say('Not finished: ' + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: 'warn' });
+    if (v.missing.length) say((v.later ? 'Not finished yet, and there is nothing to press now: ' : 'Not finished: ') + v.missing.slice(0, 5).join('; ') + (v.missing.length > 5 ? '; and ' + (v.missing.length - 5) + ' more' : '') + '.', { cls: v.later ? '' : 'warn' });
     var list = [];
     if (v.pausedSince) list.push({ label: 'Switch new products on again', cls: 'primary', go: function () { return sendApproval('POST', '/resume'); } });
-    if (!approved || v.missing.length || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
+    if (!approved || (v.missing.length && !v.later) || !v.cody) list.push({ label: 'Approve', cls: v.pausedSince ? '' : 'primary', go: function () { return sendApproval('PUT', '', { perDay: v.perDay }); } });
     if (v.approvedBy) list.push({ label: 'Withdraw the approval', go: function () {
       say('Products that have their team keep it, and their work goes on. A new product then waits until a fleet admin approves again, and so does another repo or another person for one that is there. Withdraw?');
       chips([{ label: 'Withdraw', go: function () { return sendApproval('DELETE', ''); } }, { label: 'Keep it', cls: 'primary', go: showSetupApproval }]);
@@ -1993,6 +1993,8 @@
       dl.appendChild(dd);
     });
     card.appendChild(dl);
+    // Connecting the product is the yes for this one file (docs/guided-setup.md, "The board of an existing product").
+    if (a.kind === 'existing' && a.repos.length) card.appendChild(el('p', '', 'If ' + a.repos[0] + ' has no sdlc.yaml, Flo creates a board for the product and adds that one file to it: she opens a pull request and merges it when the repo\'s own rules let her. An sdlc.yaml that is there stays as it is.'));
     var save = el('button', 'save', 'Save');
     save.type = 'button';
     save.addEventListener('click', doSave);
@@ -2094,7 +2096,7 @@
     }
     if (q.kind === 'prove') {
       say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
-        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there. Nothing in the repo is changed.'));
+        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there.') + (q.board ? '\n' + q.board : ''));
       chips([
         p.connectUrl ? { label: 'Connect on GitHub', cls: 'primary', go: function () { goTo(p.connectUrl); } } : { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },
@@ -2216,9 +2218,13 @@
       else sayPermission(help);
     }
     if (b.repoQuestion) return askRepo(p, b.repoQuestion);
-    if (mayStartFlowAgain(run)) {
+    // All that is missing is her open pull request: nobody starts her again, and "Look now" only makes her look at once.
+    var open = (b.lookNow || !mayStartFlowAgain(run)) && b.startAgain;
+    if (b.lookNow) say(open, { links: [{ label: 'Open the pull request', url: b.lookNow }] });
+    else if (open) say('Flo did not finish setting the product up: ' + open, { cls: 'warn' });
+    if (open || mayStartFlowAgain(run)) {
       var planned = run.onboarding && run.onboarding.planned && run.onboarding.planned.repo;
-      chips([{ label: 'Start Flo again', cls: 'primary', go: async function () {
+      chips([{ label: b.lookNow ? 'Look now' : 'Start Flo again', cls: 'primary', go: async function () {
         busy = true;
         var r = await repoApi(p, { action: 'retry' });
         busy = false;

@@ -79,6 +79,8 @@ export class StartAttempts {
     scope: string;
     agentId: string;
     now: number;
+    /** The key of this start, when another portal on the same data folder would send the same one. */
+    key?: string;
     find: (attempt: StartAttempt) => Promise<Record<string, unknown> | null>;
     send: (key: string) => Promise<FactoryAnswer | NoFactoryAnswer>;
   }): Promise<StartOutcome> {
@@ -91,7 +93,7 @@ export class StartAttempts {
       }
       if (o.now < earlier.at + START_WAIT_MS) return { kind: 'unknown', again: true };
     }
-    const attempt: StartAttempt = { scope: o.scope, key: earlier?.key ?? randomUUID(), agentId: o.agentId, at: o.now };
+    const attempt: StartAttempt = { scope: o.scope, key: earlier?.key ?? o.key ?? randomUUID(), agentId: o.agentId, at: o.now };
     this.open.set(o.scope, attempt);
     this.save();
     const answer = await o.send(attempt.key);

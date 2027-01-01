@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import { START_WAIT_MS } from './start-attempts.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../../access/interface.ts';
-import type { FlowRunRecord, InMemoryProductRegistry, Product } from '../registry/product.ts';
+import { mainRepoWaited, type BoardPull, type FlowRunRecord, type InMemoryProductRegistry, type Product } from '../registry/product.ts';
 import type { NewProductDefaults } from './new-product.ts';
 import { onboardSavedNewProduct, planNewProduct } from './new-product.ts';
 import { AccessLayerError } from '../../../access/errors.ts';
@@ -28,6 +28,8 @@ export interface StartFlowRunInput {
   defaults: NewProductDefaults;
   /** Check the one-time code the signed-in person holds for the product's repo (setup/repo-ownership.ts). */
   proveOwnership?: true;
+  /** The product has its own repos and no board is known: Flo finds the one sdlc.yaml names, or makes one. */
+  askBoard?: true;
 }
 
 /** A brand-new product is onboarded when its repo is claimed, its board recorded and sdlc.yaml committed. */
@@ -44,18 +46,46 @@ export function toOnboard(p: Product, prove = false): boolean {
 export const neverConfirmed = (r: { state: string; watch?: { since?: string } }, now = Date.now()): boolean =>
   r.state === 'unknown' && !(now - Date.parse(r.watch?.since ?? '') < START_WAIT_MS);
 
+/** `unsure`: nobody saw her setup fail. It is missing in what the portal recorded, as it can be for a product from long ago. */
+export interface Onboarding {
+  state: 'working' | 'held' | 'failed';
+  why: string;
+  unsure?: true;
+  /** All it waits for is this pull request of hers. Nobody has to start her again. */
+  pull?: BoardPull;
+  /** Starting her again is the yes to a board and sdlc.yaml in the product's main repo. */
+  board?: string;
+}
+
 /**
- * How Flo's setup of a brand-new product goes that is not set up yet, or null when nothing is known against it. Her last
- * run may have ended without a board or sdlc.yaml although the repo is there. `held`: nothing comes of it by itself.
+ * How Flo's setup of a product goes that is not set up yet, or null when nothing is known against it. `held`: nothing comes
+ * of it by itself. A brand-new one is set up when its repo, board and sdlc.yaml are recorded, whatever her last run was
+ * about: a run on a map says nothing about that. One with its own repos is set up when her run on them ended well, and `boardWanted`
+ * when its board is recorded too.
+ * `begun`: the work on it goes on already, so neither what is missing in the record nor a later start of her that came to
+ * nothing holds the product up. That she is at it now is still said.
  */
-export function onboardingOf(p: Product): { state: 'working' | 'held' | 'failed'; why: string } | null {
+export function onboardingOf(p: Product, begun = false, boardWanted = false): Onboarding | null {
   const r = p.flowRun;
-  if (!r || !toOnboard(p)) return null;
-  if (isHeldUp(r)) return { state: 'held', why: heldUpText(r, 'Flo') };
-  if (neverConfirmed(r)) return { state: 'failed', why: r.progress || 'The factory never confirmed that she started.' };
-  if (isUnfinished(r.state) || r.state === 'unknown') return { state: 'working', why: `Flo is setting up ${p.name} now.` };
-  if (r.state !== 'failed' && r.state !== 'lost') return null;
-  return { state: 'failed', why: r.failure || r.progress || 'Flo did not finish.' };
+  // She was never started on it. When a start is still due, that is what is offered.
+  if (!r) return boardWanted && p.repos.length && !p.floToTell?.length && !mainRepoWaited(p) ? { state: 'failed', why: `The portal knows of no board for it.`, unsure: true, board: p.repos[0]! } : null;
+  const isNew = p.kind === 'new';
+  if (isNew ? !toOnboard(p) : boardWanted ? !p.repos.length || mainRepoWaited(p) : !p.repos.length || p.reposToProve?.length || r.onboarding?.checksRepo || r.purpose === 'map-handoff') return null;
+  const going = isHeldUp(r) || isUnfinished(r.state) || (r.state === 'unknown' && !neverConfirmed(r));
+  // Whatever came of her last look, the pull request is still there as far as anybody knows.
+  if (boardWanted && p.boardPull && !going) return { state: 'failed', why: p.boardPull.why, unsure: true, pull: p.boardPull };
+  if (r.purpose === 'map-handoff' || r.state === 'succeeded') {
+    if ((!isNew && !boardWanted) || going || begun) return null;
+    const missing = [...(p.repos.length ? [] : ['repo']), ...(p.board ? [] : ['board']), ...(p.sdlcCommit ? [] : ['sdlc.yaml'])];
+    return { state: 'failed', why: `The portal knows of no ${missing.join(' and no ')} for it.`, unsure: true, ...(boardWanted ? { board: p.repos[0]! } : {}) };
+  }
+  if (isNew && begun && p.repos.length && (!going || isHeldUp(r))) return null;
+  const unsure = isNew ? {} : { unsure: true as const, ...(boardWanted ? { board: p.repos[0]! } : {}) };
+  if (isHeldUp(r)) return { state: 'held', why: heldUpText(r, 'Flo'), ...unsure };
+  if (going) return { state: 'working', why: `Flo is setting up ${p.name} now.`, ...unsure };
+  if (!isNew && begun) return null;
+  if (neverConfirmed(r)) return { state: 'failed', why: r.progress || 'The factory never confirmed that she started.', ...unsure };
+  return { state: 'failed', why: r.failure || r.progress || 'Flo did not finish.', ...unsure };
 }
 
 export interface MapHandoffInput {

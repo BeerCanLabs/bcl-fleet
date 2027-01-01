@@ -65,7 +65,7 @@ export interface FakeFactoryOptions {
    * action is refused until it is granted. `mayApprove: false`: this person may ask, but not decide.
    * `maySetPolicy: false`: this person may decide on adoptions, but their actions wait for somebody else.
    */
-  approvals?: { mayApprove?: boolean; maySetPolicy?: boolean };
+  approvals?: { mayApprove?: boolean; maySetPolicy?: boolean; /** What it says about the deployment of this agent that an approval asked for, instead of `started`. */ apply?: Record<string, { status?: string; reason?: string }> };
   /** Answers that replace the fake's own for a request (method and path), e.g. a 500 from one route. */
   answer?: (method: string, path: string) => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   /** Offer only device-code sign-in: no factory login page and no authorization endpoint. */
@@ -577,8 +577,9 @@ export class FakeFactory {
         }
         this.granted.set(id, grants);
       }
-      if (body.redeploy !== false) this.deployed.push(id);
-      return this.json(res, 200, { agentId: id, skillId: skill, version: asked.version, apply: { status: body.redeploy === false ? 'skipped' : 'started' } });
+      const other = body.redeploy !== false ? this.opts.approvals.apply?.[id] : undefined;
+      if (body.redeploy !== false && !other) this.deployed.push(id);
+      return this.json(res, 200, { agentId: id, skillId: skill, version: asked.version, apply: other ?? { status: body.redeploy === false ? 'skipped' : 'started' } });
     }
     m = /^\/api\/v1\/registry\/agents\/([^/]+)$/.exec(path);
     if (m) {

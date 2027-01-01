@@ -256,6 +256,20 @@ function refusal(o: ApprovalOpts, r: FactoryResponse): string {
   return `the factory refused (HTTP ${r.status}${said ? `, ${safeFactoryError(said, o.tokens).slice(0, 400)}` : ''})${role}`;
 }
 
+/** What the factory says about the deployment that the last approval of an agent asked for, when that one does not run now. */
+function notDeployed(agent: string, apply: Record<string, unknown>, tokens: ApprovalOpts['tokens']): { detail?: string } {
+  const reason = safeFactoryError(String(apply.reason ?? ''), tokens).slice(0, 200);
+  const why = reason ? `: ${reason}` : '';
+  switch (apply.status) {
+    case 'started': return {};
+    case 'pending': return { detail: `approved; a deployment of ${agent} runs already, and the factory deploys it again with this after that one` };
+    case 'unchanged': return { detail: `approved; ${agent} was not deployed again, because the factory says it runs with this already${why}` };
+    case 'failed': return { detail: `approved, but ${agent} was not started again with it${why}` };
+    case 'skipped': return { detail: `approved, but the factory did not deploy ${agent} again with it${why}. Deploy ${agent} on the factory` };
+    default: return { detail: `approved, but the factory did not say that it deploys ${agent} again with it. Look at ${agent} on the factory` };
+  }
+}
+
 /** Approves the list with this id, and nothing if it is not what is there now. */
 export async function approveList(o: ApprovalOpts & { id: string; said: Said }): Promise<ApprovalOutcome> {
   const now = await readApprovals(o);
@@ -324,7 +338,7 @@ export async function approveList(o: ApprovalOpts & { id: string; said: Said }):
         const got = String(rec(done.body).version ?? s.version);
         if (got !== s.version) return { ok: false, status: 'other version', detail: `the factory approved ${safeFactoryError(got, o.tokens).slice(0, 40)}, which somebody else asked for just now` };
         const apply = rec(rec(done.body).apply);
-        return { ok: true, ...(redeploy && apply.status === 'failed' ? { detail: `approved, but ${a.agent} was not started again with it: ${safeFactoryError(String(apply.reason ?? ''), o.tokens).slice(0, 200)}` } : {}) };
+        return { ok: true, ...(redeploy ? notDeployed(a.agent, apply, o.tokens) : {}) };
       });
       if (ok) adopted.push(s);
       else if (s === todo.at(-1) && adopted.length && ['refused', 'not tried'].includes(results.at(-1)!.status)) {

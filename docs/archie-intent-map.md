@@ -85,6 +85,8 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "installed": true, "version": <the version he adopted, when the factory says it> }`.
   The skill's text is never sent: Archie uses the one installed on him (section 10).
+- `again`: only when the portal has him do it again by itself (section 12): `{ "try": 2, "of": 3, "wrong": <what was wrong with his last answer, such as the
+  validator's message> }`. `message` says the same in a sentence.
 - `reply`: how to return the map (section 2)
 - `message`: a plain sentence saying the member gave Archie this PRD and asking Archie to turn it into an
   intent map with the intent map skill and return the map data in its final reply.
@@ -531,7 +533,21 @@ be posted now, in `actions`. `POST` does one step and answers with the same view
 which one and when, the words Archie was given, and his session. A turn of the talk with Archie is a revision request in `archie-revisions.json`. A message is
 stored before an agent is asked, so a restart loses none. A text with a password or key in it is refused and not stored.
 
-**When an answer does not come.** A run that failed, was lost or cannot be read shows why, with **Try again**. That sends the same message, or the same confirmed summary.
+**When Archie's run fails, or brings no valid map, the portal has him do it again by itself,** up to two more times, for a PRD, for a message in the talk and for
+comments alike. He is told what was wrong, for example the validator's message. The step and the page stay at work and say "second try" or "third and last try".
+A person is asked only after the third. How it works:
+
+- The regular round of the run checks (every 90 seconds) starts him, so no page has to be open. It uses the open portal sign-in of the person who gave him the work,
+  because the factory starts Archie only for a signed-in person. When that one is signed out, it uses the sign-in of the member of the
+  product's team who last looked at the product, for the work of the one who sent it. When nobody is signed in, it waits for the first member who looks. Looking
+  starts nothing itself: the next round does.
+- The tries are counted on the record of the work, which is on disk. Each start has one key, so a restart of the portal starts nothing twice, and nobody
+  else can send him something about the same map meanwhile.
+- A start that the factory does not take just now (no answer, 429, 5xx, a sign-in that ended) is asked for again in each round, for an hour. Then a person is asked.
+- Not started again: a run that a person stopped, a start the factory refused (a budget, a paused agent, missing rights), a PRD that a newer one replaced, and a map that
+  was approved or changed meanwhile. With the run checks switched off (`PORTAL_RUN_CHECK_SECONDS=0`) nothing is started again either, and **Try again** is there at once.
+
+**When an answer does not come.** After those tries, or where there are none, a run that failed, was lost or cannot be read shows why, with **Try again**. That sends the same message, or the same confirmed summary.
 While it is not known whether an agent started, trying again is the same start, so there is never a second run. For Archie on a map this holds for 15 minutes: only
 **Try again** is offered and accepted then, for the message or for the comments that were sent (the same ones), and the page says why. A run that is stuck, or whose agent has no budget left,
 shows why and holds up nobody: people can try again, write on, send comments or start a new idea. What such a run brings later is not used then.

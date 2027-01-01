@@ -51,9 +51,10 @@ export async function signInItem(ask: Ask, o: SignInSetup): Promise<ReadinessIte
   if (now.status === 200 && rec(now.body).ready === true) return item('ready', `Ready on ${o.org}.`);
   const inFactory = now.status === 200 || allowed(await ask('GET', `/api/v1/systems/${ID}`), o);
   if (now.status === 403 && inFactory) return item('not-checked', 'Not checked: the factory allows the sign-in, but did not let you look at it. Sign in to this portal again.');
-  // Before the factory allows it, it does not say what else is missing.
+  // Before the factory allows it, it does not say what else is missing. The client secret is kept with the system, so that is;
+  // whether Flo's app has the permissions is not known, and not said.
   const said = rec(now.body).missing;
-  const missing = now.status === 200 ? (Array.isArray(said) ? said : []) : ['client_secret', 'permission'];
+  const missing = now.status === 200 ? (Array.isArray(said) ? said : []) : ['client_secret'];
   const app = flowAppOn(await ask('GET', `/api/v1/keymaster/agents/${flo}/github-app/installations`), o.org);
   const pages = appPages(app?.owner ?? {}, o.org, o.github);
   const steps: NonNullable<ReadinessItem['steps']> = [];

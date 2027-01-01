@@ -74,6 +74,9 @@ ISSUE_PAGES = 10
 WORKFLOW_DIR = ".github/workflows"
 WORKFLOW_PATH = f"{WORKFLOW_DIR}/test.yml"
 TEST_BRANCH = "fleet/test-workflow"
+SDLC_BRANCH = "fleet/sdlc-yaml"
+#: A pull request this young may still get its first check.
+CHECKS_COME = timedelta(minutes=4)
 #: The pull request with the job files comes from a branch named after their text, so new files make a new pull request.
 JOBS_BRANCH = "fleet/agent-jobs-" + hashlib.sha256("".join(JOB_FILES.values()).encode("utf-8")).hexdigest()[:8]
 SECRET_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})")
@@ -403,10 +406,11 @@ def _create_repo(arguments: dict, context: dict) -> str:
 # --- create_linked_board ------------------------------------------------------------------------------------------
 
 REPO_PROJECTS = (
-    "query($o:String!,$n:String!){repository(owner:$o,name:$n){id projectsV2(first:50){nodes{id number title url}}}}"
+    "query($o:String!,$n:String!){repository(owner:$o,name:$n){id projectsV2(first:50){nodes{id number title url items{totalCount}}}}}"
 )
+WHOAMI = "query{viewer{login}}"
 ORG_ID = "query($l:String!){organization(login:$l){id}}"
-TEMPLATE_PROJECT = "query($l:String!,$n:Int!){organization(login:$l){projectV2(number:$n){id}}}"
+TEMPLATE_PROJECT = "query($l:String!,$n:Int!){organization(login:$l){projectV2(number:$n){id url}}}"
 # Created already linked to the repo (CreateProjectV2Input.repositoryId), so a retry never leaves an unlinked board.
 CREATE_PROJECT = "mutation($o:ID!,$t:String!,$r:ID!){createProjectV2(input:{ownerId:$o,title:$t,repositoryId:$r}){projectV2{id number url title}}}"
 COPY_PROJECT = (
@@ -474,10 +478,8 @@ def _create_board(arguments: dict, context: dict) -> str:
         return _fail("input_invalid", f'"{org}" is not a GitHub organization name.')
     if "/" not in repo:
         repo = f"{org}/{repo}"
-    m = FULL_REPO.match(repo)
-    if not m:
+    if not FULL_REPO.match(repo):
         return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
-    owner, name = m.group(1), m.group(2)
     if not title:
         return _fail("input_invalid", "The board title is required.")
     tm = PROJECT_REF.match(template) if template else None
@@ -486,6 +488,14 @@ def _create_board(arguments: dict, context: dict) -> str:
     if _dry(arguments, context):
         return _ok(dryRun=True, board={"title": title, "org": org, "repo": repo, "columns": columns, "template": template or None})
     _may_change(repo, arguments)
+    return _linked_board(org, repo, title, columns, template)
+
+
+def _linked_board(org: str, repo: str, title: str, columns: list[str], template: str, keep_used: bool = False) -> str:
+    """The board with this title that is linked to the repo, made when there is none. `keep_used`: one that holds items is the team's own, and its
+    columns stay, because a card in a column that is taken away loses it."""
+    owner, name = repo.split("/")
+    tm = PROJECT_REF.match(template) if template else None
 
     def result(project: dict, existed: bool, set_columns: list[str]) -> str:
         number = int(project.get("number") or 0)
@@ -513,7 +523,8 @@ def _create_board(arguments: dict, context: dict) -> str:
         return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo}. Create the repo first, or install the app on it.", 404)
     for p in (repo_data.get("projectsV2") or {}).get("nodes") or []:
         if isinstance(p, dict) and p.get("title") == title:
-            done = _set_status_columns(org, p["id"], columns) if columns and not template else columns
+            used = keep_used and (p.get("items") or {}).get("totalCount") != 0
+            done = _set_status_columns(org, p["id"], columns) if columns and not template and not used else [] if used else columns
             return result(p, True, done)
 
     # Only a board already linked to this repo is reused. A board elsewhere in the org with the same title is someone
@@ -689,14 +700,20 @@ def _job_file(repo: str, branch: str, name: str) -> tuple[str | None, str] | Non
     return text, str(body.get("sha") or "")
 
 
-def _one_pull(repo: str, branch: str, head: str, put, title: str, body: str) -> tuple[str, str]:
-    """(open or closed, address) of the one pull request from this branch of Flo's. It is made when there never was one."""
+def _last_pull(repo: str, branch: str, head: str) -> dict | None:
+    """The newest pull request from this branch of Flo's, open or closed."""
     owner = repo.split("/")[0]
     status, pulls = _request("GET", f"/repos/{repo}/pulls?state=all&per_page=1&base={urllib.parse.quote(branch, safe='')}&head={urllib.parse.quote(owner + ':' + head, safe='')}")
     if status != 200 or not isinstance(pulls, list):
         raise GitHubError("github_failed", status, f"GitHub did not list the pull requests (status {status})")
-    if pulls:
-        return "open" if pulls[0].get("state") == "open" else "closed", str(pulls[0].get("html_url") or "")
+    return pulls[0] if pulls and isinstance(pulls[0], dict) else None
+
+
+def _one_pull(repo: str, branch: str, head: str, put, title: str, body: str) -> tuple[str, str]:
+    """(open or closed, address) of the one pull request from this branch of Flo's. It is made when there never was one."""
+    had = _last_pull(repo, branch, head)
+    if had:
+        return "open" if had.get("state") == "open" else "closed", str(had.get("html_url") or "")
     if _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(head, safe='')}")[0] == 404:
         got, base = _request("GET", f"/repos/{repo}/branches/{urllib.parse.quote(branch, safe='')}")
         sha = (base.get("commit") or {}).get("sha") if got == 200 and isinstance(base, dict) else ""
@@ -1078,6 +1095,367 @@ def _check_access(arguments: dict, context: dict) -> str:
     return _ok(repo=repo, ownership=_prove(repo, arguments.get("ownership"), ("admin", "write")))
 
 
+# --- the board of a product whose repo was there before --------------------------------------------------------------
+
+def _named_board(text: str) -> str:
+    """backlog.project of an sdlc.yaml, read as flow-ops reads it (flow_plan.py, _board), or ""."""
+    said = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+    block = re.search(r"(?m)^backlog:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*\n)+)", said)
+    named = re.search(r"(?m)^[ \t]+project:[ \t]*['\"]?([A-Za-z0-9-]+/projects/[1-9]\d*)['\"]?[ \t]*(?:#.*)?$", block.group(1)) if block else None
+    return named.group(1) if named else ""
+
+
+def _said(text: str, key: str) -> str:
+    """What the sdlc.yaml says for a key of backlog, as it is written there, or ""."""
+    said = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+    block = re.search(r"(?m)^backlog:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*\n)+)", said)
+    line = re.search(rf"(?m)^[ \t]+{key}:[ \t]*(.*?)[ \t]*(?:#.*)?$", block.group(1)) if block else None
+    return line.group(1).strip("'\"")[:80] if line else ""
+
+
+def _no_board(repo: str, branch: str, have: str) -> str:
+    """Why an sdlc.yaml that is there names no board the fleet can use, and exactly what to change in it."""
+    provider, project = _said(have, "provider"), _said(have, "project")
+    if provider and provider.lower() != "github":
+        why = f"says backlog.provider: {provider}, and the fleet keeps its stories on a GitHub Projects board"
+        change = "Change the two lines below backlog: to provider: github and project: <organization>/projects/<number>"
+    elif project:
+        why = f"says backlog.project: {project}, which is not the address of a GitHub Projects board"
+        change = "Change that line to project: <organization>/projects/<number>"
+    elif re.search(r"(?m)^backlog[ \t]*:", have):
+        why, change = "names no board", "Add the line project: <organization>/projects/<number> below backlog:, indented by two spaces"
+    else:
+        why, change = "names no board", "Add three lines at its end: backlog: and below it, each indented by two spaces, provider: github and project: <organization>/projects/<number>"
+    return (f"{SDLC_PATH} on the branch {branch} of {repo} {why}. Flo never changes a file that is there. Someone who may write to the repo changes it. {change}. "
+            f"The organization and the number are in the address of the board: github.com/orgs/<organization>/projects/<number>.")
+
+
+HANDLE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$")
+SCOPE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def _product_facts(given: object) -> dict | str:
+    """The product's id, name and people from the wake, or what is wrong with them. Nothing else of the file can be chosen from outside."""
+    p = given if isinstance(given, dict) else {}
+    if set(p) - {"scope_id", "name", "pm", "tech_lead"}:
+        return "product holds scope_id, name, pm and tech_lead, and nothing else"
+    name = " ".join("".join(c if c.isprintable() else " " for c in str(p.get("name") or "")).split())
+    if not 1 <= len(name) <= 200 or not SCOPE.match(str(p.get("scope_id") or "")) or not all(HANDLE.match(str(p.get(k) or "")) for k in ("pm", "tech_lead")):
+        return "product is required with a title: scope_id, name, pm and tech_lead, as in the wake"
+    return {"scope_id": str(p["scope_id"]), "name": name, "pm": str(p["pm"]), "tech_lead": str(p["tech_lead"])}
+
+
+def _sdlc_text(repo: str, branch: str, board: str, product: dict, command: str) -> str:
+    """The whole sdlc.yaml for a repo that was there before. The same as the portal's for a new one (portal/src/setup/sdlc-yaml.ts), but without
+    required checks: here the merge gate goes by whatever checks run. Every value is quoted, so a branch called 1.0 or yes stays a name."""
+    q = lambda text: json.dumps(text, ensure_ascii=False)
+    return "".join(line + "\n" for line in (
+        f"# SDLC config for {repo}, written by Flo. Names repos and steps only; never tokens.",
+        "# test_command: the full test command of the repo on one line, for example npm test. Cody runs it before review (process/self-check.md).",
+        f"repo: {q(repo)}",
+        f"base_branch: {q(branch)}",
+        "required_checks: []",
+        "limits:",
+        "  max_concurrent_stories: 1",
+        "  max_prs_per_story: 3",
+        "  max_sendbacks: 3",
+        "backlog:",
+        "  provider: github",
+        f"  project: {board}",
+        "product:",
+        f"  scope_id: {q(product['scope_id'])}",
+        f"  name: {q(product['name'])}",
+        f"  owner: {q(product['pm'])}",
+        f"  pm: {q(product['pm'])}",
+        f"  tech_lead: {q(product['tech_lead'])}",
+        "  backlog:",
+        "    tool: github",
+        f"    board: {board}",
+        "phase:",
+        "  demo_acceptance_required: true",
+        *([f"test_command: {command}"] if command else []),
+    ))
+
+
+def _settings_of(text: str) -> tuple[dict, list[str]]:
+    """Each setting of an sdlc.yaml by its full name, such as review.reviewer_login, with all that is written below it, and the lines that set
+    something in a way this cannot name, such as a quoted key. Only to say what differs."""
+    found, above, unnamed = {}, [], []
+    for line in text.splitlines():
+        key = re.match(r"^([ ]*)([A-Za-z0-9_.-]{1,40})[ \t]*:(.*)$", line)
+        if key:
+            depth = len(key.group(1))
+            above = [(d, n) for d, n in above if d < depth] + [(depth, key.group(2))]
+            name = ".".join(n for _, n in above)
+            found[name] = found.get(name, "") + key.group(3).strip()
+        elif line.strip() and not line.lstrip().startswith("#"):
+            if not above or (":" in line and not line.lstrip().startswith("- ")):
+                unnamed.append(line.strip())
+            else:
+                found[".".join(n for _, n in above)] += "\n" + line.strip()
+    return found, unnamed
+
+
+def _what_differs(have: str, want: str) -> str:
+    (a, unnamed), (b, _) = _settings_of(have), _settings_of(want)
+    # What the file sets and she would not comes first: a person reads this before they merge, and only six are named.
+    names = [n for n in a if a[n] != b.get(n)] + [n for n in b if n not in a]
+    said = ", ".join(names[:6]) + (" and more" if len(names) > 6 else "")
+    if unnamed:  # the file Flo writes has none
+        return f"{said}, and lines she cannot name" if said else "lines she cannot name"
+    return said or "how it is written"
+
+
+def _adds(patch: object) -> str:
+    """The text of a new file as the commit shows it. For a link that is the place it points to, and not what can be read there."""
+    head, _, lines = str(patch or "").partition("\n")
+    if not head.startswith("@@ -0,0 +1"):
+        return ""
+    added = "\n".join(line[1:] for line in lines.split("\n") if line.startswith("+"))
+    return added if lines.endswith("\n\\ No newline at end of file") else added + "\n"
+
+
+def _offered_board(repo: str) -> tuple[str, str]:
+    """(board, address) that Flo's pull request names already, whatever it is called by now. Only a board that is linked to the repo: anybody who may
+    write to the repo can change that branch."""
+    board = _named_board(_sdlc_on(repo, SDLC_BRANCH)[1])
+    if not board:
+        return "", ""
+    owner, name = repo.split("/")
+    linked = (_graphql(owner, REPO_PROJECTS, {"o": owner, "n": name}).get("repository") or {}).get("projectsV2") or {}
+    for p in linked.get("nodes") or []:
+        address = str(p.get("url") or "") if isinstance(p, dict) else ""
+        if urllib.parse.urlparse(address).path.lower() == f"/orgs/{board}".lower():
+            return board, address
+    return "", ""
+
+
+def _opened_by_flo(pull: dict, org: str) -> bool:
+    """Her own app opened it. Where GitHub does not tell her who she is, any app will do: what the file says is compared in any case."""
+    user = pull.get("user") or {}
+    try:
+        me = str((_graphql(org, WHOAMI, {}).get("viewer") or {}).get("login") or "")
+    except GitHubError:
+        me = ""
+    plain = lambda login: str(login or "").lower().removesuffix("[bot]")
+    return user.get("type") == "Bot" and (not me or plain(user.get("login")) == plain(me))
+
+
+def _board_url(board: str) -> str:
+    """The address of a board Flo can see, or ""."""
+    org, _, number = board.split("/")
+    try:
+        return str(((_graphql(org, TEMPLATE_PROJECT, {"l": org, "n": int(number)}).get("organization") or {}).get("projectV2") or {}).get("url") or "")
+    except GitHubError as err:
+        if err.error == "not_found":
+            return ""
+        raise
+
+
+def _sdlc_on(repo: str, ref: str) -> tuple[int, str]:
+    """(status, text) of sdlc.yaml on this branch or commit."""
+    status, have = _request("GET", f"/repos/{repo}/contents/{SDLC_PATH}?ref={urllib.parse.quote(ref, safe='')}")
+    try:
+        return status, base64.b64decode(str(have.get("content") or "")).decode("utf-8") if status == 200 and isinstance(have, dict) else ""
+    except (ValueError, UnicodeDecodeError):
+        return status, ""
+
+
+def _checks_on(repo: str, sha: str) -> tuple[list[str], list[str], int]:
+    """The names of the checks on a commit that failed, of those that still run, and how many there are."""
+    failed, running, seen = [], [], 0
+    runs, statuses = _request("GET", f"/repos/{repo}/commits/{sha}/check-runs?per_page=100"), _request("GET", f"/repos/{repo}/commits/{sha}/status?per_page=100")
+    for (status, body), key in ((runs, "check_runs"), (statuses, "statuses")):
+        found = body.get(key) if status == 200 and isinstance(body, dict) else None
+        if not isinstance(found, list):
+            raise GitHubError("github_failed", status, f"GitHub did not show the checks (status {status})")
+        if int(body.get("total_count") or 0) > len(found):
+            running.append("more than can be read at once")
+        seen += len(found)
+        for c in found:
+            name, state = str(c.get("name") or c.get("context") or "a check"), c.get("state") or (c.get("conclusion") if c.get("status") == "completed" else "pending")
+            if state in ("pending", "expected"):
+                running.append(name)
+            elif state not in ("success", "neutral", "skipped"):
+                failed.append(name)
+    return failed, running, seen
+
+
+def _has_checks(repo: str, branch: str) -> bool:
+    """Whether a pull request can be expected to get checks. They show up only some seconds after it is opened."""
+    at = urllib.parse.quote(branch, safe="")
+    status, files = _request("GET", f"/repos/{repo}/contents/{WORKFLOW_DIR}?ref={at}")
+    if status != 404 and not (status == 200 and files == []):
+        return True  # also when GitHub does not say
+    return _checks_on(repo, at)[2] > 0
+
+
+def _merge_sdlc_pull(info: dict, repo: str, branch: str, url: str, text: str) -> dict:
+    """Merges the one pull request with sdlc.yaml that Flo opened, when the repo's own rules let it. Says else who or what it waits for.
+
+    Nothing else can be merged with this: it holds exactly the new file, with exactly the `text` this tool writes, in one commit, in a pull request
+    of her own app, from Flo's branch in the same repo. Whoever may write to the repo can change that branch. She waits for every check, and asks GitHub for nothing but a plain merge of the commit she looked at.
+    """
+    number = url.rstrip("/").rsplit("/", 1)[-1]
+    person = lambda why: {"waits": "person", "why": why}
+    waits = list(RETRY_DELAYS)
+    while True:
+        status, pull = _request("GET", f"/repos/{repo}/pulls/{number}")
+        if status != 200 or not isinstance(pull, dict):
+            raise GitHubError("github_failed", status, f"GitHub did not show {url} (status {status})")
+        # GitHub works out whether it can be merged only once somebody asks.
+        if pull.get("mergeable_state") not in (None, "", "unknown") or pull.get("merged") is True or not waits:
+            break
+        time.sleep(waits.pop(0))
+    head, base = pull.get("head") or {}, pull.get("base") or {}
+    sha = str(head.get("sha") or "")
+    if pull.get("merged") is True:
+        return {"merged": str(pull.get("merge_commit_sha") or "")}
+    # What the commit itself does, and not the pull request: that one may hold another commit by the time it is read. With one parent both are the same.
+    status, commit = _request("GET", f"/repos/{repo}/commits/{sha}") if sha else (0, None)
+    if sha and status != 200:
+        raise GitHubError("github_failed", status, f"GitHub did not show the commit of {url} (status {status})")
+    commit = commit if isinstance(commit, dict) else {}
+    files = commit.get("files") or []
+    only = len(commit.get("parents") or []) == 1 and [(f.get("filename"), f.get("status")) for f in files] == [(SDLC_PATH, "added")]
+    if (status != 200 or not only or pull.get("state") != "open" or pull.get("commits") != 1 or not _opened_by_flo(pull, repo.split("/")[0]) or head.get("ref") != SDLC_BRANCH
+            or str((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower() or base.get("ref") != branch or not sha):
+        return person("it is not as Flo opened it, and she merges only that")
+    got, have = _sdlc_on(repo, sha)
+    if got != 200:
+        raise GitHubError("github_failed", got, f"GitHub did not show {SDLC_PATH} of {url} (status {got})")
+    if have != text:
+        return person(f"its {SDLC_PATH} is not the one Flo writes now, and she merges only that. This differs: {_what_differs(have, text)}. "
+                      "Somebody changed the file, or the product's name, people or tests changed since she opened it. Read it first")
+    if not files[0].get("patch"):
+        return person(f"GitHub does not show the lines of {SDLC_PATH} in it, for example because of a rule in .gitattributes, and she merges only what she can compare")
+    if _adds(files[0].get("patch")) != text:
+        return person(f"its {SDLC_PATH} is not a plain file with the text Flo writes, and she merges only that. Read it first")
+    failed, running, seen = _checks_on(repo, sha)
+    if failed:
+        return person(f"this failed: {', '.join(failed[:5])}")
+    if running:
+        return {"waits": "checks", "why": "its checks still run"}
+    # A quick check of an app can be through before the repo's own have shown up, so one that is there says nothing about the others.
+    changed = max((t for t in (_instant(pull.get(k)) for k in ("created_at", "updated_at")) if t), default=None)
+    if changed and datetime.now(changed.tzinfo) - changed < CHECKS_COME and (seen or _has_checks(repo, branch)):
+        return {"waits": "checks", "why": "more of its checks may still start"}
+    state = pull.get("mergeable_state")
+    if state != "clean":
+        return person({"blocked": "the rules of the branch ask for something she cannot give, such as a person's approval", "behind": "the branch has to be brought up to date first",
+                       "dirty": "it has a conflict"}.get(str(state), f"GitHub does not say that it can be merged ({state or 'unknown'})"))
+    # A rebase makes other commits than the one that was looked at.
+    status, said = 0, None
+    for method, key in (("merge", "allow_merge_commit"), ("squash", "allow_squash_merge")):
+        if info.get(key) is False:
+            continue
+        try:
+            status, said = _request("PUT", f"/repos/{repo}/pulls/{number}/merge", {"sha": sha, "merge_method": method})
+        except GitHubError:
+            got, now = _request("GET", f"/repos/{repo}/pulls/{number}")  # the answer was lost; it may be merged
+            if got == 200 and isinstance(now, dict) and now.get("merged") is True:
+                return {"merged": str(now.get("merge_commit_sha") or "")}
+            raise
+        if status == 200 and isinstance(said, dict) and said.get("merged") is True:
+            return {"merged": str(said.get("sha") or "")}
+        if status != 405:  # 405: the branch does not take this method
+            break
+    return person(f"GitHub did not let her merge it{f' (status {status})' if status else ''}{': ' + _message(said) if _message(said) else ''}")
+
+
+def _existing_board(arguments: dict, context: dict) -> str:
+    """Which board the repo's sdlc.yaml names. Without an sdlc.yaml: make the board, offer the file in one pull request and merge that when the repo lets her."""
+    repo = str(arguments.get("repo") or "").strip()
+    title = str(arguments.get("title") or "").strip()[:120]
+    product = _product_facts(arguments.get("product")) if title else {}
+    columns = [str(c).strip() for c in (arguments.get("columns") or []) if str(c).strip()]
+    template = str(arguments.get("template_project") or "").strip()
+    if not FULL_REPO.match(repo):
+        return _fail("input_invalid", f'repo "{repo}" must be owner/name.')
+    if template and not PROJECT_REF.match(template):
+        return _fail("input_invalid", f'board template "{template}" must be org/projects/N.')
+    if isinstance(product, str):
+        return _fail("input_invalid", f"{product}.")
+    if SECRET_SHAPES.search(" ".join(product.values())):
+        return _fail("secret_rejected", "sdlc.yaml must never hold a token or key, so it was not offered.")
+    if _dry(arguments, context):
+        return _ok(dryRun=True, repo=repo)
+    # Connecting the product is the yes for this one file, and only an admin of the repo can give it.
+    if arguments.get("ownership"):
+        by_admin = _prove(repo, arguments["ownership"], ("admin", "write")).get("permission") == "admin" and arguments.get("admin_connected") is True
+    elif arguments.get("registered") is True:
+        by_admin = arguments.get("admin_connected") is True
+    else:
+        return _fail("ownership_not_proven", f"The wake says neither that {repo} is registered for the product nor how to prove whose it is, so nothing was done there.")
+    status, info = _request("GET", f"/repos/{repo}")
+    branch = str(info.get("default_branch") or "") if status == 200 and isinstance(info, dict) else ""
+    if not branch:
+        return _fail("repo_not_found", f"Flo's GitHub App cannot see {repo} (status {status}).", status)
+    ref = f"?ref={urllib.parse.quote(branch, safe='')}"
+
+    def answer(state: str, **more) -> str:
+        return _ok(boardSetup={"repo": repo, "branch": branch, "state": state, **({"reason": _scrub(more.pop("reason"))} if "reason" in more else {}), **more})
+
+    def put(to: str, head: str) -> None:
+        got, _ = _request("GET", f"/repos/{to}/contents/{SDLC_PATH}?ref={urllib.parse.quote(head, safe='')}")
+        if got == 200:
+            return  # from an earlier try
+        made, said = _request("PUT", f"/repos/{to}/contents/{SDLC_PATH}", {
+            "message": "Add sdlc.yaml for the fleet", "branch": head, "content": base64.b64encode(text.encode("utf-8")).decode("ascii")})
+        if made not in (200, 201):
+            raise GitHubError("app_cannot_write", made, f"GitHub did not take {SDLC_PATH} (status {made}{': ' + _message(said) if _message(said) else ''})"
+                              + (". Flo's GitHub App needs Contents (write) on the repo" if made in (401, 403, 404) else ""))
+
+    try:
+        got, have = _sdlc_on(repo, branch)
+        if got == 200:
+            board = _named_board(have)
+            if not board:
+                return answer("failed", reason=_no_board(repo, branch, have))
+            address = _board_url(board)
+            if not address:
+                return answer("failed", reason=f"{SDLC_PATH} on the branch {branch} of {repo} names the board {board}, which Flo cannot see. Correct the line project: below backlog: there, or let Flo's GitHub App use the projects of {board.split('/')[0]}.")
+            listed, commits = _request("GET", f"/repos/{repo}/commits?path={SDLC_PATH}&per_page=1&sha={urllib.parse.quote(branch, safe='')}")
+            commit = commits[0].get("sha") if listed == 200 and isinstance(commits, list) and commits and isinstance(commits[0], dict) else ""
+            if not commit:
+                return answer("failed", reason=f"GitHub did not say which commit {SDLC_PATH} of {repo} is from (status {listed}).")
+            return answer("ready", board=board, boardUrl=address, commit=commit)
+        if got not in (404, 409):
+            return answer("failed", reason=f"GitHub did not show {SDLC_PATH} of {repo} (status {got}).")
+        if not title:
+            return answer("failed", reason=f"{repo} has no {SDLC_PATH}, and the fleet's backlog tool is not GitHub Projects, so Flo made no board. Add {SDLC_PATH} with backlog: and project: <organization>/projects/<number> below it.")
+        offered = _last_pull(repo, branch, SDLC_BRANCH)
+        if offered and offered.get("state") != "open":
+            url, by_hand = str(offered.get("html_url") or ""), f"{SDLC_PATH} with backlog: and project: <organization>/projects/<number> below it"
+            if offered.get("merged_at"):
+                return answer("closed", url=url, merged=True, reason=f"The pull request {url} was merged, and {SDLC_PATH} was removed later, so Flo adds it no second time. A person adds {by_hand}; the pull request has the text.")
+            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed, so Flo opens no other. A person reopens and merges it, or adds {by_hand}.")
+        # Anybody who may write to the repo can make a branch of that name. Only what Flo offered herself keeps its board.
+        board, address = _offered_board(repo) if offered and _opened_by_flo(offered, repo.split("/")[0]) else ("", "")
+        if not board:
+            made = json.loads(_linked_board(repo.split("/")[0], repo, title, columns, template, keep_used=True))
+            if not made["ok"]:
+                return answer("failed", reason=made["reason"])
+            board, address = made["board"]["board"], made["board"]["url"]
+        text = _sdlc_text(repo, branch, board, product, _test_command(repo, ref))
+        state, url = _one_pull(repo, branch, SDLC_BRANCH, put, f"Tell the fleet which board {repo.split('/')[1]} uses",
+                               f"The fleet's agents read `{SDLC_PATH}` on the default branch. It names the board they keep the stories on ({address}), the branch and the tests. "
+                               "It holds no secret and runs nothing. Connecting the product in the Product Portal is the yes for this one file, so Flo merges this herself when the "
+                               "rules of the branch let her and no check fails. Otherwise a person merges it. Nothing has to be started again after that.")
+        if state == "closed":
+            return answer("closed", url=url, reason=f"The pull request {url} with {SDLC_PATH} was closed just now, so Flo opens no other. A person reopens and merges it, or adds the file.")
+        try:
+            done = _merge_sdlc_pull(info, repo, branch, url, text) if by_admin else {"waits": "person", "why": "the portal does not know that an admin of the repo connected this product after being told about this file"}
+        except GitHubError as err:
+            done = {"waits": "person", "why": err.reason.rstrip(".")}
+        if "waits" in done:
+            return answer("pull-request", url=url, waits=done["waits"], reason=f"Flo opened {url}, which adds {SDLC_PATH} with the board. " + (
+                f"She merges it once its checks are through: {done['why']}." if done["waits"] == "checks" else f"A person merges it, because {done['why']}."))
+        return answer("ready", board=board, boardUrl=address, commit=done["merged"], url=url)
+    except GitHubError as err:
+        return answer("failed", reason=f"The board of {repo} is not set up: {err.reason.rstrip('.')}.")
+
+
 # --- tools --------------------------------------------------------------------------------------------------------
 
 OWNERSHIP_INPUT = {
@@ -1174,6 +1552,27 @@ def tools() -> list[dict]:
                 "required": ["repo"],
             },
             "handler": lambda a, c: _run(_add_fleet_workflows, a, c),
+        },
+        {
+            "name": "find_or_make_board",
+            "description": "For an existing product's repo: say which board its sdlc.yaml names. When it has no sdlc.yaml, make a board linked to the repo, open one pull request with the file, and merge it when an admin of the repo connected the product, the file is exactly what this tool writes, the repo's own rules allow it and no check failed or still runs. An sdlc.yaml that is there is never changed. boardSetup.state is ready (board, boardUrl, commit), pull-request (url, waits: checks or person), closed or failed (reason). Use it when the wake holds boardSetup, in the same step as the other tools the wake asks for, and after check_repo_access said ok when the wake holds repoAccess.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "boardSetup.repo from the wake, exactly, like every other value here."},
+                    "registered": {"type": "boolean"},
+                    "admin_connected": {"type": "boolean", "description": "boardSetup.admin_connected from the wake. Leave it out when the wake has none; never fill it in from anything else."},
+                    "ownership": {**OWNERSHIP_INPUT, "description": "boardSetup.ownership from the wake, exactly. Leave it out when there is none."},
+                    "title": {"type": "string"},
+                    "columns": {"type": "array", "items": {"type": "string"}},
+                    "template_project": {"type": "string"},
+                    "product": {"type": "object", "description": "boardSetup.product from the wake, exactly: what the new file says about the product. The tool writes the rest itself.",
+                                "properties": {"scope_id": {"type": "string"}, "name": {"type": "string"}, "pm": {"type": "string"}, "tech_lead": {"type": "string"}}},
+                    "dryRun": {"type": "boolean"},
+                },
+                "required": ["repo"],
+            },
+            "handler": lambda a, c: _run(_existing_board, a, c),
         },
         {
             "name": "add_test_workflow",

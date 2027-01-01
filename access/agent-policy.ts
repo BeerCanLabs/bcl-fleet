@@ -41,6 +41,10 @@ export async function changePolicy(request: PolicyRequest, agentId: string, chan
 export interface CiJob { repository: string; workflow: string; ref: string }
 export const MAX_CI_JOBS = 1000;
 
+/** Whether the factory lets an agent start exactly `job`, by the same rule as the factory: whoever allowed it, and whatever else is allowed. */
+export const hasCiJob = (now: Readonly<Policy>, job: CiJob): boolean => Array.isArray(now.ciJobs)
+  && (now.ciJobs as CiJob[]).some((j) => String(j?.repository).toLowerCase() === job.repository.toLowerCase() && j?.workflow === job.workflow && j?.ref === job.ref);
+
 /** The change that lets an agent start `job`. An older entry for the same workflow file, on another branch, is replaced. */
 export function allowCiJob(job: CiJob): (now: Readonly<Policy>) => Policy | undefined {
   return (now) => {

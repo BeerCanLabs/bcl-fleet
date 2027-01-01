@@ -6,6 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import { waitsForStart } from '../intake/again.ts';
 import type { ArchieRevisionRecord, ArchieRevisionStore } from '../intake/archie-revisions.ts';
 import type { IdeaChat, IdeaChatStore } from '../intake/idea-chat.ts';
 import type { ArchieRunStore } from '../intake/archie-runs.ts';
@@ -62,8 +63,14 @@ export interface RunReconcilerOptions {
   saveNoted?: () => Promise<void>;
   /** Reads what runs cost, at the end of each check. */
   costs?: () => Promise<void>;
+  /** Starts Archie again where his run ended without what was asked for, after the runs were read. */
+  archie?: () => Promise<void>;
+  /** Finishes what a fleet admin approved for the products' teams. */
+  teams?: () => Promise<void>;
   /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
   lostWork?: () => Promise<void>;
+  /** Wakes Flo to look again at her pull requests that name a product's board. */
+  boards?: () => Promise<void>;
   onAlert?: (alert: RaisedAlert) => void | Promise<void>;
   log?: (line: string) => void;
   clock?: ReconcilerClock;
@@ -144,6 +151,16 @@ export class RunReconciler {
       this.log(`Run checks: what pages learnt about runs could not be stored (${e instanceof Error ? e.message : String(e)})`);
     }
     try {
+      await this.o.teams?.();
+    } catch (e) {
+      this.log(`Teams: what was approved could not be finished (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.archie?.();
+    } catch (e) {
+      this.log(`Archie: what he has to do again could not be looked at (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
       await this.o.costs?.();
     } catch (e) {
       this.log(`Run costs: could not be stored (${e instanceof Error ? e.message : String(e)})`);
@@ -152,6 +169,11 @@ export class RunReconciler {
       await this.o.lostWork?.();
     } catch (e) {
       this.log(`Lost work: could not be looked for (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.boards?.();
+    } catch (e) {
+      this.log(`Boards: could not be looked at (${e instanceof Error ? e.message : String(e)})`);
     }
   }
 
@@ -232,7 +254,7 @@ export function portalRuns(d: {
       });
     }
     for (const run of d.archieRuns.listForProduct(productId)) {
-      if (run.runner !== 'factory') continue;
+      if (run.runner !== 'factory' || waitsForStart(run)) continue;
       const withStart = run.watch ? run : { ...run, watch: { since: run.submittedAt } };
       out.push({
         productId, agent: 'Archie', about: 'a submitted PRD', run: withStart,
@@ -242,6 +264,7 @@ export function portalRuns(d: {
       });
     }
     for (const record of d.archieRevisions.listForProduct(productId)) {
+      if (waitsForStart(record)) continue;
       const withStart = record.watch ? record : { ...record, watch: { since: record.sentAt } };
       out.push({
         productId, agent: 'Archie', about: `${record.said === undefined ? 'comments' : 'a message'} on ${record.mapId}`, run: withStart,

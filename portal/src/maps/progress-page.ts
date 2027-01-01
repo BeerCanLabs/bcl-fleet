@@ -47,7 +47,7 @@ const SCRIPT = `
     });
     root.appendChild(el('h2', '', 'Time and cost of each story'));
     root.appendChild(t);
-    root.appendChild(el('p', 'quiet', 'The cost is what the agents\' model calls for the story cost. Cloud resources are not in it. The time runs from the first start until the story was done.'));
+    root.appendChild(el('p', 'quiet', 'The cost is that of the model calls the agents made for the story. Cloud resources are not in it. The time runs from the first start until the story was done.'));
   }
   function who(s) { return s.kind === 'agent' ? 'the agent ' + s.id : s.id; }
   // A redraw would take the cursor away, so it waits while somebody is in a field. What is typed elsewhere is kept.

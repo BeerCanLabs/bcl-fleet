@@ -8,8 +8,10 @@ import { join } from 'node:path';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { FileProductRegistry, InMemoryProductRegistry, type Product } from '../src/registry/product.ts';
-import { createPortal, unconfiguredInspector } from '../src/server.ts';
+import { runLimits } from '../src/fleet/run-watch.ts';
+import { createPortal, type PortalDeps, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, type PortalSession } from '../src/session.ts';
+import { agentJobsItem } from '../src/setup/agent-jobs.ts';
 import { ProductTeams, type ProductTeamsOptions, teamId } from '../src/setup/product-teams.ts';
 import type { ReadinessItem } from '../src/setup/guided.ts';
 import { PACKAGE_SITES } from '../../access/workspace-policy.ts';
@@ -60,6 +62,34 @@ test('one approval: a second product gets its team, agents and jobs from its own
   assert.deepEqual([w.factory.worksIn('acme-cody'), w.factory.worksIn('acme-rev'), await w.teams.codyRepos()], [['acme/shop', 'acme/billing'], [], ['acme/shop', 'acme/billing']]);
   assert.deepEqual(await w.teams.forJob(as(SAM), 'billing'), { teamId: 'fleet-billing' });
   assert.deepEqual(await w.teams.forJob(as(PAT), 'shop'), { teamId: 'fleet-shop' });
+});
+
+test('the CI jobs a product\'s team is allowed count for that product and no other, and only while the factory has them', async () => {
+  const w = world();
+  const item = async () => (await agentJobsItem(async (path) => { const [status, body] = w.factory.handle('GET', path, {}, ADMIN)!; return { status, body }; }, { tessa: 'acme-tessa', thanos: 'acme-thanos' }, await w.registry.list(), 'main'))!;
+  // A product from before the approval has no team, and nobody allowed its jobs.
+  await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: SAM, pm: SAM, owner: SAM }, 5);
+  w.factory.approval = approvalOf();
+  w.factory.branches.set('acme/shop', 'trunk');
+  await w.add('Shop');
+  const one = await item();
+  assert.equal(one.canAllow, true);
+  assert.match(one.detail, /Tessa \(acme-tessa\): repository acme\/old, .*Thanos \(acme-thanos\): repository acme\/old, /);
+  assert.doesNotMatch(one.detail, /repository acme\/shop/, 'its default branch is trunk, as the factory found');
+  // With its own team the other one is allowed too, and no admin is asked.
+  await w.teams.sync(as(SAM), 'old');
+  assert.equal((await item()).canAllow, undefined);
+  // What an admin allowed on another branch beside it takes nothing away.
+  w.factory.ciJobs.get('acme-tessa')!.unshift({ repository: 'acme/shop', workflow: 'fleet-tessa.yml', ref: 'main' });
+  assert.equal((await item()).canAllow, undefined);
+  // The team's record alone is not enough: the factory starts only what is in the agent's own policy.
+  w.factory.ciJobs.set('acme-thanos', w.factory.ciJobs.get('acme-thanos')!.filter((j) => j.repository !== 'acme/shop'));
+  const gone = await item();
+  assert.equal(gone.canAllow, true);
+  assert.match(gone.detail, /does not let them start: Thanos \(acme-thanos\): repository acme\/shop, workflow fleet-thanos\.yml, branch trunk\. Someone/);
+  // Another job in the same repo is not this one.
+  w.factory.ciJobs.get('acme-thanos')!.push({ repository: 'acme/shop', workflow: 'fleet-tessa.yml', ref: 'trunk' }, { repository: 'acme/shop', workflow: 'fleet-thanos.yml', ref: 'other' });
+  assert.equal((await item()).canAllow, true);
 });
 
 test('a factory that does not include the repos Cody works in: the rest is approved, what is left is said, and after its update Approve does it', async () => {
@@ -181,6 +211,149 @@ test('while work that began without a team goes on, Flo and Archie keep no memor
   await w.teams.approve(admin, 20);
   assert.equal(await w.teams.memoryDue(), false);
   assert.deepEqual([memory(), (await w.teams.item(admin))!.state], [['team-member', 'team-member'], 'ready']);
+});
+
+test('what an admin approved is finished by the portal itself, as that admin while signed in, and nobody approves twice', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'teams-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let old = ['shop'], signedIn: PortalSession | null = admin;
+  const w = world(undefined, { underWay: async () => old, signedIn: (who) => (who === ADMIN ? signedIn : null), dataDir });
+  const memory = () => ['flow', 'archie'].map((r) => w.factory.settings.get(`acme-${r}`)!.memory.archetype);
+  await w.add('Shop');
+  await w.teams.goOn();
+  assert.equal(w.factory.teams.size, 0, 'nothing is approved yet');
+  assert.match((await w.teams.approve(admin, 20)).message, /team: Shop\. When it is finished, .* the portal switches it on by itself\.$/);
+  const step = async () => { const v = await w.teams.view(admin); return [v.missing.length, v.later]; };
+  assert.deepEqual(await step(), [1, true], 'there is nothing to press while that work goes on');
+  w.factory.requests.length = 0;
+  await w.teams.goOn();
+  assert.deepEqual([memory(), w.factory.requests], [['purpose-built', 'purpose-built'], []]);
+
+  // The work has ended, and the portal was restarted. Without the admin nobody else's rights are used, and the page says what to press.
+  old = [];
+  signedIn = null;
+  const next = w.restarted();
+  await next.goOn();
+  assert.equal(memory()[0], 'purpose-built');
+  const waits = await next.view(admin);
+  assert.deepEqual([waits.missing, waits.later, await next.memoryDue()], [['Flo and Archie do not remember their products yet'], undefined, true]);
+  signedIn = admin;
+  assert.equal((await next.view(admin)).later, true);
+  assert.equal(await next.memoryDue(), false);
+  await next.goOn();
+  assert.deepEqual([memory(), (await next.view(admin)).missing, (await next.item(admin))!.state], [['team-member', 'team-member'], [], 'ready']);
+  assert.equal(w.factory.requests.filter((r) => r.startsWith('PUT setup-approval')).length, 0, 'no approval is given for the admin');
+  // Who switches it off at the factory later meant it.
+  w.factory.settings.get('acme-flow')!.memory.archetype = 'purpose-built';
+  await next.view(admin);
+  await next.goOn();
+  assert.equal(memory()[0], 'purpose-built');
+});
+
+test('what an approval does not cover is not done by the portal itself: fewer agents, or one installed again under another id', async () => {
+  for (const [what, agents, approval] of [
+    ['only Tessa', AGENTS, { ...approvalOf(), agents: approvalOf().agents.filter((a: { agent: string }) => a.agent === 'acme-tessa'), approvedBy: ADMIN }],
+    ['another id', AGENTS.map((a) => (a.role === 'rev' ? { ...a, id: 'acme-rev-2' } : a)), { ...approvalOf(), approvedBy: ADMIN }],
+  ] as const) {
+    const w = world(undefined, { signedIn: () => admin, agents: async () => ({ agents: [...agents] }) });
+    (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false, memoryWaits: true });
+    await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    w.factory.approval = approval;
+    assert.equal((await w.teams.view(admin)).state, 'none', what);
+    await w.teams.goOn();
+    assert.deepEqual([w.factory.teams.size, w.factory.settings.get('acme-flow')!.memory.archetype], [0, 'purpose-built'], what);
+  }
+});
+
+test('a file of an older portal does not say whether the memory was ever on: the portal switches nothing on by itself, and Approve does', async (t) => {
+  for (const memoryWaits of [false, true, undefined]) {
+    const dataDir = mkdtempSync(join(tmpdir(), 'teams-'));
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    const made = world(undefined, { signedIn: () => admin, dataDir });
+    await made.add('Shop');
+    await made.teams.approve(admin, 20);
+    writeFileSync(join(dataDir, 'product-teams.json'), JSON.stringify({ given: true, memoryWaits }));
+    for (const r of ['flow', 'archie']) made.factory.settings.get(`acme-${r}`)!.memory.archetype = 'purpose-built'; // switched off on purpose
+    const w = made.restarted();
+    await w.view(admin);
+    await w.goOn();
+    await w.goOn();
+    const view = await w.view(admin);
+    assert.deepEqual([made.factory.settings.get('acme-flow')!.memory.archetype, view.missing, view.later], ['purpose-built', ['Flo and Archie do not remember their products yet'], undefined]);
+    await w.approve(admin, 20);
+    assert.equal(made.factory.settings.get('acme-flow')!.memory.archetype, 'team-member');
+  }
+});
+
+test('an approval that ends while the teams are made does not switch the memory on any more, nor for the second agent', async () => {
+  for (const at of ['teams/', 'acme-flow/settings']) for (const end of ['withdrawn', 'another admin'] as const) {
+    const w = world(undefined, { signedIn: () => admin });
+    const o = (w.teams as unknown as { o: ProductTeamsOptions }).o, send = o.send;
+    await w.teams.approve(admin, 20);
+    for (const r of ['flow', 'archie']) w.factory.settings.get(`acme-${r}`)!.memory.archetype = 'purpose-built';
+    (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false, memoryWaits: true });
+    await w.registry.register({ name: 'Old', repos: ['acme/old'], techLead: PAT, pm: PAT, owner: PAT }, 5);
+    o.send = async (...a) => {
+      const said = await send(...a);
+      if (a[1] === 'PUT' && a[2].includes(at)) w.factory.approval = end === 'withdrawn' ? undefined : { ...approvalOf(), approvedBy: 'user:other.admin' };
+      return said;
+    };
+    await w.teams.goOn();
+    assert.deepEqual([w.factory.teams.has('fleet-old'), ...['flow', 'archie'].map((r) => w.factory.settings.get(`acme-${r}`)!.memory.archetype)], [true, at === 'teams/' ? 'purpose-built' : 'team-member', 'purpose-built'], `${at} ${end}`);
+  }
+});
+
+test('the text about older work says one thing about pressing Approve', async () => {
+  for (const signedIn of [undefined, () => admin]) {
+    const w = world(undefined, { underWay: async () => ['shop'], ...(signedIn ? { signedIn } : {}) });
+    await w.add('Shop');
+    await w.teams.approve(admin, 20);
+    const said = (await w.teams.item(admin))!.detail;
+    assert.match(said, signedIn ? /switches it on by itself\. Nobody has to approve again for that\.$/ : /press Approve again\.$/);
+    assert.equal(/Nobody has to/.test(said) && /press Approve again/.test(said), false, said);
+  }
+});
+
+test('a product from before the teams gets its team under the approval that is there; a refused one, a shared repo and a withdrawn approval wait for a person', async () => {
+  const w = world(undefined, { signedIn: (who) => (who === ADMIN ? admin : null) });
+  await w.teams.approve(admin, 20);
+  const register = (name: string, repo: string, who = PAT) => w.registry.register({ name, repos: [repo], techLead: who, pm: who, owner: who }, 5);
+  for (const r of ['flow', 'archie']) w.factory.settings.get(`acme-${r}`)!.memory.archetype = 'purpose-built';
+  (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false, memoryWaits: true });
+  await register('Old', 'acme/old');
+  const before = await w.teams.view(admin);
+  assert.deepEqual([before.missing, before.later], [['Old has no team on the factory yet'], true]);
+  await w.teams.goOn();
+  assert.deepEqual([(await w.get('old')).factoryTeam?.id, w.factory.settings.get('acme-flow')!.memory.archetype], ['fleet-old', 'team-member']);
+
+  (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false });
+  // The factory takes nothing now: it is not asked every 90 seconds, and the admin can press Approve.
+  await register('Slow', 'acme/slow');
+  w.factory.mute = 'fleet-slow';
+  await w.teams.goOn();
+  w.factory.mute = '';
+  const asked = w.factory.requests.length;
+  await w.teams.goOn();
+  assert.equal(w.factory.requests.length, asked);
+  const slow = await w.teams.view(admin);
+  assert.deepEqual([slow.missing.length, slow.later], [1, undefined]);
+  assert.match(slow.missing[0]!, /^Slow: The factory did not set up .*[^.]$/);
+  await w.teams.approve(admin, 20);
+  assert.equal((await w.get('slow')).factoryTeam?.id, 'fleet-slow');
+
+  (w.teams as unknown as { keep(k: object): void }).keep({ memoryOn: false });
+  await register('Twin', 'acme/twin');
+  await w.registry.register({ name: 'Other', repos: ['acme/other'], techLead: SAM, pm: SAM, owner: SAM }, 5);
+  const products = (w.registry as unknown as { products: Map<string, Product> }).products;
+  products.get('twin')!.repos = ['acme/old'];
+  await w.teams.withdraw(admin);
+  const sent = w.factory.requests.length;
+  await w.teams.goOn();
+  assert.equal(w.factory.requests.length, sent, 'withdrawn: nothing is asked');
+  w.factory.approval = { ...approvalOf(), approvedBy: ADMIN };
+  await w.teams.view(admin);
+  await w.teams.goOn();
+  assert.deepEqual([(await w.get('other')).factoryTeam?.id, (await w.get('twin')).factoryTeam], ['fleet-other', undefined], 'an admin may share a repo between products, so the portal does not do that by itself');
 });
 
 test('approved, and no answer for the first product: its first job waits, also after a restart of the portal', async () => {
@@ -414,14 +587,14 @@ test('the team is kept on disk', async (t) => {
   assert.equal((await new FileProductRegistry(dir).get('shop'))!.factoryTeam!.id, 'fleet-shop');
 });
 
-async function portal(t: TestContext, teams: TeamsFactory, isAdmin: boolean, cody?: { policy: Record<string, unknown>; put?: number; puts?: number }) {
+async function portal(t: TestContext, teams: TeamsFactory, isAdmin: boolean, cody?: { policy: Record<string, unknown>; put?: number; puts?: number }, runChecks?: PortalDeps['runChecks']) {
   const factory = await fakeFactory({ teams, ...(cody ? { cody } : {}) });
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const registry = new InMemoryProductRegistry();
   const server = createPortal({
     registry, configs: new InMemoryConfigStore(), sessions: new MemorySessionStore(), apps: [], inspector: unconfiguredInspector, addonName: 'fleet',
-    actor: () => 'unused', isAdmin: () => isAdmin, factoryUrl: factory.url, factorySignIn: new FactorySignIn({ factoryUrl: factory.url, publicUrl: base }),
+    actor: () => 'unused', isAdmin: () => isAdmin, factoryUrl: factory.url, factorySignIn: new FactorySignIn({ factoryUrl: factory.url, publicUrl: base }), ...(runChecks ? { runChecks } : {}),
   });
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   t.after(() => { for (const s of [server, factory.server]) { s.closeAllConnections(); s.close(); } });
@@ -542,6 +715,23 @@ test('when the work without a team has ended, a fleet admin sees on every page t
   for (const path of ['/ui/products', '/ui/setup', '/ui/products/shop']) assert.match(await p.page(path), /<div class="alert"[^>]*>Flo and Archie can remember each product from now on.*href="\/ui\/setup\?teams=1"/s, path);
   assert.equal((await p.call('PUT', '/portal-api/setup-approval', { perDay: 20 })).status, 200);
   assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
+});
+
+test('with the regular round, a product from before gets its team without anybody pressing anything', async (t) => {
+  const teams = new TeamsFactory();
+  teams.admins.add(PAT);
+  teams.approval = { ...approvalOf(), approvedBy: PAT };
+  let round: (() => void) | undefined;
+  const p = await portal(t, teams, true, undefined, { intervalMs: 90_000, limits: runLimits(undefined), serviceToken: () => undefined, clock: { now: () => Date.now(), after: (_ms, fn) => { round = fn; return () => {}; } } });
+  await p.registry.register({ name: 'Shop', repos: ['acme/shop'], techLead: PAT, pm: PAT, team: [{ id: PAT, role: 'product_owner' }] }, 5); // it began before products had teams
+  const step = async () => ((await p.call('GET', '/api/setup/status')).body.steps as Array<{ id: string; state: string }>).find((s) => s.id === 'approve-setup')!.state;
+  assert.equal(await step(), 'done', 'it is approved already');
+  assert.doesNotMatch(await p.page('/ui/products'), /can remember each product/);
+  assert.equal(teams.teams.size, 0, 'looking changes nothing');
+  round!();
+  for (let n = 0; n < 200 && !teams.teams.size; n++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual([[...teams.teams.keys()], ...['flow', 'archie'].map((r) => teams.settings.get(`acme-${r}`)!.memory.archetype)], [['fleet-shop'], 'purpose-built', 'purpose-built'], 'this portal does not know whether the memory was ever on, so an admin decides');
+  assert.ok(!teams.requests.some((r) => r.startsWith('PUT setup-approval')));
 });
 
 test('a team that was deleted on the factory: the start goes through with the new one; who is not on it is told so', async (t) => {

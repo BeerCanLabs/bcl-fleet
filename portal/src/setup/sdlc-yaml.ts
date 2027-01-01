@@ -1,4 +1,5 @@
-// Build sdlc.yaml for a brand-new product repo from admin defaults and the product's answers.
+// Build sdlc.yaml for a brand-new product repo from admin defaults and the product's answers. For a repo that was there before Flo's
+// tool writes it (skills/onboard-product/onboard_product.py, _sdlc_text); a test keeps the two alike.
 // Names repos, people and steps only; never tokens.
 
 import { stringify } from 'yaml';

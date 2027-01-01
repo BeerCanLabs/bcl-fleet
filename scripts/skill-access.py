@@ -66,7 +66,7 @@ NEEDS = [
     (r"PUT /repos/\{\}/contents/.*", {"contents": "write"}),
     (r"POST /repos/\{\}/git/(refs|trees|commits)|PATCH /repos/\{\}/git/refs/heads/fleet/epic-map-.*", {"contents": "write"}),
     (r"(POST|PATCH) /repos/\{\}/issues(/\{\})?", {"issues": "write"}),
-    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
+    (r"GET /repos/\{\}/(contents/.*|compare/.*|commits(/\{\})?|branches/\{\}|git/ref/heads/\{\})", {"contents": "read"}),
     (r"POST /repos/\{\}/actions/workflows/\{\}/dispatches", {"actions": "write"}),
     (r"GET /repos/\{\}/actions/(runs/\{\}(/artifacts)?|artifacts/\{\}/zip|workflows/\{\}/runs)", {"actions": "read"}),
     (r"GET /repos/\{\}/commits/\{\}/check-runs", {"checks": "read"}),
@@ -90,7 +90,7 @@ ISSUES_TOO = ("review",)
 #: The same for the named GraphQL operations.
 GRAPHQL = {
     "repository.issues": {"issues": "read"}, "repository.projectsV2": {"organization_projects": "read"},
-    "organization.id": {"metadata": "read"}, "organization.projectV2": {"organization_projects": "read"},
+    "organization.id": {"metadata": "read"}, "viewer.login": {"metadata": "read"}, "organization.projectV2": {"organization_projects": "read"},
     "organization.projectsV2": {"organization_projects": "read"}, "node.ProjectV2": {"organization_projects": "read"},
     "createProjectV2": {"organization_projects": "write"}, "copyProjectV2": {"organization_projects": "write"},
     "linkProjectV2ToRepository": {"organization_projects": "write"}, "updateProjectV2Field": {"organization_projects": "write"},

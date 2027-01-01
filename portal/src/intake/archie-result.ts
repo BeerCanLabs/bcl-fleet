@@ -4,6 +4,7 @@
 
 import { checkMap } from '../../../packages/map-design-system/src/validate.ts';
 import { hashEpicMap } from '../approval/content.ts';
+import { gaveUp, OUT_OF_STEPS } from './again.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
 
 type Obj = Record<string, unknown>;
@@ -45,6 +46,10 @@ export function resultTexts(result: unknown): string[] {
   }
   return out;
 }
+
+/** The agent used all its steps, so this run brought no answer: the factory says so beside the answer, and an older one in a sentence instead of it. */
+export const ranOutOfSteps = (result: unknown): boolean =>
+  [result, isObj(result) ? result.output : undefined].some((r) => isObj(r) && r.stopped === 'step_limit') || resultTexts(result).some(gaveUp);
 
 /**
  * What each json block of a text holds, found by its opening fence alone. The factory keeps the end of an answer that is too long,
@@ -193,7 +198,7 @@ export function intentMapFromResult(result: unknown, known?: KnownMaps): ArchieI
     if (isObj(c.intentMap)) { block = c.intentMap; break; }
     if (c.kind === 'epic-map' || c.kind === 'initiative-map') { block = c; break; }
   }
-  if (!block) throw new IntentMapResultError('the result holds no intent map JSON block');
+  if (!block) throw new IntentMapResultError(ranOutOfSteps(result) ? OUT_OF_STEPS : 'the result holds no intent map JSON block');
 
   let initiative: Obj | null = null;
   let epicMaps: Obj[] = [];

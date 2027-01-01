@@ -87,6 +87,35 @@ as `check_repo_access` does before it offers anything. When the default branch h
 pull request with them (`pull-request`, with its `url`), which a person merges. A pull request a person closed is not opened again (`closed`).
 The text of the files is in `fleet_workflows.py`; a new text makes a new pull request.
 
+**The board of an existing product.** Flo keeps the stories on the board that `sdlc.yaml` on the default branch names (`backlog.project`). While the portal has no board
+recorded for an existing product, its wake holds `boardSetup: {repo, registered?, admin_connected?, ownership?, title?, columns?, template_project?, product?}`, and
+Flo calls `find_or_make_board` with it. The answer is `boardSetup: {repo, branch, state, board?, boardUrl?, commit?, url?, waits?, merged?, reason?}`:
+
+- `sdlc.yaml` names a board that Flo can see: `ready`, with the board and the file's commit. Nothing is changed.
+- `sdlc.yaml` names none (such as one that says Jira), or one she cannot see: `failed`, with exactly what to change. The file is never overwritten.
+- There is no `sdlc.yaml`: when a pull request of hers for it was closed, see below. Otherwise she makes a board linked to the repo (or takes the linked one with that title; the columns of one that holds items stay), opens one
+  pull request with the file from `fleet/sdlc-yaml`, and merges it: `ready`. Connecting the product is the yes for this one file, and the portal says so where a product is connected.
+
+The tool writes the file itself. From outside come only the product's id, name and people (`product`), each quoted; any other key is refused. So whoever steers Flo can at most
+add this standard file to a repo where her app is installed.
+
+She merges it only when all of this is true:
+
+- An admin of the repo connected the product and was told about this file before: `admin_connected`, and with `ownership` also that the one-time code is an admin's.
+  `admin_connected` is the portal's word, passed on by Flo. The tool cannot check it. It has the same trust as `go_at` of `flow-ops`.
+- The pull request is hers: opened by her own app, from `fleet/sdlc-yaml`, one commit with one parent, one new file. She reads what that commit does, not what the pull request shows.
+- `sdlc.yaml` at exactly the commit she merges is, letter for letter, what the tool writes for this board. Whoever may write to the repo can change her branch, before or after she
+  opens the pull request. Then a person merges, and the reason names the settings that differ. Lines she cannot name, such as a quoted key, are said too. A board that the branch names counts only when it is
+  linked to the repo and her own pull request is open.
+- No check failed or still runs. In a repo that has checks or workflows she also waits four minutes after the last change of the pull request, because a quick check can be through
+  before the others show up.
+- GitHub calls it `clean`.
+
+ She changes no protection and goes around none. Otherwise the answer is
+`pull-request` with its `url`, `waits` (`checks`: she looks again; `person`: a person merges it) and the `reason`. The portal sends the same wake again later, and once the file is on
+the default branch the answer is `ready`. A pull request a person closed is not opened again (`closed`): a person reopens and merges it, and the portal has Flo look in the same way.
+With `merged: true` it was merged and `sdlc.yaml` was removed later: a person adds the file again. Neither makes a board.
+
 **A test workflow for a repo that has none.** Flo merges nothing without a check. When an approved map waits in a repo without a workflow, she calls
 `add_test_workflow` `{repo, registered}`. It opens one pull request with the starter workflow, on `fleet/test-workflow`. Rev reviews it and the merge gate decides, as for
 any other. It answers `state` and, when it could not, `checks` and `needs` for `flow_ops_next_step`. One that a person closed is not opened again.

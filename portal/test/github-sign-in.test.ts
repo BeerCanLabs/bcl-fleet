@@ -65,6 +65,7 @@ test('a fleet admin allows the sign-in with one press, sees each exact value tha
   const first = (await w.item())!;
   assert.deepEqual([first.state, first.canAllow], ['not-ready', true], first.detail);
   assert.ok(first.steps![0]!.text.includes(JSON.stringify(SYSTEM)));
+  assert.deepEqual([first.permissions, /permission/.test(first.detail)], [undefined, false], 'the factory did not say yet what the app lacks');
   const done = await w.allow();
   assert.equal(done.status, 200, done.text);
   assert.deepEqual(w.fake.posts.map((p) => p.path), ['/api/v1/systems', '/api/v1/systems/github-sign-in/approve']);

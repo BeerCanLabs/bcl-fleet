@@ -15,6 +15,7 @@ import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import type { FactoryFlowRunner } from '../setup/factory-flow.ts';
 import { ProductLock } from '../setup/product-lock.ts';
 import { maybeOldSkills } from '../setup/skill-versions.ts';
+import { gaveUp } from './again.ts';
 import { jsonBlocks, resultTexts } from './archie-result.ts';
 import type { ArchieRunRecord } from './factory-archie.ts';
 
@@ -137,7 +138,7 @@ const lines = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map((x) => 
 /** An answer in plain words, without the JSON that was asked for. Undefined when there is some, also when it is damaged. */
 export function plainAnswer(result: unknown): string | undefined {
   const text = resultTexts(result).map((t) => t.trim()).find(Boolean);
-  return text && !jsonBlocks(text).some(isObj) && !/```json|^\s*\{|"(chat|answer|intentMap)"\s*:/i.test(text) ? text : undefined;
+  return text && !gaveUp(text) && !jsonBlocks(text).some(isObj) && !/```json|^\s*\{|"(chat|answer|intentMap)"\s*:/i.test(text) ? text : undefined;
 }
 
 /** What Flo answered: a question or a summary. Plain words are a question, never a summary. Null when her answer holds neither. */
@@ -320,7 +321,7 @@ export class IdeaChats {
       const { failure: _f, ...ended } = seen.run;
       if (seen.error !== undefined) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s run ended without an answer.', failure: seen.error } });
       const answer = floAnswer(seen.result);
-      if (!answer) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s answer could not be read.', ...(run.skillsUnread ? { failure: maybeOldSkills('flow', 'Flo', true).trim() } : {}) } });
+      if (!answer) return this.d.store.put({ ...chat, run: { ...ended, state: 'failed', progress: 'Flo\'s answer could not be read.', ...(run.skillsUnread ? { failure: maybeOldSkills('flow', 'Flo', 'chat').trim() } : {}) } });
       const { skillsUnread: _s, ...done } = ended;
       if ('question' in answer) chat.messages.push({ from: 'flo', text: answer.question, at: now });
       else {

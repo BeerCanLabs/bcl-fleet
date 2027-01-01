@@ -32,6 +32,7 @@ Checked in `BeerCanLabs/agent-factory` at `6a19d5c` (December 20, 2026). The fle
 - `GET /api/v1/runs/:id` reads a run (`runs.read`). Run states are `QUEUED`, `STARTING`, `WORKING`,
   `BLOCKED_BUDGET_EXCEEDED`, `BLOCKED_FOR_HUMAN`, `BLOCKED_UNHEALTHY`, and the end states `DONE`, `FAILED`,
   `TIMED_OUT`, `CANCELLED` and `PRE_FLIGHT_MISSING_SECRET`. A finished run carries `result` or `error`.
+  `DONE` with `stopped: "step_limit"` and no reply means the agent used all its steps: the portal takes it as not finished, says so, and it can be started again.
 - The fleet installer already wakes agents this way (`installer/src/verify.ts`).
 - The fleet's harness contract ([../harness/contract.md](../harness/contract.md)) names `phase-start` as the
   event sent to Flo when "the owner starts a phase". That is the owner's "go".
@@ -223,7 +224,8 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
 (`FLOW_HOOK_SECRET`). The authority for the work is the approval and the go that are recorded; the call carries no person's rights, and the portal checks
 again that both are there. The factory runs her as its webhook, so her own policy and budget hold. The secret can start Flo, for the team of a product of this fleet, and do nothing else. A call that is sent twice starts
 one run. A forged one is refused, and an old one that got through would only make her look at an approved map again: her tool reads the map and its approval
-from the portal, not from the call.
+from the portal, not from the call. The portal also wakes her this way to look again at her pull request that names an existing product's board; the authority for that is
+the yes of the repo admin who connected the product ([guided-setup.md](guided-setup.md), "The board of an existing product").
 
 **Setup.** `factory fleet install` or `upgrade` gives Flo the webhook ([install-path.md](it/install-path.md), "Flo's hook"). The portal makes the secret, stores it on the factory
 with the rights of a signed-in person who may, and keeps its copy in `flow-hook.json` in the data folder, readable only by the portal. It does so when such a person saves a product or tells Flo to go,
@@ -251,7 +253,9 @@ owner's go, a structured action with no free text to interpret.
 method, such as a `GET` from a pasted or linked address, starts nothing and answers `405`.
 
 - `401` when not signed in; `404` when the caller is not on the product team; `403` when the caller's role
-  does not hold decision authority; `409` when the map is not locked (not approved yet).
+  does not hold decision authority; `409` when the map is not locked (not approved yet), and
+  `409 product_not_set_up` while Flo has not finished setting a brand-new product up: her run on the map would hide that. The same holds for a product with its own repos while no board is known for it: she would stop at the first story. The answer says why, and the
+  map's page then has no button. A product whose map she started on before, or whose stories are under way, is not held up by a board or `sdlc.yaml` that only the record misses.
 - When Flo was already started for this locked map and did not fail, it starts nothing new and returns the
   recorded run. A go after a failed start tries again.
 - A run of Flo that ended well has not always started the work. While no story of the map is being built or done, the page says so and shows

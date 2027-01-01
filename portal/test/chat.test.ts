@@ -353,6 +353,47 @@ test('a question to Archie gets an answer in the talk and makes no new map; a ch
   assert.equal((await x.pat('GET', TALK)).body.messages.length, 4, 'the talk is kept');
 });
 
+test('what is left says that Archie is correcting the map, reads his result, and has the title it has then', async (t) => {
+  const x = await world(t);
+  const mapId = await toMap(x), TALK = `/api/products/library/maps/${mapId}/talk`;
+  const left = async () => (await x.pat('GET', '/api/products/library/enablement')).body.steps.find((s: any) => s.id === 'approve-map');
+  await x.pat('POST', TALK, { action: 'say', message: 'Name the repo.' });
+  x.w.answers({ answer: 'Done.', intentMap: { initiative: null, epics: [epicMap(SUMMARY.title, (m) => { m.version = 2; m.epic.repo = 'acme/elsewhere'; })] } });
+  const wrong = await left();
+  assert.deepEqual([wrong.state === 'working', wrong.call.path, wrong.title], [false, TALK, `Have Archie correct the intent map: ${SUMMARY.title} (#18)`], 'read here, without the map\'s page');
+
+  // The correction is sent as the list says, and is not offered again while he is at it.
+  assert.equal((await x.pat('POST', wrong.call.path, wrong.call.body)).status, 200);
+  const wakes = x.w.wakes('archie').length;
+  const busy = await left();
+  assert.deepEqual([busy.state, busy.call, busy.waitSeconds], ['working', undefined, 60]);
+  assert.match(busy.why, /Archie is working on a message about this map\..*Do not send it again/);
+  assert.equal(x.w.wakes('archie').length, wakes);
+  assert.match((await x.pat('GET', '/ui/products/library')).text, /Archie is working on a message about this map/);
+
+  x.w.answers({ answer: 'It names your repo now.', intentMap: { initiative: null, epics: [epicMap('Tell members about late books', (m) => { m.version = 3; m.epic.repo = 'acme/library'; })] } });
+  const now = await left();
+  assert.deepEqual([now.title, now.call.path, now.call.body.revision], ['Approve the intent map: Tell members about late books (#18)', `/api/products/library/maps/${mapId}/approve`, 3]);
+  const [map] = (await x.pat('GET', '/api/products/library/maps')).body.maps.filter((m: any) => m.id === mapId);
+  assert.deepEqual([map.title, map.revision], ['Tell members about late books (#18)', 3]);
+  assert.equal((await x.pat('GET', `/api/products/library/maps/${mapId}`)).body.title, 'Tell members about late books (#18)');
+  const index = (await x.pat('GET', '/ui/products/library/maps')).text;
+  assert.ok(index.includes('Tell members about late books') && !index.includes(SUMMARY.title));
+  assert.equal((await x.look()).archie.maps[0].title, 'Tell members about late books');
+
+  // One that failed leaves the map to the team again, and a start nobody confirmed does not, until the portal stops looking for it.
+  await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
+  assert.equal((await left()).state, busy.state);
+  x.w.ends('FAILED');
+  assert.equal((await left()).call.body.revision, 3);
+  x.factory.agents.down = true;
+  await x.pat('POST', TALK, { action: 'say', message: 'Leave out the staff page.' });
+  x.factory.agents.down = false;
+  assert.match((await left()).why, /has not said yet whether Archie started/);
+  x.w.clock.now += 16 * 60_000;
+  assert.equal((await left()).call.body.revision, 3);
+});
+
 test('Archie\'s same map again is an answer, not a new revision; a map that can not be used changes nothing and can be tried again', async (t) => {
   const x = await world(t);
   const mapId = await toMap(x);

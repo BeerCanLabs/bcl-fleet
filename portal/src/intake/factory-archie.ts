@@ -3,6 +3,7 @@
 // authorization. It never drafts the map itself on this path and never stores a token on a record.
 
 import { createHash } from 'node:crypto';
+import { againText, MOST_TRIES, type Again } from './again.ts';
 import type { IntentMapUpdater } from './intent-map-updater.ts';
 import type { FlowRunState, Product } from '../registry/product.ts';
 import { sawMissing, sawState, type RunWatch, type WatchedRun } from '../fleet/run-watch.ts';
@@ -55,7 +56,12 @@ export interface ArchieRunRecord {
   skillsUnread?: true;
   /** What the portal knows about the run's age and latest read (fleet/run-watch.ts). */
   watch?: RunWatch;
+  /** The portal starts him again by itself (again.ts). */
+  again?: Again;
 }
+
+/** How a later try is started: for the person whose work it is, and as whoever `authorization` is. */
+export interface LaterTry { note: Again; by: string; key: string }
 
 export interface ArchieStartResult {
   runId: string;
@@ -69,6 +75,8 @@ export interface ArchieStartResult {
   skillsUnread?: true;
   /** Keep it on the run's record. */
   watch?: RunWatch;
+  /** Nothing was started, and the same start can work in a moment. Not for the record. */
+  later?: true;
 }
 
 export type ArchieRunRead =
@@ -96,6 +104,7 @@ export interface RevisionRequest {
   map: unknown;
   comments: Array<{ author: string; target: { kind: string; id: string }; text: string }>;
   authorization: FlowRunAuthorization;
+  later?: LaterTry;
 }
 
 /** A message in the talk on a map's page (docs/archie-intent-map.md, section 12). */
@@ -111,6 +120,7 @@ export interface TalkRequest {
   /** The conversation on this map, its last message the one to answer. */
   chat: Array<{ from: 'person' | 'archie'; text: string }>;
   authorization: FlowRunAuthorization;
+  later?: LaterTry;
 }
 
 export const WAKE_TOO_LARGE =
@@ -119,6 +129,13 @@ const MAP_TOO_LARGE = 'The map is too large to send to Archie: the factory gives
 
 /** The skill as Archie is told of it. It is installed on him; its text is never in the message. */
 const SKILL = { id: 'intent-map', source: 'BeerCanLabs/intent-map', installed: true };
+
+/** What was wrong with his answer before, in the data and in the message. */
+function asLater(input: Record<string, unknown>, later?: LaterTry): Record<string, unknown> {
+  if (!later) return input;
+  const { try: n, wrong } = later.note;
+  return { ...input, again: { try: n, of: MOST_TRIES, wrong }, message: `${String(input.message)} This is try ${n} of ${MOST_TRIES}: the one before did not work out. What was wrong: ${wrong.replace(/[.]?$/, '.')}` };
+}
 
 export interface FactoryArchieOptions {
   factoryUrl: string;
@@ -183,10 +200,10 @@ export class FactoryArchieRunner {
   }
 
   /** `again`: how the person starts him again after a failure, when that is not by submitting the PRD. */
-  async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization; again?: string }): Promise<ArchieStartResult> {
+  async start(opts: { product: Product; prd: string; authorization: FlowRunAuthorization; again?: string; later?: LaterTry }): Promise<ArchieStartResult> {
     const prd = createHash('sha256').update(opts.prd).digest('hex').slice(0, 16);
-    return this.wake(opts.authorization, this.input(opts.product, opts.prd, opts.authorization.principal), opts.again ?? 'submit the PRD again',
-      `prd:${opts.product.productId}:${prd}`);
+    return this.wake(opts.authorization, asLater(this.input(opts.product, opts.prd, opts.later?.by ?? opts.authorization.principal), opts.later), opts.again ?? 'submit the PRD again',
+      `prd:${opts.product.productId}:${prd}`, false, opts.later?.key);
   }
 
   /**
@@ -196,14 +213,14 @@ export class FactoryArchieRunner {
   async startRevision(opts: RevisionRequest): Promise<ArchieStartResult> {
     const input = this.revisionInput(opts);
     const comments = createHash('sha256').update(JSON.stringify(input.comments)).digest('hex').slice(0, 16);
-    return this.wake(opts.authorization, input, 'send the comments again',
-      `comments:${opts.product.productId}:${opts.mapId}:r${opts.revision}:${comments}`);
+    return this.wake(opts.authorization, asLater(input, opts.later), 'send the comments again',
+      `comments:${opts.product.productId}:${opts.mapId}:r${opts.revision}:${comments}`, false, opts.later?.key);
   }
 
   /** Archie's next turn in the talk on a map's page: an answer, or an answer and a changed map. */
   async startTalk(opts: TalkRequest): Promise<ArchieStartResult> {
-    const by = opts.authorization.principal, product = opts.product;
-    return this.wake(opts.authorization, fitChat({
+    const by = opts.later?.by ?? opts.authorization.principal, product = opts.product;
+    return this.wake(opts.authorization, asLater(fitChat({
       event: { type: 'map-chat', product: product.productId, map: opts.mapId, revision: opts.revision },
       source: 'product-portal',
       submittedBy: by,
@@ -213,7 +230,7 @@ export class FactoryArchieRunner {
       chat: opts.chat,
       skill: SKILL,
       message: `${by} wrote to you on the page of draft map ${opts.mapId} (revision ${opts.revision}) for ${product.name} in the Product Portal. Please answer there.`,
-    }, 0), 'press "Try again"', `talk:${opts.id}`, true);
+    }, 0), opts.later), 'press "Try again"', `talk:${opts.id}`, true, opts.later?.key);
   }
 
   private productOf(product: Product): Record<string, unknown> {
@@ -230,7 +247,7 @@ export class FactoryArchieRunner {
   /** The wake input handed to Archie when the team sends comments on an epic map. */
   revisionInput(opts: RevisionRequest): Record<string, unknown> {
     const product = opts.product;
-    const sentBy = opts.authorization.principal;
+    const sentBy = opts.later?.by ?? opts.authorization.principal;
     return {
       event: { type: 'map-comments-sent', product: product.productId, map: opts.mapId, revision: opts.revision },
       source: 'product-portal',
@@ -253,24 +270,24 @@ export class FactoryArchieRunner {
   }
 
   /** Wake Archie for one start. `scope` names what is started, so the same start is never sent twice at once. */
-  private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string, chat = false): Promise<ArchieStartResult> {
+  private wake(authorization: FlowRunAuthorization, input: Record<string, unknown>, again: string, scope: string, chat = false, key?: string): Promise<ArchieStartResult> {
     return this.attempts.once(scope, async () => {
       const used: { id: string; skill?: IntentMapUsed; skillsUnread?: true } = { id: '' };
-      const result = await this.wakeInner(authorization, input, again, used, scope, chat);
+      const result = await this.wakeInner(authorization, input, again, used, scope, chat, key);
       const withId = { ...result, ...(used.id && !result.agentId ? { agentId: used.id } : {}), ...(used.skillsUnread ? { skillsUnread: true as const } : {}) };
       return used.skill ? { ...withId, intentMap: used.skill } : withId;
     });
   }
 
-  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: IntentMapUsed; skillsUnread?: true }, scope: string, chat: boolean): Promise<ArchieStartResult> {
+  private async wakeInner(auth: FlowRunAuthorization, input: Record<string, unknown>, again: string, used: { id: string; skill?: IntentMapUsed; skillsUnread?: true }, scope: string, chat: boolean, key?: string): Promise<ArchieStartResult> {
     let archie = this.archieAgentId;
     const failed = (progress: string, failure: string, runId = ''): ArchieStartResult =>
       ({ runId, state: 'failed', progress, failure });
     assertNoSecrets(input);
     const grant = this.factory.grant(auth.sessionId);
     if (!grant) {
-      return failed('Archie was not started.',
-        `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`);
+      return { ...failed('Archie was not started.',
+        `The portal has no factory authorization for you. Sign in with the Agent Factory, then ${again}.`), later: true };
     }
     if (this.findInstalled && auth.sessionId) {
       const list = await this.factory.read(auth.sessionId, grant, '/api/v1/registry/agents');
@@ -282,7 +299,7 @@ export class FactoryArchieRunner {
       used.id = archie;
     }
     const adopted = adoptedSkills(await this.factory.read(auth.sessionId, grant, `/api/v1/agents/${encodeURIComponent(archie)}/skills`));
-    const old = skillsTooOld('archie', 'Archie', adopted, again, chat);
+    const old = skillsTooOld('archie', 'Archie', adopted, again, chat ? 'chat' : '');
     if (old) return failed('Archie was not started.', old);
     if (skillsUnread('archie', adopted)) used.skillsUnread = true;
     const row = adopted?.find((r) => (r.id ?? r.skillId) === SKILL.id);
@@ -298,10 +315,10 @@ export class FactoryArchieRunner {
     const team = await TeamStart.of(this.o.teams, auth, product);
     if (team.wait) return failed('Archie was not started.', team.wait);
     const outcome: StartOutcome = await this.attempts.start({
-      scope, agentId: archie, now: this.now(),
+      scope, agentId: archie, now: this.now(), ...(key ? { key } : {}),
       find: async (attempt) => findStartedRun(await this.factory.read(auth.sessionId, grant, runLookupPath(attempt.agentId)), attempt.key),
-      send: (key) => team.send((for_) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
-        { input: wakeInput({ ...input, startKey: key }), ...for_ }, { 'idempotency-key': key })),
+      send: (startKey) => team.send((for_) => this.factory.send(auth.sessionId, grant, 'POST', `/api/v1/agents/${encodeURIComponent(archie)}/wake`,
+        { input: wakeInput({ ...input, startKey }), ...for_ }, { 'idempotency-key': startKey })),
     });
     if (outcome.kind === 'unknown') {
       return {
@@ -314,8 +331,8 @@ export class FactoryArchieRunner {
       return { runId, state: 'running', watch: sawState({ runId, state: '', progress: '' }, String(outcome.run.state ?? 'STARTING'), this.now()), progress: `Archie started in the factory (run ${runId}). The portal found the run an earlier start made.` };
     }
     if (outcome.kind === 'not-sent') {
-      return failed('Archie was not started.',
-        `The factory could not be reached, so Archie was not started. ${again[0]!.toUpperCase() + again.slice(1)} when it is back.`);
+      return { ...failed('Archie was not started.',
+        `The factory could not be reached, so Archie was not started. ${again[0]!.toUpperCase() + again.slice(1)} when it is back.`), later: true };
     }
     const res = outcome.answer;
     const b = rec(res.body);
@@ -343,7 +360,7 @@ export class FactoryArchieRunner {
       402: "The factory refused: Archie's budget is exceeded.",
       412: 'Archie cannot start: a required secret is not bound on the factory.',
     };
-    return failed('Archie could not start.', reasons[res.status] ?? `The factory could not start Archie (HTTP ${res.status}).`);
+    return { ...failed('Archie could not start.', reasons[res.status] ?? `The factory could not start Archie (HTTP ${res.status}).`), ...(res.status === 401 || res.status === 429 || res.status >= 500 ? { later: true as const } : {}) };
   }
 
   /** Read a run with the reader's factory authorization. ok false when it cannot be read. */
@@ -387,6 +404,6 @@ export class FactoryArchieRunner {
     const progress = queued
       ? `Archie is queued in the factory (run ${current.runId})${mapId ? ` to ${said ? 'answer about' : 'revise'} ${mapId}` : ''}.`
       : `Archie is ${mapId ? `${said ? 'answering about' : 'revising'} ${mapId}` : 'running'} in the factory (run ${current.runId}, ${read.state}).`;
-    return { run: { ...current, state: queued ? 'queued' : 'running', progress, watch }, finished: false, read };
+    return { run: { ...current, state: queued ? 'queued' : 'running', progress: progress + againText({ state: 'running', again: (current as { again?: Again }).again }), watch }, finished: false, read };
   }
 }

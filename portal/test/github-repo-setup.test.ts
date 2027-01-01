@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
@@ -17,6 +17,8 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, SESSION_COOKIE } from '../src/session.ts';
 import { FairUse } from '../src/fair-use.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
+import { boardConsent } from '../src/setup/board-looks.ts';
+import { MapLockStore } from '../src/maps/lock.ts';
 import { KnownFleetStore } from '../src/setup/known-fleet.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
 import { PENDING_TTL_MS } from '../src/setup/github-app-create.ts';
@@ -112,9 +114,11 @@ async function world(o: Opts = {}) {
   const people = Object.fromEntries((['pat', 'lee', 'outsider'] as const).map((p) =>
     [p, sessions.create(`user:${p}`, { accessToken: `tok-${p}`, clientId: 'c', tokenEndpoint: `${factoryUrl}/token`, resource: `${factoryUrl}/api` }).id]));
   const known = new InMemoryKnownPeopleStore();
+  const drafts = draftsWithOwnMaps('widget-shop');
+  const locks = new MapLockStore();
   const server = createPortal({
-    knownPeople: known, registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
-    factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts: draftsWithOwnMaps('widget-shop'),
+    locks, knownPeople: known, registry, configs: new InMemoryConfigStore(), adminSettings: settings, sessions, apps: [], inspector: unconfiguredInspector, actor: () => 'tester',
+    factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts,
     // The repo check looks at GitHub's public page of the repo. Here GitHub shows none.
     fetch: (async (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith('https://api.github.com/') ? new Response('{}', { status: 404 }) : fetch(input, init))) as typeof fetch,
     busyPauseMs: 1, ...(o.addon ? { addonName: 'fleet' } : {}), ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
@@ -157,7 +161,7 @@ async function world(o: Opts = {}) {
   };
   const go = async () => { const r = await press('github'); assert.equal(r.status, 303, r.text); return new URL(r.to).searchParams.get('state')!; };
   const asked = (end: string) => calls.filter((c) => c.path.endsWith(end));
-  return { opts: o, factoryUrl, people: known, installed, notOnOrg, calls, wakes, hook, settings, registry, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
+  return { opts: o, factoryUrl, people: known, installed, notOnOrg, calls, wakes, hook, settings, registry, locks, drafts, save, page, state, press, callback, back, through, go, asked, send, close: () => { server.close(); factory.close(); factory.closeAllConnections(); } };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const withWorld = (name: string, o: Opts, body: (w: World) => Promise<void>) =>
@@ -196,7 +200,7 @@ withWorld('a new product: the person creates the repo with one authorization, th
 
 withWorld('an existing repo: Flo by hand, then one sign-in adds the others, registers the repo without a code and starts Flo', { offers: true }, async (w) => {
   const saved = await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.deepEqual(saved.json.repoQuestion, { kind: 'prove', repo: 'acme/old-shop', signIn: 'https://portal.test/ui/products/widget-shop/github' }, 'the sign-in is enough, so no code is suggested');
+  assert.deepEqual(saved.json.repoQuestion, { kind: 'prove', repo: 'acme/old-shop', signIn: 'https://portal.test/ui/products/widget-shop/github', board: boardConsent('acme/old-shop') }, 'the sign-in is enough, so no code is suggested');
   assert.match((await w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'retry' }))).json.errors[0], /An admin of the repo signs in with GitHub once: https:/);
   assert.equal(saved.json.connectUrl, '/ui/products/widget-shop/github');
   const first = (await w.page()).text;
@@ -215,6 +219,7 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   const p = (await w.registry.get('widget-shop'))!;
   assert.deepEqual([p.repos, p.reposToProve ?? []], [['acme/old-shop'], []]);
   assert.equal(w.wakes.length, 1);
+  assert.deepEqual([p.repoSetups![0]!.toldBoard, w.wakes[0]!.boardSetup.admin_connected], [true, true], 'the page said what Flo adds to the repo');
   assert.match((await w.page()).text, /acme\/old-shop<\/strong>: All six agents are on it\./);
 });
 
@@ -989,6 +994,10 @@ withWorld('Flo is not told to go on a map while the repo is being set up', { off
   assert.equal(go.status, 409, go.text);
   assert.match(go.text, /being set up on GitHub/);
   assert.equal(w.wakes.length, 0);
+  // It was never looked at, so nobody knows its board.
+  const noBoard = await w.send('pat', 'POST', `${map}/go`, '{}');
+  assert.deepEqual([noBoard.status, noBoard.json.error, w.wakes.length], [409, 'product_not_set_up', 0]);
+  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
   assert.equal((await w.send('pat', 'POST', `${map}/go`, '{}')).status, 200);
   assert.equal(w.wakes.length, 1);
 });
@@ -1300,7 +1309,8 @@ const stepsOf = async (w: World) => {
   assert.deepEqual(Object.keys(r.json), ['steps']);
   assert.deepEqual(r.json.steps.map((s: any) => s.id), ['register-product', 'connect-github', 'add-agents', 'send-prd', 'approve-map', 'tell-flo-to-go']);
   for (const s of r.json.steps) {
-    assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
+    if (s.state === 'done' || s.state === 'working') assert.deepEqual([s.call, s.link, s.click], [undefined, undefined, undefined], `${s.id} has nothing to do`);
+    else assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
     assert.equal(Boolean(s.why), s.state === 'blocked' || s.state === 'working', s.id);
   }
   // The product's page shows this list and nothing else.
@@ -1314,14 +1324,165 @@ withWorld('what is left of an existing product with two repos: Flo by hand, one 
   let s = await stepsOf(w);
   const github = 'https://portal.test/ui/products/widget-shop/github';
   assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].ai, s['connect-github'].who], ['next', 'https://github.com/apps/acme-flow-app/installations/new', 'person only', 'repo admin']);
-  assert.equal(s['connect-github'].click, `Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save. Then open ${github} and press "Sign in with GitHub".`);
+  assert.equal(s['connect-github'].click, `Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save. Then open ${github} and press "Sign in with GitHub". ${boardConsent('acme/club-web')}`);
   assert.deepEqual(['add-agents', 'tell-flo-to-go'].map((id) => s[id].state), ['later', 'later']);
   withFlo(w);
   s = await stepsOf(w);
-  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].click], ['next', github, 'Press "Sign in with GitHub". You have to be an admin of acme/club-web and acme/club-api. The missing agents are added at the same time.']);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].click], ['next', github, 'Press "Sign in with GitHub". You have to be an admin of acme/club-web and acme/club-api. The missing agents are added at the same time. ' + boardConsent('acme/club-web')]);
   await w.through(await w.go());
   s = await stepsOf(w);
-  assert.deepEqual([s['connect-github'].state, s['add-agents'].state, s['add-agents'].title], ['done', 'done', 'Add the agents to the repos: acme/club-web and acme/club-api']);
+  // Flo looks at the repos for the first time. What comes of it is not known before she is done.
+  assert.deepEqual([s['connect-github'].state, s['add-agents'].state, s['add-agents'].why], ['done', 'working', 'Flo is setting up Widget Shop now.']);
+  const run = (await w.registry.get('widget-shop'))!.flowRun!;
+  await w.registry.recordFlowRun('widget-shop', { ...run, state: 'failed', failure: 'Flo may not read acme/club-api.' });
+  s = await stepsOf(w);
+  const again = { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } };
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].call], ['next', again]);
+  assert.match(s['add-agents'].click, /Flo may not read acme\/club-api\./);
+  const retried = await w.send('pat', again.method, again.path, JSON.stringify(again.body));
+  assert.equal(retried.status, 200, retried.text);
+  assert.equal((await stepsOf(w))['add-agents'].state, 'working');
+  await w.registry.recordFlowRun('widget-shop', { ...(await w.registry.get('widget-shop'))!.flowRun!, state: 'succeeded', progress: 'Done.' });
+  await w.registry.recordRepo('widget-shop', { floTold: TWO.repos });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].call], ['next', again], 'without a board she would stop at the first story');
+  assert.match(s['add-agents'].click, /The portal knows of no board/);
+  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title], ['done', 'Add the agents to the repos: acme/club-web and acme/club-api']);
+  // Her run on a map says nothing about the repos.
+  await w.registry.recordFlowRun('widget-shop', { runId: 'run-9', state: 'failed', progress: 'x', startedBy: 'user:pat', purpose: 'map-handoff' });
+  assert.equal((await stepsOf(w))['add-agents'].state, 'done');
+});
+
+/** A new product with its repo and an approved map, and whoever Pat is may tell Flo to go. */
+async function withApprovedMap(w: World): Promise<string> {
+  await w.save({ team: [{ id: 'user:pat', role: 'product_owner' }] });
+  await w.through(await w.go());
+  await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
+  const map = 'epic-40';
+  const ok = await w.send('pat', 'POST', `/api/products/widget-shop/maps/${map}/approve`, JSON.stringify({ revision: 1 }));
+  assert.equal(ok.status, 201, ok.text);
+  return map;
+}
+const RETRY = { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } };
+const failed = (more: object = {}) => ({ runId: '', state: 'failed' as const, progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat', purpose: 'onboarding' as const, ...more });
+
+withWorld('a go does not hide that Flo did not finish setting a new product up', { offers: true }, async (w) => {
+  const map = await withApprovedMap(w);
+  const go = () => w.send('pat', 'POST', `/api/products/widget-shop/maps/${map}/go`, '{}');
+  const page = async () => (await w.send('pat', 'GET', `/ui/products/widget-shop/maps/${map}`)).text;
+  const still = (await w.registry.get('widget-shop'))!.flowRun!;
+  assert.deepEqual([(await go()).status, still.state], [409, 'running'], 'she is at it');
+  await w.registry.recordFlowRun('widget-shop', failed());
+  const wakes = w.wakes.length;
+  const no = await go();
+  assert.deepEqual([no.status, no.json.error, w.wakes.length], [409, 'product_not_set_up', wakes], no.text);
+  assert.match(no.json.errors[0], /No board was created\. Start her again first/);
+  assert.equal((await w.registry.get('widget-shop'))!.flowRun!.failure, 'No board was created.', 'the failure is still there');
+  assert.match(await page(), /id="flow-go-not-yet"[\s\S]*No board was created/);
+  assert.doesNotMatch(await page(), /id="flow-go"/);
+  assert.deepEqual((await stepsOf(w))['add-agents'].call, RETRY);
+  // Set up: the same go is taken, and the page has the button.
+  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  assert.match(await page(), /id="flow-go"/);
+  const ok = await go();
+  assert.equal(ok.status, 200, ok.text);
+});
+
+withWorld('an existing product without a board: Flo is asked for it, and one the agents work on already is left alone', { offers: true }, async (w) => {
+  await w.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:pat', pm: 'user:pat', team: [{ id: 'user:pat', role: 'product_owner' }] });
+  for (const on of Object.values(w.installed)) on!.push('acme/old-shop');
+  const map = '/api/products/widget-shop/maps/epic-40';
+  assert.equal((await w.send('pat', 'POST', `${map}/approve`, '{"revision":1}')).status, 201);
+  const go = () => w.send('pat', 'POST', `${map}/go`, '{}');
+  await w.registry.recordFlowRun('widget-shop', failed({ failure: 'x' }));
+  let s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].call, /Press "Start Flo again"\. If acme\/old-shop has no sdlc\.yaml, Flo creates a board/.test(s['add-agents'].click)], ['next', RETRY, true], 'a start is the yes, so it says for what');
+  const merge = 'A person merges it, because the rules of the branch ask for one.';
+  const pull = { url: 'https://github.com/acme/old-shop/pull/10', waits: 'person' as const, why: merge, since: new Date().toISOString(), looks: 0 };
+  await w.registry.recordBoardPull('widget-shop', pull);
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].call, s['add-agents'].ai], ['next', 'Merge Flo\'s pull request in acme/old-shop', pull.url, RETRY, 'person only']);
+  assert.match(s['add-agents'].click, /^Press "Merge pull request" there.* the portal cannot wake Flo by itself, so she looks again only when somebody presses "Look now"/);
+  // A person closed it: only a person can reopen it, so an AI is not sent round in circles.
+  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true, removed: true });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].ai], ['next', 'Add sdlc.yaml to acme/old-shop again', 'person only']);
+  assert.doesNotMatch(s['add-agents'].click, /Reopen/);
+  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].ai], ['next', 'Reopen and merge Flo\'s pull request in acme/old-shop', pull.url, 'person only']);
+  assert.match(s['add-agents'].click, /^Press "Reopen pull request" there, then "Merge pull request"/);
+  assert.doesNotMatch(s['add-agents'].click, /creates a board/);
+  await w.registry.recordBoardPull('widget-shop', pull);
+  const no = await go();
+  assert.deepEqual([no.status, no.json.error, no.json.errors[0].includes(merge)], [409, 'product_not_set_up', true], no.text);
+  // From before the portal asked for a board: told to go already. Nothing is opened again and nothing is refused.
+  const lock = w.locks.get('widget-shop', 'epic-40')!;
+  w.locks.setFlow('widget-shop', 'epic-40', { ...lock.flow, runId: 'run-3', state: 'succeeded', progress: 'x' });
+  await w.registry.recordFlowRun('widget-shop', { runId: 'run-2', state: 'succeeded', progress: 'x', startedBy: 'user:pat' });
+  s = await stepsOf(w);
+  assert.deepEqual([s['add-agents'].state, s['tell-flo-to-go'].state], ['done', 'done']);
+  w.locks.setFlow('widget-shop', 'epic-40', { ...lock.flow, runId: 'run-3', state: 'failed', progress: 'x' });
+  assert.equal((await go()).status, 200);
+});
+
+withWorld('a new product at work is not held up by a later start of Flo that came to nothing', { offers: true }, async (w) => {
+  // From before the portal recorded a board: the agents are on its repo, and Flo was told to go on its first map.
+  const map = w.drafts.current('widget-shop')!.maps[0]!.json as { epic: object };
+  w.drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'x', prdTitle: 'PRD', runId: 'r', epics: [{ epicNumber: 40, json: map }, { epicNumber: 50, json: { ...map, epic: { ...map.epic, id: 'EPIC-50', title: 'The second map' } } }] } as never);
+  await withApprovedMap(w);
+  for (const on of Object.values(w.installed)) on!.push('acme/widget-shop');
+  const go = (map: string) => w.send('pat', 'POST', `/api/products/widget-shop/maps/${map}/go`, '{}');
+  const { flow } = w.locks.get('widget-shop', 'epic-40')!;
+  const stalled = { ...flow, runId: 'run-3', state: 'failed' as const, progress: 'x' };
+  const second = async () => {
+    w.locks.setFlow('widget-shop', 'epic-50', { ...flow, runId: '' });
+    return go('epic-50');
+  };
+  const approved = await w.send('pat', 'POST', '/api/products/widget-shop/maps/epic-50/approve', '{"revision":1}');
+  assert.equal(approved.status, 201, approved.text);
+  w.locks.setFlow('widget-shop', 'epic-40', stalled);
+  // "Start Flo again": while she is at it, no go.
+  await w.registry.recordFlowRun('widget-shop', failed());
+  const again = await w.send('pat', RETRY.method, RETRY.path, JSON.stringify(RETRY.body));
+  assert.equal(again.status, 200, again.text);
+  for (const no of [await go('epic-40'), await second()]) assert.deepEqual([no.status, no.json.error, /Tell her to go when she is done/.test(no.text)], [409, 'product_not_set_up', true], no.text);
+  for (const [how, run] of Object.entries({
+    failed: failed(),
+    // A lost run is asked about again, and this factory says that every run is going, so that one has no id.
+    lost: failed({ state: 'lost', failure: 'The factory does not know her run any more.' }),
+    unconfirmed: failed({ state: 'unknown', failure: undefined, startedAt: '2026-01-01T00:00:00.000Z' }),
+    'held up': failed({ state: 'stuck' }),
+  })) {
+    w.locks.setFlow('widget-shop', 'epic-40', stalled);
+    await w.registry.recordFlowRun('widget-shop', run as never);
+    const add = (await stepsOf(w))['add-agents'];
+    assert.deepEqual([add.state, add.call], ['done', undefined], `${how}: ${add.why ?? add.click}`);
+    const first = await go('epic-40');
+    assert.equal(first.status, 200, `${how}, the map that stands still: ${first.text}`);
+    await w.registry.recordFlowRun('widget-shop', run as never);
+    const next = await second();
+    assert.equal(next.status, 200, `${how}, the second map: ${next.text}`);
+  }
+});
+
+withWorld('a new product without board and sdlc.yaml is not finished after a run on a map, and Flo can be started again', { offers: true }, async (w) => {
+  await withApprovedMap(w);
+  const handoff = { runId: 'run-7', progress: 'x', startedBy: 'user:pat', purpose: 'map-handoff' as const };
+  for (const state of ['succeeded', 'failed', 'lost'] as const) {
+    // A lost run is asked about again, and this factory says that every run is going, so that one has no id.
+    await w.registry.recordFlowRun('widget-shop', { ...handoff, state, ...(state === 'lost' ? { runId: '' } : {}) });
+    const add = (await stepsOf(w))['add-agents'];
+    assert.deepEqual([add.state, add.call], ['next', RETRY], state);
+    assert.match(add.click, /The portal knows of no board and no sdlc\.yaml for it\./);
+  }
+  await w.registry.recordFlowRun('widget-shop', { ...handoff, state: 'succeeded' });
+  assert.match((await w.send('pat', 'GET', '/portal-api/products/widget-shop')).json.startAgain, /no board/);
+  const r = await w.send('pat', RETRY.method, RETRY.path, JSON.stringify(RETRY.body));
+  assert.equal(r.status, 200, r.text);
+  assert.ok(w.wakes.at(-1)!.onboarding, 'she sets the product up');
 });
 
 withWorld('what is left when an app is not installed, or was taken off a repo again', { offers: true }, async (w) => {
@@ -1345,7 +1506,7 @@ withWorld('what is left when an app is not installed, or was taken off a repo ag
 
 withWorld('what is left when the person may not see the apps: it says so, and does not hold up the PRD', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if Flo is on it already\.$/);
+  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if Flo is on it already\. If acme\/old-shop has no sdlc\.yaml/);
   await w.registry.claimAdminRepo('widget-shop', 'acme/old-shop');
   const s = await stepsOf(w);
   assert.deepEqual([s['connect-github'].state, s['add-agents'].state], ['done', 'blocked']);
@@ -1432,4 +1593,16 @@ withWorld('a repo that was created under the old name does not count for the new
   await w.registry.recordRepo('widget-shop', { repoName: 'widget-two' });
   const s = (await stepsOf(w))['connect-github'];
   assert.equal(s.title, 'Connect GitHub: create the repo acme/widget-two');
+});
+
+withWorld('a map that names a repo of somebody else is not approved, and the list has the call that tells Archie', { offers: true }, async (w) => {
+  const map = JSON.parse(readFileSync(new URL('../../packages/map-design-system/examples/onboarding-maps/epic-40-engagement-loop.json', import.meta.url), 'utf8'));
+  w.drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'x', prdTitle: 'PRD', runId: 'r', epics: [{ epicNumber: 40, json: { ...map, epic: { ...map.epic, repo: 'acme/elsewhere' } } }] } as never);
+  await w.save({ team: [{ id: 'user:pat', role: 'product_owner' }] });
+  await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
+  const no = await w.send('pat', 'POST', '/api/products/widget-shop/maps/epic-40/approve', JSON.stringify({ revision: 1 }));
+  assert.deepEqual([no.status, no.json.error], [409, 'map_repo_not_yours'], no.text);
+  assert.match(no.json.errors[0], /names the repo acme\/elsewhere/);
+  const s = (await stepsOf(w))['approve-map'];
+  assert.deepEqual([s.call.path, s.ai, /acme\/widget-shop/.test(s.call.body.message)], ['/api/products/widget-shop/maps/epic-40/talk', 'may', true]);
 });

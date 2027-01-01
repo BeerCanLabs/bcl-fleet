@@ -92,3 +92,13 @@ test('a failing browser criterion makes overall fail', () => {
   assert.equal(result.overall, 'fail');
   assert.equal(result.criteria[0]?.result, 'fail');
 });
+
+test('a page that was only opened says so, when it passed', () => {
+  const asked = (when: string, result: 'pass' | 'fail', steps?: []) => assembleQaResult({
+    story: 21, repo: 'BeerCanLabs/bcl-fleet', pr: 21, head_sha: sha,
+    criteria: [{ id: 'AC1', given: 'x', when, then: 'the page shows "Paid"', verify: 'e2e', ...(steps ? { browser: [{ action: 'click', selector: 'button' }] } : {}) }],
+    browser: browser({ verdict: result, criteria: [{ id: 'AC1', text: 'x', result, evidence: { console_errors: [], network_errors: [], log: 'ok' } }] }),
+    load: { target_url: 'http://127.0.0.1:4173/health', verdict: 'pass', runs: [] },
+  }).criteria[0]!.evidence.filter((e) => e.kind === 'other' && /^the page was only opened/.test(e.summary)).length;
+  assert.deepEqual([asked('a guest opens /cart and pays', 'pass'), asked('a guest opens /pay', 'pass'), asked('a guest opens /cart and pays', 'fail'), asked('a guest opens /cart and pays', 'pass', [])], [1, 0, 0, 0]);
+});

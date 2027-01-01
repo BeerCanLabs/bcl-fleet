@@ -16,5 +16,7 @@ export async function saveWithProvenRepo(base: string, cookie: string, registry:
   const checked = await post(`/portal-api/products/${productId}/repo`, { action: 'check' });
   const answer = await checked.json() as { flowRun?: FlowRunRecord };
   await registry.claimProvenRepo(productId, repo, { repo, provenBy: 'x', githubLogin: 'x', issue: 1, provenAt: '', codeSha256: '', issuedAt: '', expiresAt: '' });
+  // She finds the board its sdlc.yaml names, or makes one (factory-onboarding.test.ts). Without one she is not told to go on a map.
+  await registry.recordNewProductSetup(productId, { board: `${repo.split('/')[0]}/projects/7`, boardUrl: `https://github.com/orgs/${repo.split('/')[0]}/projects/7`, sdlcCommit: 'a'.repeat(40) });
   return { status: checked.status, ...(answer.flowRun ? { flowRun: answer.flowRun } : {}) };
 }

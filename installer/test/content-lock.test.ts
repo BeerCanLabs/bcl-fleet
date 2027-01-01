@@ -33,9 +33,9 @@ test('a skill that changes under the same version is found, and cannot be record
 
   // The intent map package takes its version from the upstream commit, so what the fleet adds to it has a revision of its own.
   appendFileSync(join(root, 'factory', 'intent-map', 'intent_map.py'), '\n# One more line.\n');
-  assert.match(contentLockIssues(loadContentLock(lockFile), currentContent(root)).join('\n'), /factory\/intent-map package revision@2 changed without a version bump/);
+  assert.match(contentLockIssues(loadContentLock(lockFile), currentContent(root)).join('\n'), /factory\/intent-map package revision@4 changed without a version bump/);
   const manifest = join(root, 'factory', 'intent-map', 'skill.yaml');
-  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('# Package revision: 2', '# Package revision: 3'));
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('# Package revision: 4', '# Package revision: 5'));
   assert.doesNotThrow(() => recordContent(currentContent(root), lockFile));
 });
 

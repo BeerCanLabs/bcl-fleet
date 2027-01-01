@@ -80,7 +80,7 @@ test('a new request cannot hide in the way it is written', (t) => {
     ['_TABLE["x"](repo)', listed, '_TABLE: dict = {"x": lambda repo: read(f"/repos/{repo}/issues/1/labels")}\n'],
     // GraphQL: a second operation, and data further down.
     ['_write("POST", "/graphql", {"query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { x } mergePullRequest(input: {pullRequestId: $id}) { x } }"})', /mergePullRequest has no permission/],
-    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){id} viewer{login}}"})', /viewer\.login has no permission/],
+    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){id} viewer{email}}"})', /viewer\.email has no permission/],
     ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){projectsV2(first:5){nodes{items(first:5){nodes{content{... on PullRequest{reviews(first:5){nodes{body}}}}}}}}}}"})', /organization…PullRequest has no permission/],
     ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){id}} query B{viewer{login}}"})', /more than one operation/],
     ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){...More projectsV2(first:5){nodes{id}}}}"})', /with a fragment/],

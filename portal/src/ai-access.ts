@@ -1,12 +1,14 @@
 // A person's own AI signs in as that person (docs/portal-sign-in.md, "Your AI signs in as you"). The AI asks for a code,
 // the person approves it in a browser where they are signed in, and the AI gets a token of the portal's own. The token
 // stands for the person's portal session, so the AI can do what that person can and nothing else, and it ends with the
-// session. It never holds the person's factory or GitHub authorization. Everything here is in memory, as the sessions are:
-// after a restart no code and no token is known any more. Codes and tokens are kept only as hashes and never logged.
+// session. It never holds the person's factory or GitHub authorization. What acts for a person is in memory and, like the
+// sessions, in the data folder (sign-in-folder.ts), so it goes on after a restart; codes are only in memory. Codes and tokens
+// are kept only as hashes and never logged.
 
-import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { AGENT_HEADER } from './agent-credential.ts';
+import { refOf, type SignInFolder } from './sign-in-folder.ts';
 
 /** Where a person approves an AI's code, and sees and ends what acts for them. */
 export const AI_PAGE_PATH = '/ui/ai';
@@ -41,7 +43,8 @@ export interface AiAccess {
   endsAt: number;
 }
 
-interface Kept extends AiAccess { token?: string; checkedAt: number }
+/** `sessionId` is empty for one from before a restart until it comes with its token: only then can it be read. */
+interface Kept extends AiAccess { token?: string; checkedAt: number; session: string; /** In the folder. */ kept?: true }
 interface Asked { id: string; name: string; userCode: string; askedAt: number; until: number; polledAt: number; from: string | null; person?: string; access?: string; refused?: true; /** The AI has its answer. */ answered?: true }
 
 /** What the person sees before they decide. */
@@ -51,7 +54,9 @@ export type TokenAnswer =
   | { token: string; access: AiAccess }
   | { error: 'authorization_pending' | 'slow_down' | 'access_denied' | 'expired_token' };
 
-const hash = (v: string): string => createHash('sha256').update(v, 'utf8').digest('base64url');
+const hash = refOf;
+/** How long this portal relies on what it read in the folder: another portal may have let an AI in or ended one. */
+const LOOK_AGAIN_MS = 1_000;
 
 /** What an AI calls itself, without anything that could change how the page around it reads. */
 export function cleanName(raw: unknown): string {
@@ -79,7 +84,28 @@ export class AiAccessDesk {
   /** Called when an AI starts or stops needing a session, with when it is no longer needed (0: not any more). */
   onHold?: (sessionId: string, until: number) => void;
 
-  constructor(opts: { now?: () => number } = {}) { this.now = opts.now ?? Date.now; }
+  private readonly keep?: SignInFolder;
+  private lookedAt = -Infinity;
+
+  constructor(opts: { now?: () => number; keep?: SignInFolder } = {}) { this.now = opts.now ?? Date.now; this.keep = opts.keep; }
+
+  /** Takes over what the folder says: AIs from before a restart, and those another portal let in or ended. */
+  private refreshFromFolder(now = false): void {
+    if (!this.keep || (!now && this.now() - this.lookedAt < LOOK_AGAIN_MS)) return;
+    this.lookedAt = this.now();
+    const refs = this.keep.aiRefs();
+    if (!refs) return;
+    const there = new Set(refs);
+    for (const a of [...this.access.values()]) if (a.kept && !there.has(a.token!)) this.drop(a.id);
+    for (const ref of there) if (!this.byToken.has(ref)) this.take(ref);
+  }
+
+  private take(ref: string): void {
+    const a = this.keep?.readAi(ref);
+    if (!a) return;
+    this.access.set(a.id, { id: a.id, person: a.person, name: a.name, startedAt: a.startedAt, endsAt: a.endsAt, session: a.session, sessionId: '', token: ref, checkedAt: 0, kept: true });
+    this.byToken.set(ref, a.id);
+  }
 
   private sweep(): void {
     const now = this.now();
@@ -166,7 +192,7 @@ export class AiAccessDesk {
     const own = this.list(o.by.principal);
     for (const old of own.slice(0, Math.max(0, own.length - MAX_PER_PERSON + 1))) this.drop(old.id);
     const now = this.now();
-    const access: Kept = { id: randomUUID(), person: o.by.principal, sessionId: o.by.id, name: a.name, startedAt: now, endsAt: Math.min(now + AI_ACCESS_MS, o.sessionEndsAt), checkedAt: now };
+    const access: Kept = { id: randomUUID(), person: o.by.principal, sessionId: o.by.id, session: hash(o.by.id), name: a.name, startedAt: now, endsAt: Math.min(now + AI_ACCESS_MS, o.sessionEndsAt), checkedAt: now };
     this.access.set(access.id, access);
     a.access = access.id;
     this.hold(access.sessionId);
@@ -193,15 +219,27 @@ export class AiAccessDesk {
     const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
     access.token = hash(token);
     this.byToken.set(access.token, access.id);
+    if (this.keep?.saveAi(token, this.view(access), access.sessionId)) access.kept = true;
     return { token, access: this.view(access) };
   }
 
   /** The AI a token belongs to. Null when it ended or never was one. */
   find(token: string): AiAccess | null {
-    const id = this.byToken.get(hash(token));
+    this.refreshFromFolder();
+    const ref = hash(token);
+    if (!this.byToken.has(ref)) this.take(ref);
+    const id = this.byToken.get(ref);
     const a = id ? this.access.get(id) : undefined;
     if (!a) return null;
     if (this.now() >= a.endsAt) { this.drop(a.id); return null; }
+    if (!a.sessionId) {
+      const under = this.keep?.sessionOf(token);
+      // It cannot be read now: no access with this request, and the next one may have it.
+      if (under === undefined && this.keep) return null;
+      a.sessionId = under ?? '';
+      if (!a.sessionId) { this.drop(a.id); return null; }
+      this.hold(a.sessionId);
+    }
     return this.view(a);
   }
 
@@ -218,32 +256,41 @@ export class AiAccessDesk {
 
   /** Who acts for a person now, the longest first. */
   list(person: string): AiAccess[] {
+    this.refreshFromFolder();
     const now = this.now();
-    return [...this.access.values()].filter((a) => a.person === person && now < a.endsAt).map((a) => this.view(a));
+    return [...this.access.values()].filter((a) => a.person === person && now < a.endsAt).sort((a, b) => a.startedAt - b.startedAt).map((a) => this.view(a));
   }
 
-  /** Ends one AI of this person, or all of them. Returns how many. */
-  end(person: string, id?: string): number {
+  /**
+   * Ends one AI of this person, or all of them: how many, and for how many the file could not be deleted. Those have no access
+   * to this portal any more, but would have it again after a restart if the file is still there then.
+   */
+  end(person: string, id?: string): { ended: number; notDeleted: number } {
+    this.refreshFromFolder(true);
     const own = [...this.access.values()].filter((a) => a.person === person && (!id || a.id === id));
-    for (const a of own) this.drop(a.id);
-    return own.length;
+    return { ended: own.length, notDeleted: own.filter((a) => !this.drop(a.id)).length };
   }
 
   /** The person's session ended, and with it their rights. */
   endSession(sessionId: string): void {
-    for (const a of [...this.access.values()]) if (a.sessionId === sessionId) this.drop(a.id);
+    this.refreshFromFolder(true);
+    const session = hash(sessionId);
+    for (const a of [...this.access.values()]) if (a.session === session) this.drop(a.id);
   }
 
-  private drop(id: string): void {
+  /** False when its file could not be deleted. */
+  private drop(id: string): boolean {
     const a = this.access.get(id);
-    if (!a) return;
+    if (!a) return true;
     this.access.delete(id);
     if (a.token) this.byToken.delete(a.token);
-    this.hold(a.sessionId);
+    const gone = !a.kept || this.keep!.dropAi(a.token!);
+    if (a.sessionId) this.hold(a.sessionId);
+    return gone;
   }
 
   private hold(sessionId: string): void {
-    this.onHold?.(sessionId, Math.max(0, ...[...this.access.values()].filter((a) => a.sessionId === sessionId).map((a) => a.endsAt)));
+    this.onHold?.(sessionId, Math.max(0, ...[...this.access.values()].filter((a) => a.session === hash(sessionId)).map((a) => a.endsAt)));
   }
 
   private view(a: Kept): AiAccess {

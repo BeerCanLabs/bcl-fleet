@@ -476,7 +476,7 @@ test('the factory ended the sign-in: fleet setup says so at once, not that the p
   assert.match(no.text, /only a fleet admin/);
 });
 
-test('after a restart no token and no code works', async (t) => {
+test('with no data folder nothing outlives a restart, and a code never does', async (t) => {
   const w = await world(t);
   const cookie = await w.signIn(ANA);
   const { ai } = await w.signedInAi(cookie);

@@ -56,9 +56,15 @@ jobs without a team share one memory:
 
 - every product has its team; and
 - no approved map is being worked on since before its product had a team. The agents in that work wake each other without one, so the memory stays off, and
-  fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, every
-  fleet admin sees at the top of each page that memory can be switched on, with the link to **Approve**. The portal cannot do it alone: the approval does not
-  cover the settings of an agent, so it takes an admin's sign-in.
+  fleet setup names the products. When the work is finished, or somebody told Flo to go again on the map's page, the
+  portal switches it on.
+
+The portal finishes this by itself, and so it does for a product that began before products had teams: the regular round (every 90 seconds) does it while the admin
+who approved is signed in, with that admin's rights, because the approval alone does not cover the settings of an agent. Nobody approves twice. When that admin is
+not signed in, or the factory did not take it, every fleet admin sees at the top of each page that memory can be switched on, with the link to **Approve**. A team
+that the factory refused, for example because of a repo of another product, is left to a person. So is a memory that somebody switched off at the factory later, and, after
+an update from a fleet before 0.48.3, one of which the portal does not know whether it was ever on: then **Approve** once more. The approval has to cover the agents as they are
+now, and it is read again right before the memory is switched on.
 
 When the factory does not show their settings, the portal takes nothing for known: fleet setup says so, and memory is not switched on until it can be read.
 

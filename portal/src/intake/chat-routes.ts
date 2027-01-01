@@ -5,6 +5,7 @@ import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import type { Product } from '../registry/product.ts';
 import type { FlowRunAuthorization } from '../setup/flow-run.ts';
 import { isLong } from '../setup/wake-message.ts';
+import { againText } from './again.ts';
 import type { ArchieRunRecord } from './factory-archie.ts';
 import { ChatError, chatProblem, confirmedSummary, stepOf, whyEnded, type ChatStep, type IdeaChat, type IdeaChats, type KeptSummary } from './idea-chat.ts';
 
@@ -35,7 +36,7 @@ function archieNow(run: ArchieRunRecord | null, starting: boolean, mapsOf: MapsO
   if (starting) return { state: 'running', text: 'Archie is being started.', maps: [] };
   if (!run) return { state: 'failed', text: 'Archie has not got the summary yet. Press "Try again".', maps: [] };
   if (isHeldUp(run)) return { state: run.state, text: `${heldUpText(run, 'Archie')} Your summary is kept. Press "Try again".`, maps: [] };
-  if (isUnfinished(run.state)) return { state: run.state, text: 'Archie is drawing your map. It will be on this page.', maps: [] };
+  if (isUnfinished(run.state)) return { state: run.state, text: `Archie is drawing your map. It will be on this page.${againText(run)}`, maps: [] };
   if (run.state === 'succeeded') {
     const maps = mapsOf(run);
     return { state: run.state, text: maps.length ? 'Archie has drawn your map. Open it, ask him about it, and have him change it.' : run.progress, maps };

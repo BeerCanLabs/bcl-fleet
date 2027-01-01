@@ -81,14 +81,18 @@ that changes something got a 503 or no answer, look first whether it happened be
    One with repos: `{"name":"Widget Shop","kind":"existing","repos":["owner/name"],"techLead":"<person>"}`. `<person>` is how the tech
    lead signs in, exactly: for your own person it is `person` in the token answer, such as `user:pat.lee`. Anyone else must have
    signed in to the portal once. The person is its first team member. `product.productId` in the answer is its id.
+   `reposToProve` are the repos that step 2 still has to connect. `skillsUnread` needs nothing from you.
 2. Follow what is left. Connecting GitHub takes the person's clicks: for an existing repo, one of its admins adds Flo by a
    link, then the person signs in to GitHub once. The portal adds the other agents from that sign-in. That sign-in is all:
    no one-time code is needed when `repoQuestion` has `signIn`. When Flo did not finish setting a product up, a step gives her reason and
    the call that starts her again.
+   For an existing repo Flo makes a board and adds one file, `sdlc.yaml`, by a pull request that she merges herself where the repo
+   allows it. Tell the person before they connect it.
 3. Send the PRD: `POST /portal-api/products/<id>/prd` with `{"prd":"<text>"}`. Or talk to Flo:
    `/portal-api/products/<id>/chat`. Archie then draws a map, which takes some minutes: `approve-map` is `working` until it is there.
 4. Read the map: `GET /api/products/<id>/maps`, then `GET /api/products/<id>/maps/<map>`. Show it to the person, with its `url`.
    Approving it and telling Flo to go are two decisions of theirs.
+   To get it changed first: `POST /api/products/<id>/maps/<map>/talk` with `{"action":"say","message":"<what is wrong>"}`, or send the PRD again.
 
 ## 5. Every call
 

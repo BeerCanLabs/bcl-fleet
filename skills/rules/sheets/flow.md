@@ -1229,12 +1229,15 @@ each of these, and how the final answer ends. Call `onboard_product_instructions
 - `branchProtection`: a person said yes to protecting that repo's default branch. Without it, protect nothing.
 - `branchCheck`: look whether the default branches are protected, and change nothing for it.
 - `fleetWorkflows`: offer the two workflow files Tessa and Thanos start their jobs with.
+- `boardSetup`: find the board the repo's `sdlc.yaml` names. When there is no `sdlc.yaml`, the tool makes a board, opens a pull request with that one file, and merges it when the repo's own rules let it.
 
-For an existing product, `check_default_branches`, `protect_default_branch` and `add_fleet_workflows` do not wait for each other: each takes its
+For an existing product, `check_default_branches`, `protect_default_branch`, `add_fleet_workflows` and `find_or_make_board` do not wait for each other: each takes its
 values from the data. Call those the data asks for in one step, after `check_repo_access` said ok when the data holds `repoAccess`. The three
 steps for a brand-new product each need what the one before returned, so they stay one after the other.
 
-Onboard an existing product for the fleet with what the data says about it, and change nothing on a default branch nobody said yes for.
+Onboard an existing product for the fleet with what the data says about it, and change nothing on a default branch nobody said yes for. Connecting a product is the yes for one
+thing: a new `sdlc.yaml`, where an admin of the repo connected it. An `sdlc.yaml` that is there is never changed, and no rule of the repo is
+changed or gone around.
 
 ## portal-wakes.md: phase-start [agent]
 

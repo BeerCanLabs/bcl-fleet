@@ -103,6 +103,12 @@ export class MapCommentStore {
     return this.list(productId, mapId, team, actor, revision).filter((c) => !c.sentToArchie);
   }
 
+  /** These comments, for a run that gets them again. */
+  byIds(productId: string, ids: readonly string[]): MapComment[] {
+    this.load(productId);
+    return [...this.comments.values()].flat().filter((c) => c.productId === productId && ids.includes(c.id)).map((c) => structuredClone(c));
+  }
+
   /** Mark only these comments sent: comments added after they were sent to Archie stay unsent. */
   markSentIds(productId: string, ids: string[]): void {
     this.load(productId);

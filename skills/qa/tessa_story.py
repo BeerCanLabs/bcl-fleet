@@ -21,6 +21,8 @@ TEST_SECONDS, PAUSE_SECONDS = 50 * 60, 15
 PASSES = ("github_unreachable", "portal_unreachable", "upstream_unreachable", "upstream_timeout", "addon_unavailable", "http_500", "http_502", "http_503", "http_504")
 #: What the job writes (qa/src/assemble.ts, qa/src/environment.ts) for a criterion it has no check for, and what it found out about the database.
 NO_CHECK, NO_LOAD, DATABASE = "Tessa has no independent browser or load check for this criterion", "load checks produced no runs", "health reports the database reachable"
+#: And for a page it opened without the action the criterion is about.
+ONLY_OPENED = "the page was only opened"
 GONE = ("not_deployed", "other_run")
 
 
@@ -57,6 +59,10 @@ def _says(criterion: dict, what: str) -> bool:
     return any(text(e.get("summary")).startswith(what) for e in records(criterion.get("evidence")))
 
 
+def _only_opened(criterion: dict) -> bool:
+    return criterion.get("result") == "pass" and any(e.get("kind") == "other" and text(e.get("summary")).startswith(ONLY_OPENED) for e in records(criterion.get("evidence")))
+
+
 def judge(result: dict, load: dict | None, green: bool, pr: int) -> dict:
     """The result for the story. The job looks at the product from outside, with a browser. What the story verifies in the repo (unit, integration, by hand)
     is proven by that test: Rev read it and it ran in the checks of the pull request (process/qa-contract.md)."""
@@ -80,8 +86,10 @@ def judge(result: dict, load: dict | None, green: bool, pr: int) -> dict:
 def report(result: dict, story: int, pr: int, commit: str, sha: str, url: str) -> str:
     cell = lambda said: one_line(text(said)).replace("|", "/")[:400]  # noqa: E731
     lines = [f"### Tessa tested story #{story} where it is deployed: **{result['overall']}**", "", f"Version `{sha}`, the checks' run: {url}", "", "| Criterion | Result | Evidence |", "|---|---|---|",
-             *(f"| {cell(c.get('id'))}: {cell(c.get('criterion'))} | {c.get('result')} | {cell('; '.join(text(e.get('summary')) for e in records(c.get('evidence'))))} |" for c in result["criteria"])]
+             *(f"| {cell(c.get('id'))}: {cell(c.get('criterion'))} | {c.get('result')}{' (only opened)' if _only_opened(c) else ''} | {cell('; '.join(text(e.get('summary')) for e in records(c.get('evidence'))))} |" for c in result["criteria"])]
     failing = sum(c.get("result") != "pass" for c in result["criteria"])
+    if any(map(_only_opened, result["criteria"])):
+        lines += ["", "Only opened: Tessa looked at the page as it opens. She did not do what the criterion describes; the test of the story proves that part, and it ran in the checks of the pull request."]
     record = {"v": 1, "pr": pr, "story": story, "head_sha": commit, "tested_sha": sha, "overall": result["overall"], "failing": failing}
     # The first line frees the test environment for a deploy that waits for it (thanos/src/pr-post.ts).
     return f"<!-- tessa-qa-result: {sha} -->\n" + escape_comments("\n".join(lines)) + "\n\n" + format_marker("fleet-qa-result", record)

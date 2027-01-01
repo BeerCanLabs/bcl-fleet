@@ -99,8 +99,14 @@ test('an AI that has only the public repo signs in, does what is next, and is st
   assert.match(files, /Use the cheap one for everybody/);
   for (const secret of [token, asked.device_code, asked.user_code]) assert.ok(!files.includes(secret) && !log.includes(secret));
 
-  // A restart ends it, and so does the person or the AI itself.
+  // A restart, such as an update, does not end it. The AI itself does, and then no restart brings it back.
   await stop();
   await start();
-  assert.deepEqual([(await call('GET', '/api/ai/access')).status, (await call('GET', '/api/ai/access')).json.error], [401, 'ai_access_ended']);
+  assert.deepEqual([(await call('GET', '/api/ai/access')).status, (await step('choose-models')).state], [200, 'done']);
+  assert.equal((await call('POST', '/api/ai/end', {})).status, 200);
+  const ended = async () => { const r = await call('GET', '/api/ai/access'); return [r.status, r.json.error]; };
+  assert.deepEqual(await ended(), [401, 'ai_access_ended']);
+  await stop();
+  await start();
+  assert.deepEqual(await ended(), [401, 'ai_access_ended']);
 });

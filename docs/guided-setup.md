@@ -538,6 +538,47 @@ Flo never adds branch protection to a repo that already existed without an expli
   repo is proven to be the team's. Both are described below, and both hold for a fleet admin's own product team too:
   being a fleet admin does not show who owns a repo.
 
+### The board of an existing product (January 1, 2027)
+
+Flo keeps the stories on the board that `sdlc.yaml` on the main repo's default branch names. While the portal knows no board of an existing product, each start of Flo
+asks for it (`boardSetup` in her wake), and she calls `find_or_make_board` of the `onboard-product` skill:
+
+- The file names a board Flo can see: that one is used, and nothing is changed.
+- The file names none, such as one that says Jira, or one she cannot see: she changes nothing and says exactly what to change in it. An `sdlc.yaml` that is there is never overwritten.
+- There is no file: she makes a board linked to the repo, by the same rules as for a new product, opens a pull request with the file, and merges it. With Jira as the
+  backlog tool she makes none and says so.
+
+**The yes.** Connecting the product is the yes for this one file, and for nothing else. It is said before that, where the product is connected and where Flo is started: in the chat,
+on the page "Repo on GitHub", in the steps `connect-github` and `add-agents`, and in the description of each call that does it. Only an admin of the repo can give it. The portal
+knows one by the GitHub sign-in, or by a one-time code that an admin posted. A code of someone who may only write to the repo connects it too, and then a person merges. With each
+connection the portal keeps that this was said (`toldBoard`). One from before version 0.48.3 does not have it, so there a person merges the pull request, once.
+
+**What she merges.** Only the pull request her tool opened: from her branch `fleet/sdlc-yaml`, one commit, exactly the new `sdlc.yaml`. Her tool writes that file:
+the portal gives only the product's id, name and people. Before the merge the tool reads the file at the commit it merges and compares it with what it would write. When somebody
+changed it, or had prepared the branch, a person merges, and the reason names what differs. Only when GitHub calls it clean and no check
+failed, still runs or may still start, and only the commit she looked at. She changes no protection and goes around none.
+
+**When it has to wait.** The portal keeps the pull request on the product (`boardPull`), with what it waits for. Nobody starts Flo again:
+
+- When the repo's rules ask for a person, or a check failed, `add-agents` has the link to the pull request and what to press.
+- While checks run, `add-agents` is `working`.
+- A portal cannot read a repo's files, so Flo looks again. With the run checks (docs/flow-handoff.md, "Lost wakes") the portal wakes her by her webhook after 5, 15, 30 and 60
+  minutes, then hourly for a day, then once a day for a week, and stops when it is merged. The step says when she looks next. Only the run checks start a look, never a `GET`.
+- "Look now" makes her look at once. It is the same call that starts her again. Where the webhook is not set up, the step says so, and that is the only way.
+- The portal reads what she found with its service credential. Without one it reads it when somebody opens the product.
+
+When a person closed the pull request, she opens no other. `add-agents` then says to reopen and merge it, or, when it was merged and `sdlc.yaml` was removed later, to add the
+file again. The portal wakes her once a day for a week to see whether that was done. "Look now" works too.
+
+The portal records the board, its address and the file's commit as for a new product. Until then telling her to go on a map is refused (409 `product_not_set_up`), because she would
+stop at the first story. A product whose map she was told to go on before, or whose stories are under way, is left as it is. This start creates no repo and protects none, so the
+company's answer below does not limit it.
+
+Flo needs version 0.6.8 of `onboard-product` and 0.4.16 of `rules` for it; with older ones a start that asks for the board says so.
+
+Code: `boardSetupInput` and `finishBoard` in `portal/src/setup/factory-flow.ts`, `portal/src/setup/board-looks.ts`, `boardWanted` and `lookAtBoards` in `portal/src/server.ts`.
+Tests: `portal/test/factory-onboarding.test.ts`, `portal/test/repo-ownership.test.ts`, `portal/test/steps.test.ts`.
+
 ### Who may create product repos (decision, December 27, 2026)
 
 Whether any product team may create a product repo is the adopting company's rule, not the fleet's. Fleet setup asks for
@@ -1065,12 +1106,12 @@ as an admin, not everyone who can sign in. On a portal pointed at a factory (`PO
   admins, compared exactly with the signed-in person's identity, and the factory is not asked.
 - The check fails closed. If the session has no factory authorization, the factory cannot be reached, refuses
   the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
-  Where that is why something is refused, the answer says so: 503 `identity_not_confirmed` when the factory could not say,
+  So during a factory outage a fleet admin who opens `/ui/setup` is sent to product onboarding, on purpose, until
+  the factory answers again.
+- Where that is why something is refused, the answer says so: 503 `identity_not_confirmed` when the factory could not say,
   such as while it restarts, and 401 when it does not accept the person's sign-in any more. 403 only when it said no.
 - The factory keeps sign-ins through a restart or an update. A renewal that gets no clear answer ends nothing and is tried
   again with the next request, so the person does not sign in again and does not approve their AI again.
-  So during a factory outage a fleet admin who opens `/ui/setup` is sent to product onboarding, on purpose, until
-  the factory answers again.
 - An expired factory authorization is refreshed once, the same way the Flo and Archie calls refresh it.
 - The answer is kept for that portal session for 60 seconds, so a page and its API calls do not ask the
   factory again and again. A change to the person's factory role takes effect within a minute.
@@ -1279,7 +1320,7 @@ The intended behavior:
    fails, so what the portal shows and what the files hold stay the same.
 5. A portal started without a data folder, as the tests do, keeps grooming and approvals in memory as before. The
    grooming command-line tool keeps working with its `--data` folder as before.
-6. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
+6. Sign-ins survive a restart too since fleet 0.48.3 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
 
 On this branch, run on December 21, 2026 at about 7:05 AM MST in the same way, with the portal started as it runs, with no
 factory configured and the development sign-in on, on a new data folder: after the restart, `GET /api/products/pantry-list/grooming`
@@ -1355,7 +1396,7 @@ The intended behavior:
 6. A portal started without a data folder, as the tests do, keeps deploy freezes, small-work requests and review rounds in
    memory as before.
 7. Who may read or change them does not change.
-8. Sign-in sessions are still kept in memory, so a restart still signs everyone out, as before.
+8. Sign-ins survive a restart too since fleet 0.48.3 ([portal-sign-in.md](portal-sign-in.md), "After a restart or an update").
 
 On this branch, run on December 21, 2026 at about 7:40 AM MST in the same way, after the restart
 `GET /api/start-state/pantry-list` answered 200 `{"productId":"pantry-list","deployFreeze":true}`, `GET /api/small-work`

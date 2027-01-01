@@ -2,7 +2,7 @@
 // them in the agent's policy by exact repository, workflow file and branch. Whoever may set policy gets them written as part of
 // adding a product or starting an approved map; the setup page shows what is missing and writes it for every product at once.
 
-import { allowCiJob, changePolicy, type CiJob, type Policy, type PolicyRequest } from '../../../access/agent-policy.ts';
+import { allowCiJob, changePolicy, hasCiJob, type CiJob, type Policy, type PolicyRequest } from '../../../access/agent-policy.ts';
 import { ciJobs, WORKFLOWS } from '../../../thanos/src/agent-workflows.ts';
 import type { AgentJobsReport, Product } from '../registry/product.ts';
 import type { FactoryRead } from './factory-prices.ts';
@@ -11,13 +11,21 @@ import type { ReadinessItem } from './guided.ts';
 type Role = keyof typeof WORKFLOWS;
 const ROLES = [['tessa', 'Tessa'], ['thanos', 'Thanos']] as const satisfies ReadonlyArray<readonly [Role, string]>;
 export type JobAgents = Record<Role, string>;
-type JobsProduct = Pick<Product, 'name' | 'repos' | 'agentJobs'>;
+type JobsProduct = Pick<Product, 'name' | 'repos' | 'agentJobs' | 'factoryTeam'>;
 
 const seen = (p: JobsProduct): AgentJobsReport | undefined => (p.agentJobs && p.agentJobs.repo.toLowerCase() === p.repos[0]?.toLowerCase() ? p.agentJobs : undefined);
 
-/** The jobs of every product that has a repo. Until Flo has said which branch is the default one, `branch` stands for it. */
+/**
+ * The branch of the jobs that the factory allowed for the product's own team in this repo. It asked GitHub which branch is the
+ * default one. What the team is allowed stands in the agents' policies as well, and only there it counts.
+ */
+const teamBranch = (p: JobsProduct): string | undefined => p.factoryTeam?.id && !p.factoryTeam.lost
+  ? p.factoryTeam.jobs?.find((j) => j.repository.toLowerCase() === p.repos[0]!.toLowerCase() && Object.values(WORKFLOWS).some((w) => w.endsWith(`/${j.workflow}`)) && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(j.ref))?.ref
+  : undefined;
+
+/** The jobs of every product that has a repo. Until Flo or the factory has said which branch is the default one, `branch` stands for it. */
 function wanted(products: readonly JobsProduct[], branch: string): Array<Record<Role, CiJob>> {
-  return products.filter((p) => p.repos[0]).map((p) => ciJobs(p.repos[0]!, seen(p)?.branch ?? branch));
+  return products.filter((p) => p.repos[0]).map((p) => ciJobs(p.repos[0]!, seen(p)?.branch ?? teamBranch(p) ?? branch));
 }
 
 /** The policy change for several jobs, or undefined when all of them are there. */
@@ -57,7 +65,7 @@ export async function agentJobsItem(read: FactoryRead, agents: JobAgents, produc
     const policy = policies[i];
     if (policy?.status !== 200 || !policy.body || typeof policy.body !== 'object') return item('not-checked', `Not checked: the policy of ${agents[role]} could not be read from the factory${policy ? ` (HTTP ${policy.status})` : ''}.`);
     for (const j of jobs) {
-      if (allowAll([j[role]], policy.body as Policy)) missing.push(`${name} (${agents[role]}): repository ${j[role].repository}, workflow ${j[role].workflow}, branch ${j[role].ref}`);
+      if (!hasCiJob(policy.body as Policy, j[role])) missing.push(`${name} (${agents[role]}): repository ${j[role].repository}, workflow ${j[role].workflow}, branch ${j[role].ref}`);
     }
   }
   const files = products.filter((p) => p.repos[0]).flatMap((p) => {

@@ -21,8 +21,10 @@ function fleetCopy(): string {
 }
 
 /** The package versions of the two commits of localSource: from their times, and the package revision (2), whatever the skill calls itself. */
-const HEAD_VERSION = '3.20270102.3040502';
-const NEWER_VERSION = '3.20270102.3040602';
+// The last two digits are the revision of the fleet's own package.
+const REVISION = INTENT_MAP_SKILL.version.slice(-2);
+const HEAD_VERSION = `3.20270102.30405${REVISION}`;
+const NEWER_VERSION = `3.20270102.30406${REVISION}`;
 const at = (time: string) => ({ ...gitEnv, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time });
 
 /** A local clone of the vendored skill, whose main has one newer commit that sets the skill's own label. */
