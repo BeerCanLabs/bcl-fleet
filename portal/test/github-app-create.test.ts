@@ -287,7 +287,7 @@ test('the factory refusing is said in plain words, with no internal codes or HTT
   try {
     const cookie = await signIn(base, origin);
     const res = await create(base, cookie, 'rev');
-    assert.equal(res.status, 503);
+    assert.equal(res.status, 409, 'an admin has to set that up first');
     const text = await res.text();
     assert.match(text, /not set up to create GitHub Apps yet/);
     assert.doesNotMatch(text, /HTTP|503|github_app_setup_unconfigured|FACTORY_PUBLIC_BASE_URL/);

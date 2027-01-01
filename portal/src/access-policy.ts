@@ -48,6 +48,8 @@ export interface RouteRule {
   refusal?: string;
   /** The person who owns the product's cost center may use this address too. */
   costOwner?: true;
+  /** A fleet admin may use it for the fleet's own test product, also when not on its team. For access 'member'. */
+  testProductAdmin?: true;
   /** A fleet admin or an agent may name a product id that is not registered, such as the fallback product. */
   unregistered?: true;
   /** Only on a portal pointed at a factory; otherwise 404. */
@@ -241,7 +243,7 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/portal-api/products/:product', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/github', access: 'member' },
   { methods: 'POST', path: '/portal-api/products/:product/github', access: 'member', confirm: true, ai: 'may' },
-  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', confirm: true, ai: 'may' },
+  { methods: 'POST', path: '/portal-api/products/:product/repo', access: 'member', testProductAdmin: true, confirm: true, ai: 'may' },
   { methods: 'POST', path: '/portal-api/products/:product/prd', access: 'member' },
   { methods: 'GET POST', path: '/portal-api/products/:product/chat', access: 'member' },
   { methods: 'GET', path: '/portal-api/products/:product/archie/:session', access: 'member' },

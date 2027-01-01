@@ -21,13 +21,25 @@ export interface FactoryClientOptions {
   serviceToken?: () => string | undefined;
 }
 
-const refreshing = new WeakMap<SessionStore, Map<string, Promise<FactoryGrant | null>>>();
+/**
+ * `refused`: the factory does not renew this sign-in any more. `unknown`: it could not say, such as while it restarts; the
+ * sign-in is kept there, so the same renewal can work in a moment.
+ */
+export type Renewed = FactoryGrant | 'refused' | 'unknown';
+
+const refreshing = new WeakMap<SessionStore, Map<string, Promise<Renewed>>>();
 
 /**
  * A fresh grant for the session, or null when it cannot be refreshed. `used` is the grant that expired or was
  * refused: when the session already holds a newer one, that one is returned and nothing is refreshed.
  */
 export async function refreshFactoryGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, sessionId: string, used: FactoryGrant): Promise<FactoryGrant | null> {
+  const got = await renewFactoryGrant(o, sessionId, used);
+  return typeof got === 'string' ? null : got;
+}
+
+/** The same, and why not when it cannot be refreshed. */
+export async function renewFactoryGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, sessionId: string, used: FactoryGrant): Promise<Renewed> {
   let mine = refreshing.get(o.sessions);
   if (!mine) refreshing.set(o.sessions, mine = new Map());
   const going = mine.get(sessionId);
@@ -39,8 +51,8 @@ export async function refreshFactoryGrant(o: Omit<FactoryClientOptions, 'factory
   return job;
 }
 
-async function requestGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, sessionId: string, grant: FactoryGrant): Promise<FactoryGrant | null> {
-  if (!grant.refreshToken) return null;
+async function requestGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, sessionId: string, grant: FactoryGrant): Promise<Renewed> {
+  if (!grant.refreshToken) return 'refused';
   try {
     const res = await (o.fetch ?? globalThis.fetch)(grant.tokenEndpoint, {
       method: 'POST',
@@ -52,7 +64,8 @@ async function requestGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, session
       signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
     });
     const b = await res.json().catch(() => null) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown } | null;
-    if (res.status !== 200 || typeof b?.access_token !== 'string') return null;
+    if (res.status === 400 || res.status === 401) return 'refused';
+    if (res.status !== 200 || typeof b?.access_token !== 'string') return 'unknown';
     const next: FactoryGrant = {
       ...grant,
       accessToken: b.access_token,
@@ -63,7 +76,7 @@ async function requestGrant(o: Omit<FactoryClientOptions, 'factoryUrl'>, session
     if (session) session.factoryGrant = next;
     return next;
   } catch {
-    return null;
+    return 'unknown';
   }
 }
 

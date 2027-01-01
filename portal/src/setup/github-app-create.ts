@@ -98,8 +98,9 @@ export class GitHubAppSetup {
       401: 'Your factory sign-in has expired. Sign in again, then try again.',
       403: `The factory did not let you set up ${name}'s GitHub App. A factory admin can.`,
       404: `${name} (${id}) is not installed on the factory.`,
-      503: 'The factory is not set up to create GitHub Apps yet. A factory admin sets its public address and signing key.',
     };
+    // A person has to set that up first. Any other 503 passes by itself.
+    if (b.error === 'github_app_setup_unconfigured') return { kind: 'problem', status: 409, message: 'The factory is not set up to create GitHub Apps yet. A factory admin sets its public address and signing key.' };
     return { kind: 'problem', status: res.status >= 400 && res.status < 500 ? res.status : 503, message: reasons[res.status] ?? `The factory could not start ${name}'s GitHub App. Try again in a moment.` };
   }
 

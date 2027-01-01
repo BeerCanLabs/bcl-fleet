@@ -201,7 +201,7 @@ test('without the right on the factory the person gets its refusal, and part of 
   const w = await world(t, { approvals: { mayApprove: false } });
   const list = (await w.call(w.ai, 'GET', PATH)).json as ApprovalList;
   const no = await w.call(w.ai, 'POST', PATH, { list: list.id, toldByPerson: TOLD });
-  assert.equal(no.status, 403);
+  assert.equal(no.status, 409);
   assert.match(no.json.message, /Nothing was approved\. .*the factory refused \(HTTP 403, forbidden\)/);
   w.inner.opts.approvals = { maySetPolicy: false };
   const part = await w.call(w.ai, 'POST', PATH, { list: list.id, toldByPerson: TOLD });

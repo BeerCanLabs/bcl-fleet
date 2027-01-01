@@ -80,6 +80,24 @@ const post = (base: string, cookie: string | null, type = 'application/json') =>
   method: 'POST', headers: { ...(cookie ? { cookie } : {}), 'content-type': type }, body: '{}',
 });
 
+test('a fleet admin who is not on its team renames the repo of the test product, and of no other product', async () => {
+  const p = await withPortal({ failFirst: true });
+  try {
+    assert.equal((await post(p.base, await signIn(p.base))).status, 201);
+    await p.registry.register({ name: 'Shop', productId: 'shop', kind: 'new', repos: [], techLead: 'user:pat', pm: 'user:pat' } as never);
+    const cookie = await signIn(p.base, 'user:other-admin');
+    const rename = (id: string, who = cookie, base = p.base) => fetch(`${base}/portal-api/products/${id}/repo`, { method: 'POST', headers: { cookie: who, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'rename', repoName: 'fleet-test-two' }) });
+    const done = await rename('fleet-test-product');
+    assert.equal(done.status, 200, await done.text());
+    assert.equal((await p.registry.get('fleet-test-product'))!.repoName, 'fleet-test-two');
+    assert.equal(p.started.length, 2);
+    assert.equal((await rename('shop')).status, 404);
+    assert.equal((await fetch(p.base + '/portal-api/products/fleet-test-product', { headers: { cookie } })).status, 404, 'nothing else of it opens');
+    const member = await withPortal({ admin: false, registry: p.registry });
+    try { assert.equal((await rename('fleet-test-product', await signIn(member.base, 'user:someone'), member.base)).status, 404); } finally { member.server.close(); }
+  } finally { p.server.close(); }
+});
+
 async function readiness(base: string, cookie: string) {
   const ctx = await (await fetch(base + '/portal-api/guided-setup', { headers: { cookie } })).json() as { readiness: { id: string; state: string; detail: string }[] };
   return Object.fromEntries(ctx.readiness.map((r) => [r.id, r]));

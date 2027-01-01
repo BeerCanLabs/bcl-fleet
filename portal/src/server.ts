@@ -85,7 +85,7 @@ import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, repoClaimedText, repoNameProblem, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
-import { FactoryAdminCheck } from './admin/fleet-admin.ts';
+import { type AdminStanding, FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
   MemorySessionStore, actUnder, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
   sessionLimitsFromEnv,
@@ -601,6 +601,7 @@ function safeReturnTo(value: string | null): string {
 }
 /** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
 const AI_CHECK_MS = 5 * 60_000;
+const ADMIN_NOT_KNOWN = 'The Agent Factory could not be asked whether you are a fleet admin, so nothing was done. It may be restarting. Try again in a moment.';
 const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
 /** Every JSON answer to somebody who is not signed in. An AI that has only the portal's address learns from it how to go on. */
 const SIGN_IN_FIRST = {
@@ -1380,13 +1381,12 @@ export function createPortal(deps: PortalDeps) {
     : null;
   const inspectorFor = (req: IncomingMessage, deadline: Deadline): InstallationInspector =>
     factoryGitHubApps ? factoryGitHubApps.inspectorFor(sessionFromRequest(sessions, req), deadline) : deps.inspector;
-  const isAdmin = async (req: IncomingMessage): Promise<boolean> => {
+  const adminStanding = async (req: IncomingMessage): Promise<AdminStanding> => {
     const s = sessionFromRequest(sessions, req);
-    if (!s) return false;
-    if (deps.isAdmin) return deps.isAdmin(req);
-    if (factoryAdminCheck) return factoryAdminCheck.isAdmin(s);
-    return false;
+    if (s && !deps.isAdmin && factoryAdminCheck) return factoryAdminCheck.standing(s);
+    return s && deps.isAdmin?.(req) ? 'admin' : 'no';
   };
+  const isAdmin = async (req: IncomingMessage): Promise<boolean> => await adminStanding(req) === 'admin';
   const startAttempts = deps.startAttempts ?? new StartAttempts();
   const repoOwnership = deps.repoOwnership ?? new RepoOwnership();
   const serviceToken = deps.runChecks?.serviceToken;
@@ -1827,6 +1827,15 @@ export function createPortal(deps: PortalDeps) {
           return send(res, 429, { error: err.code, errors: [err.message], retryAfterSeconds: err.retryAfter }, wait);
         }
       }
+      /** The factory does not accept this person's sign-in any more, so it has ended here too. */
+      const signInEnded = (who: PortalSession): unknown => {
+        void endSession(who);
+        if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
+        const cookie = clearSessionCookie();
+        const back = signInReturn(url, req);
+        if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
+        return send(res, 401, { ...SIGN_IN_FIRST, error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
+      };
       if (session && rule.access !== 'public') {
         // An AI's requests do not keep the person signed in in their browser.
         if (!ai) sessions.touch?.(session.id);
@@ -1835,14 +1844,7 @@ export function createPortal(deps: PortalDeps) {
         const decision = rule.confirm && req.method !== 'GET';
         const person = decision || askAgain ? await confirmPerson(session) : 'same';
         if (person === 'same' && ai) aiAccess.checked(ai.id);
-        if (person === 'ended') {
-          void endSession(session);
-          if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
-          const cookie = clearSessionCookie();
-          const back = signInReturn(url, req);
-          if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
-          return send(res, 401, { ...SIGN_IN_FIRST, error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
-        }
+        if (person === 'ended') return signInEnded(session);
         if (person === 'unknown' && decision) {
           return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
         }
@@ -1854,8 +1856,18 @@ export function createPortal(deps: PortalDeps) {
       // sign-out and static files, not where only the product's people count, and not for a product's own member.
       const asksAdmin = rule.access === 'product'
         ? !(ruleProduct && session && isProductMember(ruleProduct, session.principal))
+        : rule.testProductAdmin && ruleProduct?.fleetTest ? !(session && isProductMember(ruleProduct, session.principal))
         : !['public', 'member', 'team', 'agent'].includes(rule.access);
-      const admin = Boolean(session) && asksAdmin && await isAdmin(req);
+      const standing = session && asksAdmin ? await adminStanding(req) : 'no';
+      const admin = standing === 'admin';
+      /** For a refusal because someone is no fleet admin: whether that is not known, and then it has been answered. */
+      const adminNotKnown = (): boolean => {
+        if (standing === 'ended') signInEnded(session!);
+        else if (standing !== 'unknown') return false;
+        else if (rule.access === 'page') sendHtml(res, 503, setupProblemPage(ADMIN_NOT_KNOWN), { 'cache-control': 'no-store' });
+        else send(res, 503, { error: 'identity_not_confirmed', errors: [ADMIN_NOT_KNOWN] });
+        return true;
+      };
       if (productTeams && session?.factoryGrant && req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/ui/'))) {
         const since = await productTeams.pausedSince(admin ? session : null);
         if ((since || await productTeams.memoryDue()) && (admin || await isAdmin(req))) teamsNotice = since ? pausedNoticeHtml(since) : MEMORY_NOTICE;
@@ -1863,6 +1875,7 @@ export function createPortal(deps: PortalDeps) {
       /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
       const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
       if (rule.access === 'admin' && !admin) {
+        if (adminNotKnown()) return;
         return send(res, 403, { error: 'forbidden', errors: [`only a fleet admin can ${rule.adminOnly ?? 'do this'}`] });
       }
       if (rule.access === 'agent' && !agent) return send(res, 403, { error: 'forbidden', errors: ['only a fleet agent can do this'] });
@@ -1872,8 +1885,9 @@ export function createPortal(deps: PortalDeps) {
         const who = session?.principal ?? '';
         const allowed = !p ? Boolean(rule.unregistered) && (admin || Boolean(agent))
           : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
-          : rule.access === 'member' ? isProductMember(p, who)
+          : rule.access === 'member' ? isProductMember(p, who) || (rule.testProductAdmin === true && Boolean(p.fleetTest) && admin)
           : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
+        if (!allowed && adminNotKnown()) return;
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
@@ -2383,6 +2397,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (url.pathname === FLEET_APPROVALS_PAGE && session) {
         const page = { company: settings.company_name, principal: session.principal };
+        if (!admin && adminNotKnown()) return;
         if (!admin) return html(res, 403, fleetApprovalsPage({ ...page, view: { problem: 'Only a fleet admin can see this.' } }));
         if (!fleetApprovals) return html(res, 409, fleetApprovalsPage({ ...page, view: { problem: 'This portal is not pointed at a factory, so there is nothing to approve.' } }));
         if (req.method === 'GET') return html(res, 200, fleetApprovalsPage({ ...page, view: await fleetApprovals.view(session, true) }));
@@ -2506,6 +2521,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const isStart = url.pathname === GITHUB_APP_START_PATH;
         if (isStart ? req.method !== 'POST' : req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
         if (!session) return html(res, 401, signInPage(GITHUB_APPS_PAGE), noStore);
+        if (!admin && adminNotKnown()) return;
         if (!admin) return sendHtml(res, 403, setupProblemPage('Only a fleet admin can create the fleet agents\' GitHub Apps.'), noStore);
         if (!githubAppSetup) {
           return sendHtml(res, 409, setupProblemPage(factoryUrl
