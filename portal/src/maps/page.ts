@@ -39,6 +39,8 @@ export function mapsIndexPage(opts: {
   actor: string;
   drafts?: DraftStore;
   locks?: MapLockStore;
+  /** An epic map's title as its revision that counts now has it. */
+  titleOf?: (mapId: string, data: unknown) => string;
   /** What the demos of each approved map have come to. */
   progress?: Map<string, MapProgress>;
 }): string {
@@ -51,7 +53,7 @@ export function mapsIndexPage(opts: {
     const status = lock ? ` · locked at revision ${lock.revision}${progress ? ` · <a href="/ui/demos/${escapeHtml(opts.productId)}/${escapeHtml(m.mapId)}">${escapeHtml(progressLine(progress))}</a>` : ''}` : '';
     const of = m.map.kind === 'epic-map' ? changesMap(m.mapId, maps, locks) : null;
     const changed = of ? ` · ${lock ? 'approved' : 'proposed'} change to <a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(of)}">${escapeHtml(of)}</a>` : '';
-    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.title)}</a> · ${kind}${changed}${status}</li>`;
+    return `<li><a href="/ui/products/${escapeHtml(opts.productId)}/maps/${escapeHtml(m.mapId)}">${escapeHtml(m.map.kind === 'epic-map' && opts.titleOf ? opts.titleOf(m.mapId, m.data) : m.map.title)}</a> · ${kind}${changed}${status}</li>`;
   }).join('');
   return `<!doctype html>
 <html lang="en">

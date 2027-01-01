@@ -72,6 +72,16 @@ export function cookieWithBase(cookie: string, base: string): string {
 /** The Portal's parts of a map page. The rest is the page the intent map skill drew, which stays as it is (docs/archie-intent-map.md, section 11). */
 const PORTAL_PART = /<!--portal-->[\s\S]*?<!--\/portal-->/g;
 
+/**
+ * Puts a part of the Portal into a page, at this place. On a page with marked parts only those get the base path, so the part
+ * is marked too, unless the place is in a marked part already: marks inside marks would end the outer part too early.
+ */
+export function putIn(page: string, at: number, own: string): string {
+  const before = page.slice(0, at), part = own.replace(/<!--\/?portal-->/g, '');
+  const marked = page.includes('<!--portal-->') && before.lastIndexOf('<!--portal-->') <= before.lastIndexOf('<!--/portal-->');
+  return before + (marked ? `<!--portal-->${part}<!--/portal-->` : part) + page.slice(at);
+}
+
 /** Adds the base path to the Portal paths in a page or in browser code. */
 export function rewriteDocument(text: string, base: string): string {
   if (!base) return text;

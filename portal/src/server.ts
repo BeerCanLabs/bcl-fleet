@@ -710,6 +710,7 @@ function mapLinks(productId: string, draft: DraftRevision, kind: 'initiative' | 
   if (kind === 'initiative' && draft.initiative) {
     const epicHrefs: Record<string, string> = {};
     for (const epic of draft.initiative.epics) {
+      if (!draft.maps.some((m) => m.epicNumber === epic.number)) continue;
       epicHrefs[epic.id] = `/ui/products/${productId}/drafts/maps/epic-${epic.number}`;
     }
     return { epicHrefs };
@@ -1671,6 +1672,17 @@ export function createPortal(deps: PortalDeps) {
       if (revisionPending(record) || record.state === 'unknown') await refreshArchieRevision({ view, record, runner: archieRunner, auth: { principal: session.principal, sessionId: session.id }, store: archieRevisions, revisions, locks, comments });
     }
   };
+  /** The revision of an epic map that counts: the approved one, or the latest. */
+  const shownRevision = (productId: string, mapId: string, data: unknown) => {
+    const all = revisions.list(productId, mapId, data), lock = locks.get(productId, mapId);
+    return lock ? all.find((r) => r.revision === lock.revision) ?? { ...all.at(-1)!, revision: lock.revision } : all.at(-1)!;
+  };
+  /** What Archie is at on this map, or may be; empty when it waits for the team. */
+  const archieAt = (productId: string, mapId: string): string => {
+    const at = archieRunner && archieRevisions.busy(productId, mapId);
+    if (at) return `Archie is working on ${at.said === undefined ? 'the comments' : 'a message'} about this map. That takes some minutes, and can bring a new revision. Do not send it again.`;
+    return archieRunner && archieRevisions.unconfirmed(productId, mapId, clockNow()) ? 'The factory has not said yet whether Archie started on what was sent about this map. Do not send it again; ask again in a moment.' : '';
+  };
   /** The talk with Archie on an epic map, as it is stored now. */
   const talkNow = (product: Product, mapId: string) => talkView({
     productId: product.productId, mapId, revision: revisions.stored(product.productId, mapId).at(-1)?.revision ?? 1, locked: locks.isLocked(product.productId, mapId),
@@ -1704,8 +1716,10 @@ export function createPortal(deps: PortalDeps) {
       const draft = drafts.history(run.productId).find((d) => d.revision === run.draftRevision);
       if (!draft) return [];
       const href = (mapId: string) => `/ui/products/${run.productId}/maps/${mapId}`;
+      // The address shows the map as it is now, so it has the name it has now.
+      const titleNow = (mapId: string, json: (typeof draft.maps)[number]['json']) => ((revisions.has(run.productId, mapId) ? shownRevision(run.productId, mapId, json).data : json) as typeof json).epic?.title ?? mapId;
       return [...(draft.initiative ? [{ title: draft.initiative.initiative?.title ?? draft.prdTitle, href: href('initiative') }] : []),
-        ...draft.maps.filter((m) => !m.kept).map((m) => ({ title: m.json.epic?.title ?? draftMapId(m.epicNumber), href: href(draftMapId(m.epicNumber)) }))];
+        ...draft.maps.filter((m) => !m.kept).map((m) => ({ title: titleNow(draftMapId(m.epicNumber), m.json), href: href(draftMapId(m.epicNumber)) }))];
     },
   });
   const refreshProductArchieRuns = async (productId: string, session: { principal: string; id: string }, productName: string) => {
@@ -2311,9 +2325,12 @@ export function createPortal(deps: PortalDeps) {
         const step = appSetupFactory ? await repoStep(signedIn, saved) : { problem: 'This portal is not pointed at a factory, so it does not know the fleet\'s GitHub Apps.' };
         const github = 'problem' in step ? { repos: [], mayAddRepo: false, floWorking: isGoing(saved), problem: step.problem } : await step.view();
         const run = archieRuns.latestForProduct(saved.productId);
-        const maps = await Promise.all(listProductMaps(saved.productId, drafts).filter((m) => m.map.kind === 'epic-map').map(async ({ mapId, data, map }) => {
-          const lock = locks.get(saved.productId, mapId);
-          return { mapId, title: map.title, revision: lock?.revision ?? revisions.current(saved.productId, mapId, data).revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)), ...(strangeRepo(saved, revisions.current(saved.productId, mapId, data).data) ? { strangeRepo: strangeRepo(saved, revisions.current(saved.productId, mapId, data).data) } : {}) };
+        const epics = listProductMaps(saved.productId, drafts).filter((m) => m.map.kind === 'epic-map');
+        // What Archie has answered or changed since, before it is said what to do with each map.
+        await onPage(Promise.all(epics.filter((m) => !locks.isLocked(saved.productId, m.mapId)).map((m) => refreshMapArchieRevisions(saved.productId, m.mapId, signedIn, true))).then(() => {}), undefined);
+        const maps = await Promise.all(epics.map(async ({ mapId, data }) => {
+          const lock = locks.get(saved.productId, mapId), now = shownRevision(saved.productId, mapId, data), strange = strangeRepo(saved, now.data), archie = lock ? '' : archieAt(saved.productId, mapId);
+          return { mapId, title: mapTitle(now.data), revision: now.revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)), ...(strange ? { strangeRepo: strange } : {}), ...(archie ? { archie } : {}) };
         }));
         const setup = setupOf(saved, atWork(saved));
         // Under the name it has now: after a rename the repo of before is not this one.
@@ -3246,6 +3263,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             actor: session.principal,
             drafts,
             locks,
+            titleOf: (mapId, data) => mapTitle(shownRevision(product.productId, mapId, data).data),
             progress: new Map(progressNow(product.productId).map((p) => [p.map, p])),
           }));
         }
@@ -4009,8 +4027,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const shown = (m: NonNullable<ReturnType<typeof resolveProductMap>>) => {
           const lock = locks.get(id, m.mapId);
           // The initiative has no revisions and is not approved.
-          const revision = m.map.kind === 'epic-map' ? lock?.revision ?? revisions.current(id, m.mapId, m.data).revision : null;
-          return { id: m.mapId, title: m.map.title, kind: m.map.kind, revision, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy, ...(lock.throughAi ? { throughAi: lock.throughAi } : {}) } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
+          const now = m.map.kind === 'epic-map' ? shownRevision(id, m.mapId, m.data) : null;
+          return { id: m.mapId, title: now ? mapTitle(now.data) : m.map.title, kind: m.map.kind, revision: now?.revision ?? null, approved: lock ? { at: lock.lockedAt, by: lock.approvedBy, ...(lock.throughAi ? { throughAi: lock.throughAi } : {}) } : null, flo: lock?.flow.state ?? null, url: `${portalAddress(req)}/ui/products/${encodeURIComponent(id)}/maps/${encodeURIComponent(m.mapId)}` };
         };
         if (!parts[4]) return send(res, 200, { productId: id, maps: listProductMaps(id, drafts).map(shown) });
         const found = resolveProductMap({ productId: id, mapId: parts[4], drafts });
