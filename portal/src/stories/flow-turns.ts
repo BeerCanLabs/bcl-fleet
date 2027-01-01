@@ -12,6 +12,8 @@ import { parseDataFile } from '../kept-file.ts';
 const HELD_MS = 20 * 60_000;
 /** Flo never asks for longer than this whom she woke last. */
 const WOKE_MS = 7 * 24 * 60 * 60_000;
+/** Runs of hers kept for one map. */
+const MOST_LOOKED = 300;
 
 /** Longer than Flo waits for an agent whose run is looked at, so a wait that is older changes nothing. */
 const AWAITED_MS = 2 * 60 * 60_000;
@@ -33,7 +35,8 @@ export interface Awaited {
 }
 /** What Flo's tool says with a step: whom it waits for, and whether she wakes that one now. */
 export interface Waits { agent: string; ref: string; woken: boolean }
-interface Kept { held: Record<string, { run: string; until: number }>; woke: Record<string, LastWake>; awaited: Record<string, Awaited[]> }
+/** `looked`: the runs of Flo's that found a step, for each map. */
+interface Kept { looked: Record<string, Array<{ run: string; at: string }>>; held: Record<string, { run: string; until: number }>; woke: Record<string, LastWake>; awaited: Record<string, Awaited[]> }
 
 /** What a step says about everybody it waits for; what cannot be used is left out. */
 export function waitsIn(said: unknown): Waits[] {
@@ -49,7 +52,7 @@ const after = (go: string | undefined, at: string): boolean => Date.parse(go ?? 
 
 export class FlowTurns {
   private readonly file: string | null;
-  private kept: Kept = { held: {}, woke: {}, awaited: {} };
+  private kept: Kept = { looked: {}, held: {}, woke: {}, awaited: {} };
 
   constructor(o: { dataDir?: string } = {}) { this.file = o.dataDir ? join(o.dataDir, 'flow-turns.json') : null; }
 
@@ -74,12 +77,18 @@ export class FlowTurns {
   found(map: string, run: string | undefined, step: { step: string; do: string; waits?: Waits[] }, now: number, go?: string): void {
     this.change(now, (k) => {
       const at = new Date(now).toISOString(), was = k.woke[map], waits = new Map((step.waits ?? []).map((w) => [w.ref, w]));
+      if (run) k.looked[map] = [...(k.looked[map] ?? []).filter((l) => l.run !== run), { run, at }].slice(-MOST_LOOKED);
       if (step.do === 'wake') k.woke[map] = { step: step.step, at, ...(was?.step === step.step && !after(go, was.at) ? { times: (was.times ?? 1) + 1 } : {}) };
       // Who is woken now has a new run, so what was known of the one before is over.
       const before = (k.awaited[map] ?? []).filter((w) => !waits.get(w.ref)?.woken).map(({ passed: _passed, ...w }) => (waits.has(w.ref) ? w : { ...w, passed: true as const }));
       k.awaited[map] = [...before, ...(run ? [...waits.values()].flatMap((w) => (w.woken ? [{ agent: w.agent, ref: w.ref, run, at }] : [])) : [])];
       if (k.held[map]?.run === run) delete k.held[map];
     });
+  }
+
+  /** The runs of Flo's that found a step in the last days, for each map. Null when it cannot be read now. */
+  looked(now: number): Record<string, string[]> | null {
+    return this.change(now, (k) => Object.fromEntries(Object.entries(k.looked).map(([map, all]) => [map, all.map((l) => l.run)])));
   }
 
   /** The agents Flo waits for on this map. */
@@ -111,6 +120,10 @@ export class FlowTurns {
         const still = all.filter((w) => Date.parse(w.at) >= now - AWAITED_MS);
         if (still.length) this.kept.awaited[map] = still; else delete this.kept.awaited[map];
       }
+      for (const [map, all] of Object.entries(this.kept.looked)) {
+        const still = all.filter((l) => Date.parse(l.at) >= now - WOKE_MS);
+        if (still.length) this.kept.looked[map] = still; else delete this.kept.looked[map];
+      }
       const done = work(this.kept);
       if (this.file && JSON.stringify(this.kept) !== before) writeDataFileSync(this.file, JSON.stringify(this.kept, null, 2));
       return done;
@@ -120,13 +133,13 @@ export class FlowTurns {
   private load(file: string): Kept {
     let text: string;
     try { text = readFileSync(file, 'utf8'); } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { held: {}, woke: {}, awaited: {} };
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { looked: {}, held: {}, woke: {}, awaited: {} };
       throw err;
     }
     // It only orders runs that go at the same time. A file that cannot be read must not stop Flo.
     try {
       const k = parseDataFile(text, file) as Partial<Kept>;
-      return { held: { ...k.held }, woke: { ...k.woke }, awaited: { ...k.awaited } };
-    } catch { return { held: {}, woke: {}, awaited: {} }; }
+      return { looked: { ...k.looked }, held: { ...k.held }, woke: { ...k.woke }, awaited: { ...k.awaited } };
+    } catch { return { looked: {}, held: {}, woke: {}, awaited: {} }; }
   }
 }

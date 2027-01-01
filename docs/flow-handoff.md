@@ -216,12 +216,22 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
 - **Within minutes when the awaited run has ended.** Flo's tool tells the portal with its step everybody it waits for or wakes, for each story. Who is woken again has a new run, and the end of the one before counts no more. Two runs of one agent that the same run of Flo's woke count as ended when both have. At each run check the portal looks on the factory for the run that Flo's run woke
   (`GET /api/v1/runs?agent=<agent>`, where `actor` names the run that woke it). When that run has ended and neither its helpers nor a run it woke still works, the portal wakes Flo three minutes later, and her tool
   wakes that agent once more without waiting for the hour. After the third wake that changed nothing it says `tell_team`, and the map's page says who has to look at what, and that the run had no steps left when the factory says so (`result.stopped: "step_limit"`). This holds for Archie, Rev, Tessa and Thanos.
-  For Cody the two hours stay, because Rev still looks at his repair after his run. The portal reads with its token or, without one, with the rights of somebody of the team who is signed in
+  For Cody her tool keeps its two hours, because Rev still looks at his repair after his run; when Flo was not told of his end, see the next point. The portal reads with its token or, without one, with the rights of somebody of the team who is signed in
   (the person who gave the go, else who looked at the product last). When nobody is, or the run is not found, it cannot tell, and the hour stays.
+- **Within minutes when Flo missed what she was told.** Her model can give an empty answer: her run then ends `DONE` without calling her tool. The portal sees that, because her tool tells it which run found a step.
+  At each run check it reads the runs of the fleet's agents and looks for two things:
+  - a run of Flo's that ended without a step, and since whose start no step was found for the map. That is the run the portal or a person started last for the map, when it also woke nobody, or a run that an agent's run woke. Which map that one was for
+    follows from the runs: one of Flo's runs that found a step on this map woke the agent, whose run, or one after it, woke her;
+  - a run of Cody's that one of those runs woke, which ended and woke neither Flo nor anybody who did, and no step was found since. Before, Cody had no such check, because Rev still looks at his work after his run. So a run he woke, and its helpers, have to be over too.
+
+  Three minutes after that run ended Flo is woken, so at the next check after that, within about five minutes. When her model still gives no answer, the next wakes come 12 and 48 minutes after the last, and then they stop like all others. They count toward the same three.
+  Other stories that are being built do not put this off. Nobody is woken for it while a run of Flo's is live (unless it is for another product's team), while an agent, juror or helper still works on what that run led to,
+  while a person decides or has to try a demo, when a person stopped the run, or when the factory does not answer or the runs do not say which map it was; the hour stays then. The map's page says that the next step was not taken, why, and what the portal does.
+  It needs a token, or somebody of the team who is signed in, to read the runs with. Without the token the portal can also take up to ten minutes longer, because it trusts for that long what it last read of Flo's own run.
 - **Never** while the portal knows that a run of Flo's for the product is live, when all demos are done, when a later map took its place, when the stored map is not the one that
   was approved, or when only a person can go on: Flo's tool last said `tell_team` and no story is being built, or every demo that is left waits for somebody who is no agent of the fleet by name, role or id, or for a demo that does.
 - **Not after a week.** When nothing has happened on a map for 7 days, also before an upgrade, the portal wakes nobody for it. Its page has the go button.
-- **How often.** Three times without progress, after one hour, then two, then four. Then it stops. The map's page says what stands still, since when and
+- **How often.** Three times without progress, after one hour, then two, then four; sooner in the two cases above. Then it stops. The map's page says what stands still, since when and
   what the person can do, and has the go button. Progress, or a person's go, starts the count anew. Progress is what changed the work: a call by
   an agent only shows that somebody is there. One map is woken for at each check, also when no answer comes. A map or a product that cannot be read is logged and left out, and the others have their turn.
 - **One of her runs at a time looks at a map.** Before she looks, her tool asks the portal for the turn at the same address (`step: turn:start`), and waits while another run has it
@@ -252,7 +262,7 @@ with the rights of a signed-in person who may, and keeps its copy in `flow-hook.
 or presses **Let the portal wake Flo when work stands still** in fleet setup. A secret that the factory no longer accepts is made anew in the same way.
 Until it is set up, a lost wake waits for a person who presses the button, and fleet setup says so in "Lost work is picked up by itself".
 
-Code: `portal/src/fleet/lost-work.ts`, `portal/src/fleet/awaited-runs.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
+Code: `portal/src/fleet/lost-work.ts`, `portal/src/fleet/awaited-runs.ts`, `portal/src/fleet/missed-runs.ts`, `portal/src/setup/flow-hook.ts`. Tests: `portal/test/lost-work.test.ts`, `portal/test/missed-runs.test.ts`, `portal/test/flow-hook-setup.test.ts`, `portal/test/approved-map-chain.test.ts`.
 
 ## Design
 
