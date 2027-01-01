@@ -191,7 +191,9 @@ test('approval: not given, paused, a product without a team, an old factory', ()
   const of = (v: Partial<SetupApprovalView>) => at(fleet({ approval: approval(v) }), 'approve-setup');
   assert.deepEqual([of({ state: 'none' }).state, of({ state: 'none' }).call], ['next', { method: 'PUT', path: '/portal-api/setup-approval', body: { perDay: 20, toldByPerson: '<what the person told you to approve, in their words>' } }]);
   assert.deepEqual([of({ pausedSince: '2026-12-30T10:00:00Z' }).state, of({ pausedSince: '2026-12-30T10:00:00Z' }).call!.path], ['next', '/portal-api/setup-approval/resume']);
-  assert.equal(of({ missing: ['Shop'] }).state, 'next');
+  const more = of({ missing: ['Shop has no team on the factory yet', 'Flo and Archie do not remember their products yet'] });
+  assert.deepEqual([more.state, more.title, more.click], ['next', 'Approve setup once more, to finish what is left', 'Shop has no team on the factory yet. Flo and Archie do not remember their products yet. Press Approve once more.']);
+  assert.equal(of({ missing: ['Shop has no team on the factory yet'], later: true }).state, 'done', 'the approval is there, and the portal finishes it');
   assert.equal(of({ missing: ['Shop'], going: { done: 0, total: 1 } }).state, 'done');
   assert.deepEqual([of({ state: 'too-old', message: 'Update the factory.' }).state, of({ state: 'too-old', message: 'Update the factory.' }).why], ['blocked', 'Update the factory.']);
 });

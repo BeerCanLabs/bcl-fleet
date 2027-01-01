@@ -40,7 +40,7 @@ Both answer `{"steps": [...]}`, in the order to do them:
 | `choose-models` | The fleet has a budget and each agent has a model. The call is for the budget first, when an agent waits for one. `blocked` while the factory offers no model to choose. |
 | `connect-cloud` | Thanos can use the cloud account of the fleet's test product. See below. |
 | `choose-defaults` | The fleet configuration misses nothing: company, GitHub organization, cloud and region. |
-| `approve-setup` | A fleet admin approved once that each product gets its own team ([factory-teams.md](factory-teams.md)), and it is not paused. |
+| `approve-setup` | A fleet admin approved once that each product gets its own team ([factory-teams.md](factory-teams.md)), and it is not paused. What the portal finishes under that approval by itself does not open the step again. |
 | `let-portal-wake-flo` | The portal may wake Flo when work stands still ([flow-handoff.md](flow-handoff.md), "Lost wakes"). Saving a product by someone who may do this sets it too. `blocked` when her webhook is not there yet: `factory fleet upgrade` sets it. |
 | `github-sign-in` | The factory lets product teams set up repos with one GitHub sign-in ([github-repo-setup.md](github-repo-setup.md), "Once for the factory"). First the call, then a person at GitHub. The fleet works without it, so it comes late and holds up nothing. Left out where the factory does not offer it. |
 | `limit-github-apps` | On the list only while an app may use **all** repositories of the organization. A GitHub owner limits it, with the link to each installation. The fleet works meanwhile, so it is the last step and holds up nothing. When the factory does not say which repos an app may use, the readiness list says that it is not known. |

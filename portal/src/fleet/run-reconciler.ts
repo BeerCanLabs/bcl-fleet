@@ -65,6 +65,8 @@ export interface RunReconcilerOptions {
   costs?: () => Promise<void>;
   /** Starts Archie again where his run ended without what was asked for, after the runs were read. */
   archie?: () => Promise<void>;
+  /** Finishes what a fleet admin approved for the products' teams. */
+  teams?: () => Promise<void>;
   /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
   lostWork?: () => Promise<void>;
   /** Wakes Flo to look again at her pull requests that name a product's board. */
@@ -147,6 +149,11 @@ export class RunReconciler {
       await this.o.saveNoted?.();
     } catch (e) {
       this.log(`Run checks: what pages learnt about runs could not be stored (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.teams?.();
+    } catch (e) {
+      this.log(`Teams: what was approved could not be finished (${e instanceof Error ? e.message : String(e)})`);
     }
     try {
       await this.o.archie?.();

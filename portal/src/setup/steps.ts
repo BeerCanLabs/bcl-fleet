@@ -241,7 +241,7 @@ export function fleetSteps(f: FleetFacts): Step[] {
     if (v.state === 'too-old' || v.state === 'not-an-addon') return { ...step, ...blocked(v.message) };
     if (v.pausedSince) return { ...step, state: 'open', title: 'Switch new products on again', call: { method: 'POST', path: '/portal-api/setup-approval/resume', body: { ...TOLD } }, click: `New products are paused since ${v.pausedSince}, because more were added in a day than is normal. Look at them, then press Switch on again.` };
     if (v.state === 'none') return { ...step, state: 'open' };
-    if (v.missing.length && !v.going) return { ...step, state: 'open', title: 'Approve setup once more: a product has no team yet', click: `${listOf(v.missing)} ${v.missing.length === 1 ? 'has' : 'have'} no team on the factory yet. Press Approve once more.` };
+    if (v.missing.length && !v.going && !v.later) return { ...step, state: 'open', title: 'Approve setup once more, to finish what is left', click: `${v.missing.join('. ')}. Press Approve once more.` };
     return { ...step, state: 'done' };
   };
   /** Flo's webhook, with which the portal wakes her when work stands still. Her webhook itself comes with the install. */

@@ -1427,6 +1427,7 @@ export function createPortal(deps: PortalDeps) {
     registry: deps.registry, addon: deps.addonName ?? process.env.ADDON_NAME?.trim(),
     send: async (sessionId, method, path, body) => { const grant = teamsClient.grant(sessionId); return grant ? teamsClient.send(sessionId, grant, method, path, body) : null; },
     agents: (by) => appSetupFactory!.fleetAgents(by), underWay: () => withoutTeam(), dataDir: deps.lostWorkDir,
+    ...(factoryUrl && deps.runChecks && deps.runChecks.intervalMs > 0 ? { signedIn: (by: string) => sessions.signedIn?.(by) } : {}),
   }) : null;
   // With a factory configured, Flo is started in the factory. The local stand-in is only for development and tests.
   const flowRunner: FlowRunner = deps.flowRunner ?? (factoryUrl
@@ -4908,6 +4909,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       runs: trackedRuns,
       ...(factoryCosts ? { costs: () => factoryCosts.check() } : {}),
       ...(again ? { archie: archieAgain } : {}),
+      ...(productTeams ? { teams: () => productTeams.goOn() } : {}),
       ...(lostWork ? { lostWork: () => lostWork.check() } : {}),
       ...(flowHook ? { boards: lookAtBoards } : {}),
       ...(deps.runChecks.clock ? { clock: deps.runChecks.clock } : {}),

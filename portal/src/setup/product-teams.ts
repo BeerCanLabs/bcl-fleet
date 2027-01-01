@@ -50,6 +50,8 @@ export interface ProductTeamsOptions {
   agents: (session: PortalSession) => Promise<{ problem: string } | { agents: Array<{ role: string; id: string }> }>;
   /** The products with work under way that began without a team. The agents in it wake each other without one. */
   underWay?: () => Promise<string[]>;
+  /** The open session of this person, where the portal finishes by itself what they approved (`goOn`). Not given where no regular round runs. */
+  signedIn?: (principal: string) => PortalSession | null | undefined;
   /** Where what is known about the approval survives a restart of the portal. */
   dataDir?: string;
   /** How long an admin's request waits for the teams of the products that are there, before the page shows how far it is. */
@@ -109,8 +111,10 @@ export interface SetupApprovalView {
   approvedAt?: string;
   addedToday?: number;
   pausedSince?: string;
-  /** Products without their team, or without the memory that belongs to it. */
+  /** What is not finished yet, a sentence without its end each: products without their team, or without the memory that belongs to it. */
   missing: string[];
+  /** Nobody has to press anything for what is missing: the portal goes on by itself, now or when the work that is under way has ended. */
+  later?: true;
   /** The approval covers the repos Cody works in. */
   cody: boolean;
   agents: Array<{ agent: string; jobs: string[]; repos?: true }>;
@@ -123,8 +127,10 @@ export class ProductTeams implements TeamSource {
   private readonly going = new Map<string, Promise<unknown>>();
   /** Whether there is an approval, as last heard. */
   private approved = false;
-  /** `given`: an admin approved once, so a product does not begin without a team, also after a withdrawal. `memoryWaits`: Flo and Archie do not remember yet. */
-  private kept: { given?: boolean; memoryWaits?: boolean } = {};
+  /** `given`: an admin approved once, so a product does not begin without a team, also after a withdrawal. `memoryWaits`: Flo and Archie do not remember yet. `by`: who approved. `memoryOn`: they remembered once, so whoever switched it off later meant it. */
+  private kept: { given?: boolean; memoryWaits?: boolean; by?: string; memoryOn?: boolean } = {};
+  /** The last round could not finish what was approved: not again before this time, and a person can press Approve meanwhile. */
+  private stuckUntil = 0;
   /** Products whose first job waits, because the factory did not say whether they get a team. */
   private readonly unsure = new Map<string, string>();
   /** The work after an approval, while it goes on. */
@@ -150,9 +156,42 @@ export class ProductTeams implements TeamSource {
     try { writeDataFileSync(join(this.o.dataDir, FILE), JSON.stringify(next, null, 2)); } catch (e) { console.log(`${FILE} was not written (${e instanceof Error ? e.message : String(e)})`); }
   }
 
-  /** The work that kept Flo and Archie from remembering has ended. Only an admin may switch it on at the factory: the approval does not cover their settings. */
+  /** The one who approved, while they are signed in: what they approved is finished with their rights, and with nobody else's. */
+  private approver(): PortalSession | null {
+    return (this.kept.by && !this.kept.memoryOn && Date.now() >= this.stuckUntil && this.o.signedIn?.(this.kept.by)) || null;
+  }
+
+  /**
+   * Finishes what an admin approved, for the regular round: a team for each product that began before products had teams, and then the
+   * memory. A product whose team the factory refused is left to a person: an admin's rights could pass a limit that is meant for its people.
+   */
+  async goOn(): Promise<void> {
+    const session = this.o.addon && !this.filling && !this.paused ? this.approver() : null;
+    if (!session) return;
+    const products = await this.o.registry.list();
+    const old = products.filter((p) => !p.factoryTeam && !products.some((o) => o !== p && o.repos.some((r) => has(p.repos, r))));
+    if (!old.length && (products.some((p) => !p.factoryTeam?.id) || await this.noMemory())) return;
+    const stuck = (why: string): void => {
+      this.stuckUntil = Date.now() + 10 * 60_000;
+      console.log(`What was approved for the products' teams is not finished yet: ${why}`);
+    };
+    const answer = await this.o.send(session.id, 'GET', `${this.path}/setup-approval`);
+    if (answer?.status !== 200) return stuck(`the factory did not show the approval (HTTP ${answer?.status ?? 0})`);
+    this.heard(rec((answer as FactoryAnswer).body));
+    // Withdrawn, paused or approved by somebody else meanwhile.
+    if (!this.approved || this.paused || this.kept.by !== session.principal) return;
+    const found = await this.o.agents(session);
+    if ('problem' in found) return stuck(found.problem);
+    await this.fill(async (step) => {
+      const got = await this.finish(session, found.agents, true, step, old.map((p) => p.productId));
+      if (got.status !== 200 || (await this.o.registry.list()).some((p) => old.some((o) => o.productId === p.productId) && !p.factoryTeam?.id)) stuck(got.message);
+      return got;
+    });
+  }
+
+  /** The work that kept Flo and Archie from remembering has ended, and the portal cannot switch it on by itself: the admin who approved is not signed in. */
   async memoryDue(): Promise<boolean> {
-    return this.approved && Boolean(this.kept.memoryWaits) && !this.filling && !this.paused
+    return this.approved && Boolean(this.kept.memoryWaits) && !this.filling && !this.paused && !this.approver()
       && (await this.o.registry.list()).every((p) => p.factoryTeam?.id) && !await this.noMemory();
   }
 
@@ -168,11 +207,15 @@ export class ProductTeams implements TeamSource {
     return this.paused;
   }
 
+  private forgetBy(): void { if (this.kept.by) this.keep({ by: undefined }); }
+
   private heard(body: Record<string, unknown>): void {
     const since = rec(body.newTeams).pausedSince;
     this.paused = typeof since === 'string' ? since : undefined;
     this.approved = Boolean(body.approval);
-    if (this.approved) this.keep({ given: true });
+    const by = rec(body.approval).approvedBy;
+    if (this.approved) this.keep({ given: true, ...(typeof by === 'string' ? { by } : {}) });
+    else this.forgetBy();
     this.asked = Date.now();
   }
 
@@ -329,15 +372,19 @@ export class ProductTeams implements TeamSource {
     const products = await this.o.registry.list();
     const agents = asked(found.agents);
     const covered = approval && agents.every((a) => (Array.isArray(approval.agents) ? approval.agents.map(rec) : []).some((b) => b.agent === a.agent && b.serveTeams === true && Boolean(b.hookTeams) === Boolean(a.hookTeams) && a.workflows.every((w) => Array.isArray(b.workflows) && b.workflows.includes(w))));
-    const missing = products.filter((p) => !p.factoryTeam?.id || p.factoryTeam.problem).map((p) => `${p.name}${p.factoryTeam?.problem ? `: ${p.factoryTeam.problem}` : ''}`);
+    const missing = products.filter((p) => !p.factoryTeam?.id || p.factoryTeam.problem).map((p) => (p.factoryTeam?.problem ? `${p.name}: ${p.factoryTeam.problem.replace(/\.$/, '')}` : `${p.name} has no team on the factory yet`));
+    // The portal goes on by itself when each of them began before products had teams, and the one who approved is signed in.
+    let later = products.every((p) => p.factoryTeam?.id ? !p.factoryTeam.problem : !p.factoryTeam) && Boolean(this.approver());
     const forgets = Boolean(approval) && !missing.length && !this.filling && await this.forgetful(session, found.agents);
-    if (forgets !== undefined && approval && !missing.length && !this.filling) this.keep({ memoryWaits: forgets });
+    if (forgets !== undefined && approval && !missing.length && !this.filling) this.keep({ memoryWaits: forgets, ...(forgets ? {} : { memoryOn: true }) });
     if (forgets === undefined) missing.push(NOT_READ);
-    if (forgets) missing.push((await this.noMemory()) || 'Flo and Archie do not remember their products yet');
+    const waits = forgets ? await this.noMemory() : '';
+    if (waits) later = true;
+    if (forgets) missing.push(waits || 'Flo and Archie do not remember their products yet');
     const teams = products.some((p) => p.factoryTeam?.id) || Boolean(this.kept.given);
     const paused = typeof fresh.pausedSince === 'string' ? { pausedSince: fresh.pausedSince } : {};
     return {
-      state: covered ? 'approved' : 'none', message: !approval ? (teams ? `There is no approval now. ${WITHDRAWN}` : '') : coversCody(approval) ? '' : NO_CODY, missing: approval ? missing : [], cody: Boolean(approval && coversCody(approval)),
+      state: covered ? 'approved' : 'none', message: !approval ? (teams ? `There is no approval now. ${WITHDRAWN}` : '') : coversCody(approval) ? '' : NO_CODY, missing: approval ? missing : [], ...(approval && missing.length && later ? { later: true as const } : {}), cody: Boolean(approval && coversCody(approval)),
       perDay: typeof approval?.newTeamsPerDay === 'number' ? approval.newTeamsPerDay : NEW_PRODUCTS_PER_DAY,
       ...(this.filling ? { going: { done: this.filling.done, total: this.filling.total } } : {}),
       ...(typeof approval?.approvedBy === 'string' ? { approvedBy: approval.approvedBy } : {}), ...(typeof approval?.approvedAt === 'string' ? { approvedAt: approval.approvedAt } : {}),
@@ -364,6 +411,8 @@ export class ProductTeams implements TeamSource {
     }
     if (!answer || !done(answer)) return refusedBy(adminProblem(answer));
     this.heard(rec((answer as FactoryAnswer).body));
+    this.keep({ memoryOn: false });
+    this.stuckUntil = 0;
     const covers = coversCody(rec(rec((answer as FactoryAnswer).body).approval));
     return this.fill(async (step) => {
       let got = await this.finish(session, found.agents, covers, step);
@@ -398,9 +447,9 @@ export class ProductTeams implements TeamSource {
    * Teams for the products without one, and then memory for Flo and Archie: never before, or products without a team would share it.
    * The admin asks for them, and what an admin adds does not count as new products of the day.
    */
-  private async finish(session: PortalSession, agents: Array<{ role: string; id: string }>, cody: boolean, step: () => boolean): Promise<Done> {
+  private async finish(session: PortalSession, agents: Array<{ role: string; id: string }>, cody: boolean, step: () => boolean, only?: string[]): Promise<Done> {
     const why = new Map<string, string>();
-    for (const p of await this.o.registry.list()) {
+    for (const p of (await this.o.registry.list()).filter((p) => !only || only.includes(p.productId))) {
       why.set(p.productId, await this.sync({ sessionId: session.id }, p.productId, true));
       if (!step()) return NOT_FINISHED;
     }
@@ -419,7 +468,7 @@ export class ProductTeams implements TeamSource {
         return { status: whyStatus(said), message: `Approved, and each product has its team. ${id} does not remember its products yet: ${said}. Press Approve again.` };
       }
     }
-    this.keep({ memoryWaits: false });
+    this.keep({ memoryWaits: false, memoryOn: true });
     return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin.${cody ? '' : ` ${NO_CODY}`}` };
   }
 
@@ -427,7 +476,7 @@ export class ProductTeams implements TeamSource {
   private async noMemory(): Promise<string> {
     const ids = new Set(await this.o.underWay?.() ?? []);
     const names = (await this.o.registry.list()).filter((p) => ids.has(p.productId)).map((p) => p.name);
-    return names.length ? `Flo and Archie do not remember their products yet, because work began before its product had a team: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' and more' : ''}. When it is finished, or somebody told Flo to go again there, press Approve again` : '';
+    return names.length ? `Flo and Archie do not remember their products yet, because work began before its product had a team: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' and more' : ''}. When it is finished, or somebody told Flo to go again there, ${this.o.signedIn ? 'the portal switches it on by itself' : 'press Approve again'}` : '';
   }
 
   /** Whether Flo or Archie keeps no memory. Undefined when the factory did not show it. */
@@ -457,6 +506,7 @@ export class ProductTeams implements TeamSource {
     const answer = this.o.addon ? await this.o.send(session.id, 'DELETE', `${this.path}/setup-approval`) : null;
     if (!answer || !done(answer)) return refusedBy(adminProblem(answer));
     this.approved = false;
+    this.forgetBy();
     return { status: 200, message: `Withdrawn. ${WITHDRAWN}` };
   }
 
@@ -471,7 +521,7 @@ export class ProductTeams implements TeamSource {
     if (v.state === 'none' && v.approvedBy) return item('not-ready', 'Not ready: the approval does not cover all that the portal needs. A fleet admin approves again.', true);
     if (v.state === 'none' && v.message) return item('not-ready', `Not ready: ${v.message[0]!.toLowerCase()}${v.message.slice(1)}`, true);
     if (v.state === 'none') return item('not-ready', `Not ready: a fleet admin approves once that the portal gives each product its own team on the factory. ${WITHOUT}`, true);
-    if (v.missing.length) return item('not-ready', `Not ready: ${v.missing.slice(0, 5).join('; ')}${v.missing.length > 5 ? `; and ${v.missing.length - 5} more` : ''}. Approve again to finish it.`, true);
+    if (v.missing.length) return item('not-ready', `Not ready: ${v.missing.slice(0, 5).join('; ')}${v.missing.length > 5 ? `; and ${v.missing.length - 5} more` : ''}. ${v.later ? 'Nobody has to approve again for that.' : 'Approve again to finish it.'}`, true);
     return item('ready', `Ready: approved${v.approvedBy ? ` by ${v.approvedBy}` : ''}. Products do not wait for each other, and what an agent learns for one is not known to another. ${v.cody ? 'A new product needs no admin for this, nor for the repos Cody works in.' : `A new product needs no admin for this. ${NO_CODY}`}`, true);
   }
 }
