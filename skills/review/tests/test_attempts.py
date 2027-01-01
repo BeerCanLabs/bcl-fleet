@@ -106,6 +106,16 @@ class AttemptsTest(unittest.TestCase):
         plain = {"login": "dev", "type": "User"}  # an agent on a plain account is known by the records it posts
         self.assertFalse(attempts(github([*FIVE, (plain, go("", "story_stopped")), (plain, after)]))["stopped"])
 
+    def test_who_only_names_the_story_in_a_pull_request_did_not_write_its_code(self):
+        flo = {"login": "acme-flo[bot]", "type": "Bot"}
+        go = format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": 1, "go": "2026-01-01T00:04:30Z"})
+        for said, stopped in ((f"The map of #{STORY}", False), (f"Closes #{STORY}", True)):
+            with self.subTest(said):
+                answers = github([*FIVE, (flo, go)], others=[(6, [], flo, said)])
+                answers[f"/repos/{REPO}/pulls/6"] = {"state": "closed", "body": said, "user": flo}
+                got = attempts(answers)
+                self.assertEqual((got["stopped"], got["pulls"], got["closing"]), (stopped, [6, PR], [6, PR] if stopped else [PR]))
+
     def test_a_comment_on_the_story_itself_restarts_it(self):
         answers = github(FIVE)
         answers[f"/repos/{REPO}/issues/{STORY}/comments{PAGE}"] = [{"user": DEV, "body": "try again", "created_at": "2026-01-01T01:00:00Z"}]

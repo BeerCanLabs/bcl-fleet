@@ -67,7 +67,7 @@ export async function signInItem(ask: Ask, o: SignInSetup): Promise<ReadinessIte
     const links: PermissionLink[] = [
       ...(pages ? [{ label: pages.current ? `Open ${pages.app} on GitHub` : `Open the GitHub Apps of ${o.org}`, url: pages.permissions.replace(/\/permissions$/, '') }] : []),
       { label: 'Open Systems in the factory', url: o.systemsPage }];
-    steps.push({ text: `In the settings of Flo's GitHub App, add this callback URL and save:\n${o.callback}\nThen generate a client secret there. In the factory, under Systems, "${NAME}", choose "Set client" and paste the app's client ID and that secret. Do not paste it in this chat.`, links });
+    steps.push({ text: `In the settings of Flo's GitHub App, generate a client secret. The app needs this callback URL; an app created in fleet setup has it, so add it only when it is missing:\n${o.callback}\nIn the factory, under Systems, "${NAME}", choose "Set client" and paste the app's client ID and that secret. Do not paste it in this chat.`, links });
   }
   if (missing.includes('org')) {
     parts.push(`Flo's app is not on ${o.org}`);

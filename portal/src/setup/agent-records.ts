@@ -36,7 +36,7 @@ const webAddress: Check = (v) => v === null || (typeof v === 'string' && v.lengt
 const INFRA = shape({
   product: isSlug, environment: isSlug, cloud, stack: oneOf('database-website'),
   resources: list(500, shape({ kind: names, name: names, id: optional(text(500)) })), appliedAt: (v) => v === '' || time(v),
-  status: optional(oneOf('applying', 'ready', 'failed', 'destroying', 'destroy-failed')), reason: optional(text(600)),
+  status: optional(oneOf('applying', 'ready', 'failed', 'destroying', 'destroy-failed')), reason: optional(text(600)), startedAt: optional(time), refused: optional((v) => v === true), nothingMade: optional((v) => v === true),
   names: optional(shape({ prefix: names, runtimeAccount: names, connector: names })), deletable: optional((v) => v === true), domain: optional(names), firstTry: optional((v) => v === true),
 });
 const DEPLOYMENT = shape({

@@ -43,7 +43,7 @@ import { openPortalState } from './portal-state.ts';
 import { assertMayCreate, pushSwitch, switchProblem, ThanosOff } from './switch.ts';
 import { wakeRefProblem, wakeThanos, type DeployFailure } from './wake.ts';
 import { DEFAULT_TEST_MINUTES, DEFAULT_WAIT_MINUTES, isActive, releaseTurn, type Turn } from './turns.ts';
-import { defaultStateDir, inboundProblem, readDeployment, readEnvironment, readInfra, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
+import { defaultStateDir, inboundProblem, moveProblem, readDeployment, readEnvironment, keepChoices, validateEnvironment, writeEnvironment, type DeploymentRecord, type EnvironmentRecord } from './record.ts';
 
 const argv = process.argv.slice(2);
 const flags = new Map<string, string | true>();
@@ -153,15 +153,9 @@ async function main(): Promise<number> {
       domain: flag('domain') ?? '', hostedZone: flag('hosted-zone') ?? '', projectNumber: flag('project-number') ?? '',
     });
     if (!record) { console.error(errors.join('\n')); return 2; }
-    // Do not strand infrastructure: moving a product to another cloud, account or environment needs the old one destroyed first.
-    const previous = await readEnvironment(stateDir, record.product);
-    if (previous && (previous.cloud !== record.cloud || previous.account !== record.account || previous.environment !== record.environment)) {
-      const infra = await readInfra(stateDir, previous.product, previous.environment);
-      if (infra) {
-        console.error(`infrastructure for ${previous.product}/${previous.environment} exists on ${previous.cloud} ${previous.account}; destroy it before moving ${previous.product} to ${record.cloud} ${record.account} / environment ${record.environment}`);
-        return 1;
-      }
-    }
+    // Do not strand infrastructure: moving a product to another cloud, account, region or environment needs the old one destroyed first.
+    const stays = await moveProblem(stateDir, record);
+    if (stays) { console.error(stays); return 1; }
     const kept = await keepChoices(stateDir, record);
     await writeEnvironment(stateDir, kept);
     const note = inboundProblem(kept);

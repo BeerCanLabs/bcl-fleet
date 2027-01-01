@@ -1,7 +1,7 @@
 // Guided setup creates each fleet agent's GitHub App (map demo d8; docs/guided-setup.md, "Guided setup creates each
 // fleet agent's GitHub App"). The factory owns the manifest and the key: the portal asks the factory to start a
-// setup as the signed-in fleet admin, passes the factory's manifest to GitHub unchanged except for its redirect_url
-// (the portal's own callback page), and hands GitHub's one-time code straight back to the factory, which converts it
+// setup as the signed-in fleet admin, passes the factory's manifest to GitHub unchanged except for the addresses GitHub
+// returns people to (the portal's own pages), and hands GitHub's one-time code straight back to the factory, which converts it
 // and stores the app id, private key and webhook secret in the Keymaster. The key never reaches the portal. The
 // one-time code and the signed state are never logged, stored or shown; the portal keeps only a hash of the state, to
 // match GitHub's return to the session that started it.
@@ -11,9 +11,12 @@ import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubInstallUrl, githubWebOrigin, isGitHubManifestAction } from './github-urls.ts';
 import { REQUIRED_IDENTITIES, requiredPermissions } from '../github/identities.ts';
+import { GITHUB_REPO_CALLBACK_PATH } from './github-repo-setup.ts';
 
 export const GITHUB_APP_START_PATH = '/ui/setup/github-app/start';
 export const GITHUB_APP_CALLBACK_PATH = '/ui/setup/github-app/callback';
+/** Where each agent's app is created and installed. */
+export const GITHUB_APPS_PAGE = '/ui/setup?apps=1';
 
 /** How long a started setup waits for GitHub's return: the factory's signed state lasts ten minutes. */
 export const PENDING_TTL_MS = 10 * 60_000;
@@ -87,8 +90,9 @@ export class GitHubAppSetup {
         return { kind: 'problem', status: 502, message: `The factory's answer for ${name}'s GitHub App was not understood, so nothing was sent to GitHub.` };
       }
       this.remember(state, { sessionId: session.id, agentId: id, name, org, at: this.now() });
-      // The factory's manifest, unchanged, except that GitHub returns the fleet admin to the portal.
-      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl }, name };
+      // The factory's manifest, unchanged, except for the addresses GitHub returns people to: the fleet admin to the portal,
+      // after creating and after installing the app, and for Flo's app whoever signs in to set up a product's repos.
+      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl, setup_url: this.publicBase + GITHUB_APPS_PAGE, ...(role === 'flow' ? { callback_urls: [this.publicBase + GITHUB_REPO_CALLBACK_PATH] } : {}) }, name };
     }
     const reasons: Record<number, string> = {
       401: 'Your factory sign-in has expired. Sign in again, then try again.',

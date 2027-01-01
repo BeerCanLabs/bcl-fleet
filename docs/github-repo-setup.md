@@ -106,8 +106,9 @@ of this fleet, and says what is still missing.
                 "tokenUrl": "https://github.com/login/oauth/access_token",
                 "forAddon": { "name": "fleet", "agents": ["acme-flow", "acme-archie", "acme-cody", "acme-rev", "acme-tessa", "acme-thanos"] } } }
    ```
-2. **Callback URL and client secret.** In the settings of Flo's app on GitHub, add the callback URL
-   `<portal's public address>/ui/setup/github-repo/callback` and generate a client secret. In the factory's console, under **Systems**,
+2. **Client secret.** In the settings of Flo's app on GitHub, generate a client secret. The app needs the callback URL
+   `<portal's public address>/ui/setup/github-repo/callback`. An app created in fleet setup of fleet version 0.48.0 or later has it;
+   add it to an older one. In the factory's console, under **Systems**,
    choose **Set client** on this system and paste the client ID and the secret. The secret never goes through the portal.
 3. **Permissions of Flo's app.** Administration: read and write, Contents: read or more (Flo has read and write from the start), and the organization permission `installation_repositories`
    (GitHub App installation repository access): read and write. An organization owner accepts them. The other five apps need neither.

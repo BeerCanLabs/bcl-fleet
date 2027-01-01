@@ -1,6 +1,6 @@
 // New-product plan built from the saved fleet admin settings. No GitHub calls and no secrets.
 
-import { slugify } from '../registry/product.ts';
+import { productNameProblem, slugify } from '../registry/product.ts';
 import {
   type FleetAdminSettings,
   missingNewProductSettings,
@@ -57,11 +57,10 @@ export function newProductPlan(saved: FleetAdminSettings, input: NewProductPlanI
   const name = String(input.name ?? '').trim();
   const scope_id = (input.scope_id && String(input.scope_id).trim()) || slugify(name);
   const missing = missingNewProductSettings(settings);
-  if (!name || slugify(name).length < 2) {
-    missing.push({ key: 'name', label: 'Product name' });
-  }
-  if (missing.length) {
-    return { configured: false, missing, message: missingSettingsMessage(missing) };
+  // The name is whoever asks to put right, not the fleet admin.
+  const noName = productNameProblem(name);
+  if (missing.length || noName) {
+    return { configured: false, missing: [...missing, ...(noName ? [{ key: 'name', label: 'Product name' }] : [])], message: [missing.length ? missingSettingsMessage(missing) : '', noName].filter(Boolean).join(' ') };
   }
 
   const p = settings.new_product;

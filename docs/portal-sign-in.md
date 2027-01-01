@@ -105,7 +105,8 @@ and the sign-in page says sign-in is not configured.
 ### Your AI signs in as you
 
 A person can let their own AI, from any vendor, use the portal as them. The AI needs no more than to call an address.
-Root [AGENTS.md](../AGENTS.md) tells an AI how.
+Root [AGENTS.md](../AGENTS.md) tells an AI how. An AI that has only the portal's address is told so too: the sign-in page and every
+JSON answer 401 `unauthorized` or `session_ended` name `POST /api/ai/sign-in` and that file (in the answer's `ai`), and nothing else.
 
 1. The AI asks for a code: `POST /api/ai/sign-in` with `{"name": "what it calls itself"}`. No sign-in is needed. The answer
    has `device_code` (only the AI keeps it), `user_code` such as `KTRX-9QHM`, `verification_uri` (the link),

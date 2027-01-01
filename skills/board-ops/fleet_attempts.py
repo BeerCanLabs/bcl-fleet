@@ -223,6 +223,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     # A failure counts wherever the story was named; a comment restarts it only where people speak about the story.
     closes = {**(_pulls_of(repo, story, trusted) if story else {}), pull["number"]: True}
     pulls = sorted(closes)
+    closing = [n for n in pulls if closes[n]]
     posts: list[tuple[str, int, dict]] = []
     for number in pulls:
         posts += [(text(r.get("submitted_at")), number, r) for r in read_all(f"/repos/{repo}/pulls/{number}/reviews")]
@@ -252,7 +253,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
             comments.append((len(events), user))
     # An agent that uses a plain account is known by the records it posts, and its comments never restart a story.
     restarts = [where for where, user in comments if text(user.get("login")).lower() not in agents and trusted(user)]
-    wrote = authors(repo, pulls) if gos else set()
+    wrote = authors(repo, closing) if gos else set()
     restarts += [where for where, last, post in gos if go_of(post, agents, wrote) > last and trusted(rec(post.get("user")))]
     for where in sorted(restarts, reverse=True):
         events.insert(where, {"kind": "comment", "team": True})
@@ -261,7 +262,7 @@ def read_attempts(repo, pr, limit=None, pending: dict | None = None, story: int 
     alone = {} if story else {"warning": "No story counts with this pull request: it closes none, or its author may not write to the repo. Only its own failures are counted."}
     waits = not_checked(pull)
     counted = count(events, limit)
-    return {"story": story, "pr": pull["number"], "pulls": pulls, **counted, **({"stopped_at": failed_at} if counted["stopped"] else {}), **alone, **({"not_checked": waits} if waits else {})}
+    return {"story": story, "pr": pull["number"], "pulls": pulls, "closing": closing, **counted, **({"stopped_at": failed_at} if counted["stopped"] else {}), **alone, **({"not_checked": waits} if waits else {})}
 
 
 def stop_comment(attempts: dict) -> dict:

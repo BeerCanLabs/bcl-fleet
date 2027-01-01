@@ -42,8 +42,8 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /api/ai/approvals': { name: 'my_approvals', does: 'What the person told their AIs to approve, with the time and the answer.' },
 
   // What is left.
-  'GET /api/setup/status': { name: 'fleet_what_is_left', does: 'What is left of fleet setup: each step with its state, who does it, and the call or link for it.' },
-  'GET /api/products/:product/enablement': { name: 'product_what_is_left', does: 'What is left before the product\'s work goes on by itself: each step with its state, who does it, and the call or link for it.' },
+  'GET /api/setup/status': { name: 'fleet_what_is_left', does: 'What is left of fleet setup: each step with its state, who does it, and the call or link for it. For a step that is working, ask again after its waitSeconds.' },
+  'GET /api/products/:product/enablement': { name: 'product_what_is_left', does: 'What is left before the product\'s work goes on by itself: each step with its state, who does it, and the call or link for it. For a step that is working, such as Archie drawing the map, ask again after its waitSeconds.' },
 
   // Fleet setup.
   'GET /portal-api/guided-setup': { name: 'setup_overview', does: 'What guided setup shows: the choices, the settings, what the portal checked and what is left.' },

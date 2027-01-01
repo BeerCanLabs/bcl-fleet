@@ -40,6 +40,8 @@ export interface EnvironmentRecord {
   hostedZone?: string;
   /** Google Cloud: the number of the project in `account`. A CI job needs it to sign in (docs/agent-ci-jobs.md). */
   projectNumber?: string;
+  /** When `credentialRef` or `account` last became another one: what Thanos reported before that says nothing about this one. */
+  credentialChangedAt?: string;
   updatedAt: string;
   /** Filled in from the infrastructure record when an environment is loaded (withNames); not part of the stored record. */
   names?: ResourceNames;
@@ -63,6 +65,12 @@ export interface InfraRecord {
   status?: InfraStatus;
   /** Why the last apply or destroy failed. */
   reason?: string;
+  /** When the last apply or destroy began. */
+  startedAt?: string;
+  /** The last apply ended before it began anything, because the credential could not be used: not delivered, refused by the cloud, or for another account. */
+  refused?: true;
+  /** Every apply so far was refused like that, so nothing of this environment can exist. */
+  nothingMade?: true;
   names?: ResourceNames;
   /** Production only: the last apply turned deletion protection off, so destroy may run. */
   deletable?: true;
@@ -184,13 +192,21 @@ export const awsHttps = (env: EnvironmentRecord): boolean => env.cloud === 'aws'
  * protection it never answers plain HTTP. `removing`: it is only changed so that it can be removed.
  */
 export function inboundProblem(env: EnvironmentRecord, opts: { removing?: boolean } = {}): string | undefined {
+  const needs = opts.removing && env.allowedFrom?.length ? undefined : environmentNeeds(env);
+  return needs && `${needs.why} Record ${needs.fields.allowedFrom ? 'them' : 'it'} with: node thanos/cli.ts env set --product ${env.product} ... ${needs.flags} (docs/thanos-environments.md section 3)`;
+}
+
+/** What the record still misses, for whoever fills it in through the portal: `fields` are those of the portal's call, each with what goes there. */
+export interface EnvironmentNeeds { why: string; text: string; flags: string; fields: Record<string, unknown> }
+export function environmentNeeds(env: EnvironmentRecord): EnvironmentNeeds | undefined {
   if (env.cloud !== 'aws') return undefined;
-  if (env.allowedFrom?.length) {
-    return env.protectData !== true || awsHttps(env) || opts.removing ? undefined : `${env.product}/${env.environment} has data protection, so it answers HTTPS only, and that needs a domain name. ` +
-      `Record it with: node thanos/cli.ts env set --product ${env.product} ... --domain <name> --hosted-zone <Route 53 hosted zone id> (docs/thanos-environments.md section 3)`;
+  if (!env.allowedFrom?.length) {
+    const why = `no addresses may reach ${env.product}/${env.environment} yet, and Thanos does not open it to everyone.`;
+    return { why, text: `${why} Send them as allowedFrom, a list of addresses or ranges such as 203.0.113.7 or 203.0.113.0/24.`, flags: '--allow-from <address or range>[,<more>]', fields: { allowedFrom: ['<an address or range that may open the app, such as 203.0.113.7>'] } };
   }
-  return `no addresses may reach ${env.product}/${env.environment} yet, and Thanos does not open it to everyone. ` +
-    `Record them with: node thanos/cli.ts env set --product ${env.product} ... --allow-from <address or range>[,<more>] (docs/thanos-environments.md section 3)`;
+  if (env.protectData !== true || awsHttps(env)) return undefined;
+  const why = `${env.product}/${env.environment} has data protection, so it answers HTTPS only, and that needs a domain name.`;
+  return { why, text: `${why} Send it as domain, with hostedZone, the Route 53 hosted zone it is in.`, flags: '--domain <name> --hosted-zone <Route 53 hosted zone id>', fields: { domain: '<a full name, such as notes.example.com>', hostedZone: '<the id of its Route 53 hosted zone>' } };
 }
 
 /** The bucket a product environment's CI/CD job reads its state from. */
@@ -254,11 +270,13 @@ export const writeEnvironment = (stateDir: string, r: EnvironmentRecord) => writ
 export async function keepChoices(stateDir: string, record: EnvironmentRecord): Promise<EnvironmentRecord> {
   const before = await readEnvironment(stateDir, record.product);
   if (!before || before.cloud !== record.cloud || before.environment !== record.environment) return record;
-  if (before.protectData && record.protectData === false && await readInfra(stateDir, record.product, record.environment)) {
+  if (before.protectData && record.protectData === false && infraMayExist(await readInfra(stateDir, record.product, record.environment))) {
     throw new Error(`${record.product}/${record.environment} exists with data protection, so it keeps it. To remove the environment, turn the protection off with: thanos apply --product ${record.product} --allow-delete`);
   }
+  const changedAt = before.credentialRef !== record.credentialRef || before.account !== record.account || before.region !== record.region ? record.updatedAt : before.credentialChangedAt;
   return {
     ...record,
+    ...(changedAt ? { credentialChangedAt: changedAt } : {}),
     ...(!record.allowedFrom && before.allowedFrom ? { allowedFrom: before.allowedFrom } : {}),
     ...(record.protectData === undefined && before.protectData !== undefined ? { protectData: before.protectData } : {}),
     ...(!record.domain && before.domain ? { domain: before.domain, hostedZone: before.hostedZone } : {}),
@@ -270,6 +288,20 @@ export const readInfra = (stateDir: string, product: string, environment: string
 export async function writeInfra(stateDir: string, r: InfraRecord): Promise<void> {
   await writeJson(infraPath(stateDir, r.product, r.environment), r);
   await sinkOf(stateDir)?.infra(r);
+}
+/**
+ * Why a product's environment may not become this one, or undefined. What Thanos created, or may have created before he failed,
+ * would be left behind with nobody to remove it. The credential may change: another one may be what a destroy needs.
+ */
+export async function moveProblem(stateDir: string, to: EnvironmentRecord): Promise<string | undefined> {
+  const from = await readEnvironment(stateDir, to.product);
+  if (!from || (from.cloud === to.cloud && from.account === to.account && from.region === to.region && from.environment === to.environment)) return undefined;
+  const infra = await readInfra(stateDir, from.product, from.environment);
+  if (!infra) return undefined;
+  if (!infraMayExist(infra)) { await clearRecords(stateDir, from.product, from.environment); return undefined; }
+  const where = `infrastructure for ${from.product} on ${from.cloud} ${from.account} / ${from.region} / environment ${from.environment}`;
+  return `${infra.appliedAt ? `Thanos has already created ${where}.` : `Thanos began to create ${where} and did not finish, so some of it may exist.`} ` +
+    `He has to destroy it before ${from.product} can move to another cloud, account, region or environment. Ask him to.`;
 }
 /** Forget an environment that no longer exists: what was created and what was deployed there. */
 export async function clearRecords(stateDir: string, product: string, environment: string): Promise<void> {
@@ -284,6 +316,9 @@ export async function writeDeployment(stateDir: string, r: DeploymentRecord): Pr
   await writeJson(deploymentPath(stateDir, r.product, r.environment), r);
   await sinkOf(stateDir)?.deployment(r);
 }
+
+/** Whether anything of the environment may exist in the cloud, going by the record. */
+export const infraMayExist = (r: InfraRecord | undefined): boolean => r !== undefined && !r.nothingMade;
 
 /** Whether the environment was created and is not being removed, so a build can be deployed to it. */
 export function infraUsable(r: InfraRecord | undefined): r is InfraRecord {

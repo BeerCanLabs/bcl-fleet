@@ -77,10 +77,11 @@ def _posts(repo: str, attempts: dict) -> list[dict]:
     return sorted((c for n in dict.fromkeys(numbers) for c in read_all(f"/repos/{repo}/issues/{n}/comments")), key=lambda c: text(c.get("created_at")))
 
 
-def _since_restart(repo: str, posts: list[dict], pulls: list[int]) -> list[dict]:
-    """Those after the last one that restarts a stopped story: a comment of a person of the team, or Flo's record of a person's go."""
+def _since_restart(repo: str, posts: list[dict], closing: list[int]) -> list[dict]:
+    """Those after the last one that restarts a stopped story: a comment of a person of the team, or Flo's record of a person's go.
+    `closing` are the pull requests that close the story: who opened one wrote its code. One that only names the story says nothing about that."""
     agents = {text(rec(p.get("user")).get("login")).lower() for p in posts if fleet_attempts.is_record(text(p.get("body"))) and trusted(repo, p)}
-    wrote = fleet_attempts.authors(repo, pulls) if any(fleet_attempts.is_go(text(p.get("body"))) for p in posts) else set()
+    wrote = fleet_attempts.authors(repo, closing) if any(fleet_attempts.is_go(text(p.get("body"))) for p in posts) else set()
     for i in reversed(range(len(posts))):
         user, said = rec(posts[i].get("user")), text(posts[i].get("body"))
         person = user.get("type") == "User" and not posts[i].get("performed_via_github_app") and "<!-- fleet-" not in said
@@ -100,7 +101,7 @@ def _record_qa(result, limit=None) -> dict:
     pr = int(result["pr"])
     failure = fleet_attempts.failure_of(said, pr)
     attempts = fleet_attempts.read_attempts(result["repo"], pr, limit, story=int(result["story"]))
-    for post in _since_restart(result["repo"], _posts(result["repo"], attempts), attempts["pulls"]):
+    for post in _since_restart(result["repo"], _posts(result["repo"], attempts), attempts["closing"]):
         if fleet_attempts.failure_of(text(post.get("body")), pr) == failure and trusted(result["repo"], post):
             return {**decision, "posted": False, "already": True}
     return {**decision, "posted": True, **comment(result["repo"], pr, said)}
@@ -114,7 +115,7 @@ def _sync_stop(repo, pr, limit=None) -> dict:
     posts = _posts(repo, attempts)
     stop = lambda some: any(read_marker(text(p.get("body")), "fleet-story-stopped") is not None and trusted(repo, p) for p in some)
     if said:
-        if not stop(_since_restart(repo, posts, attempts["pulls"])):
+        if not stop(_since_restart(repo, posts, attempts["closing"])):
             out.update(posted=True, **comment(repo, attempts["pr"], said))
     if attempts["story"] and (said or stop(posts)):  # without a stop the label has another reason
         out["label_changed"] = set_label(repo, attempts["story"], BLOCKED, bool(said), own=True)  # one a person put there is theirs to take off

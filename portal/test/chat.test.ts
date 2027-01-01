@@ -333,6 +333,7 @@ test('a question to Archie gets an answer in the talk and makes no new map; a ch
   const wake = x.w.wakes('archie').at(-1)!;
   assert.deepEqual([wake.teamId, wake.input.project_id, wake.input.keepReply], ['fleet-library', 'library', true]);
   assert.equal((await x.pat('POST', TALK, { action: 'say', message: 'Hello?' })).body.error, 'revision_in_progress');
+  assert.equal((await x.pat('POST', TALK, { action: 'dance' })).status, 400, 'an action that does not exist is that, whatever Archie is doing');
 
   x.w.answers({ answer: 'Each step can be shown on its own.' });
   const answered = (await x.pat('GET', TALK)).body;

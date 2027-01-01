@@ -1300,7 +1300,7 @@ const stepsOf = async (w: World) => {
   assert.deepEqual(r.json.steps.map((s: any) => s.id), ['register-product', 'connect-github', 'add-agents', 'send-prd', 'approve-map', 'tell-flo-to-go']);
   for (const s of r.json.steps) {
     assert.ok(s.call || (s.link && s.click), `${s.id} has a call, or a link with what to click`);
-    assert.equal(Boolean(s.why), s.state === 'blocked', s.id);
+    assert.equal(Boolean(s.why), s.state === 'blocked' || s.state === 'working', s.id);
   }
   // The product's page shows this list and nothing else.
   const page = (await w.send('pat', 'GET', '/ui/products/widget-shop')).text;
@@ -1375,4 +1375,6 @@ withWorld('what a person presses on the GitHub page is a call too, except the si
   assert.deepEqual([flo.status, flo.json.floWorking, w.wakes.length], [200, true, 1], flo.text);
   const late = await post({ action: 'add-repo', repo: 'acme/third' });
   assert.deepEqual([late.status, late.json.error], [409, 'github_step_refused']);
+  const strange = await post({ action: 'dance' });
+  assert.deepEqual([strange.status, /action must be/.test(strange.text)], [400, true], 'an action that does not exist is that, whatever Flo is doing');
 });
