@@ -426,7 +426,7 @@ class RoundTest(unittest.TestCase):
             ours, theirs = prompt.split("----- BEGIN UNTRUSTED", 1)
             self.assertIn(jurors.LOCK_CITE, ours)
             self.assertIn(jurors.LOCK_SUMMARY, theirs)
-            self.assertNotRegex(theirs.lower(), r"report a finding|give the line")
+            self.assertNotRegex(theirs.lower(), r"report a finding|give the line|judge each")
         _, factory = run(repo(), lambda p, m, n: (0, {"findings": []}))
         self.assertNotIn(jurors.LOCK_CITE, factory.started[0]["prompt"])
 
@@ -449,7 +449,7 @@ class RoundTest(unittest.TestCase):
     def test_every_registry_of_a_changed_package_is_told(self):
         def at(host):
             return {**self.package("a"), "resolved": f"https://{host}/a/-/a-1.0.0.tgz"}
-        what, odd = "come from these registries, judge each one", "not from the address that a registry gives this package and version (1"
+        what, odd = "come from these registries", "not from the address that a registry gives this package and version (1"
         said = self.facts({}, {"node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/a": at("evil.example")})
         self.assertEqual((said[f"{what} (2"], said["from another registry than most of the file so far (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
         self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": at("evil.example")})[f"{what} (1"], '"evil.example: 1"')
