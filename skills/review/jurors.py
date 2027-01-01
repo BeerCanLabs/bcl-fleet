@@ -3,8 +3,8 @@
 Each juror is a run of the factory's juror helper, pinned to its own model. The factory's runtime gives a helper only
 its prompt, and cuts a long one, so the prompt carries the diff. A diff that does not fit in one prompt goes to every
 juror in parts, one helper run for each, and the parts' findings are joined; nothing is ever cut. Reads of GitHub go through
-fleet_github. The panel rules are those of skills/review/src/panel.ts: a juror that does not answer in time or
-gives no usable reply is asked once more, then replaced, and the panel never shrinks.
+fleet_github. The panel rules are those of skills/review/src/panel.ts: a juror whose run fails or
+does not answer in time is replaced at once, one that gives no usable reply is asked once more first, and the panel never shrinks.
 """
 from __future__ import annotations
 
@@ -30,8 +30,10 @@ from fleet_markers import is_int, parse_verdict, read_marker
 from fleet_retry import read_again
 from round_tally import WHY, late_hints
 
-#: Code defaults of process/tunables.md; the agent passes the product's resolved values.
-DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 600, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
+#: Code defaults of process/tunables.md; the agent passes the product's resolved values. The time is for one run: a start takes up to a
+#: minute and an answer one or two, so this is twice the usual answer and the start. A long diff needs no more: no prompt is longer than
+#: MAX_PROMPT_CHARS, and the parts run at the same time.
+DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 300, "diff_split_limit_bytes": 60_000, "require_distinct_juror_models": True, "max_retry_loops": fleet_attempts.DEFAULT_LIMIT}
 #: The factory's runtime cuts a helper's prompt here without saying so (agent-runtime, MAX_USER_CHARS).
 MAX_PROMPT_CHARS = 20_000
 #: GitHub lists at most this many files in a comparison.
@@ -135,6 +137,10 @@ class _TimedOut(Exception):
     pass
 
 
+class _RunFailed(RuntimeError):
+    """The run was started and ended without an answer. A start that the factory refused is not one: that says nothing about the model."""
+
+
 class _TooBig(Exception):
     """One piece of the change does not fit in a prompt."""
 
@@ -170,7 +176,7 @@ def _ask(helper: str, model: str, prompt: str, seconds: float, paid) -> str:
             said = result.get("reply") if isinstance(result.get("reply"), str) else rec(result.get("output")).get("reply")
             if got["state"] == "DONE" and isinstance(said, str):
                 return said
-            raise RuntimeError(text(got.get("error")) or f"the run ended {got['state']} without a reply")
+            raise _RunFailed(text(got.get("error")) or f"the run ended {got['state']} without a reply")
         time.sleep(max(0, min(wait, end - time.monotonic())))
         wait = min(wait * 1.5, 5)
 
@@ -211,53 +217,67 @@ def why_unusable(error: str, reply) -> str:
     return WHY["other"]
 
 
-def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read_reply, join) -> list[dict]:
-    """`count` answers, asked for at the same time. Each slot: ask, ask once more, then the next model.
+def fill_panel(count: int, prefix: str, models: list[str], parts: int, ask, read_reply, join, down: set[str] | None = None) -> list[dict]:
+    """`count` answers, asked for at the same time. Each slot asks at most three times.
+
+    A run that fails or does not answer in time is replaced at once by a model that no other slot has and that did not fail in this
+    review. An answer that cannot be used is asked for once more first. Without such a model the same one is asked once more, and
+    then one that another slot has too. `down` holds the models that failed in this review, and gets those that fail here; they come last.
 
     A slot answers every part, also at the same time. A part that was answered is not paid for again, unless the slot goes to
     another model: one juror is one model over the whole change.
     """
-    lock, spare = threading.Lock(), [count]
+    down = set() if down is None else down
+    lock, models = threading.Lock(), sorted(models, key=lambda m: m in down)
+    #: The model each slot is on, and the others in the order they stand in for one.
+    holds, spare = [models[i % len(models)] for i in range(count)], [models[(count + n) % len(models)] for n in range(len(models))]
 
-    def replacement(failed: str) -> str:
+    def other(i: int, shared: bool) -> str | None:
+        """Another model for the slot. One that failed, or that another slot has, only with `shared`."""
         with lock:
-            for _ in models:
-                if models[spare[0] % len(models)] != failed:
-                    break
-                spare[0] += 1
-            spare[0] += 1
-            return models[(spare[0] - 1) % len(models)]
+            found = [m for m in spare if m != holds[i] and (shared or (m not in holds and m not in down))]
+            if found:
+                holds[i] = min(found, key=lambda m: (m in down, holds.count(m)))
+            return holds[i] if found else None
 
     def slot(i: int) -> dict:
-        name, model = f"{prefix}-{i + 1}", models[i % len(models)]
+        name, model, asked, replaced, lost = f"{prefix}-{i + 1}", holds[i], 0, False, False
         status, reason, why = "failed", "", ""
         done: dict[int, object] = {}
         #: By part, why the last answer of that part could not be used.
         refused: dict[int, str] = {}
 
         def one(part: int):
+            """None, or what went wrong and whether the run gave no answer at all."""
             reply = None
             try:
                 reply = _json_of(ask(name, part, model, refused.pop(part, "")))
                 done[part] = read_reply(name, part, reply)
             except _TimedOut:
-                return "timeout", "no answer in time", WHY["timeout"]
+                down.add(model)
+                return "timeout", "no answer in time", WHY["timeout"], True
             except FindingError as err:
                 refused[part] = why_unusable(str(err), reply)
-                return "invalid", str(err), refused[part]
+                return "invalid", str(err), refused[part], False
             except RuntimeError as err:
-                return "failed", str(err), WHY["failed"]
+                if isinstance(err, _RunFailed):
+                    down.add(model)
+                return "failed", str(err), WHY["failed"], isinstance(err, _RunFailed)
             return None
 
-        for attempt in range(3):
-            if attempt == 2:
-                model = replacement(model)
-                done.clear()
+        for _ in range(3):
+            if lost or asked == 2:
+                instead = other(i, False) or (other(i, True) if asked == 2 else None)
+                if instead or asked == 2:
+                    model, asked, replaced = instead or model, 0, True
+                    done.clear()
+            asked += 1
             with ThreadPoolExecutor(max_workers=parts) as each:
                 bad = [b for b in each.map(one, [p for p in range(parts) if p not in done]) if b]
             if not bad:
-                return {"name": name, "status": "replaced" if attempt == 2 else "ok", "value": join([done[p] for p in range(parts)])}
-            status, reason, why = bad[0]
+                return {"name": name, "status": "replaced" if replaced else "ok", "value": join([done[p] for p in range(parts)])}
+            status, reason, why, _ = bad[0]
+            lost = any(b[3] for b in bad)
         return {"name": name, "status": status, "value": None, "reason": reason[:200], "why": why}
 
     with ThreadPoolExecutor(max_workers=count) as pool:
@@ -711,9 +731,10 @@ def _head_now(repo: str, pr: int) -> str | None:
     return None
 
 
-def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None, look_again=None) -> dict:
+def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None, look_again=None, down=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round. Nothing is started until every check that can refuse it has passed.
-    `look_again`: the jurors review everything and not only what changed, with this list, which may be empty, of what a failed round found."""
+    `look_again`: the jurors review everything and not only what changed, with this list, which may be empty, of what a failed round found.
+    `down`: a set of the models whose run failed in this review. It is added to, and a model in it is asked last."""
     if stage not in ("review", "vote"):
         raise GateReadError("input_invalid", "stage must be review or vote")
     config = _config(config)
@@ -853,7 +874,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return _ask(helper, model, again(prompts[name][part], why), config["juror_timeout_seconds"], lambda: started.append(name))
 
     began = time.monotonic()
-    panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join)
+    panel = fill_panel(config["juror_count"], prefix, models[::-1] if voting else models, len(parts), ask, read_reply, join, down)
     about["seconds"] = round(time.monotonic() - began, 1)
     about.update(started=len(started), parts=len(parts))
     now = _head_now(repo, pr)

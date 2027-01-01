@@ -26,7 +26,7 @@ review:
     blocker: 1
     bug: 2
   diff_split_limit_bytes: 60000
-  juror_timeout_seconds: 600
+  juror_timeout_seconds: 300
   min_juror_reviews: null        # null = juror_count: a failed review never shrinks the panel
   round_budget_usd: null
 ```
@@ -153,7 +153,8 @@ Reference implementation: `portal/src/review/merge-gate.ts`; the packaged tool i
 
 | Failure | Behavior |
 |---|---|
-| Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Retry once, then replace on the next approved model. Still missing: the panel is incomplete. |
+| Juror timeout (`juror_timeout_seconds`) | Each attempt gets this long, then is told to stop. Replaced at once by an approved model that no other juror has and that did not fail in this review. When there is none, the same model is asked once more, then one that another juror has too. After three attempts the panel is incomplete. |
+| Juror run failed | The same as a timeout. A start that the factory refused is tried once more first, because it says nothing about the model. |
 | Juror reply invalid | Ask once more, then replace. Still unusable: the panel is incomplete. |
 | Fewer than `juror_count` usable reviews | Verdict `review-error`. No approval, no send-back, one failed attempt. The panel never continues short. |
 | Merge adds or drops a finding | Re-ask once, then `review-error`. |
@@ -189,9 +190,13 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
 - When the head moves while the jurors run, their answers are void and the round is no failed attempt, because nobody
   failed. The runs were paid for all the same, so repeated pushes during a round cost money that no attempt shows.
 - A juror's time includes the start of its run, which can take the factory over a minute the first time. With three approved
-  models a replacement runs on a model another juror already has; four give it one of its own.
-- The worst case is three times `juror_timeout_seconds` for each pass. With the default 600 that is an hour for both, about
-  as long as a factory lets one run last by default.
+  models none is free, so a juror that failed is asked once more before it is replaced by a model another juror already has; a fourth
+  model replaces it at once.
+- In one `review_run_round` or `review_run_epic_round`, a model whose run failed in pass 1 is asked last in pass 2. The next round starts without that.
+- A juror that reads several parts is replaced when all its parts have ended, because one juror is one model over the whole change.
+- The worst case is three times `juror_timeout_seconds` for each pass. With the default 300 that is half an hour for both;
+  a factory lets one run last about an hour by default. 300 is twice the two minutes of a usual answer and a minute for the start. A long
+  diff needs no more, because no prompt is longer than 20,000 characters.
 - `needs_split` before that limit is left for a single line, or a story and pull request text, that alone do not fit.
 - The factory does not yet let an agent cancel its own helper. A juror over its time is no longer waited for and its answer
   is ignored; its run ends by the factory's own limits.

@@ -1,5 +1,5 @@
 id: review
-version: 0.9.18
+version: 0.9.19
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -118,7 +118,7 @@ rules:
   - run every round of an epic that is ready for review with review_run_epic_round and the product's id, and nothing else. epic_held means it reached the limit of failed attempts and waits for someone on the team to comment or to tell Flo to go; start nobody. needs_split means its text is too long for the jurors; tell Flo, who asks Archie to shorten or split it
   - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check: tell Flo, who has Cody run it again
   - review_run_round counts the failed attempts itself and posts a round that ended in review_error too, because it is one of them. review_attempts only shows the count
-  - jurors run at the same time; one that does not answer within review.juror_timeout_seconds is asked once more, then replaced; the panel never shrinks
+  - jurors run at the same time; one whose run fails or does not answer within review.juror_timeout_seconds is replaced at once, one whose answer cannot be used is asked once more first; the panel never shrinks
   - without the factory's helpers (a local harness), pass every juror's reply through review_check_findings and post the report of tally_votes unchanged (docs/rev-flip.md section 4)
   - review_run_round runs the pin check first on a pull request of the deploy repo, and approves a pin-only one without jurors (process/pin-pull-requests.md). review_pin_check only shows its result
   - a blocker found on an unchanged line in a later round is not voted on. It sends the pull request back to Cody like a kept blocker (process/severity-rubric.md)

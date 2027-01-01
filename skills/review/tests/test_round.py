@@ -91,6 +91,15 @@ class RoundTest(unittest.TestCase):
         again, factory = run(live, juror())
         self.assertEqual((again["already_reviewed"], again["outcome"], factory.started, len(live.writes)), (True, "approve", [], 2), "a second wake pays for nothing")
 
+    def test_a_model_that_failed_in_pass_1_is_asked_last_in_pass_2(self):
+        def reply(prompt, model, n):
+            return (0, None) if model == "model-c" else juror([BUG])(prompt, model, n)
+        got, factory = run(Live(repo()), reply)
+        voters = [s["model"] for s in factory.started if "MERGED LIST" in s["prompt"]]
+        self.assertEqual((got["outcome"], sorted(voters), [s["model"] for s in factory.started].count("model-c")), ("send_back", ["model-a", "model-b", "model-d"], 1), got)
+        _, factory = run(Live(repo()), reply)
+        self.assertIn("model-c", [s["model"] for s in factory.started[:3]], "the next review starts without that")
+
     def test_what_the_jury_keeps_goes_back_and_is_never_approved(self):
         live = Live(repo())
         got, factory = run(live, juror([BUG]))

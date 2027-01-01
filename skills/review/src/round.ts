@@ -1,7 +1,7 @@
 import { mergeReviews, MergeInvalidError, needsVote, voterList, withUniqueIds } from '../../tally/src/merge.ts';
 import { effectiveThreshold, lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
 import { parseFindings, parseBallot, scopeLaterRound } from './parse.ts';
-import { fillPanel } from './panel.ts';
+import { answered, fillPanel } from './panel.ts';
 import { withMarker } from './marker.ts';
 import { artifactOf, carriedQuestions, renderMarker, renderReport } from './report.ts';
 import { lateAsKept, lateList } from './late.ts';
@@ -138,18 +138,19 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
   // Checked before any juror is paid for. The merge gate reads the checks again on the head it merges.
   if (!input.ci_green) return fail(input, record, CHECKS_NOT_GREEN);
 
+  const down = new Set<string>(); // the models that failed in this review
   const pass1 = await fillPanel(jurors, 'juror', {
     models: runtime.models,
     timeout_seconds: input.config.juror_timeout_seconds,
     run: async (id, model, signal) => {
       const task = buildReviewTask({ ...input, juror: id });
-      const reply = await runtime.review(task, model, signal);
+      const reply = await answered(() => runtime.review(task, model, signal));
       const parsed = parseFindings(reply, id, input.changed_files);
       const scoped = scopeLaterRound(parsed, input.round, input.changed_lines, input.previous_kept);
       const review: JurorReview = { juror: id, model, head_sha: input.head_sha, ...scoped, status: 'ok', pass: 1 };
       return review;
     },
-  }, (review) => review.status === 'ok');
+  }, (review) => review.status === 'ok', down);
 
   record.reviews = withUniqueIds(pass1.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     juror: m.id, model: m.model, head_sha: input.head_sha, findings: [], status: m.status, pass: 1 as const,
@@ -203,12 +204,12 @@ export async function runRound(input: RoundInput, runtime: JurorRuntime): Promis
       const task = buildVoteTask({
         repo: input.repo, pr: input.pr, head_sha: input.head_sha, round: input.round, voter: id, diff: input.diff, merged: voters,
       });
-      const reply = await runtime.vote(task, model, signal);
+      const reply = await answered(() => runtime.vote(task, model, signal));
       const votes = parseBallot(reply, id, mergedIds);
       const ballot: Ballot = { voter: id, model, head_sha: input.head_sha, votes, status: 'ok', pass: 2 };
       return ballot;
     },
-  }, (ballot) => ballot.status === 'ok');
+  }, (ballot) => ballot.status === 'ok', down);
 
   record.ballots = pass2.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     voter: m.id, model: m.model, head_sha: input.head_sha, votes: [], status: m.status, pass: 2 as const,

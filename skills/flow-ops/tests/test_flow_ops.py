@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 import fleet_attempts
-import fleet_markers
 import fleet_issues
+import fleet_markers
 import fleet_write
 import flow_ops
 from fleet_markers import format_marker, read_marker, with_marker
@@ -193,6 +193,10 @@ class RecordTest(unittest.TestCase):
         got = call(live, "flow_ops_record_qa", result=result())
         self.assertEqual((got["posted"], got["failed_attempts"]), (True, 1), got)
         self.assertEqual(call(live, "flow_ops_sync_stop", repo=REPO, pr=PR)["failed_attempts"], 1)
+
+    def test_a_record_that_a_workflow_of_the_product_posts_is_none(self):
+        for login, counts in (("acme-rev[bot]", True), ("github-actions[bot]", False), ("GitHub-Actions[bot]", False)):
+            self.assertEqual(fleet_issues.trusted(REPO, {"user": {"login": login, "type": "Bot"}}), counts, login)
 
     def test_flos_record_of_a_go_after_the_stop_begins_a_new_count(self):
         go = lambda at: fleet_markers.format_marker("fleet-next-step", {"v": 1, "step": "story_goes_on", "key": "k", "epic": 1, "go": at})  # noqa: E731

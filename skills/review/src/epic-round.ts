@@ -7,7 +7,7 @@ import { mergeReviews, MergeInvalidError, needsVote, voterList, withUniqueIds } 
 import { lateNeedsVote, tallyVotes } from '../../tally/src/tally.ts';
 import { parseTicketFindings, parseBallot, scopeLaterRound } from './parse.ts';
 import { lateAsKept, lateList } from './late.ts';
-import { fillPanel } from './panel.ts';
+import { answered, fillPanel } from './panel.ts';
 import { formatMarker, readMarker, withMarker } from './marker.ts';
 import { artifactOf, carriedQuestions, EPIC_STOPS, lateBlockers, openQuestions, renderReport } from './report.ts';
 import { buildEpicReviewTask, buildEpicVoteTask } from './task.ts';
@@ -227,6 +227,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
     ? changedSections(input.previous_text, input.epic_text)
     : sections;
 
+  const down = new Set<string>(); // the models that failed in this review
   const pass1 = await fillPanel(count, 'juror', {
     models: runtime.models,
     timeout_seconds: input.config.juror_timeout_seconds,
@@ -243,7 +244,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
         previous_kept: input.previous_kept,
         changed_sections: changed,
       });
-      const reply = await runtime.review(task, model, signal);
+      const reply = await answered(() => runtime.review(task, model, signal));
       const parsed = parseTicketFindings(reply, id, sections);
       const scoped = scopeLaterRound(
         parsed,
@@ -254,7 +255,7 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
       const review: JurorReview = { juror: id, model, head_sha: record.head_sha, ...scoped, status: 'ok', pass: 1 };
       return review;
     },
-  }, (review) => review.status === 'ok');
+  }, (review) => review.status === 'ok', down);
 
   record.reviews = withUniqueIds(pass1.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     juror: m.id, model: m.model, head_sha: record.head_sha, findings: [], status: m.status, pass: 1 as const,
@@ -325,12 +326,12 @@ export async function runEpicRound(input: EpicRoundInput, runtime: EpicJurorRunt
       const task = buildEpicVoteTask({
         repo: input.repo, epic: input.epic, text_sha256, round: input.round, voter: id, epic_text: input.epic_text, merged: voters,
       });
-      const reply = await runtime.vote(task, model, signal);
+      const reply = await answered(() => runtime.vote(task, model, signal));
       const votes = parseBallot(reply, id, mergedIds);
       const ballot: Ballot = { voter: id, model, head_sha: record.head_sha, votes, status: 'ok', pass: 2 };
       return ballot;
     },
-  }, (ballot) => ballot.status === 'ok');
+  }, (ballot) => ballot.status === 'ok', down);
 
   record.ballots = pass2.members.map((m) => (m.value ? { ...m.value, status: m.status } : {
     voter: m.id, model: m.model, head_sha: record.head_sha, votes: [], status: m.status, pass: 2 as const,
