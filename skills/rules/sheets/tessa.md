@@ -247,9 +247,8 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
 9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
-10. **Front-end evidence** (only when the story's `layer` is `frontend`). A visual or browser check ran against the
-   PR head, and the pull request body contains the preview link (`Preview: https://…`). Missing either item means
-   the story is not Done. See [frontend.md](frontend.md).
+10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it. When the product
+   deploys, Tessa's browser check of the deployed page passed. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
 
 ## definition-of-done.md: What a product that deploys looks like [agent]
 
@@ -267,22 +266,35 @@ default branch, from its first deployable story on:
 Archie puts these in the acceptance criteria of the first story of a new product that deploys. That story comes before the
 others: they need it. Which part of the deploy uses each one is in [thanos-environments.md](../docs/thanos-environments.md).
 
-## frontend.md: Conventions Cody follows > Preview deploys [agent]
+## frontend.md: Conventions Cody follows > Who checks the page in a browser [agent]
 
-A front-end story is reviewed against a **preview** of that PR head, not only against the diff.
+- **The product deploys** (`deploy.enabled`): Tessa opens the page in a real browser where the story is deployed, after the
+  merge ([qa-browser.md](qa-browser.md)). A failed check goes back to Cody.
+- **The product does not deploy:** the team sees the page in the demo ([phases.md](phases.md#when-a-demo-is-green)).
 
-- The product (or its adopter) declares how previews are built: the host, the URL shape, and who can open
-  it. This repo does not name a vendor. Examples an adopter might use: a pull-request preview on the
-  product's static host, a preview environment, or a local browser run when the product has no preview
-  host yet.
-- Cody puts the preview link in the pull request body, on its own line: `Preview: https://…`.
-- The preview is for review. It is not the Definition of Done deploy. If the product deploys
-  (`deploy.enabled`), Done still requires the configured environment and the smoke check
-  ([definition-of-done.md](definition-of-done.md)).
-- If the product has no preview host, the pull request still carries a link a reviewer can open: a
-  recorded browser run, a hosted screenshot set, or a documented local URL the harness can serve. The
-  link is required either way.
-- Secrets never go in the preview URL, the PR body, or screenshots ([secrets-rule.md](secrets-rule.md)).
+Either way the pull request needs the test of "Ready and Done" below, and nobody asks for a browser run, a screenshot or a
+preview link on it. Cody may add one; a preview link never holds a secret ([secrets-rule.md](secrets-rule.md)).
+
+## frontend.md: Front-end stories: Ready and Done [agent]
+
+On top of the usual Definition of Ready, a `frontend` story:
+
+- has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
+  browser check);
+- names accessibility in the Design / UX lens;
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
+- has one such criterion for what the page shows right after it is opened, without a click, a sign-in or special data: `verify`
+  is `e2e` or `visual`, `when` has the page's path, and `then` has in double quotes the words a person then sees. Tessa opens
+  that path and looks for exactly those words. What appears after an action, or needs data, is `integration`: the page's test proves it.
+
+On top of the usual Definition of Done, a `frontend` story is Done only when:
+
+1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
+   page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
+   page's source text proves nothing about it. Cody installs no browser for this.
+2. **Tessa's browser check passed** where the story is deployed, when the product deploys.
+
+A review finding that asks for a browser run, a screenshot or a preview link on the pull request does not count.
 
 ## phases.md: Budget caps spend [owner]
 
@@ -309,10 +321,11 @@ checks fill the same result.
 ## qa-browser.md: What she runs [agent]
 
 1. Read the story header (`process/templates/story.md`) and take every acceptance criterion.
-2. Treat a criterion as UI when `verify` is `e2e`, `ui` or `browser`, when it carries explicit `browser` steps, or
+2. Treat a criterion as UI when `verify` is `e2e`, `visual`, `ui` or `browser`, when it carries explicit `browser` steps, or
    when `verify` is `manual` and the text names a path or quoted visible text.
 3. Skip criteria that are not UI (`unit`, `integration`, `doc`) with result `skipped` and a reason.
-4. Open the preview in a browser. For each UI criterion, follow the steps, then record `pass` or `fail`.
+4. Open the page in a browser. For each UI criterion, follow its `browser` steps, or without them open its path and look for its
+   quoted words, then record `pass` or `fail`. What needs an action and has no `browser` steps is only opened.
 5. Capture a screenshot for every UI criterion, plus console errors and failed network requests.
 6. Post one pull-request comment with the per-criterion table, the head SHA, the preview URL, and the error logs.
    A re-run on the same head updates the marked comment.

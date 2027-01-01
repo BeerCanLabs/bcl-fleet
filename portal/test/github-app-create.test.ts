@@ -287,7 +287,7 @@ test('the factory refusing is said in plain words, with no internal codes or HTT
   try {
     const cookie = await signIn(base, origin);
     const res = await create(base, cookie, 'rev');
-    assert.equal(res.status, 503);
+    assert.equal(res.status, 409, 'an admin has to set that up first');
     const text = await res.text();
     assert.match(text, /not set up to create GitHub Apps yet/);
     assert.doesNotMatch(text, /HTTP|503|github_app_setup_unconfigured|FACTORY_PUBLIC_BASE_URL/);
@@ -413,12 +413,12 @@ test('an action or install page that is not on GitHub is refused, and the admin 
     try {
       const cookie = await signIn(base, origin);
       const post = await create(base, cookie, 'flow');
-      assert.equal(post.status, 502, bad);
+      assert.equal(post.status, 409, bad);
       const text = await post.text();
       assert.match(text, /was not understood, so nothing was sent to GitHub/);
       assert.ok(!text.includes('evil.example') && !text.includes('signed.'), 'neither the address nor the state is shown');
       const exists = await create(base, cookie, 'cody');
-      assert.equal(exists.status, 502, bad);
+      assert.equal(exists.status, 409, bad);
       assert.equal(exists.headers.get('location'), null);
       assert.equal(ff.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/installations')).length, 0);
     } finally { await close(app, ff.server); }

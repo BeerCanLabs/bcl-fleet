@@ -453,6 +453,7 @@ test('a map beside his words is used from whichever block it is in, and when the
   const NOT = 'This answer did not change the map.';
   assert.deepEqual(await tell(reply({ answer: 'Done.' })), [1, 'Done.', NOT]);
   assert.deepEqual(await tell(reply({ answer: 'Done.', intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } })), [1, 'Done.', NOT], 'the same map again');
+  assert.deepEqual(await tell(reply({ intentMap: { initiative: null, epics: [epicMap(SUMMARY.title)] } })), [1, 'Archie sent the map again, without a word about it.', NOT], 'the same map without words is not called a changed one');
   assert.deepEqual(await tell({ reply: 'I left it out.' }), [1, 'I left it out.', NOT], 'plain words are an answer, never a map');
   assert.deepEqual(await tell({ reply: reply({ intentMap: changedMap() }).reply + reply({ answer: 'It is out.' }).reply }), [2, 'It is out.', undefined]);
 });

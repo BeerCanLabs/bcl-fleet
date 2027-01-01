@@ -14,7 +14,7 @@ import { DraftStore } from '../src/intake/drafts.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
-import { MemorySessionStore } from '../src/session.ts';
+import { MemorySessionStore, type PortalSession } from '../src/session.ts';
 import { publishOwnMaps } from './fixtures/own-maps.ts';
 import { freePort } from './helpers/free-port.ts';
 import { peopleFactory } from './helpers/people-factory.ts';
@@ -421,6 +421,59 @@ test('it ends when the person signs out, and when the factory no longer knows th
   const third = await w.signedInAi(await w.signIn(ANA));
   await w.registry.setTeam('widget-shop', [{ id: BEN, role: 'product_owner' } as never]);
   assert.equal((await w.call(third.ai, 'GET', '/portal-api/products/widget-shop')).status, 404);
+});
+
+/** The portal keeps the factory's answer about an admin for a minute, and none for five seconds. This lets that pass: call it before `world`. */
+function later(t: TestContext): (ms: number) => void {
+  const real = Date.now;
+  let by = 0;
+  t.mock.method(Date, 'now', () => real() + by);
+  return (ms) => { by += ms; };
+}
+
+test('the factory restarts: the AI is told to wait, never that its person is no admin, and goes on without a new approval', async (t) => {
+  const pass = later(t);
+  const w = await world(t);
+  const { ai } = await w.signedInAi(await w.signIn(ADA, ['admin']));
+  const status = () => w.call(ai, 'GET', '/api/setup/status');
+  const token = () => [...w.sessions['sessions' as never] as Map<string, { session: PortalSession }>].at(-1)![1].session.factoryGrant!;
+  pass(61_000);
+  // The access token ran out meanwhile, and the factory cannot renew it while it starts.
+  token().expiresAt = 1;
+  w.f.people.clear();
+  w.f.state.renews = 503;
+  for (let i = 0; i < 2; i += 1) {
+    const r = await status();
+    assert.deepEqual([r.status, r.json.error], [503, 'identity_not_confirmed']);
+    assert.match(r.json.errors[0], /could not be asked whether you are a fleet admin/);
+  }
+  w.clock.now += 6 * MIN; // the five-minute check does not end it either
+  assert.equal((await w.call(ai, 'GET', '/api/ai/access')).status, 200);
+  w.f.state.renews = 200;
+  pass(6_000);
+  const again = await status();
+  assert.equal(again.status, 200, again.text);
+  // The factory really ended the sign-in: then it says so, and what to do.
+  w.f.people.clear();
+  w.f.state.renews = 400;
+  token().expiresAt = 1;
+  pass(61_000);
+  const ended = await status();
+  assert.deepEqual([ended.status, ended.json.error], [401, 'ai_access_ended']);
+});
+
+test('the factory ended the sign-in: fleet setup says so at once, not that the person is no admin', async (t) => {
+  const pass = later(t);
+  const w = await world(t);
+  const { ai } = await w.signedInAi(await w.signIn(ADA, ['admin']));
+  w.f.people.clear();
+  pass(61_000);
+  const r = await w.call(ai, 'GET', '/api/setup/status');
+  assert.deepEqual([r.status, r.json.error], [401, 'ai_access_ended'], r.text);
+  const ben = await w.signedInAi(await w.signIn(BEN));
+  const no = await w.call(ben.ai, 'GET', '/api/setup/status');
+  assert.equal(no.status, 403);
+  assert.match(no.text, /only a fleet admin/);
 });
 
 test('after a restart no token and no code works', async (t) => {

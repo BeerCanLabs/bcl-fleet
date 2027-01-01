@@ -26,7 +26,7 @@ against it. It has no code and names no harness.
 | [definition-of-ready.md](definition-of-ready.md) | Required fields, the five lenses, configurable signers, Ready signatures counted with the approval rule, the epic gate (clean epic review and approved epic map) |
 | [dor.epic.yaml](dor.epic.yaml) | Base default Epic Definition of Ready (no DRAFT check) |
 | [working-agreement.md](working-agreement.md) | Base working agreement written at fleet setup |
-| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI; front-end stories also need a visual or browser check and a preview link |
+| [definition-of-done.md](definition-of-done.md) | When a story is finished: deploy to the configured environment if the product deploys, otherwise merged with green CI; front-end stories also need a test that runs the page and a check in a real browser |
 | [quality-dial.md](quality-dial.md) | Review levels, two-pass jury, merge gate |
 | [pin-pull-requests.md](pin-pull-requests.md) | Pin-only deploy pull requests: Rev's pin check, Flo routing, merge on pin-check approval |
 | [qa-browser.md](qa-browser.md) | Tessa's browser and UI acceptance checks against a preview |

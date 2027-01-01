@@ -11,7 +11,7 @@ import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
 import type { CredentialCheck } from '../../thanos/src/provision.ts';
-import type { EnvironmentRecord } from '../../thanos/src/record.ts';
+import { validateEnvironment, writeEnvironment, writeInfra, type EnvironmentRecord, type InfraRecord } from '../../thanos/src/record.ts';
 import { productEnvironmentView, FLEET_TEST_PRODUCT_ID, saveProductEnvironment, thanosAndTessaReadiness } from '../src/setup/thanos-env.ts';
 
 // Thanos and Tessa readiness are checked against the fleet's test product (docs/guided-setup.md, "The fleet's test product").
@@ -148,6 +148,24 @@ test('a refused credential is Not reachable, and a check that cannot run is Not 
     r = await readiness(base, cookie);
     assert.equal(r.thanos!.state, 'not-checked');
   } finally { server.close(); }
+});
+
+test('a portal that can try no credential goes by what Thanos reported, whatever the credential', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'fleet-state-'));
+  const check = async () => ({ status: 'not-checked' as const, detail: 'the gcloud CLI is not installed where Thanos runs' });
+  await writeEnvironment(stateDir, validateEnvironment({ product: T, ...notes, credentialRef: 'gcp-default' }).record!);
+  await writeSwitch(stateDir, { product: T, thanos: 'on', deploy: true });
+  const infra: InfraRecord = { product: T, environment: 'test', cloud: 'gcp', stack: 'database-website', resources: [{ kind: 'sql', name: 'db' }], appliedAt: '2026-12-31T01:25:43.957Z' };
+  let r = await thanosAndTessaReadiness(stateDir, [T], check);
+  assert.match(r.thanos.detail, /The portal has no gcloud CLI to ask the cloud with, so it can't try this credential, and no run has reported/);
+  assert.doesNotMatch(r.thanos.detail, /gets this credential/);
+  await writeInfra(stateDir, infra);
+  r = await thanosAndTessaReadiness(stateDir, [T], check);
+  assert.equal(r.thanos.state, 'ready', r.thanos.detail);
+  assert.match(r.thanos.detail, /Thanos reported that he created the infrastructure on 2026-12-31/);
+  await writeInfra(stateDir, { ...infra, appliedAt: '', status: 'failed', reason: 'no quota' });
+  r = await thanosAndTessaReadiness(stateDir, [T], check);
+  assert.deepEqual([r.thanos.state, /no quota/.test(r.thanos.detail)], ['not-reachable', true], r.thanos.detail);
 });
 
 test('secret-shaped answers and references for the other cloud are refused without repeating the value', async () => {

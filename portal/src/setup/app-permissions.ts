@@ -8,6 +8,9 @@ const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9-]{0,99}$/;
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
+/** What whoever installs an agent's app chooses on GitHub. The portal adds each product's repos later. */
+export const ONLY_SELECTED = 'Choose "Only select repositories" and pick the repos the fleet works on, never "All repositories".';
+
 export interface PermissionLink { label: string; url: string }
 /** One app's permission change: what to change, and where on GitHub. */
 export interface PermissionHelp {

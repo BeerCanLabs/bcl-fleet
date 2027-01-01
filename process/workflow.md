@@ -111,8 +111,8 @@ flowchart TD
    that says `Closes #<story>`. Cody pushes after every later commit and every fix round. The PR body links the
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
    where the branch is. If there is no remote or no permission to push, Cody stops and asks. On a front-end story
-   Cody follows [frontend.md](frontend.md): component structure, accessibility, a preview link
-   (`Preview: https://…`), and a visual or browser check. When the work is done, Cody's self-check marks the draft ready for
+   Cody follows [frontend.md](frontend.md): component structure, accessibility, and a test
+   that runs the page. When the work is done, Cody's self-check marks the draft ready for
    review, or keeps it a draft and says why ([self-check.md](self-check.md)).
 9. **CI.** The repo's required checks run on every push. Flo moves the card to In Review when the PR is open
    and ready for review. Nobody reviews a draft. A send-back keeps the card In Review.

@@ -335,7 +335,7 @@ test('a revision run that fails, or returns no map for this epic, publishes noth
   } finally { await closeAll(p.app, ff.server); }
 });
 
-test('a start the factory refuses is recorded as failed and answers 502', async () => {
+test('a start the factory refuses is recorded as failed and answers 503', async () => {
   const ff = await fakeFactory();
   const p = await startPortal(ff.url);
   try {
@@ -346,7 +346,7 @@ test('a start the factory refuses is recorded as failed and answers 502', async 
     // Point the runner at a factory that refuses: stop the fake.
     await new Promise<void>((r) => ff.server.close(() => r()));
     const sent = await sendToArchie(p.base, cookie);
-    assert.equal(sent.status, 502);
+    assert.equal(sent.status, 503);
     const body = (await sent.json()) as { error: string; errors: string[] };
     assert.equal(body.error, 'archie_not_started');
     assert.match(body.errors.join(' '), /could not be reached, so Archie was not started\. Send the comments again/);

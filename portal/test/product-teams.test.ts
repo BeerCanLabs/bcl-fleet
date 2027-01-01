@@ -245,7 +245,7 @@ test('settings of Flo and Archie that cannot be read are not taken for a memory 
   await w.add('Shop');
   unread = true;
   const said = await w.teams.approve(admin, 20);
-  assert.equal(said.status, 502);
+  assert.equal(said.status, 503);
   assert.match(said.message, /did not show whether Flo and Archie remember/);
   assert.equal(w.factory.settings.get('acme-flow')!.memory.archetype, 'purpose-built');
   assert.match((await w.teams.view(admin)).missing.join(), /did not show whether Flo and Archie remember/);
@@ -254,6 +254,18 @@ test('settings of Flo and Archie that cannot be read are not taken for a memory 
   unread = false;
   assert.equal((await w.teams.approve(admin, 20)).status, 200);
   assert.equal(w.factory.settings.get('acme-flow')!.memory.archetype, 'team-member');
+});
+
+test('the factory refusing the memory of an agent is 409, and not taking it just now 503', async () => {
+  for (const [answer, status] of [[403, 409], [503, 503], [0, 503]] as const) {
+    const w = world(new InMemoryProductRegistry(), { underWay: async () => [] });
+    const o = (w.teams as unknown as { o: ProductTeamsOptions }).o, send = o.send;
+    o.send = async (...a) => (a[1] === 'PUT' && a[2].endsWith('/settings') ? (answer ? { status: answer, body: {} } : { status: 0, sent: true }) : send(...a));
+    await w.add('Shop');
+    const said = await w.teams.approve(admin, 20);
+    assert.equal(said.status, status, said.message);
+    assert.match(said.message, /does not remember its products yet: the factory did not/);
+  }
 });
 
 test('that an admin approved once is kept: after a withdrawal and a restart the first product waits for its team', async (t) => {

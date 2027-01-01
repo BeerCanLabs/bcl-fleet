@@ -42,7 +42,7 @@ import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
-import { endedWithoutWork, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { endedWithoutWork, heldUpText, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient, rec as recordOf } from './setup/factory-client.ts';
 import { ProductTeams } from './setup/product-teams.ts';
 import { FlowTurns } from './stories/flow-turns.ts';
@@ -56,7 +56,8 @@ import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalS
 import { hashContent, hashDocument, hashEpicMap } from './approval/content.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
-import { type InstallationInspector, validateRepos } from './github/validate.ts';
+import { sentStatus, whyStatus } from './answer-status.ts';
+import { forTeam, type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { FileSmallWorkStore, InMemorySmallWorkStore, type SmallWorkRequest } from './triage/store.ts';
 import { FileProductStartState, InMemoryProductStartState } from './triage/product-state.ts';
@@ -84,7 +85,7 @@ import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
 import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, repoClaimedText, repoNameProblem, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
-import { FactoryAdminCheck } from './admin/fleet-admin.ts';
+import { type AdminStanding, FactoryAdminCheck } from './admin/fleet-admin.ts';
 import {
   MemorySessionStore, actUnder, type PortalSession, SessionSettingsError, type SessionStore, clearSessionCookie, cookieValue, sessionCookie, sessionFromRequest,
   sessionLimitsFromEnv,
@@ -121,7 +122,7 @@ import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
 import { ProductLock } from './setup/product-lock.ts';
-import { appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, notDone, REPO_RENAMED, REPOS_AT_ONCE, repoSetupPath, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
+import { appName, appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, notDone, REPO_RENAMED, REPOS_AT_ONCE, repoSetupPath, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
 import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GITHUB_APPS_PAGE, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
@@ -158,8 +159,8 @@ interface BillingStoreLike {
   getRun(runId: string): Promise<{ runId: string; productId: string; startedAt: string } | null>;
   putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
 }
-import { LocalFlowRunner, type FlowRunner } from './setup/flow-run.ts';
-import { RepoOwnership, provenCheck, repoQuestion, sameRepo } from './setup/repo-ownership.ts';
+import { LocalFlowRunner, neverConfirmed, onboardingOf, type FlowRunner } from './setup/flow-run.ts';
+import { RepoOwnership, provenCheck, repoQuestion, sameRepo, type RepoQuestion } from './setup/repo-ownership.ts';
 import { maybeOldSkills } from './setup/skill-versions.ts';
 import { applyRunState, type FactoryFlowRunner, flowAgentIdFromEnv, goAgainInput, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
 import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
@@ -479,6 +480,7 @@ const basePaths = new WeakMap<ServerResponse, string>();
 const MIN_GZIP_JSON_BYTES = 1_400;
 
 function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
+  status = sentStatus(status);
   const type = { 'content-type': 'application/json', ...headers };
   const text = JSON.stringify(data);
   if (text === undefined || text.length < MIN_GZIP_JSON_BYTES || headers['set-cookie']) {
@@ -495,7 +497,7 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
 }
 
 function sendHtml(res: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) {
-  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
+  res.writeHead(sentStatus(status), { 'content-type': 'text/html; charset=utf-8', ...headers });
   res.end(page);
 }
 
@@ -599,6 +601,7 @@ function safeReturnTo(value: string | null): string {
 }
 /** How often the factory is asked whether the person an AI acts for still is who they were. Decisions always ask. */
 const AI_CHECK_MS = 5 * 60_000;
+const ADMIN_NOT_KNOWN = 'The Agent Factory could not be asked whether you are a fleet admin, so nothing was done. It may be restarting. Try again in a moment.';
 const AI_ENDED = { error: 'ai_access_ended', errors: ['This access has ended, or the portal does not know this token. Ask the person whether you may sign in again, then start with POST /api/ai/sign-in.'] };
 /** Every JSON answer to somebody who is not signed in. An AI that has only the portal's address learns from it how to go on. */
 const SIGN_IN_FIRST = {
@@ -1311,13 +1314,13 @@ export function createPortal(deps: PortalDeps) {
   const teamIdentityErrors = async (input: { pm?: unknown; techLead?: unknown; team?: unknown }, principal?: string): Promise<string[]> => {
     if (!factoryUrl) return [];
     const unknown = unknownTeamIds(input, knownFactoryIdentities(await knownPeople.list(), principal), true);
-    return unknown.length ? [unknownTeamIdsMessage(unknown)] : [];
+    return unknown.length ? [unknownTeamIdsMessage(unknown, principal)] : [];
   };
   /** Why this team cannot be saved: on a factory, someone on it is not known there. Empty when it can. */
   const unknownMembers = async (team: unknown, principal: string): Promise<string> => {
     if (!factoryUrl || !Array.isArray(team) || validateTeam(team as TeamMember[]).length) return '';
     const unknown = unknownTeamIds({ team }, knownFactoryIdentities(await knownPeople.list(), principal), false);
-    return unknown.length ? unknownTeamIdsMessage(unknown) : '';
+    return unknown.length ? unknownTeamIdsMessage(unknown, principal) : '';
   };
   /** Anyone on a product's team adds one person, and takes off whom `whyNotRemoved` lets them. Roles are given by the product owner (PUT /api/products/:id/team). */
   const changeMember = async (by: PortalSession, product: Product, ask: { add?: unknown; remove?: unknown }): Promise<{ status: number; message: string } | null> => {
@@ -1378,13 +1381,12 @@ export function createPortal(deps: PortalDeps) {
     : null;
   const inspectorFor = (req: IncomingMessage, deadline: Deadline): InstallationInspector =>
     factoryGitHubApps ? factoryGitHubApps.inspectorFor(sessionFromRequest(sessions, req), deadline) : deps.inspector;
-  const isAdmin = async (req: IncomingMessage): Promise<boolean> => {
+  const adminStanding = async (req: IncomingMessage): Promise<AdminStanding> => {
     const s = sessionFromRequest(sessions, req);
-    if (!s) return false;
-    if (deps.isAdmin) return deps.isAdmin(req);
-    if (factoryAdminCheck) return factoryAdminCheck.isAdmin(s);
-    return false;
+    if (s && !deps.isAdmin && factoryAdminCheck) return factoryAdminCheck.standing(s);
+    return s && deps.isAdmin?.(req) ? 'admin' : 'no';
   };
+  const isAdmin = async (req: IncomingMessage): Promise<boolean> => await adminStanding(req) === 'admin';
   const startAttempts = deps.startAttempts ?? new StartAttempts();
   const repoOwnership = deps.repoOwnership ?? new RepoOwnership();
   const serviceToken = deps.runChecks?.serviceToken;
@@ -1779,7 +1781,7 @@ export function createPortal(deps: PortalDeps) {
         if (page.length < MIN_GZIP_CHARS || !acceptsGzip(req) || headers.location) return sendHtml(r, status, page, headers);
         const cookies = headers['set-cookie'];
         if (cookies) return sendHtml(r, status, page, headers);
-        r.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
+        r.writeHead(sentStatus(status), { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
         r.end(gzipSync(rewriteDocument(page, basePath)));
       };
       // Every address is closed unless the access table opens it, and the table is checked before any handler runs
@@ -1825,6 +1827,15 @@ export function createPortal(deps: PortalDeps) {
           return send(res, 429, { error: err.code, errors: [err.message], retryAfterSeconds: err.retryAfter }, wait);
         }
       }
+      /** The factory does not accept this person's sign-in any more, so it has ended here too. */
+      const signInEnded = (who: PortalSession): unknown => {
+        void endSession(who);
+        if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
+        const cookie = clearSessionCookie();
+        const back = signInReturn(url, req);
+        if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
+        return send(res, 401, { ...SIGN_IN_FIRST, error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
+      };
       if (session && rule.access !== 'public') {
         // An AI's requests do not keep the person signed in in their browser.
         if (!ai) sessions.touch?.(session.id);
@@ -1833,14 +1844,7 @@ export function createPortal(deps: PortalDeps) {
         const decision = rule.confirm && req.method !== 'GET';
         const person = decision || askAgain ? await confirmPerson(session) : 'same';
         if (person === 'same' && ai) aiAccess.checked(ai.id);
-        if (person === 'ended') {
-          void endSession(session);
-          if (ai) return send(res, 401, { error: 'ai_access_ended', errors: ['The person\'s own sign-in has ended, so this access has too. Ask them whether you may sign in again, then start with POST /api/ai/sign-in.'] });
-          const cookie = clearSessionCookie();
-          const back = signInReturn(url, req);
-          if (rule.access === 'page' || back.page) return sendHtml(res, 401, signInPage(back.to, 'Your sign-in has ended. Sign in again.'), { 'set-cookie': cookie });
-          return send(res, 401, { ...SIGN_IN_FIRST, error: 'session_ended', message: 'your sign-in has ended; sign in again' }, { 'set-cookie': cookie });
-        }
+        if (person === 'ended') return signInEnded(session);
         if (person === 'unknown' && decision) {
           return send(res, 503, { error: 'identity_not_confirmed', errors: ['the Agent Factory could not be asked who you are, so nothing was changed. Try again in a moment.'] });
         }
@@ -1852,8 +1856,18 @@ export function createPortal(deps: PortalDeps) {
       // sign-out and static files, not where only the product's people count, and not for a product's own member.
       const asksAdmin = rule.access === 'product'
         ? !(ruleProduct && session && isProductMember(ruleProduct, session.principal))
+        : rule.testProductAdmin && ruleProduct?.fleetTest ? !(session && isProductMember(ruleProduct, session.principal))
         : !['public', 'member', 'team', 'agent'].includes(rule.access);
-      const admin = Boolean(session) && asksAdmin && await isAdmin(req);
+      const standing = session && asksAdmin ? await adminStanding(req) : 'no';
+      const admin = standing === 'admin';
+      /** For a refusal because someone is no fleet admin: whether that is not known, and then it has been answered. */
+      const adminNotKnown = (): boolean => {
+        if (standing === 'ended') signInEnded(session!);
+        else if (standing !== 'unknown') return false;
+        else if (rule.access === 'page') sendHtml(res, 503, setupProblemPage(ADMIN_NOT_KNOWN), { 'cache-control': 'no-store' });
+        else send(res, 503, { error: 'identity_not_confirmed', errors: [ADMIN_NOT_KNOWN] });
+        return true;
+      };
       if (productTeams && session?.factoryGrant && req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/ui/'))) {
         const since = await productTeams.pausedSince(admin ? session : null);
         if ((since || await productTeams.memoryDue()) && (admin || await isAdmin(req))) teamsNotice = since ? pausedNoticeHtml(since) : MEMORY_NOTICE;
@@ -1861,6 +1875,7 @@ export function createPortal(deps: PortalDeps) {
       /** Whether the caller may use a product: an agent, a fleet admin, or a member of it. */
       const mayUse = (p: Product | null): boolean => Boolean(agent) || admin || Boolean(p && session && isProductMember(p, session.principal));
       if (rule.access === 'admin' && !admin) {
+        if (adminNotKnown()) return;
         return send(res, 403, { error: 'forbidden', errors: [`only a fleet admin can ${rule.adminOnly ?? 'do this'}`] });
       }
       if (rule.access === 'agent' && !agent) return send(res, 403, { error: 'forbidden', errors: ['only a fleet agent can do this'] });
@@ -1870,8 +1885,9 @@ export function createPortal(deps: PortalDeps) {
         const who = session?.principal ?? '';
         const allowed = !p ? Boolean(rule.unregistered) && (admin || Boolean(agent))
           : rule.access === 'team' ? actorOnTeam(who, p.team ?? [])
-          : rule.access === 'member' ? isProductMember(p, who)
+          : rule.access === 'member' ? isProductMember(p, who) || (rule.testProductAdmin === true && Boolean(p.fleetTest) && admin)
           : mayUse(p) || (rule.costOwner === true && Boolean(p.costCenterOwner) && p.costCenterOwner === who);
+        if (!allowed && adminNotKnown()) return;
         if (!allowed) return send(res, 404, { error: rule.refusal ?? 'product_not_found' });
       }
       // The factory signs which run is calling, so what that run costs can be counted for the product it asks about.
@@ -2029,6 +2045,11 @@ export function createPortal(deps: PortalDeps) {
       /** Where one GitHub sign-in shows that the repos a product still waits for are the team's. Empty when the factory does not offer it: then Flo looks for a one-time code. */
       const connectUrl = async (by: PortalSession, p: Product): Promise<string> =>
         (p.reposToProve?.length && await repoSetupOffered(by, p.reposToProve[0]!.split('/')[0]!) ? repoSetupPath(p.productId) : '');
+      /** The open question about a product's repo, as it is answered: with the sign-in where that is enough. */
+      const questionOf = (p: Product, connect: string): RepoQuestion | null => {
+        const q = repoQuestion(p);
+        return q?.kind === 'prove' && connect ? { ...q, signIn: portalAddress(req) + connect } : q;
+      };
       const askForRepos = (registration: RegistrationInput): RegistrationInput =>
         (isFactoryFlowRunner(flowRunner) && registration.kind !== 'new' && registration.repos.length
           ? { ...registration, kind: 'existing', repos: [], reposToProve: registration.repos } : registration);
@@ -2059,7 +2080,7 @@ export function createPortal(deps: PortalDeps) {
         // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
         if (product.reposToProve?.length) {
           const connect = await connectUrl(signedIn, product);
-          return { status: 201, body: { product, flowRun: null, repoQuestion: repoQuestion(product), ...(connect ? { connectUrl: connect } : {}), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
+          return { status: 201, body: { product, flowRun: null, repoQuestion: questionOf(product, connect), ...(connect ? { connectUrl: connect } : {}), ...(appSetupFactory ? { githubStepUrl: repoSetupPath(product.productId) } : {}) } };
         }
         // The person creates the repo with their own GitHub authorization, where the factory can do that. Flo starts after it.
         if (product.kind === 'new' && !product.fleetTest && await repoSetupOffered(signedIn)) {
@@ -2107,7 +2128,7 @@ export function createPortal(deps: PortalDeps) {
         return saved;
       };
 
-      const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
+      const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || (p.flowRun.state === 'unknown' && !neverConfirmed(p.flowRun))));
       const isToCreate = (p: Product) => p.kind === 'new' && !p.repos.length;
       /** The repos this step is about as things stand, or why there is none for this person. */
       const planFor = async (p: Product): Promise<{ all: string[]; repos: string[]; taken: string[]; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
@@ -2179,7 +2200,9 @@ export function createPortal(deps: PortalDeps) {
       const stepsOfFleet = async (signedIn: PortalSession, readiness: ReadinessItem[]): Promise<Step[]> => {
         const base = portalAddress(req);
         const org = GITHUB_ORG_RE.test(settings.new_product.github_org) ? settings.new_product.github_org : '';
-        const test = await fleetTestProduct();
+        const found = await fleetTestProduct();
+        const test = found && await onPage(withFreshFlowRun(found, signedIn), found);
+        const setup = test && onboardingOf(test);
         const [agents, apps, approval, environment, toApprove] = await Promise.all([
           factoryReadiness ? factoryReadiness.fleetAgents(signedIn) : null,
           factoryReadiness && org ? factoryReadiness.fleetAppRows(signedIn, org) : null,
@@ -2198,7 +2221,8 @@ export function createPortal(deps: PortalDeps) {
           agents: agents && 'problem' in agents ? agents : 'there', toApprove, apps, canCreateApps: Boolean(githubAppSetup),
           missing: [...missingFleetSettings(settings), ...draft],
           ...(noModels ? { noModels } : {}),
-          testProduct: test ? { environment: environment!.environment ?? null, ...(environment!.needs ? { needs: { text: environment!.needs, fields: environment!.missing! } } : {}), ...(off ? { off } : {}) } : null,
+          ...(agents && 'agents' in agents ? { thanosChat: `${new URL(factoryUrl).origin}/?view=workbench&agent=${encodeURIComponent(agents.agents.find((a) => a.role === 'thanos')!.id)}` } : {}),
+          testProduct: test ? { environment: environment!.environment ?? null, ...(environment!.needs ? { needs: { text: environment!.needs, fields: environment!.missing! } } : {}), ...(off ? { off } : {}), ...(setup ? { setup } : {}), ...(setup && repoQuestion(test!) ? { question: repoQuestion(test!)! } : {}) } : null,
         });
       };
       /** What is left before a product's work goes on by itself. */
@@ -2210,10 +2234,14 @@ export function createPortal(deps: PortalDeps) {
           const lock = locks.get(saved.productId, mapId);
           return { mapId, title: map.title, revision: lock?.revision ?? revisions.current(saved.productId, mapId, data).revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)) };
         }));
+        const setup = onboardingOf(saved);
+        // Under the name it has now: after a rename the repo of before is not this one.
+        const made = 'create' in step && step.create && saved.repoSetups?.some((x) => x.createdNow && sameRepo(x.repo, step.plan.repos[0]!));
+        const mayNotStart = setup?.state === 'failed' ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
         return productSteps({
-          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps,
+          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
-          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || run.state === 'unknown' ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
+          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
         });
       };
 
@@ -2369,6 +2397,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (url.pathname === FLEET_APPROVALS_PAGE && session) {
         const page = { company: settings.company_name, principal: session.principal };
+        if (!admin && adminNotKnown()) return;
         if (!admin) return html(res, 403, fleetApprovalsPage({ ...page, view: { problem: 'Only a fleet admin can see this.' } }));
         if (!fleetApprovals) return html(res, 409, fleetApprovalsPage({ ...page, view: { problem: 'This portal is not pointed at a factory, so there is nothing to approve.' } }));
         if (req.method === 'GET') return html(res, 200, fleetApprovalsPage({ ...page, view: await fleetApprovals.view(session, true) }));
@@ -2492,6 +2521,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const isStart = url.pathname === GITHUB_APP_START_PATH;
         if (isStart ? req.method !== 'POST' : req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
         if (!session) return html(res, 401, signInPage(GITHUB_APPS_PAGE), noStore);
+        if (!admin && adminNotKnown()) return;
         if (!admin) return sendHtml(res, 403, setupProblemPage('Only a fleet admin can create the fleet agents\' GitHub Apps.'), noStore);
         if (!githubAppSetup) {
           return sendHtml(res, 409, setupProblemPage(factoryUrl
@@ -2641,7 +2671,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!fleetApprovals) return send(res, 409, { message: 'This portal is not pointed at a factory, so there is nothing to approve.' });
           if (req.method === 'GET') {
             const view = await fleetApprovals.view(session, true);
-            return 'problem' in view ? send(res, 502, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
+            return 'problem' in view ? send(res, 503, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
           }
           if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
           if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
@@ -2667,7 +2697,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!appSetupFactory) return send(res, 200, { message: 'This portal is not pointed at a factory, so there is nothing to allow.' });
           setupReads.forget(session.id + ' ');
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
-          return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
+          // One of the two may do it now and the other not: done in part.
+          const part = problems.length === 1 && /^(Tessa|Thanos): /.test(problems[0]!);
+          return problems.length ? send(res, part ? 207 : whyStatus(problems.join(' ')), { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
         }
         // A fleet admin approves once that each product gets its own team on the factory (docs/factory-teams.md).
@@ -2688,7 +2720,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!setup) return send(res, 200, { message: 'This portal is not an add-on of a factory with the fleet on it, so there is nothing to allow.' });
           const problem = await allowSignIn((method, path, body) => appSetupFactory!.request(session, method, path, body), setup);
           setupReads.forget(session.id + ' ');
-          return problem ? send(res, 502, { message: `The GitHub sign-in is not allowed yet: ${problem}.` }) : send(res, 200, { message: 'The factory now allows the GitHub sign-in.' });
+          return problem ? send(res, whyStatus(problem), { message: `The GitHub sign-in is not allowed yet: ${problem}.` }) : send(res, 200, { message: 'The factory now allows the GitHub sign-in.' });
         }
         // Lets the portal wake Flo when work stands still (docs/flow-handoff.md, "Lost wakes"). The secret is made here and shown nowhere.
         if (url.pathname === '/portal-api/flow-hook' && req.method === 'POST') {
@@ -2697,7 +2729,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           setupReads.forget(session.id + ' ');
           const problem = await setUpFlowHook(session, true);
           setupReads.forget(session.id + ' ');
-          return problem ? send(res, 502, { message: `Lost work is not picked up by itself yet: ${problem}.` })
+          return problem ? send(res, whyStatus(problem), { message: `Lost work is not picked up by itself yet: ${problem}.` })
             : send(res, 200, { message: 'Done. When work stands still, the portal now wakes Flo again by itself.' });
         }
         // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
@@ -2868,7 +2900,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           const shown = await onPage(withFreshFlowRun(saved, session), saved);
           const connect = await onPage(connectUrl(session, shown), '');
-          return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null, repoQuestion: repoQuestion(shown), ...(connect ? { connectUrl: connect } : {}) });
+          return send(res, 200, { product: shown, flowRun: shown.flowRun ?? null, repoQuestion: questionOf(shown, connect), ...(connect ? { connectUrl: connect } : {}) });
         }
         // What the product team says about the product's repo when Flo cannot go on by herself (docs/guided-setup.md,
         // "When a new product's repo already exists"). Every answer that starts Flo is under the company's rule.
@@ -2878,8 +2910,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const input = (await jsonBody(req)) as { action?: unknown; repoName?: unknown; protectBranch?: unknown; repo?: unknown };
           const no = (status: number, error: string, message: string) => send(res, status, { error, errors: [message] });
           if (!REPO_ACTIONS.includes(String(input.action))) return no(400, 'validation_failed', `action must be one of ${REPO_ACTIONS.join(', ')}`);
-          const answer = (product: Product, more: Record<string, unknown> = {}) =>
-            send(res, 200, { product, flowRun: product.flowRun ?? null, repoQuestion: repoQuestion(product), ...more });
+          const answer = async (product: Product, more: Record<string, unknown> = {}) =>
+            send(res, 200, { product, flowRun: product.flowRun ?? null, repoQuestion: questionOf(product, await onPage(connectUrl(session, product), '')), ...more });
           const refusal = repoCreationRefusal(settings, await isAdmin(req));
           const mayAlways = ['leave', 'other-repo', 'drop-repo'].includes(String(input.action));
           if (refusal && !mayAlways && !found.reposToProve?.length) return no(403, 'repo_creation_not_allowed', refusal);
@@ -2973,7 +3005,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               return answer((await deps.registry.get(saved.productId))!);
             }
             // What is left is `retry`.
-            if (question?.kind === 'prove' && mainRepoWaited(saved)) return no(409, 'code_needed', 'First show that the repo is your team\'s. Get a code for it.');
+            if (question?.kind === 'prove' && mainRepoWaited(saved)) {
+              const connect = await onPage(connectUrl(session, saved), '');
+              return no(409, 'code_needed', `First show that the repo is your team's. ${connect ? `An admin of the repo signs in with GitHub once: ${portalAddress(req)}${connect}` : 'Get a code for it.'}`);
+            }
             const unprotected = saved.kind === 'existing' && saved.branchProtectionYes && !saved.branchProtected && provenCheck(saved, saved.branchProtectionYes.repo);
             if (!unprotected && !['failed', 'unknown', 'lost'].includes(saved.flowRun?.state ?? '')) return no(409, 'nothing_to_decide', 'Flo has nothing to start again for this product.');
             return start(saved, false);
@@ -2989,7 +3024,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
                 actor: session.principal, sessionId: session.id, prd: await readPrd(req),
               });
-              return send(res, submitted.run.state === 'failed' ? 502 : 202, {
+              return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
                 session: submitted.session,
                 archieRun: publicArchieRun(submitted.run),
                 runner: 'factory',
@@ -3346,6 +3381,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const form = given ? new URLSearchParams(Object.entries(given).filter((e): e is [string, string] => typeof e[1] === 'string')) : isForm(req) ? new URLSearchParams(await rawBody(req)) : null;
           const action = form?.get('action');
           const no = (status: number, text: string) => page(status, { product: saved, problem: text });
+          const noSignIn = (repo: string) => `The one GitHub sign-in cannot be used for ${repo.split('/')[0]} now, and this step needs it. A fleet admin sees what is missing in fleet setup.`;
           if (asJson && action === 'github') return send(res, 403, { error: 'person_only', errors: ['Only the person can sign in to GitHub, in their own browser. Give them the link.'], url: portalAddress(req) + repoSetupPath(productId) }, noStore);
           if (asJson && !['flo', 'add-repo', 'leave-out'].includes(action ?? '')) return no(400, 'action must be flo, add-repo or leave-out.');
           if (going || githubRepoSetup?.busy(productId)) return no(409, 'Flo is still working on this product, or its repo is being created now. Try again when that is done.');
@@ -3356,6 +3392,17 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const after = await repoStep(session, now);
             return 'problem' in after ? page(200, { product: now }) : page(200, { product: now, ...await after.view() });
           };
+          // Why Flo is not started now, and what can be done instead.
+          const notNow = (): string => {
+            const sign = `${portalAddress(req)}${repoSetupPath(productId)}`;
+            const setup = onboardingOf(saved);
+            if (setup?.state === 'failed') return `The product has its repo already, but Flo did not finish setting it up: ${setup.why} Start her again${asJson ? `: POST /portal-api/products/${productId}/repo with {"action":"retry"}.` : ' from the product\'s page.'}`;
+            const waits = mainRepoWaited(saved) ? saved.reposToProve ?? [] : [];
+            if (waits.length) return `${listOf(waits)} ${waits.length > 1 ? 'are' : 'is'} not connected to this product yet, and Flo starts after that. An admin of the repo connects it: ${sign}`;
+            if (floIsDue(saved)) return `Some repos still have to be connected, and Flo starts after the last one. Go on at ${sign}`;
+            return `Flo was told about every repo of this product already, so there is nothing to start.${asJson ? ` What is left: GET /api/products/${productId}/enablement.` : ''}`;
+          };
+          if (action === 'flo' && !create && !floCanStart) return no(409, `${notNow()} Nothing was changed.`);
           if (action === 'flo' && (create || floCanStart)) {
             githubRepoSetup?.clear(session, productId);
             await startFlo(create ? stillCreates(plan.repos[0]!) : floIsDue);
@@ -3365,7 +3412,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             const repo = (form!.get('repo') ?? '').trim();
             if (action === 'add-repo') {
               if (!isRepoName(repo)) return no(400, 'Write the repo as owner/name, like acme/widget-shop.');
-              if (!await offeredFor(repo)) return no(409, 'This step is not possible now. Nothing was changed.');
+              if (!await offeredFor(repo)) return no(409, `${noSignIn(repo)} Nothing was changed.`);
               const holder = await deps.registry.productForRepo(repo);
               if (holder && holder.productId !== productId) return no(409, repoClaimedText(repo));
             }
@@ -3391,7 +3438,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const can = action === 'github' && !create ? connectable(await readRepos(), true) : null;
           if (can?.addFlo && !can.signIn && await offeredFor(can.addFlo[0]!.repos[0]!)) return no(409, `Flo is not on ${listOf(can.addFlo.flatMap((x) => x.repos))} yet. Add her first, then sign in.`);
           const repos = action !== 'github' ? [] : create ? plan.repos : can?.signIn?.repos ?? [];
-          if (!repos.length || !await offeredFor(repos[0]!)) return no(409, 'This step is not possible now. Nothing was changed.');
+          if (action !== 'github') return no(409, 'This product\'s repo is not created yet, so no other repo can be added or left out. Nothing was changed.');
+          if (!repos.length) return no(409, 'There is no repo of this product to connect, and no agent to add. Nothing was changed.');
+          if (!await offeredFor(repos[0]!)) return no(409, `${noSignIn(repos[0]!)} Nothing was changed.`);
           const started = await githubRepoSetup!.start(session, { productId, repos, ...(create ? { create: { ...create, topics: ['fleet-created', `fleet-made-${repoOwnership.mark(productId)}`] } } : {}) });
           if (started.kind !== 'go') return no(started.status, started.message);
           githubRepoSetup!.clear(session, productId);
@@ -3575,7 +3624,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (teamErrors.length) return send(res, 400, { error: 'registration_invalid', errors: teamErrors });
         const newTeam = team as TeamMember[];
         const unknown = unknownTeamIds({ team: newTeam }, known, false);
-        if (unknown.length) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknownTeamIdsMessage(unknown)] });
+        if (unknown.length) return send(res, 400, { error: 'team_not_factory_identity', errors: [unknownTeamIdsMessage(unknown, session.principal)] });
         if (!newTeam.some((m) => m.role === 'product_owner')) {
           return send(res, 400, { error: 'repair_no_product_owner', errors: ['the repaired team must include a product owner, so someone can change the team afterwards'] });
         }
@@ -4061,7 +4110,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
           if (await isStarting(id, mapId)) return starting();
           if (wantsPage) return redirect(res, back);
-          return send(res, lock.flow.state === 'failed' ? 502 : 200, {
+          return send(res, lock.flow.state === 'failed' ? whyStatus(lock.flow.failure) : 200, {
             productId: id,
             mapId,
             revision: lock.revision,
@@ -4126,7 +4175,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           locks.setFlow(id, mapId, flow);
         }
         if (wantsPage) return redirect(res, back);
-        return send(res, flow.state === 'failed' ? 502 : 200, {
+        return send(res, flow.state === 'failed' ? whyStatus(flow.failure) : 200, {
           productId: id,
           mapId,
           revision: lock.revision,
@@ -4184,7 +4233,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const started = await archieRunner.startTalk({
             product, id: asked.id, mapId, revision: current.revision, map: current.data, summary: confirmedFor(id, mapId), chat: talkFor(archieRevisions.talk(id, mapId)), authorization: { principal: actor, sessionId: session.id },
           });
-          if (held && started.state === 'failed' && !started.runId) return no(502, 'archie_not_started', started.failure ?? started.progress);
+          if (held && started.state === 'failed' && !started.runId) return no(whyStatus(started.failure), 'archie_not_started', started.failure ?? started.progress);
           const { agentId, ...run } = started;
           const teamId = (await deps.registry.get(id))?.factoryTeam?.id;
           archieRevisions.put({ ...asked, ...run, archieAgentId: agentId ?? asked.archieAgentId, ...(teamId ? { teamId } : {}) });
@@ -4251,7 +4300,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             });
             const now = new Date().toISOString();
             if (held && started.state === 'failed' && !started.runId)
-              return send(res, 502, { error: 'archie_not_started', errors: [started.failure ?? started.progress], archieRevision: publicArchieRevision(held), href });
+              return send(res, whyStatus(started.failure), { error: 'archie_not_started', errors: [started.failure ?? started.progress], archieRevision: publicArchieRevision(held), href });
             const record = archieRevisions.put({
               id: held?.id ?? archieRevisions.newId(),
               productId: id,
@@ -4270,7 +4319,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               sentAt: held?.sentAt ?? now,
               updatedAt: now,
             });
-            return send(res, record.state === 'failed' ? 502 : 202, {
+            return send(res, record.state === 'failed' ? whyStatus(record.failure) : 202, {
               productId: id,
               mapId,
               revision: current.revision,
@@ -4557,7 +4606,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (req.method === 'GET' && parts[3] === 'install-links')
         return send(res, 200, installLinks(deps.apps, identitiesFor(config.agents.optional, uxDesignerEnabled(config)), () => randomUUID()));
       if (req.method === 'GET' && parts[3] === 'checks')
-        return send(res, 200, await validateRepos(inspectorFor(req, setupDeadline), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos));
+        return send(res, 200, (await validateRepos(inspectorFor(req, setupDeadline), identitiesFor(config.agents.optional, uxDesignerEnabled(config)), product.repos)).map((c) => {
+          const last = product.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, c.repo))?.apps;
+          return forTeam(c, (who) => ['added', 'already'].includes(last?.find((x) => x.name === appName(who))?.result ?? ''));
+        }));
       if (req.method === 'POST' && parts[3] === 'ready' && parts.length === 4) {
         const input = (await body(req)) as { stories?: unknown };
         if (agent) await heard(id, storiesIn(input));

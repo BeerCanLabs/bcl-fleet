@@ -196,7 +196,8 @@ withWorld('a new product: the person creates the repo with one authorization, th
 
 withWorld('an existing repo: Flo by hand, then one sign-in adds the others, registers the repo without a code and starts Flo', { offers: true }, async (w) => {
   const saved = await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.equal(saved.json.repoQuestion.kind, 'prove');
+  assert.deepEqual(saved.json.repoQuestion, { kind: 'prove', repo: 'acme/old-shop', signIn: 'https://portal.test/ui/products/widget-shop/github' }, 'the sign-in is enough, so no code is suggested');
+  assert.match((await w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'retry' }))).json.errors[0], /An admin of the repo signs in with GitHub once: https:/);
   assert.equal(saved.json.connectUrl, '/ui/products/widget-shop/github');
   const first = (await w.page()).text;
   assert.match(first, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Open Flo's page on GitHub<\/a>\. Choose &quot;Only select repositories&quot;, pick acme\/old-shop, and press Save\./);
@@ -698,7 +699,7 @@ for (const [name, change] of [
   withWorld(`the person is not sent to GitHub with ${name}`, { offers: true, authorize: change }, async (w) => {
     await w.save();
     const r = await w.press('github');
-    assert.deepEqual([r.status, r.to], [502, '']);
+    assert.deepEqual([r.status, r.to], [409, '']);
   });
 }
 
@@ -1211,7 +1212,7 @@ withWorld('without kept names the usual ones are tried, and the factory says whe
 withWorld('someone who may not see the apps connects an existing repo: Flo\'s link first, then the sign-in', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
   const { text } = await w.page();
-  assert.match(text, /Add Flo to your repo\..*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new".*You can skip this if she is on it already\..*Sign in with GitHub once\./s);
+  assert.match(text, /Add Flo to your repo\..*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new".*You can skip this if Flo is on it already\..*Sign in with GitHub once\./s);
   const done = await w.back(await w.go());
   assert.match(done.text, /All six agents were added\. This is from the last sign-in; it could not be checked/);
   assert.deepEqual((await w.registry.get('widget-shop'))!.repos, ['acme/old-shop']);
@@ -1275,7 +1276,7 @@ withWorld('a repo that could not be marked: doing it again finishes it', { offer
 withWorld('the factory is not ready when the step starts: it is said, and nobody is sent to GitHub', { offers: true, noStartFor: 'acme/widget-shop' }, async (w) => {
   await w.save();
   const r = await w.press('github');
-  assert.equal(r.status, 502);
+  assert.equal(r.status, 503);
   assert.match(r.text, /not ready for this step, so nothing was done/);
 });
 
@@ -1344,7 +1345,7 @@ withWorld('what is left when an app is not installed, or was taken off a repo ag
 
 withWorld('what is left when the person may not see the apps: it says so, and does not hold up the PRD', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if she is on it already\.$/);
+  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if Flo is on it already\.$/);
   await w.registry.claimAdminRepo('widget-shop', 'acme/old-shop');
   const s = await stepsOf(w);
   assert.deepEqual([s['connect-github'].state, s['add-agents'].state], ['done', 'blocked']);
@@ -1377,4 +1378,58 @@ withWorld('what a person presses on the GitHub page is a call too, except the si
   assert.deepEqual([late.status, late.json.error], [409, 'github_step_refused']);
   const strange = await post({ action: 'dance' });
   assert.deepEqual([strange.status, /action must be/.test(strange.text)], [400, true], 'an action that does not exist is that, whatever Flo is doing');
+});
+
+withWorld('Flo cannot be started on the GitHub page: the answer says why and what is possible', { offers: true }, async (w) => {
+  const flo = async () => (await w.send('pat', 'POST', '/portal-api/products/widget-shop/github', JSON.stringify({ action: 'flo' }))).json.errors?.[0] ?? '';
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  assert.match(await flo(), /^acme\/old-shop is not connected to this product yet, and Flo starts after that\. An admin of the repo connects it: https:\/\/portal\.test\/ui\/products\/widget-shop\/github Nothing was changed\.$/);
+});
+
+withWorld('a new product that Flo did not finish: the list and the GitHub page name the call that starts her again', { offers: true }, async (w) => {
+  await w.save();
+  await w.through(await w.go());
+  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat' });
+  // The repo is there, but Flo never reported it: it is not to be created once more.
+  let s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].title, s['connect-github'].call.body], ['next', 'Start Flo again on acme/widget-shop', { action: 'retry' }]);
+  await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
+  s = await stepsOf(w);
+  assert.deepEqual([s['connect-github'].state, s['add-agents'].state, s['add-agents'].call], ['done', 'next', { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } }]);
+  const no = await w.send('pat', 'POST', '/portal-api/products/widget-shop/github', JSON.stringify({ action: 'flo' }));
+  assert.equal(no.status, 409);
+  assert.match(no.text, /No board was created\. Start her again: POST \/portal-api\/products\/widget-shop\/repo with/);
+  const { call } = s['add-agents'];
+  // A start that was never confirmed is the same, once the wait for it is over.
+  const unsure = (since: string) => w.registry.recordFlowRun('widget-shop', { runId: '', state: 'unknown', progress: 'Not confirmed.', startedBy: 'user:pat', watch: { since } });
+  await unsure(new Date().toISOString());
+  assert.equal((await stepsOf(w))['add-agents'].state, 'working');
+  await unsure('2026-01-01T00:00:00Z');
+  assert.deepEqual((await stepsOf(w))['add-agents'].call, call);
+  const again = await w.send('pat', call.method, call.path, JSON.stringify(call.body));
+  assert.equal(again.status, 200, again.text);
+  assert.equal((await stepsOf(w))['add-agents'].state, 'working');
+});
+
+withWorld('the check of the repos for someone the factory does not show the apps: what the sign-in did, or that only an admin sees it', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  await w.registry.claimAdminRepo('widget-shop', 'acme/old-shop');
+  const look = async () => (await w.send('pat', 'GET', '/api/products/widget-shop/checks')).json[0];
+  const before = await look();
+  assert.deepEqual([...new Set(before.identities.map((i: any) => i.state))], ['not-visible']);
+  assert.equal(before.allGreen, false);
+  assert.doesNotMatch(JSON.stringify(before), /refused|lookup_error|403/);
+  await w.registry.recordRepo('widget-shop', { repoSetup: { repo: 'acme/old-shop', createdNow: false, by: 'user:pat', at: '2027-01-01T00:00:00Z', apps: ['Flo', 'Archie', 'Cody', 'Rev', 'Tessa', 'Thanos'].map((name) => ({ name, result: name === 'Flo' ? 'already' : 'added' })) } } as never);
+  const after = await look();
+  assert.deepEqual([...new Set(after.identities.map((i: any) => i.state))], ['added']);
+  assert.equal(after.allGreen, true);
+});
+
+withWorld('a repo that was created under the old name does not count for the new one', { offers: true }, async (w) => {
+  await w.save();
+  await w.through(await w.go());
+  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat' });
+  await w.registry.recordRepo('widget-shop', { repoName: 'widget-two' });
+  const s = (await stepsOf(w))['connect-github'];
+  assert.equal(s.title, 'Connect GitHub: create the repo acme/widget-two');
 });

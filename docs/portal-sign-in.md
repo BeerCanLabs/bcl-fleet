@@ -240,7 +240,7 @@ decides there who may use it.
 | A member of the product, or a fleet admin | The product's record, team list, config, checks, install links, review rounds, activation, estimates, costs and Ready checks, its start state, and its repos and small work. The person who owns the cost center may also see and approve its billing. |
 | The product's current team only | Its maps, comments, approvals, grooming and drafts. A fleet admin who is not on the team may not decide for it. |
 | The product owner | Changing the team or the config ([process/approval.md](../process/approval.md)). |
-| A fleet admin | The fleet configuration, budget, GitHub Apps, environments, the fleet's test product and team repairs. |
+| A fleet admin | The fleet configuration, budget, GitHub Apps, environments, the fleet's test product, also its repo when the admin is not on its team, and team repairs. |
 
 Someone not signed in gets 401, or the sign-in page for a page. A signed-in person outside a product gets the same 404 as
 for a product that does not exist. Lists hold only what the person may see. A small-work request for a repo no product

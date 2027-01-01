@@ -43,23 +43,15 @@ that a signer accepted:
 The Design / UX lens on a front-end story names the accessibility bar (default: WCAG 2.2 AA) and any
 exception.
 
-### Preview deploys
+### Who checks the page in a browser
 <!-- rule-for: cody, rev, tessa -->
 
-A front-end story is reviewed against a **preview** of that PR head, not only against the diff.
+- **The product deploys** (`deploy.enabled`): Tessa opens the page in a real browser where the story is deployed, after the
+  merge ([qa-browser.md](qa-browser.md)). A failed check goes back to Cody.
+- **The product does not deploy:** the team sees the page in the demo ([phases.md](phases.md#when-a-demo-is-green)).
 
-- The product (or its adopter) declares how previews are built: the host, the URL shape, and who can open
-  it. This repo does not name a vendor. Examples an adopter might use: a pull-request preview on the
-  product's static host, a preview environment, or a local browser run when the product has no preview
-  host yet.
-- Cody puts the preview link in the pull request body, on its own line: `Preview: https://…`.
-- The preview is for review. It is not the Definition of Done deploy. If the product deploys
-  (`deploy.enabled`), Done still requires the configured environment and the smoke check
-  ([definition-of-done.md](definition-of-done.md)).
-- If the product has no preview host, the pull request still carries a link a reviewer can open: a
-  recorded browser run, a hosted screenshot set, or a documented local URL the harness can serve. The
-  link is required either way.
-- Secrets never go in the preview URL, the PR body, or screenshots ([secrets-rule.md](secrets-rule.md)).
+Either way the pull request needs the test of "Ready and Done" below, and nobody asks for a browser run, a screenshot or a
+preview link on it. Cody may add one; a preview link never holds a secret ([secrets-rule.md](secrets-rule.md)).
 
 ## Layer tags and dependency order
 <!-- rule-for: flow, archie, cody -->
@@ -89,26 +81,29 @@ Archie (or whoever breaks work down) splits a mixed feature into at least two st
 contract and the UI can be accepted on their own: first the contract, then the UI that consumes it.
 
 ## Front-end stories: Ready and Done
-<!-- rule-for: flow, archie, cody, rev -->
+<!-- rule-for: flow, archie, cody, rev, tessa -->
 
 On top of the usual Definition of Ready, a `frontend` story:
 
 - has at least one acceptance criterion whose `verify` is `visual`, `e2e`, or `manual` (a visual or
   browser check);
 - names accessibility in the Design / UX lens;
-- names the preview and the visual or browser check in the Testability lens.
+- names the visual or browser check in the Testability lens, and where it runs: where the product is deployed, or in the demo.
+- has one such criterion for what the page shows right after it is opened, without a click, a sign-in or special data: `verify`
+  is `e2e` or `visual`, `when` has the page's path, and `then` has in double quotes the words a person then sees. Tessa opens
+  that path and looks for exactly those words. What appears after an action, or needs data, is `integration`: the page's test proves it.
 
 On top of the usual Definition of Done, a `frontend` story is Done only when:
 
-1. A visual or browser check ran against the PR head (screenshot review, Playwright or another browser
-   test, or a recorded manual browser pass). The PR links that evidence.
-2. The PR body contains the preview link (`Preview: https://…`).
+1. **A test in the pull request proves what the page does, with the product's usual test command.** It loads the page, runs the
+   page's own script with data, and looks at what a person would see, for example with `jsdom`. A test that only reads the
+   page's source text proves nothing about it. Cody installs no browser for this.
+2. **Tessa's browser check passed** where the story is deployed, when the product deploys.
 
-Rev does not approve a front-end PR that lacks either item. Flo does not treat the story as Done
-without them. The reference checker is `portal/src/dor/frontend.ts`.
+A review finding that asks for a browser run, a screenshot or a preview link on the pull request does not count.
 
 ## Helpers, still one coder
 
-Cody may start helpers inside one story for separable work (for example browser tests alongside the UI).
+Cody may start helpers inside one story for separable work (for example the page's tests alongside the page).
 Helpers do not open their own pull requests, do not become a second coder, and do not change the rule
 that one story is one PR by Cody.

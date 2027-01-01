@@ -176,7 +176,7 @@ cases('an admin whose factory sign-in may not set policy is told so', async (w) 
   w.maySet.clear();
   await w.registry.register({ name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:lee', pm: 'user:lee' });
   const r = await w.call('boss', 'POST', '/portal-api/agent-jobs', {});
-  assert.equal(r.status, 502);
+  assert.equal(r.status, 409);
   assert.match(r.body.message, /^Not everything was allowed\. Tessa: you may not set the policy of acme-tessa \(HTTP 403\)\. Thanos: /);
 });
 

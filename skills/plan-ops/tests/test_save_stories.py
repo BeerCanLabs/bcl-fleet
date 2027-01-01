@@ -87,7 +87,7 @@ class ContentTest(Case):
         no_lens = {**a_story("d2"), "layer": "frontend", "api_contract": {"role": "defines"}, "lenses": {**BACK["lenses"], "security": ""}}
         got = self.stories([vague, no_lens, a_story("tax"), a_story("d3", ["d9"]), a_story("d4", replaces_sha256="0" * 64), a_story("d5", goal="As a <user>, I pay so that I am done"), a_story("d6", ["d6"]), a_story("d7", size_hours="4"), a_story("d8"), a_story("d8")])
         self.assertEqual((got["error"], len(self.hub.writes)), ("input_invalid", before))
-        for part in ("story d1.acceptance_criteria[1].then: is vague", "story d2.api_contract.name", "is backend", "verify visual, e2e or manual", "accessibility", "preview", "story d2.lenses.security", "story tax: the key names no demo",
+        for part in ("story d1.acceptance_criteria[1].then: is vague", "story d2.api_contract.name", "is backend", "verify visual, e2e or manual", "accessibility", "where it runs", "story d2.lenses.security", "story tax: the key names no demo",
                      "story d3: needs d9", "story d4.replaces_sha256", "story d5.goal", "story d6: needs itself", "story d7.size_hours", "story d8: key is"):
             self.assertIn(part, got["reason"])
         self.assertIn("in a circle: d1, d2", self.stories([a_story("d1", ["d2"]), a_story("d2", ["d1"])])["reason"])

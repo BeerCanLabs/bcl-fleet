@@ -74,11 +74,11 @@ export class GitHubAppSetup {
     // field builds the manifest with exactly these (metadata:read added), an older one ignores it.
     const permissions = (REQUIRED_IDENTITIES as readonly string[]).includes(role) ? requiredPermissions(role as never) : undefined;
     const res = await this.readiness.post(session, `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/start`, { org, ...(permissions ? { permissions } : {}) });
-    if (!res) return { kind: 'problem', status: 502, message: `The factory did not answer, so ${name}'s GitHub App was not started. Try again in a moment.` };
+    if (!res) return { kind: 'problem', status: 503, message: `The factory did not answer, so ${name}'s GitHub App was not started. Try again in a moment.` };
     const b = rec(res.body);
     if (res.status === 409 && b.error === 'github_app_exists') {
       const installUrl = githubInstallUrl(b.installUrl, this.github);
-      if (!installUrl) return { kind: 'problem', status: 502, message: `${name} already has a GitHub App, but the factory did not give its install page.` };
+      if (!installUrl) return { kind: 'problem', status: 409, message: `${name} already has a GitHub App, but the factory did not give its install page.` };
       await this.chooseOrg(session, id, org);
       return { kind: 'install', installUrl, name };
     }
@@ -87,7 +87,7 @@ export class GitHubAppSetup {
       const manifest = rec(b.manifest);
       const state = typeof b.state === 'string' ? b.state : '';
       if (!isGitHubManifestAction(action, this.github, state) || !Object.keys(manifest).length) {
-        return { kind: 'problem', status: 502, message: `The factory's answer for ${name}'s GitHub App was not understood, so nothing was sent to GitHub.` };
+        return { kind: 'problem', status: 409, message: `The factory's answer for ${name}'s GitHub App was not understood, so nothing was sent to GitHub.` };
       }
       this.remember(state, { sessionId: session.id, agentId: id, name, org, at: this.now() });
       // The factory's manifest, unchanged, except for the addresses GitHub returns people to: the fleet admin to the portal,
@@ -98,9 +98,10 @@ export class GitHubAppSetup {
       401: 'Your factory sign-in has expired. Sign in again, then try again.',
       403: `The factory did not let you set up ${name}'s GitHub App. A factory admin can.`,
       404: `${name} (${id}) is not installed on the factory.`,
-      503: 'The factory is not set up to create GitHub Apps yet. A factory admin sets its public address and signing key.',
     };
-    return { kind: 'problem', status: res.status >= 400 && res.status < 600 ? res.status : 502, message: reasons[res.status] ?? `The factory could not start ${name}'s GitHub App. Try again in a moment.` };
+    // A person has to set that up first. Any other 503 passes by itself.
+    if (b.error === 'github_app_setup_unconfigured') return { kind: 'problem', status: 409, message: 'The factory is not set up to create GitHub Apps yet. A factory admin sets its public address and signing key.' };
+    return { kind: 'problem', status: res.status >= 400 && res.status < 500 ? res.status : 503, message: reasons[res.status] ?? `The factory could not start ${name}'s GitHub App. Try again in a moment.` };
   }
 
   /** Hand GitHub's one-time code to the factory, which stores the app's key in the Keymaster. */
@@ -118,11 +119,11 @@ export class GitHubAppSetup {
     // The code is single use: forget the setup before handing it over, so a reload cannot send it twice.
     this.pending.delete(key);
     const res = await this.readiness.post(session, '/api/v1/keymaster/github-app/conversions', { code, state });
-    if (!res) return { kind: 'problem', status: 502, message: `The factory did not answer, so ${p.name}'s GitHub App may not be stored. Check again from fleet setup.` };
+    if (!res) return { kind: 'problem', status: 503, message: `The factory did not answer, so ${p.name}'s GitHub App may not be stored. Check again from fleet setup.` };
     const b = rec(res.body);
     if (res.status === 200) {
       const installUrl = githubInstallUrl(b.installUrl, this.github);
-      if (!installUrl) return { kind: 'problem', status: 502, message: `${p.name}'s GitHub App was stored, but the factory did not give its install page. Install it from fleet setup.` };
+      if (!installUrl) return { kind: 'problem', status: 409, message: `${p.name}'s GitHub App was stored, but the factory did not give its install page. Install it from fleet setup.` };
       await this.chooseOrg(session, p.agentId, p.org);
       return { kind: 'install', installUrl, name: p.name };
     }
@@ -131,7 +132,7 @@ export class GitHubAppSetup {
       403: `The factory did not let you finish ${p.name}'s GitHub App. The person who started it finishes it.`,
       409: `GitHub created ${p.name}'s app somewhere the factory did not expect, so nothing was stored. Delete that app on GitHub and start again from fleet setup.`,
     };
-    return { kind: 'problem', status: res.status >= 400 && res.status < 600 ? res.status : 502, message: reasons[res.status] ?? `The factory could not store ${p.name}'s GitHub App. Start it again from fleet setup.` };
+    return { kind: 'problem', status: res.status >= 400 && res.status < 500 ? res.status : 503, message: reasons[res.status] ?? `The factory could not store ${p.name}'s GitHub App. Start it again from fleet setup.` };
   }
 
   /**

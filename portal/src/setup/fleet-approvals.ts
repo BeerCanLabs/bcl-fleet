@@ -4,6 +4,7 @@
 // the very package this portal's fleet version ships, which installer/artifacts/content-lock.json names.
 
 import { join } from 'node:path';
+import { whyStatus } from '../answer-status.ts';
 import { agentLine, approveList, nothingToApprove, outcomeHeadline, readApprovals, type ApprovalList, type ApprovalOpts, type ApprovalResult, type Said } from '../../../installer/src/approvals.ts';
 import { AWS_THANOS_SKILL, cloudFromFactory, definitionForCloud, GCP_THANOS_SKILL } from '../../../installer/src/cloud.ts';
 import { buildDefinition } from '../../../installer/src/definition.ts';
@@ -104,10 +105,10 @@ export class FleetApprovals {
       const refused = done.results.filter((x) => x.status !== 'approved');
       const why = refused.filter((x) => x.detail).slice(0, 3).map((x) => `${x.agent ? `${x.agent}: ` : ''}${x.what}: ${x.detail}`).join('. ');
       return done.status === 'done' ? { status: 200, body: { message: 'Approved.', results: done.results } }
-        : { status: done.status === 'partly' ? 207 : why.includes('(HTTP 403') ? 403 : 502, body: { message: `${outcomeHeadline(done)} ${why}`, results: done.results } };
+        : { status: done.status === 'partly' ? 207 : whyStatus(why), body: { message: `${outcomeHeadline(done)} ${why}`, results: done.results } };
     } catch (e) {
-      if (done) return { status: 502, body: { message: `${done.status === 'changed' ? 'Nothing was approved: the list has changed since it was read.' : outcomeHeadline(done)} The portal could not write that down: ${e instanceof Error ? e.message : String(e)}.`, results: done.results } };
-      return { status: 502, body: { message: `The portal could not read what is to approve, so nothing was approved: ${e instanceof Error ? e.message : String(e)}.` } };
+      if (done) return { status: 503, body: { message: `${done.status === 'changed' ? 'Nothing was approved: the list has changed since it was read.' : outcomeHeadline(done)} The portal could not write that down: ${e instanceof Error ? e.message : String(e)}.`, results: done.results } };
+      return { status: 503, body: { message: `The portal could not read what is to approve, so nothing was approved: ${e instanceof Error ? e.message : String(e)}.` } };
     } finally {
       this.busy = false;
       this.o.forget(session.id);

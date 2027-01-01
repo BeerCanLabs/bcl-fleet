@@ -267,7 +267,7 @@ for (const [status, pattern] of [
       const cookie = await factorySignIn(base);
       await registerAndApprove(base, cookie, registry);
       const res = await go(base, cookie);
-      assert.equal(res.status, 502);
+      assert.equal(res.status, status === 500 ? 503 : 409);
       const body = await res.json() as { flow: { state: string; failure: string } };
       assert.equal(body.flow.state, 'failed');
       assert.match(body.flow.failure, pattern);
@@ -298,7 +298,7 @@ test('factory unreachable: the go fails plainly and nothing falls back to the lo
     await registerAndApprove(base, cookie, registry);
     refused = true;
     const res = await go(base, cookie);
-    assert.equal(res.status, 502);
+    assert.equal(res.status, 503);
     const body = await res.json() as { runner: string; flow: { state: string; runId: string; failure: string } };
     assert.equal(body.runner, 'factory');
     assert.equal(body.flow.state, 'failed');

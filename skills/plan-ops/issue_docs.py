@@ -41,8 +41,8 @@ STORY_EXAMPLE = [
      "lenses": {"product": "The first demo needs it.", "design": "no user-facing change", "architecture": "New payments module and table; rolled back by a flag.", "security": "personal data: only the e-mail address is stored", "testability": "Integration test for each criterion."}},
     {"key": "pay-2", "title": "Pay form for guests", "goal": "As a guest, I can enter my payment so that I can finish my order.", "layer": "frontend",
      "api_contract": {"role": "consumes", "name": "POST /payments", "defined_by": "pay"}, "size_hours": 3, "scope": {"in": ["The pay form"], "out": []}, "after": ["pay"],
-     "acceptance_criteria": [{"given": "a cart with one item", "when": "a guest sends the form", "then": "the page shows \"Order paid\" and the order number", "verify": "e2e"}],
-     "lenses": {"product": "It makes the demo visible.", "design": "One form; accessibility: labels and keyboard use.", "architecture": "Uses POST /payments.", "security": "none", "testability": "Browser check with Playwright on the preview."}},
+     "acceptance_criteria": [{"given": "a guest without an account", "when": "they open /pay", "then": "the page shows \"Pay now\"", "verify": "e2e"}, {"given": "a cart with one item", "when": "a guest sends the form", "then": "the page shows \"Order paid\" and the order number", "verify": "integration"}],
+     "lenses": {"product": "It makes the demo visible.", "design": "One form; accessibility: labels and keyboard use.", "architecture": "Uses POST /payments.", "security": "none", "testability": "A test runs the page with data; Tessa does the browser check where it is deployed."}},
 ]
 
 
@@ -56,8 +56,8 @@ def guide() -> str:
         f"`content` of plan_ops_save_epic (title and outcome come from the map when you leave them out; give draft_architecture_check when the fleet uses DRAFT; details is free text for whatever else Rev or the team asks for):\n\n```json\n{say(EPIC_EXAMPLE)}\n```\n\n"
         "`stories` of plan_ops_save_stories. The key is the id of the demo the story is for; a further story of the same demo is that id with -2, -3 and so on. "
         "after names the stories it needs, by key, or #number for one of another epic; add \" (stubbed)\" when a stub is enough. "
-        "defined_by is the key of the story that defines the API. Every `then` names something a person or a test can see. A frontend story has a criterion with verify visual, e2e or manual, "
-        "says accessibility in its design lens, and says preview and browser check in its testability lens:\n\n"
+        "defined_by is the key of the story that defines the API. Every `then` names something a person or a test can see. A frontend story has one criterion with verify e2e or visual for what the page shows right after it is opened, without a click, a sign-in or special data: `when` has its path and `then` has in double quotes the words a person sees, because Tessa opens that path and looks for exactly those. What appears after an action or needs data has verify integration: the page's test proves it. The story also "
+        "says accessibility in its design lens, and says in its testability lens that Tessa checks the page in a browser where it is deployed:\n\n"
         f"```json\n{say(STORY_EXAMPLE)}\n```\n")
 
 
@@ -133,8 +133,8 @@ def _layer(h: dict, at: str) -> list[str]:
         out.append(f"{at}.acceptance_criteria: a frontend story needs one with verify visual, e2e or manual")
     if front and not says("design", r"\b(accessib\w*|a11y|wcag|keyboard|screen reader)\b"):
         out.append(f"{at}.lenses.design: a frontend story names accessibility here")
-    if front and not (says("testability", r"\bpreview\b") and says("testability", r"\b(visual|browser|playwright|e2e|screenshot)\b")):
-        out.append(f"{at}.lenses.testability: a frontend story names the preview and the visual or browser check here")
+    if front and not (says("testability", r"\b(preview|demo|deploy\w*)\b") and says("testability", r"\b(visual|browser|playwright|e2e|screenshot)\b")):
+        out.append(f"{at}.lenses.testability: a frontend story names the visual or browser check here, and where it runs: where the product is deployed, or in the demo")
     return out
 
 

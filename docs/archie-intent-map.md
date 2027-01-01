@@ -167,8 +167,8 @@ An unfinished run is also checked while nobody has a page open, and can become `
 ([flow-handoff.md](flow-handoff.md), section 7).
 
 A failed start still opens the session with Archie. The session does not say the PRD was handed to Archie; it shows the failure and a way back to the product
-page to submit the PRD again. The API answers `202` when Archie was started, and `502` when the start
-failed, with the session and the recorded run. A failed run never publishes a map, and never falls back to
+page to submit the PRD again. The API answers `202` when Archie was started, and `409` or `503` when the start
+failed ([calls.md](calls.md), "When a call did not work"), with the session and the recorded run. A failed run never publishes a map, and never falls back to
 the local stand-in.
 
 ### 5. Local stand-in
@@ -231,7 +231,7 @@ the factory is never asked.
    a record.
 4. Records the revision request (who sent it, the map, the revision the comments were on, the comment ids, the
    factory run id and state) on disk under the portal data folder, so a restart keeps it.
-5. Answers `202` when Archie was started, with the recorded request, and `502` when the start failed. The map
+5. Answers `202` when Archie was started, with the recorded request, and `409` or `503` when the start failed. The map
    page opens again and shows the state of the latest revision request for that map.
 
 The portal does not change the map on this path, and the comments are not marked sent until Archie has

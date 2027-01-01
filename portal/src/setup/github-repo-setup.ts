@@ -170,11 +170,11 @@ export class GitHubRepoSetup {
     });
     const b = rec(res?.body);
     if (res?.status !== 200) {
-      return { kind: 'problem', status: 502, message: problemText(String(b.error ?? ''), ask.repos[0]!) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
+      return { kind: 'problem', status: res && res.status < 500 ? 409 : 503, message: problemText(String(b.error ?? ''), ask.repos[0]!) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
     }
     const state = typeof b.state === 'string' ? b.state : '';
     const url = githubAuthorizeUrl(b.authorizeUrl, this.github, { state, redirectUri: this.redirectUri });
-    if (!url) return { kind: 'problem', status: 502, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
+    if (!url) return { kind: 'problem', status: 409, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
     this.sweep();
     while (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
     this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repos: ask.repos, before: ask.before ?? [], create: Boolean(ask.create), apps, at: this.now() });
@@ -365,6 +365,9 @@ export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSet
 
 export const listOf = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
+/** An agent's name, as the results of a sign-in have it. */
+export const appName = (role: string): string => (role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1));
+
 /** What is known of the apps where the factory does not show them to this person. */
 export interface KnownApps { links?: Record<string, string>; results?: ReadonlyArray<{ name: string; result: string }> }
 
@@ -374,7 +377,7 @@ export interface KnownApps { links?: Record<string, string>; results?: ReadonlyA
  */
 export async function appsOnRepo(inspector: InstallationInspector, repo: string, known: KnownApps = {}, github = githubWebOrigin()): Promise<AppOnRepo[]> {
   return Promise.all(FLEET_ROLES.map(async (role): Promise<AppOnRepo> => {
-    const name = role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1);
+    const name = appName(role);
     try {
       if ((await inspector.installation(role as FleetIdentity, repo)).installed) return { name, state: 'on' };
       const app = await inspector.appOn?.(role as FleetIdentity, repo.split('/')[0]!);

@@ -8,7 +8,7 @@ import { cookieOf } from './fake-factory.ts';
 export async function peopleFactory(answer: (method: string, path: string, body: unknown, who: string) => [number, unknown] | undefined | Promise<[number, unknown] | undefined> = () => undefined) {
   const people = new Map<string, { actor: string; roles: string[] }>();
   const codes = new Map<string, string>();
-  const state = { actor: 'user:ana.po', roles: [] as string[], down: false, revoked: [] as string[], asked: 0 };
+  const state = { actor: 'user:ana.po', roles: [] as string[], down: false, revoked: [] as string[], asked: 0, /** What a renewal answers; it gives the last one who signed in. */ renews: 400 };
   let n = 0;
   const server = createServer(async (req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -29,6 +29,12 @@ export async function peopleFactory(answer: (method: string, path: string, body:
       return res.end();
     }
     const form = new URLSearchParams(raw);
+    if (url.pathname === '/token' && form.get('grant_type') === 'refresh_token' && state.renews !== 400) {
+      if (state.renews !== 200) return json(state.renews, { error: 'server_error' });
+      const token = `factory-token-${++n}`;
+      people.set(token, { actor: state.actor, roles: [...state.roles] });
+      return json(200, { access_token: token, refresh_token: `factory-refresh-${n}`, expires_in: 36_000 });
+    }
     if (url.pathname === '/token') {
       if (codes.get(form.get('code') ?? '') !== createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')) return json(400, {});
       const token = `factory-token-${++n}`;

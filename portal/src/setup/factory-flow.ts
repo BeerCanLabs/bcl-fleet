@@ -563,7 +563,7 @@ export class FactoryFlowRunner implements FlowRunner {
   private notProven(p: Product, repo: string, run: FlowRunRecord): FlowRunRecord {
     const report = { ...run.onboarding?.report, stopped: 'ownership_not_proven' };
     return { ...run, state: 'failed', progress: `Flo's run ${run.runId} in the factory changed nothing in ${repo}.`, onboarding: { ...run.onboarding, report },
-      failure: `It is not proven that ${repo} belongs to the team of ${p.name}, so nothing in it was changed. ${NOT_PROVEN_HELP}` };
+      failure: `It is not proven that ${repo} belongs to the team of ${p.name}, so nothing in it was changed. ${p.kind === 'new' && p.repos.length ? 'Start Flo again; each step is safe to repeat.' : NOT_PROVEN_HELP}` };
   }
 
   /**

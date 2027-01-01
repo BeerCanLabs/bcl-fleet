@@ -31,7 +31,7 @@ form: [templates/story.schema.json](templates/story.schema.json) (checked by `pr
    `api_contract` (`defines`, `consumes`, or `none`). A story that consumes a contract names the back-end story
    that defines it and lists that story in `dependencies` (API contract first). Independent stories, including a
    front-end story and an unrelated back-end story, have no dependency between them and can run in parallel. A
-   front-end story also names accessibility, a preview, and a visual or browser check. See
+   front-end story also names accessibility, and a visual or browser check with where it runs. See
    [frontend.md](frontend.md).
 
 ## The epic gate

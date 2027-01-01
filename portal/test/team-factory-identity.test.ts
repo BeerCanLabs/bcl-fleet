@@ -178,7 +178,9 @@ test('on a portal pointed at a factory, POST /portal-api/products and PUT /api/p
     const dale = await r.signInFactory('user:dale.sackrider');
     const bad = await post(r.base, '/portal-api/products', { name: 'Chat Shop', productId: 'chat-shop', kind: 'existing', repos: ['example-org/chat-shop'], pm: 'pat.po', techLead: 'user:dale.sackrider' }, dale);
     assert.equal(bad.status, 400);
-    assert.equal(((await bad.json()) as { error: string }).error, 'team_not_factory_identity');
+    const said = (await bad.json()) as { error: string; errors: string[] };
+    assert.equal(said.error, 'team_not_factory_identity');
+    assert.match(said.errors[0]!, /Yours is "user:dale\.sackrider"\./);
     assert.equal(await r.registry.get('chat-shop'), null);
 
     const ok = await post(r.base, '/portal-api/products', { name: 'Chat Two', productId: 'chat-two', kind: 'existing', repos: ['example-org/chat-two'], techLead: 'user:dale.sackrider' }, dale);

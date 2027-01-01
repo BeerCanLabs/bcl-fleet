@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../src/definition.ts';
 import { downloadCommit, forgetIntentMapLookups, latestMainCommit, resolveIntentMap, vendoredCommit } from '../../fleet/intent-map-source.ts';
 import { FakeFactory } from './fake-factory.ts';
+import { skillVersion } from './skill-version.ts';
 
 const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' };
 
@@ -76,7 +77,7 @@ test('install, upgrade and status report the latest intent map, and Archie ends 
     assert.match(first.out, new RegExp(`Intent Map skill \\(Archie\\): intent-map 3\\.\\d{8}\\.\\d+ from the intent-map repository at ${src.newer.slice(0, 7)}, which calls itself 3\\.0\\.0 \\(latest on main, downloaded`), first.out);
     assert.match(first.out, /Intent Map factory package: .*intent-map-3\.\d{8}\.\d+\.tar\.gz/);
     const version = /intent-map-(3\.\d+\.\d+)\.tar\.gz/.exec(first.out)![1]!;
-    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version }, { id: 'plan-ops', version: '0.3.3' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.14' }]);
+    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version }, { id: 'plan-ops', version: skillVersion('plan-ops') }, { id: 'triage', version: skillVersion('triage') }, { id: 'rules', version: skillVersion('rules') }]);
     const up = await cli(['installer/src/cli.ts', 'fleet', 'upgrade', '--url', factory.url, '--yes'], env);
     assert.match(up.out, new RegExp(`Intent Map skill \\(Archie\\): .* at ${src.newer.slice(0, 7)}`), up.out);
     const st = await cli(['installer/src/cli.ts', 'fleet', 'status', '--url', factory.url, '--json'], env);

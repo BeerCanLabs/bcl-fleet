@@ -12,10 +12,11 @@ checks fill the same result.
 ## What she runs
 
 1. Read the story header (`process/templates/story.md`) and take every acceptance criterion.
-2. Treat a criterion as UI when `verify` is `e2e`, `ui` or `browser`, when it carries explicit `browser` steps, or
+2. Treat a criterion as UI when `verify` is `e2e`, `visual`, `ui` or `browser`, when it carries explicit `browser` steps, or
    when `verify` is `manual` and the text names a path or quoted visible text.
 3. Skip criteria that are not UI (`unit`, `integration`, `doc`) with result `skipped` and a reason.
-4. Open the preview in a browser. For each UI criterion, follow the steps, then record `pass` or `fail`.
+4. Open the page in a browser. For each UI criterion, follow its `browser` steps, or without them open its path and look for its
+   quoted words, then record `pass` or `fail`. What needs an action and has no `browser` steps is only opened.
 5. Capture a screenshot for every UI criterion, plus console errors and failed network requests.
 6. Post one pull-request comment with the per-criterion table, the head SHA, the preview URL, and the error logs.
    A re-run on the same head updates the marked comment.

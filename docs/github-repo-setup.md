@@ -90,7 +90,7 @@ authorization that was not used, for example because the factory was busy, is no
 nor the agents' GitHub Apps. The portal takes the agents' ids from `PORTAL_FLEET_COMPANY`, which the installer sets. Without it, it
 goes by what it kept from the last fleet admin who opened fleet setup (`known-fleet.json` in the data folder: the six ids, and GitHub's
 page for each app; no key, no permission). The factory checks the ids again. For such a member the page cannot see which apps are on a
-repo: it goes by what the last sign-in did, and shows Flo's link next to the sign-in with "You can skip this if she is on it already".
+repo: it goes by what the last sign-in did, and shows Flo's link next to the sign-in with "You can skip this if Flo is on it already".
 
 ## Once for the factory
 
