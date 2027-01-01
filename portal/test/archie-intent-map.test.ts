@@ -20,6 +20,7 @@ import { MapLockStore } from '../src/maps/lock.ts';
 import { MapRevisionStore } from '../src/maps/revisions.ts';
 import { archieAgentIdFromEnv } from '../src/intake/factory-archie.ts';
 import { intentMapFromResult, saidBy } from '../src/intake/archie-result.ts';
+import { docx, p as p_ } from '../scripts/make-prd-files.ts';
 import { freePort } from './helpers/free-port.ts';
 import '../../fleet/test/no-lookup.ts';
 
@@ -205,6 +206,24 @@ test('the intent map is read from Archie reply block, an object result, or a bar
   assert.equal(multi.epics.length, 4);
   assert.throws(() => intentMapFromResult({ reply: 'I could not read the PRD.' }), /no intent map/);
   assert.throws(() => intentMapFromResult(archieReply({ intentMap: { initiative: null, epics: [{ kind: 'epic-map', version: 1 }] } })), /not valid/);
+});
+
+test('a PRD sent as a file reaches Archie as the text that is stored and shown', async () => {
+  const ff = await fakeFactory();
+  const p = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(p.base);
+    await register(p.base, cookie);
+    const form = new FormData();
+    form.append('prd', '');
+    form.append('file', new File([new Uint8Array(docx(p_('Pantry list', 'Heading1') + p_('Cooks see what is left.')))], 'Pantry.docx'));
+    const res = await fetch(`${p.base}/ui/products/pantry-list/prd`, { method: 'POST', headers: { cookie }, body: form, redirect: 'manual' });
+    assert.equal(res.status, 303);
+    const input = wokenWith((ff.calls.filter((c) => c.method === 'POST').at(-1)!.body as { input: Record<string, any> }).input);
+    assert.equal(input.prd.trim(), '# Pantry list\n\nCooks see what is left.');
+    const page = await (await fetch(p.base + res.headers.get('location'), { headers: { cookie } })).text();
+    assert.match(page, /Cooks see what is left\./);
+  } finally { await closeAll(p.app, ff.server); }
 });
 
 test('submitting a PRD starts Archie in the factory with the PRD and the intent map skill, using the person factory token; the portal drafts nothing', async () => {

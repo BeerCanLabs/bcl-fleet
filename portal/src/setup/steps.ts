@@ -414,7 +414,7 @@ export function productSteps(f: ProductFacts): Step[] {
   /** Approved, and Flo was not told to go on it: that comes before another map is approved. */
   const waitsForGo = approved.find((m) => !m.go);
   const idea = (): Draft => {
-    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go.' };
+    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go. A Word, PowerPoint or PDF file can be sent as it is: in a call as "file" with its name and contentBase64, in place of "prd".' };
     const why = f.idea.state === 'failed' ? f.idea.detail || 'Archie could not draw a map from it' : '';
     // The maps are from an earlier PRD. That is said, and what was approved on them still goes on first. One that names a foreign repo cannot be approved, so the PRD comes before it.
     if (why && f.maps.length) return { ...step, title: `The newest PRD did not become a map: ${why}`, click: 'Send the PRD again. The map you see is from an earlier PRD.', state: 'open', ...(waitsForGo ? { after: ['tell-flo-to-go'] } : open && !open.archie && !open.strangeRepo ? { after: ['approve-map'] } : {}) };

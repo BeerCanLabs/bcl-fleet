@@ -10,6 +10,7 @@ import type { ArchieSession } from '../intake/store.ts';
 import type { ArchieRunRecord } from '../intake/factory-archie.ts';
 import type { DraftRevision } from '../intake/drafts.ts';
 import { readablePrdHtml } from './prd.ts';
+import { fileSummary, PRD_FILE_ACCEPT } from '../intake/prd-file.ts';
 import { repoQuestion, sameRepo } from '../setup/repo-ownership.ts';
 import { whoText, type Step } from '../setup/steps.ts';
 import { listOf, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
@@ -54,6 +55,9 @@ const PAGE_CSS = `
   .prd h3{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:#8fd8cd;margin:16px 0 8px}
   .prd h4{font-size:14px;margin:12px 0 6px;color:#d5eef3}
   .prd p,.prd li{margin:0 0 6px}
+  .prd .as-written{white-space:pre-wrap;overflow-wrap:anywhere}
+  .hint{color:#8fb3c2;font-size:14px;margin:.4rem 0 0}
+  input[type=file]:focus-visible{outline:2px solid #14b8a6;border-color:transparent}
   .prd ul{margin:0;padding-left:1.2rem}
   .prd .prd-meta{color:#9fd4cc;font-size:13px}
   .prd .outcome{margin:0 0 12px}
@@ -111,7 +115,7 @@ export function productsPage(opts: {
     company: opts.company,
     principal: opts.principal,
     isAdmin: opts.isAdmin,
-    body: `<h1>Your products</h1><p class="sub">Open a registered product to paste a PRD and meet Archie.</p><div class="card">${items}</div>`,
+    body: `<h1>Your products</h1><p class="sub">Open a registered product to send a PRD and meet Archie.</p><div class="card">${items}</div>`,
   });
 }
 
@@ -299,7 +303,7 @@ function stepsPart(p: Product, steps: Step[] | null): string {
   const here = `/ui/products/${encodeURIComponent(p.productId)}`;
   const row = (s: Step): string => {
     const target = s.link ?? (s.id === 'send-prd' ? `${here}#prd` : '');
-    const now = s.state === 'next' ? `<br>${escapeHtml(s.click ?? '')}${target ? ` <a href="${escapeHtml(target)}">${s.id === 'send-prd' ? 'Paste it below' : 'Open'}</a>` : ''}` : '';
+    const now = s.state === 'next' ? `<br>${escapeHtml(s.click ?? '')}${target ? ` <a href="${escapeHtml(target)}">${s.id === 'send-prd' ? 'Send it below' : 'Open'}</a>` : ''}` : '';
     const wait = s.waitSeconds ?? 0;
     const why = s.why ? `<br>${escapeHtml(s.why)}${wait ? ` Look again in ${wait < 60 ? `${wait} seconds` : wait < 120 ? 'a minute' : `${Math.round(wait / 60)} minutes`}.` : ''}` : '';
     return `<li data-step="${s.id}" data-state="${s.state}"><span class="step-state">${s.state}</span> <strong>${escapeHtml(s.title)}</strong>${s.state === 'done' || s.state === 'working' ? '' : ` <span class="who">${escapeHtml(whoText(s))}</span>`}${now}${why}</li>`;
@@ -342,7 +346,7 @@ export function productPage(opts: {
     isAdmin: opts.isAdmin,
     body: `
       <h1>${escapeHtml(opts.product.name)}</h1>
-      <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD to open a session with Archie. Planning starts here, with Archie.'}</p>
+      <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD or choose a file to open a session with Archie. Planning starts here, with Archie.'}</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${stepsPart(opts.product, opts.steps === undefined ? [] : opts.steps)}
       ${repoNotice(opts.product, opts.repoSetup, opts.connectUrl)}
@@ -358,8 +362,11 @@ export function productPage(opts: {
       <div class="card">
         <h2>Submit a PRD</h2>
         <p class="sub">${opts.factoryArchie ? 'Submitting the PRD starts Archie in the factory with the intent map skill. Archie turns it into an intent map, which is published here as a draft for the team to review.' : 'No factory is configured, so a local stand-in drafts the map. It needs the structured PRD header.'}</p>
-        <form method="post" action="/ui/products/${escapeHtml(opts.product.productId)}/prd">
-          <label for="prd">PRD<textarea id="prd" name="prd" required placeholder="Paste the PRD here">${escapeHtml(opts.prd ?? '')}</textarea></label>
+        <form method="post" action="/ui/products/${escapeHtml(opts.product.productId)}/prd" enctype="multipart/form-data">
+          <p class="hint">Choose a file or paste the text. One of them is enough.</p>
+          <label for="prd-file">PRD as a file<input type="file" id="prd-file" name="file" accept="${PRD_FILE_ACCEPT}" aria-describedby="prd-file-hint"></label>
+          <p class="hint" id="prd-file-hint">Word (.docx), PowerPoint (.pptx), PDF, .md or .txt, up to 10 MB. Only its text is read: pictures and charts are not. You see what was read after you send it.</p>
+          <label for="prd">PRD as text<textarea id="prd" name="prd" placeholder="Paste the PRD here">${escapeHtml(opts.prd ?? '')}</textarea></label>
           <button type="submit">Submit PRD to Archie</button>
         </form>
       </div>
@@ -424,6 +431,7 @@ export function archieSessionPage(opts: {
       <p class="meta">${escapeHtml(opts.product.name)} · opened by ${escapeHtml(opts.session.actor)}</p>
       ${opts.archieRun ? `<p class="archie-runner" data-archie-state="${escapeHtml(opts.archieRun.state)}">${opts.archieRun.runner === 'factory' ? `Archie in the factory (${escapeHtml(opts.archieRun.archieAgentId)})` : 'Local stand-in (no factory configured)'} · status: ${escapeHtml(opts.archieRun.state)}</p>` : ''}
       ${opts.archieRun && (opts.archieRun.state === 'queued' || opts.archieRun.state === 'running') ? '<p class="meta"><a href="">Refresh to check Archie\'s run</a></p>' : ''}
+      ${opts.session.file ? `<div class="card" id="prd-read"><h2>What was read</h2><p>${escapeHtml(fileSummary(opts.session.file))} Archie gets exactly the text below, and not the file.</p>${opts.session.file.notes.length ? `<ul>${opts.session.file.notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}</div>` : ''}
       <section class="chat" aria-label="Session with Archie">
         <div class="chat-head">
           <div>

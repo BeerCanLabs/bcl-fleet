@@ -900,7 +900,7 @@ withWorld('the address with GitHub\'s code is left at once, and the result is sh
 });
 
 test('no answer to the address with GitHub\'s code passes it on', async () => {
-  const w = await world({ offers: true, fairUse: new FairUse({ person: { requests: { size: 1, perSecond: 0.001 }, changes: { size: 9, perSecond: 1 }, bytes: { size: 1_000_000, perSecond: 1 } } }, () => 0) });
+  const w = await world({ offers: true, fairUse: new FairUse({ person: { requests: { size: 1, perSecond: 0.001 }, changes: { size: 9, perSecond: 1 }, bytes: { size: 1_000_000, perSecond: 1 }, files: { size: 1, perSecond: 1 } } }, () => 0) });
   try {
     const seen = [await w.callback('x', null), await w.callback('x'), await w.callback('x'), await w.send('pat', 'POST', '/ui/setup/github-repo/callback?code=c&state=s', '{}')];
     assert.deepEqual(seen.map((r) => r.status), [401, 400, 429, 404]);

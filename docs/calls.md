@@ -25,6 +25,10 @@ the tool, and nothing is sent. Both messages count for fair use.
 browser never sends `toldByPerson`, so the document does not mark it as required; the MCP tools do. An AI's call without a
 field that is marked as required gets 400 `field_missing`.
 
+**A PRD as a file.** `POST /portal-api/products/<id>/prd` takes `file`, with `name` and `contentBase64`, instead of `prd`.
+A form (`multipart/form-data`) with a field `file` works too. A file may have 10 MB; through an MCP tool about 350 KB, because
+a message there has the limit of every other request. `session.file` in the answer says how much was read and what was not.
+
 **When a call did not work.** The answer says why, in `errors` or `message`. 409 means that a person has to change something first,
 503 that trying again later can help. The portal never answers 502 or 504: a proxy in front of the factory, such as Cloudflare,
 replaces the body of those with its own text, and the reason would be lost. So a 502 or 504 comes from something in front of the portal, and it is not

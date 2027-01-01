@@ -7,6 +7,10 @@ import { writeDataFileSync } from '../data-folder-write.ts';
 import { join } from 'node:path';
 import { assertNoSecrets } from '../secrets/detect.ts';
 import { parseDataFile } from '../kept-file.ts';
+import type { PrdFileNote } from './prd-file.ts';
+
+/** The longest PRD, in characters. */
+export const MAX_PRD_CHARS = 400_000;
 
 export interface ArchieMessage {
   from: 'member' | 'archie';
@@ -22,6 +26,8 @@ export interface ArchieSession {
   agent: 'archie';
   participants: ['archie'];
   messages: ArchieMessage[];
+  /** The file the PRD was read from. */
+  file?: PrdFileNote;
   /** factory: Archie runs in the factory. local-stand-in: the portal drafts the map itself (no factory configured). */
   runner?: 'factory' | 'local-stand-in';
 }
@@ -83,14 +89,15 @@ export class ArchieIntakeStore {
     productName: string;
     actor: string;
     prd: string;
+    file?: PrdFileNote | undefined;
     draft?: { revision: number; epicCount: number; hasInitiative: boolean };
     runner?: 'factory' | 'local-stand-in';
     archieReply?: string;
   }): ArchieSession {
     const prd = opts.prd.replace(/^\uFEFF/, '').trim();
-    if (!prd) throw new IntakeError('prd_required', ['paste a PRD to open a session with Archie']);
-    if (prd.length > 400_000) throw new IntakeError('prd_invalid', ['the PRD is too large']);
-    assertNoSecrets({ prd });
+    if (!prd) throw new IntakeError('prd_required', ['paste a PRD or choose a file to open a session with Archie']);
+    if (prd.length > MAX_PRD_CHARS) throw new IntakeError('prd_invalid', ['the PRD is too large: it may have at most 400,000 characters']);
+    assertNoSecrets({ prd, file: opts.file?.name });
     const draftLine = opts.draft
       ? ` I drafted ${opts.draft.epicCount} epic${opts.draft.epicCount === 1 ? '' : 's'} and ${opts.draft.hasInitiative ? 'an initiative map with epic maps' : 'an epic map'} for the team. Draft revision ${opts.draft.revision} is published.`
       : '';
@@ -99,6 +106,7 @@ export class ArchieIntakeStore {
       productId: opts.productId,
       actor: opts.actor,
       prd,
+      ...(opts.file ? { file: opts.file } : {}),
       createdAt: new Date().toISOString(),
       agent: 'archie',
       participants: ['archie'],

@@ -48,6 +48,6 @@ export function readablePrdHtml(text: string): string {
     return formatPrdHtml(parsePrd(text));
   } catch {
     const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
-    return `<article class="prd"><p>${escapeHtml(body || text)}</p></article>`;
+    return `<article class="prd"><p class="as-written">${escapeHtml(body || text)}</p></article>`;
   }
 }
