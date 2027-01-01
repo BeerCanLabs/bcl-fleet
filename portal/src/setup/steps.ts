@@ -56,6 +56,8 @@ const AGENT_WAIT = 60, GITHUB_WAIT = 15, CLOUD_WAIT = 120;
 const TOLD = { toldByPerson: '<what the person told you to approve, in their words>' };
 const url = (base: string, path: string): string => base + path;
 const names = (rows: readonly { name: string }[]): string => listOf(rows.map((r) => r.name));
+const HELD_CLICK = 'This page shows how far Flo is.';
+const rename = (product: string) => ({ method: 'POST', path: `/portal-api/products/${product}/repo`, body: { action: 'rename', repoName: '<another name for the repo>' } });
 const INSTALL_GUIDE = 'https://github.com/BeerCanLabs/bcl-fleet/blob/main/docs/it/install.md';
 
 type Onboarding = NonNullable<ReturnType<typeof onboardingOf>>;
@@ -90,6 +92,8 @@ export interface FleetFacts {
     off?: string;
     /** How Flo's setup of it goes, while it is not set up. */
     setup?: Onboarding;
+    /** What she asks about its repo, such as a name that is taken. */
+    question?: RepoQuestion;
   } | null;
   prefill: CloudPrefill | null;
   /** The factory's page where a person writes to Thanos. */
@@ -196,8 +200,11 @@ export function fleetSteps(f: FleetFacts): Step[] {
     const t = f.testProduct;
     // The record of its environment can be made while Flo works, so only then it is waited for.
     const s = t?.setup;
-    if (s?.state === 'failed') return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: start Flo again on the fleet\'s test product', link: url(f.base, '/ui/setup/product?repo=' + FLEET_TEST_PRODUCT_ID), click: `Flo did not finish setting the test product up: ${s.why} Press "Start Flo again".` };
-    if (s?.state === 'held') return { ...step, ...make, ...blocked(`Flo did not finish setting the fleet's test product up: ${s.why}`) };
+    const page = { link: url(f.base, '/ui/setup/product?repo=' + FLEET_TEST_PRODUCT_ID) };
+    const q = t?.question;
+    if (s?.state === 'failed' && q) return { ...step, ...page, ai: 'may', state: 'open', title: `Connect the cloud account for Thanos: first another name for the test product's repo, because ${q.repo} is taken`, call: rename(FLEET_TEST_PRODUCT_ID), click: `${s.why} Choose another name${q.kind === 'claimed' ? '' : ', or show on that page that the repo is yours'}. Flo then starts again.` };
+    if (s?.state === 'failed') return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: start Flo again on the fleet\'s test product', ...page, click: `Flo did not finish setting the test product up: ${s.why} Press "Start Flo again".` };
+    if (s?.state === 'held') return { ...step, ...page, click: HELD_CLICK, ...blocked(`Flo did not finish setting the fleet's test product up: ${s.why}`) };
     if (s && t?.environment) return { ...step, ...make, ...working(s.why, AGENT_WAIT) };
     if (thanos?.state === 'ready') return { ...step, ...record, state: 'done' };
     if (!t) return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: first the fleet\'s test product, which it is checked with' };
@@ -279,6 +286,8 @@ export interface ProductFacts {
   maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean }>;
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
+  /** Why Flo's run, whatever it is about, gets no further by itself. */
+  held?: string;
   /** The sign-in created its repo, which is the product's only once Flo reported it. */
   repoMade?: true;
   /** Why this person may not start her again, such as the company's rule on who creates repos. */
@@ -300,15 +309,22 @@ export function productSteps(f: ProductFacts): Step[] {
   const startAgain = (step: Draft): Draft | null => {
     const s = f.setup;
     if (!s || s.state === 'working') return null;
-    const again = { ...step, title: `Start Flo again on ${p.repos[0] ?? g.create?.repo ?? p.name}`, who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, link: url(f.base, `/ui/setup/product?repo=${id}`) };
+    const { call: _call, ...page } = { ...step, title: `Start Flo again on ${p.repos[0] ?? g.create?.repo ?? p.name}`, who: 'product team' as const, ai: 'may' as const, link: url(f.base, `/ui/setup/product?repo=${id}`) };
     const why = `Flo did not finish setting the product up: ${s.why}`;
-    if (s.state === 'held' || f.mayNotStart) return { ...again, ...blocked(`${why}${s.state === 'failed' ? ` To start her again: ${f.mayNotStart}` : ''}`) };
-    return { ...again, state: 'open', click: `${why} Press "Start Flo again".` };
+    // No call here: it would be refused.
+    if (s.state === 'held' || f.mayNotStart) return { ...page, click: HELD_CLICK, ...blocked(`${why}${s.state === 'failed' ? ` To start her again: ${f.mayNotStart}` : ''}`) };
+    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".` };
   };
+
+  /** Flo's run is held up, so nobody can go on with the repo until that is put right. */
+  const heldUp = (step: Draft): Draft | null => (f.setup?.state === 'held' ? startAgain(step)
+    : f.held && g.floWorking ? { ...step, ...blocked(`Flo is not getting on, and nothing can be changed here meanwhile: ${f.held}`) } : null);
 
   const connect = (): Draft => {
     const step = { id: 'connect-github', title: 'Connect GitHub', who: 'repo admin' as const, ai: 'person only' as const, link: githubPage, click: 'Press "Sign in with GitHub".' };
     if (connected) return { ...step, state: 'done' };
+    const stuck = heldUp({ ...step, state: 'open' });
+    if (stuck) return stuck;
     if (g.floWorking) return { ...step, ...working('Flo is working on the product\'s repo now.', AGENT_WAIT) };
     if (g.working) return { ...step, ...working('The product\'s repo is being set up on GitHub now.', GITHUB_WAIT) };
     const again = f.repoMade && !f.question ? startAgain({ ...step, state: 'open' }) : null;
@@ -316,7 +332,7 @@ export function productSteps(f: ProductFacts): Step[] {
     if (g.create) {
       const made = { ...step, title: `Connect GitHub: create the repo ${g.create.repo}`, who: 'product team' as const };
       const before = f.setup?.state === 'failed' ? `Flo did not create it: ${f.setup.why} ` : '';
-      if (!g.signIn && f.question) return { ...made, state: 'open', ai: 'may', call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'rename', repoName: '<another name for the repo>' } }, link: url(f.base, `/ui/setup/product?repo=${id}`), click: `${before}Choose another name, or show on that page that the repo is yours.` };
+      if (f.question) return { ...made, state: 'open', ai: 'may', call: rename(id), link: url(f.base, `/ui/setup/product?repo=${id}`), click: `${before}Choose another name${f.question.kind === 'claimed' ? '' : ', or show on that page that the repo is yours'}.` };
       return g.signIn ? { ...made, state: 'open', click: 'Press "Continue to GitHub". Your GitHub account must be allowed to create repos there.' }
         : { ...made, state: 'open', ai: 'may', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: `${before}Press "Let Flo create it".` };
     }
@@ -342,6 +358,8 @@ export function productSteps(f: ProductFacts): Step[] {
     const on = (state: string) => repos.filter((r) => r.agents.some((a) => a.state === state));
     const each = (state: string) => on(state).map((r) => `${r.repo}: ${names(r.agents.filter((a) => a.state === state))}`).join('; ');
     if (!connected) return { ...step, state: 'open' };
+    const stuck = f.setup?.state === 'held' || on('missing').length ? heldUp({ ...step, state: 'open' }) : null;
+    if (stuck) return stuck;
     if (on('missing').length) {
       const title = `${step.title} (missing on ${each('missing')})`;
       const first = on('missing')[0]!.agents.find((a) => a.state === 'missing' && a.url);

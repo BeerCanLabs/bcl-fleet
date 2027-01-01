@@ -292,6 +292,14 @@ test('the fleet\'s test product that Flo did not finish: start her again, even w
   await w.registry.recordFlowRun(T, { ...run, state: 'running' });
   s = await now();
   assert.deepEqual([s.state, s.why, s.waitSeconds], ['working', 'Flo is setting up Fleet test product now.', 60]);
+  // A start the factory never confirmed is waited for only so long.
+  const unsure = (minutes: number) => w.registry.recordFlowRun(T, { ...run, state: 'unknown', progress: 'The factory did not confirm that Flo started.', watch: { since: new Date(Date.now() - minutes * 60_000).toISOString() } });
+  await unsure(1);
+  assert.equal((await now()).state, 'working');
+  await unsure(16);
+  s = await now();
+  assert.deepEqual([s.call.method, s.call.path], ['POST', '/portal-api/fleet-test-product']);
+  assert.match(s.click, /did not confirm that Flo started/);
   await w.registry.recordNewProductSetup(T, { board: 'acme/projects/1', boardUrl: 'https://github.com/orgs/acme/projects/1', sdlcCommit: 'a'.repeat(40) });
   await w.registry.recordFlowRun(T, { ...run, state: 'failed', failure: 'A later run about something else.' });
   assert.equal((await now()).state, 'done', 'once it is set up, a later run does not count');

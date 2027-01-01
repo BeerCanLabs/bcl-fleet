@@ -46,7 +46,7 @@ test('a fleet admin lets the portal wake Flo with one press, and the secret is s
   w.who.admin = true;
   w.factory.hook.store = 403;
   const no = await w.call('POST', '/portal-api/flow-hook');
-  assert.equal(no.status, 502);
+  assert.equal(no.status, 409);
   assert.match(no.text, /not picked up by itself yet: you may not store the secret/);
   w.factory.hook.store = 201;
   const done = await w.call('POST', '/portal-api/flow-hook');

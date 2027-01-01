@@ -112,7 +112,7 @@ test('only a fleet admin allows it, and a refusal of the factory is said', async
   assert.equal((await w.allow('text/plain')).status, 415);
   w.fake.mayDecide = false;
   const no = await w.allow();
-  assert.equal(no.status, 502);
+  assert.equal(no.status, 409);
   assert.match(no.text, /not allowed yet: the factory did not let you do it/);
   w.fake.admin = false;
   assert.equal((await w.allow()).status, 403);

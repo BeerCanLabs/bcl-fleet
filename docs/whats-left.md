@@ -54,7 +54,7 @@ kept), what that record still misses, by the field of the call (`allowedFrom`, o
 create and deploy. All of them are a fleet admin's calls; whoever runs the cloud account knows the account and the credential.
 
 Flo sets the test product up, with a repo, a board and `sdlc.yaml`. When she did not finish, the step is open with her reason and the
-call that starts her again, also when the cloud account is fine. While she is at it, the environment can be recorded already; then the step is
+call that starts her again, also when the cloud account is fine. When the repo's name is taken, the call gives it another name. While she is at it, the environment can be recorded already; then the step is
 `working` until she is done.
 
 Then the credential counts:
@@ -70,7 +70,8 @@ Then the credential counts:
   When he could not use the credential and nothing was ever created, send the corrected account, region or credential with the
   same call. When some of it may exist, only the credential can change; for anything else Thanos destroys it first. A try that has not
   ended after two hours counts as interrupted: ask him to create the environment again.
-- **Any other reference.** The portal asks the cloud itself.
+- **Any other reference.** The portal asks the cloud itself where it has the cloud's CLI. Its own image has none, so there it goes by
+  Thanos's reports as above, and says that this is why.
 
 ### Approve what the agents may do
 
@@ -108,7 +109,7 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 |---|---|
 | `register-product` | The product is there. |
 | `connect-github` | Each repo is connected to the product. |
-| `add-agents` | All six agents are on each repo, and Flo finished setting a new product up. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`; `working` while she runs. |
+| `add-agents` | All six agents are on each repo, and Flo finished setting a new product up. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`; `working` while she runs, and for 15 minutes when the factory did not confirm that she started. `blocked` with the reason when she is stuck or has no budget left. |
 | `send-prd` | A PRD or a chat reached Archie, or a map is there. |
 | `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. It waits for `connect-github` and `add-agents`. |

@@ -413,12 +413,12 @@ test('an action or install page that is not on GitHub is refused, and the admin 
     try {
       const cookie = await signIn(base, origin);
       const post = await create(base, cookie, 'flow');
-      assert.equal(post.status, 502, bad);
+      assert.equal(post.status, 409, bad);
       const text = await post.text();
       assert.match(text, /was not understood, so nothing was sent to GitHub/);
       assert.ok(!text.includes('evil.example') && !text.includes('signed.'), 'neither the address nor the state is shown');
       const exists = await create(base, cookie, 'cody');
-      assert.equal(exists.status, 502, bad);
+      assert.equal(exists.status, 409, bad);
       assert.equal(exists.headers.get('location'), null);
       assert.equal(ff.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/installations')).length, 0);
     } finally { await close(app, ff.server); }

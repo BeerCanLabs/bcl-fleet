@@ -170,11 +170,11 @@ export class GitHubRepoSetup {
     });
     const b = rec(res?.body);
     if (res?.status !== 200) {
-      return { kind: 'problem', status: 502, message: problemText(String(b.error ?? ''), ask.repos[0]!) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
+      return { kind: 'problem', status: res && res.status < 500 ? 409 : 503, message: problemText(String(b.error ?? ''), ask.repos[0]!) ?? 'The factory could not start this step, so nothing was changed. Try again in a moment.' };
     }
     const state = typeof b.state === 'string' ? b.state : '';
     const url = githubAuthorizeUrl(b.authorizeUrl, this.github, { state, redirectUri: this.redirectUri });
-    if (!url) return { kind: 'problem', status: 502, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
+    if (!url) return { kind: 'problem', status: 409, message: 'The factory\'s answer was not understood, so you were not sent to GitHub.' };
     this.sweep();
     while (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
     this.pending.set(hash(state), { sessionId: session.id, productId: ask.productId, repos: ask.repos, before: ask.before ?? [], create: Boolean(ask.create), apps, at: this.now() });

@@ -156,8 +156,11 @@ test('a portal that can try no credential goes by what Thanos reported, whatever
   await writeEnvironment(stateDir, validateEnvironment({ product: T, ...notes, credentialRef: 'gcp-default' }).record!);
   await writeSwitch(stateDir, { product: T, thanos: 'on', deploy: true });
   const infra: InfraRecord = { product: T, environment: 'test', cloud: 'gcp', stack: 'database-website', resources: [{ kind: 'sql', name: 'db' }], appliedAt: '2026-12-31T01:25:43.957Z' };
-  await writeInfra(stateDir, infra);
   let r = await thanosAndTessaReadiness(stateDir, [T], check);
+  assert.match(r.thanos.detail, /The portal has no gcloud CLI to ask the cloud with, so it can't try this credential, and no run has reported/);
+  assert.doesNotMatch(r.thanos.detail, /gets this credential/);
+  await writeInfra(stateDir, infra);
+  r = await thanosAndTessaReadiness(stateDir, [T], check);
   assert.equal(r.thanos.state, 'ready', r.thanos.detail);
   assert.match(r.thanos.detail, /Thanos reported that he created the infrastructure on 2026-12-31/);
   await writeInfra(stateDir, { ...infra, appliedAt: '', status: 'failed', reason: 'no quota' });

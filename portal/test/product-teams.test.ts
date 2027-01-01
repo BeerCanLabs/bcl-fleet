@@ -245,7 +245,7 @@ test('settings of Flo and Archie that cannot be read are not taken for a memory 
   await w.add('Shop');
   unread = true;
   const said = await w.teams.approve(admin, 20);
-  assert.equal(said.status, 502);
+  assert.equal(said.status, 503);
   assert.match(said.message, /did not show whether Flo and Archie remember/);
   assert.equal(w.factory.settings.get('acme-flow')!.memory.archetype, 'purpose-built');
   assert.match((await w.teams.view(admin)).missing.join(), /did not show whether Flo and Archie remember/);

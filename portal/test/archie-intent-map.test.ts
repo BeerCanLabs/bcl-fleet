@@ -458,7 +458,7 @@ test('a start the factory accepts without a run id is a failure', async () => {
     const res = await fetch(p.base + '/portal-api/products/pantry-list/prd', {
       method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ prd: PRD }),
     });
-    assert.equal(res.status, 502);
+    assert.equal(res.status, 409);
     const body = await res.json() as { archieRun: { state: string; failure: string } };
     assert.equal(body.archieRun.state, 'failed');
     assert.match(body.archieRun.failure, /returned no run id/);

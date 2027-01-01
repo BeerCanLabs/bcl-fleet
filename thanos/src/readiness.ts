@@ -45,7 +45,7 @@ const askHim = (env: EnvironmentRecord, verb = 'Create') => `A fleet admin opens
  * The Product Portal never gets a `keymaster:` credential: the factory delivers it only to Thanos's own runs. So there it
  * is not tried. What such a run reported about this environment says whether he can use it.
  */
-async function reported(stateDir: string, env: EnvironmentRecord, where: string, may: string | undefined): Promise<Pick<ReadinessItem, 'state' | 'detail' | 'cloudReport'>> {
+async function reported(stateDir: string, env: EnvironmentRecord, where: string, may: string | undefined, undelivered = false): Promise<Pick<ReadinessItem, 'state' | 'detail' | 'cloudReport'>> {
   if (may) return { state: 'not-configured', detail: `Not configured: ${where}. ${may}` };
   const infra = await readInfra(stateDir, env.product, env.environment);
   const says = (state: ReadinessItem['state'], detail: string, cloudReport?: ReadinessItem['cloudReport']) => ({ state, detail: `${LABELS[state]}: ${where}. ${detail}`, ...(cloudReport ? { cloudReport } : {}) });
@@ -74,7 +74,7 @@ async function reported(stateDir: string, env: EnvironmentRecord, where: string,
   const facts = [before ? `he created the infrastructure on ${created}, before that` : '', untimed].filter(Boolean).join('; ');
   const earlier = facts ? ` (${facts})` : '';
   const none = before || (infra && !removed) ? `no run has reported since the account, the region or the credential was changed${earlier}` : 'no run has reported that it worked';
-  return says('not-checked', `Only a run of Thanos on the factory gets this credential, so the portal can't try it, and ${none}. ${askHim(env, before ? 'Create or update' : 'Create')} That makes real infrastructure, which costs money in the cloud account. This is ready once he reports that it is there.`, 'none');
+  return says('not-checked', `${undelivered ? 'Only a run of Thanos on the factory gets this credential' : `The portal has no ${env.cloud === 'aws' ? 'AWS' : 'gcloud'} CLI to ask the cloud with`}, so ${undelivered ? 'the portal' : 'it'} can't try ${undelivered ? 'it' : 'this credential'}, and ${none}. ${askHim(env, before ? 'Create or update' : 'Create')} That makes real infrastructure, which costs money in the cloud account. This is ready once he reports that it is there.`, 'none');
 }
 
 /** `portal`: asked by the Product Portal, which names its own fields and goes by Thanos's reports for a credential it does not get. */
@@ -92,7 +92,7 @@ export async function thanosReadiness(stateDir: string, product?: string, checke
   const blockers = [env.cloud === 'local' ? undefined : await switchProblem(stateDir, product), opts.portal ? environmentNeeds(env)?.text : inboundProblem(env)].filter((x) => x !== undefined);
   // The portal's own image has no cloud CLI, so it can't try any other credential either, and goes by the reports there too.
   if (opts.portal && (c.undelivered || (c.status === 'not-checked' && (infra || !blockers.length)))) {
-    const r = await reported(stateDir, env, where, blockers.length ? blockers.map((x) => endSentence(x[0]!.toUpperCase() + x.slice(1))).join(' Also: ') : undefined);
+    const r = await reported(stateDir, env, where, blockers.length ? blockers.map((x) => endSentence(x[0]!.toUpperCase() + x.slice(1))).join(' Also: ') : undefined, c.undelivered);
     return { ...item('thanos', label, r.state, r.detail), ...(r.cloudReport ? { cloudReport: r.cloudReport } : {}) };
   }
   if (c.status === 'reachable' && blockers.length) return item('thanos', label, 'not-configured', `Not configured: ${where}. ${endSentence(c.detail)} But ${blockers.map((x) => endSentence(x)).join(' Also, ')}${infraText}`);

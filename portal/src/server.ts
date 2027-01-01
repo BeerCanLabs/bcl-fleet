@@ -42,7 +42,7 @@ import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
-import { endedWithoutWork, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { endedWithoutWork, heldUpText, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient, rec as recordOf } from './setup/factory-client.ts';
 import { ProductTeams } from './setup/product-teams.ts';
 import { FlowTurns } from './stories/flow-turns.ts';
@@ -56,6 +56,7 @@ import { ApprovalError, ApprovalsFileError, FileApprovalStore, InMemoryApprovalS
 import { hashContent, hashDocument, hashEpicMap } from './approval/content.ts';
 import type { ApprovalInput } from './approval/count.ts';
 import { type IdentityApp, identitiesFor, installLinks } from './github/identities.ts';
+import { sentStatus, whyStatus } from './answer-status.ts';
 import { forTeam, type InstallationInspector, validateRepos } from './github/validate.ts';
 import type { ProductRegistry } from '../../access/interface.ts';
 import { FileSmallWorkStore, InMemorySmallWorkStore, type SmallWorkRequest } from './triage/store.ts';
@@ -158,7 +159,7 @@ interface BillingStoreLike {
   getRun(runId: string): Promise<{ runId: string; productId: string; startedAt: string } | null>;
   putRun(run: { runId: string; productId: string; startedAt: string }): Promise<unknown>;
 }
-import { LocalFlowRunner, onboardingOf, type FlowRunner } from './setup/flow-run.ts';
+import { LocalFlowRunner, neverConfirmed, onboardingOf, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion, sameRepo, type RepoQuestion } from './setup/repo-ownership.ts';
 import { maybeOldSkills } from './setup/skill-versions.ts';
 import { applyRunState, type FactoryFlowRunner, flowAgentIdFromEnv, goAgainInput, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
@@ -479,6 +480,7 @@ const basePaths = new WeakMap<ServerResponse, string>();
 const MIN_GZIP_JSON_BYTES = 1_400;
 
 function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}) {
+  status = sentStatus(status);
   const type = { 'content-type': 'application/json', ...headers };
   const text = JSON.stringify(data);
   if (text === undefined || text.length < MIN_GZIP_JSON_BYTES || headers['set-cookie']) {
@@ -495,7 +497,7 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
 }
 
 function sendHtml(res: ServerResponse, status: number, page: string, headers: Record<string, string | string[]> = {}) {
-  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers });
+  res.writeHead(sentStatus(status), { 'content-type': 'text/html; charset=utf-8', ...headers });
   res.end(page);
 }
 
@@ -1779,7 +1781,7 @@ export function createPortal(deps: PortalDeps) {
         if (page.length < MIN_GZIP_CHARS || !acceptsGzip(req) || headers.location) return sendHtml(r, status, page, headers);
         const cookies = headers['set-cookie'];
         if (cookies) return sendHtml(r, status, page, headers);
-        r.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
+        r.writeHead(sentStatus(status), { 'content-type': 'text/html; charset=utf-8', ...headers, 'content-encoding': 'gzip', vary: 'accept-encoding' });
         r.end(gzipSync(rewriteDocument(page, basePath)));
       };
       // Every address is closed unless the access table opens it, and the table is checked before any handler runs
@@ -2112,7 +2114,7 @@ export function createPortal(deps: PortalDeps) {
         return saved;
       };
 
-      const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || p.flowRun.state === 'unknown'));
+      const isGoing = (p: Product) => Boolean(p.flowRun && (isUnfinished(p.flowRun.state) || (p.flowRun.state === 'unknown' && !neverConfirmed(p.flowRun))));
       const isToCreate = (p: Product) => p.kind === 'new' && !p.repos.length;
       /** The repos this step is about as things stand, or why there is none for this person. */
       const planFor = async (p: Product): Promise<{ all: string[]; repos: string[]; taken: string[]; create?: Omit<RepoToCreate, 'topics'> } | { status: number; problem: string }> => {
@@ -2206,7 +2208,7 @@ export function createPortal(deps: PortalDeps) {
           missing: [...missingFleetSettings(settings), ...draft],
           ...(noModels ? { noModels } : {}),
           ...(agents && 'agents' in agents ? { thanosChat: `${new URL(factoryUrl).origin}/?view=workbench&agent=${encodeURIComponent(agents.agents.find((a) => a.role === 'thanos')!.id)}` } : {}),
-          testProduct: test ? { environment: environment!.environment ?? null, ...(environment!.needs ? { needs: { text: environment!.needs, fields: environment!.missing! } } : {}), ...(off ? { off } : {}), ...(setup ? { setup } : {}) } : null,
+          testProduct: test ? { environment: environment!.environment ?? null, ...(environment!.needs ? { needs: { text: environment!.needs, fields: environment!.missing! } } : {}), ...(off ? { off } : {}), ...(setup ? { setup } : {}), ...(setup && repoQuestion(test!) ? { question: repoQuestion(test!)! } : {}) } : null,
         });
       };
       /** What is left before a product's work goes on by itself. */
@@ -2219,11 +2221,13 @@ export function createPortal(deps: PortalDeps) {
           return { mapId, title: map.title, revision: lock?.revision ?? revisions.current(saved.productId, mapId, data).revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)) };
         }));
         const setup = onboardingOf(saved);
+        // Under the name it has now: after a rename the repo of before is not this one.
+        const made = 'create' in step && step.create && saved.repoSetups?.some((x) => x.createdNow && sameRepo(x.repo, step.plan.repos[0]!));
         const mayNotStart = setup?.state === 'failed' ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
         return productSteps({
-          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(saved.repoSetups?.some((x) => x.createdNow) ? { repoMade: true as const } : {}), ...(mayNotStart ? { mayNotStart } : {}),
+          base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
-          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || run.state === 'unknown' ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
+          idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working' } : { state: 'failed', detail: run.failure || run.progress },
         });
       };
 
@@ -2651,7 +2655,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!fleetApprovals) return send(res, 409, { message: 'This portal is not pointed at a factory, so there is nothing to approve.' });
           if (req.method === 'GET') {
             const view = await fleetApprovals.view(session, true);
-            return 'problem' in view ? send(res, 502, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
+            return 'problem' in view ? send(res, 503, { error: 'not_readable', errors: [view.problem] }) : send(res, 200, view.list);
           }
           if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
           if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) return send(res, 415, { error: 'unsupported_media_type' });
@@ -2677,7 +2681,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!appSetupFactory) return send(res, 200, { message: 'This portal is not pointed at a factory, so there is nothing to allow.' });
           setupReads.forget(session.id + ' ');
           const problems = await appSetupFactory.allowAgentJobs(session, await deps.registry.list(), jobsBranch());
-          return problems.length ? send(res, 502, { message: `Not everything was allowed. ${problems.join('. ')}.` })
+          // One of the two may do it now and the other not: done in part.
+          const part = problems.length === 1 && /^(Tessa|Thanos): /.test(problems[0]!);
+          return problems.length ? send(res, part ? 207 : whyStatus(problems.join(' ')), { message: `Not everything was allowed. ${problems.join('. ')}.` })
             : send(res, 200, { message: 'Tessa and Thanos may now start their CI jobs for every product.' });
         }
         // A fleet admin approves once that each product gets its own team on the factory (docs/factory-teams.md).
@@ -2698,7 +2704,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (!setup) return send(res, 200, { message: 'This portal is not an add-on of a factory with the fleet on it, so there is nothing to allow.' });
           const problem = await allowSignIn((method, path, body) => appSetupFactory!.request(session, method, path, body), setup);
           setupReads.forget(session.id + ' ');
-          return problem ? send(res, 502, { message: `The GitHub sign-in is not allowed yet: ${problem}.` }) : send(res, 200, { message: 'The factory now allows the GitHub sign-in.' });
+          return problem ? send(res, whyStatus(problem), { message: `The GitHub sign-in is not allowed yet: ${problem}.` }) : send(res, 200, { message: 'The factory now allows the GitHub sign-in.' });
         }
         // Lets the portal wake Flo when work stands still (docs/flow-handoff.md, "Lost wakes"). The secret is made here and shown nowhere.
         if (url.pathname === '/portal-api/flow-hook' && req.method === 'POST') {
@@ -2707,7 +2713,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           setupReads.forget(session.id + ' ');
           const problem = await setUpFlowHook(session, true);
           setupReads.forget(session.id + ' ');
-          return problem ? send(res, 502, { message: `Lost work is not picked up by itself yet: ${problem}.` })
+          return problem ? send(res, whyStatus(problem), { message: `Lost work is not picked up by itself yet: ${problem}.` })
             : send(res, 200, { message: 'Done. When work stands still, the portal now wakes Flo again by itself.' });
         }
         // Lets Cody work in the repos of every product, with the admin's own rights on the factory (docs/guided-setup.md).
@@ -3002,7 +3008,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
                 actor: session.principal, sessionId: session.id, prd: await readPrd(req),
               });
-              return send(res, submitted.run.state === 'failed' ? 502 : 202, {
+              return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
                 session: submitted.session,
                 archieRun: publicArchieRun(submitted.run),
                 runner: 'factory',
@@ -4088,7 +4094,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
           if (await isStarting(id, mapId)) return starting();
           if (wantsPage) return redirect(res, back);
-          return send(res, lock.flow.state === 'failed' ? 502 : 200, {
+          return send(res, lock.flow.state === 'failed' ? whyStatus(lock.flow.failure) : 200, {
             productId: id,
             mapId,
             revision: lock.revision,
@@ -4153,7 +4159,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           locks.setFlow(id, mapId, flow);
         }
         if (wantsPage) return redirect(res, back);
-        return send(res, flow.state === 'failed' ? 502 : 200, {
+        return send(res, flow.state === 'failed' ? whyStatus(flow.failure) : 200, {
           productId: id,
           mapId,
           revision: lock.revision,
@@ -4211,7 +4217,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const started = await archieRunner.startTalk({
             product, id: asked.id, mapId, revision: current.revision, map: current.data, summary: confirmedFor(id, mapId), chat: talkFor(archieRevisions.talk(id, mapId)), authorization: { principal: actor, sessionId: session.id },
           });
-          if (held && started.state === 'failed' && !started.runId) return no(502, 'archie_not_started', started.failure ?? started.progress);
+          if (held && started.state === 'failed' && !started.runId) return no(whyStatus(started.failure), 'archie_not_started', started.failure ?? started.progress);
           const { agentId, ...run } = started;
           const teamId = (await deps.registry.get(id))?.factoryTeam?.id;
           archieRevisions.put({ ...asked, ...run, archieAgentId: agentId ?? asked.archieAgentId, ...(teamId ? { teamId } : {}) });
@@ -4278,7 +4284,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             });
             const now = new Date().toISOString();
             if (held && started.state === 'failed' && !started.runId)
-              return send(res, 502, { error: 'archie_not_started', errors: [started.failure ?? started.progress], archieRevision: publicArchieRevision(held), href });
+              return send(res, whyStatus(started.failure), { error: 'archie_not_started', errors: [started.failure ?? started.progress], archieRevision: publicArchieRevision(held), href });
             const record = archieRevisions.put({
               id: held?.id ?? archieRevisions.newId(),
               productId: id,
@@ -4297,7 +4303,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               sentAt: held?.sentAt ?? now,
               updatedAt: now,
             });
-            return send(res, record.state === 'failed' ? 502 : 202, {
+            return send(res, record.state === 'failed' ? whyStatus(record.failure) : 202, {
               productId: id,
               mapId,
               revision: current.revision,

@@ -2,6 +2,7 @@
 // other product's, and does not wait for them. A fleet admin approves once, on the factory, that the portal makes these teams; after
 // that people do it with their own sign-in. The only place that calls the factory about the approval and the teams.
 
+import { whyStatus } from '../answer-status.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -349,7 +350,7 @@ export class ProductTeams implements TeamSource {
     if (!Number.isInteger(perDay) || (perDay as number) < 1 || (perDay as number) > MOST_PER_DAY) return { status: 400, message: `Choose a whole number from 1 to ${MOST_PER_DAY}.` };
     if (this.filling) return this.progress();
     const found = await this.o.agents(session);
-    if ('problem' in found) return { status: 502, message: found.problem };
+    if ('problem' in found) return refusedBy(found.problem);
     const cody = codyOf(found.agents);
     let agents: unknown[] = asked(found.agents).map((a) => (a.agent === cody ? { ...a, workspace: true } : a));
     const put = () => this.o.send(session.id, 'PUT', `${this.path}/setup-approval`, { teamPrefix: PREFIX, newTeamsPerDay: perDay, agents });
@@ -359,7 +360,7 @@ export class ProductTeams implements TeamSource {
       agents = asked(found.agents);
       answer = await put();
     }
-    if (!answer || !done(answer)) return { status: 502, message: adminProblem(answer) };
+    if (!answer || !done(answer)) return refusedBy(adminProblem(answer));
     this.heard(rec((answer as FactoryAnswer).body));
     const covers = coversCody(rec(rec((answer as FactoryAnswer).body).approval));
     return this.fill(async (step) => {
@@ -407,11 +408,11 @@ export class ProductTeams implements TeamSource {
     if (without.length) return { status: 200, message: `Approved. ${without.length === 1 ? 'One product has' : `${without.length} products have`} no team yet: ${without.slice(0, 5).map((p) => `${p.name} (${(why.get(p.productId) || 'the factory made none').replace(/\.$/, '')})`).join('; ')}${without.length > 5 ? '; and more' : ''}. Flo and Archie remember their products once each product has its team.` };
     const later = await this.noMemory();
     if (later && forgets !== false) return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin. ${later}.${cody ? '' : ` ${NO_CODY}`}` };
-    if (forgets === undefined) return { status: 502, message: `Approved, and each product has its team. ${NOT_READ}, so that was left as it is. Press Approve again.` };
+    if (forgets === undefined) return { status: 503, message: `Approved, and each product has its team. ${NOT_READ}, so that was left as it is. Press Approve again.` };
     for (const role of REMEMBER) {
       const id = agents.find((a) => a.role === role)!.id;
       const put = await this.o.send(session.id, 'PUT', `/api/v1/agents/${encodeURIComponent(id)}/settings`, { memory: { archetype: 'team-member' } });
-      if (!put || !done(put)) return { status: 502, message: `Approved, and each product has its team. ${id} does not remember its products yet: the factory did not take that${put?.status ? ` (HTTP ${put.status})` : ''}. Press Approve again.` };
+      if (!put || !done(put)) return { status: 503, message: `Approved, and each product has its team. ${id} does not remember its products yet: the factory did not take that${put?.status ? ` (HTTP ${put.status})` : ''}. Press Approve again.` };
     }
     this.keep({ memoryWaits: false });
     return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin.${cody ? '' : ` ${NO_CODY}`}` };
@@ -434,11 +435,11 @@ export class ProductTeams implements TeamSource {
   /** After too many new products in a day: an admin switches them on again, and those that waited get their team. */
   async resume(session: PortalSession): Promise<Done> {
     const answer = this.o.addon ? await this.o.send(session.id, 'POST', `${this.path}/setup-approval/resume`) : null;
-    if (!answer || !done(answer)) return { status: 502, message: adminProblem(answer) };
+    if (!answer || !done(answer)) return refusedBy(adminProblem(answer));
     const body = rec((answer as FactoryAnswer).body);
     this.heard(body);
     const found = await this.o.agents(session);
-    if ('problem' in found) return { status: 502, message: `New products are switched on again. ${found.problem}` };
+    if ('problem' in found) return { status: 503, message: `New products are switched on again. ${found.problem}` };
     const got = await this.fill((step) => this.finish(session, found.agents, coversCody(rec(body.approval)), step));
     return { ...got, message: got.message.replace(/^Approved\./, 'New products are switched on again.') };
   }
@@ -449,7 +450,7 @@ export class ProductTeams implements TeamSource {
       await this.filling.end;
     }
     const answer = this.o.addon ? await this.o.send(session.id, 'DELETE', `${this.path}/setup-approval`) : null;
-    if (!answer || !done(answer)) return { status: 502, message: adminProblem(answer) };
+    if (!answer || !done(answer)) return refusedBy(adminProblem(answer));
     this.approved = false;
     return { status: 200, message: `Withdrawn. ${WITHDRAWN}` };
   }
@@ -495,7 +496,7 @@ const has = (repos: readonly string[], repo: string): boolean => repos.some((r) 
 const teamOf = (a: Answer): Record<string, unknown> => { const body = rec((a as FactoryAnswer).body); return body.team ? rec(body.team) : body; };
 const UNSENT = 'The factory does not know yet who and what belongs to this product now. The portal tells it again at the next change or start.';
 const NOT_READ = 'The factory did not show whether Flo and Archie remember their products';
-const NOT_FINISHED: Done = { status: 502, message: 'Approved. The portal could not finish it. Press Approve again.' };
+const NOT_FINISHED: Done = { status: 503, message: 'Approved. The portal could not finish it. Press Approve again.' };
 /** The factory answered, whatever it said. */
 const answerCame = (a: Answer | null): boolean => !a || (a.status > 0 && a.status < 500 && a.status !== 408 && a.status !== 429);
 const done = (a: Answer): boolean => a.status >= 200 && a.status < 300;
@@ -528,6 +529,8 @@ function sayProblem(a: Answer | null): string {
   if (a.status === 401 || code === 'insufficient_scope') return 'Your factory sign-in does not cover this. Sign out and in again.';
   return `The factory did not set up the product's team${a.status ? ` (HTTP ${a.status}${code ? `, ${code}` : ''})` : ', because it did not answer'}. Try again in a moment.`;
 }
+
+const refusedBy = (message: string): Done => ({ status: whyStatus(message), message });
 
 function adminProblem(a: Answer | null): string {
   if (!a) return 'The portal has no factory sign-in for you. Sign in with the Agent Factory, then try again.';

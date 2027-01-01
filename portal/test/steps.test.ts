@@ -127,6 +127,15 @@ test('the cloud account: what the record misses is named by its field, with what
   assert.deepEqual([off('no').call!.method, off('no').call!.path, off('yes').call!.path], ['PUT', '/portal-api/fleet-settings', '/portal-api/thanos-environments/fleet-test-product']);
 });
 
+test('the test product whose repo name is taken: another name, not the same start again; and one that is held up has no call', () => {
+  const s = at(fleet({ testProduct: { environment: ENV, setup: { state: 'failed', why: 'A repo named acme/fleet-test-product already exists.' }, question: { kind: 'exists', repo: 'acme/fleet-test-product' } } }), 'connect-cloud');
+  assert.deepEqual([s.state, s.call], ['next', { method: 'POST', path: '/portal-api/products/fleet-test-product/repo', body: { action: 'rename', repoName: '<another name for the repo>' } }]);
+  assert.match(s.title, /acme\/fleet-test-product is taken/);
+  assert.match(s.click!, /already exists\. Choose another name, or show/);
+  const held = at(fleet({ testProduct: { environment: ENV, setup: { state: 'held', why: 'No budget.' } } }), 'connect-cloud');
+  assert.deepEqual([held.state, held.call], ['blocked', undefined]);
+});
+
 test('the cloud account: a credential only Thanos\'s own runs get is judged by what he reports', () => {
   const at2 = (cloudReport: 'none' | 'working' | 'failed') => at(fleet({ readiness: [READY[0]!, { id: 'thanos', label: '', state: 'not-checked', detail: 'As he reports.', cloudReport }] }), 'connect-cloud');
   assert.deepEqual([at2('none').state, at2('none').why], ['blocked', 'As he reports.']);
@@ -221,6 +230,16 @@ test('a new product that Flo did not finish setting up: start her again with her
   assert.deepEqual([at(busy, 'add-agents').state, at(busy, 'tell-flo-to-go').state], ['working', 'later']);
   assert.match(at(product({ product: made, setup: { state: 'held', why: 'Flo has no budget left.' } }), 'add-agents').why!, /no budget left/);
   assert.match(at(product({ product: made, setup: { state: 'failed', why: 'No board.' }, mayNotStart: 'Only a fleet admin may.' }), 'add-agents').why!, /No board\. To start her again: Only a fleet admin may\./);
+  // Held up: blocked with the reason before anything else, and without a call that would be refused.
+  const held = { state: 'held' as const, why: 'Flo has no budget left.' };
+  const cody = [{ repo: 'acme/shop', registered: true, agents: agents.map((a) => (a.name === 'Cody' ? { ...a, state: 'missing' as const } : a)) }];
+  for (const f of [{ product: { ...made, repos: [] }, github: { ...shop.github, repos: [], floWorking: true, create: { repo: 'acme/shop', visibility: 'private' } }, setup: held },
+    { product: made, github: { ...shop.github, repos: cody, floWorking: true }, setup: held }, { github: { ...shop.github, repos: cody, floWorking: true }, held: held.why }] as Array<Partial<ProductFacts>>) {
+    const s = at(product(f), f.product?.repos.length === 0 ? 'connect-github' : 'add-agents');
+    assert.deepEqual([s.state, s.call], ['blocked', undefined]);
+    assert.match(s.why!, /Flo has no budget left\./);
+  }
+  assert.equal(at(product({ product: made, setup: { state: 'failed', why: 'No board.' }, mayNotStart: 'Only a fleet admin may.' }), 'add-agents').call, undefined);
   // Before there is a repo: her reason is said where the repo is created, and a name that is taken is a question.
   const none = { product: { ...made, repos: [] }, github: { ...shop.github, repos: [], create: { repo: 'acme/shop', visibility: 'private' } }, setup: { state: 'failed' as const, why: 'GitHub refused.' } };
   assert.match(at(product(none as Partial<ProductFacts>), 'connect-github').click!, /^Flo did not create it: GitHub refused\. Press "Let Flo create it"/);

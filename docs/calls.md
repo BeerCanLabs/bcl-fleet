@@ -25,6 +25,11 @@ the tool, and nothing is sent. Both messages count for fair use.
 browser never sends `toldByPerson`, so the document does not mark it as required; the MCP tools do. An AI's call without a
 field that is marked as required gets 400 `field_missing`.
 
+**When a call did not work.** The answer says why, in `errors` or `message`. 409 means that a person has to change something first,
+503 that trying again later can help. The portal never answers 502 or 504: a proxy in front of the factory, such as Cloudflare,
+replaces the body of those with its own text, and the reason would be lost. So a 502 or 504 comes from something in front of the portal, and it is not
+known what became of the call.
+
 **Maps as JSON.** `GET /api/products/<id>/maps` lists a product's maps, with the revision that counts, who approved it and whether
 Flo was told to go. `GET /api/products/<id>/maps/<map>` has all of a map in that revision, so an AI can show it before the
 person decides.
