@@ -522,6 +522,17 @@ class NextTest(unittest.TestCase):
         hub.issues[61]["state"] = c  # by a person
         self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart", "pay"}, changed)[1][0], c)
 
+    def test_a_phase_issue_that_cannot_be_changed_holds_up_no_story(self):
+        hub, e = Hub(), flow_next._Epic(REPO, IDS, False, None)
+        e.number = EPIC
+        shape = {"slices": [{"id": "cart", "phase": 1}, {"id": "pay", "phase": 2}]}
+        hub.issue(61, "**Status:** in progress\n\n" + format_marker("fleet-phase", {"v": 1, "epic": EPIC, "phase": 1}), ("phase",), fake_hub.FLO)
+        with hub, mock.patch.object(fleet_portal, "call", return_value=(200, {})), mock.patch.object(flow_story, "_change", side_effect=GateReadError("http_502", "GitHub did not answer")):
+            self.assertFalse(flow_story.close_done(e, dict(hub.issues[EPIC]), shape, [{"number": 51, "demo": "cart", "done": True}, {"number": 52, "demo": "pay", "done": False}], {"cart"}))
+            with self.assertRaises(GateReadError):  # nothing is left to build, and the epic is not closed over an open phase
+                flow_story.close_done(e, dict(hub.issues[EPIC]), shape, [{"number": 51, "demo": "cart", "done": True}], {"cart", "pay"})
+        self.assertEqual(hub.issues[EPIC]["state"], "open")
+
     def test_the_portal_is_told_the_demo_of_every_open_story_and_an_older_one_holds_up_nothing(self):
         stories = [{"number": n, "map": "epic-1", "demo": d, "done": done} for n, d, done in ((4, "list", True), (5, "add", False), (6, "add", False), (7, "", False))]
         before, after = {"maps": [{"map": "epic-1", "demos": [{"demo": "add", "stories": [{"story": "6"}]}]}]}, {"maps": []}
