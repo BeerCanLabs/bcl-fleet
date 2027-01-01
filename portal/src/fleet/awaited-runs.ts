@@ -8,10 +8,12 @@ import type { FlowTurns } from '../stories/flow-turns.ts';
 /** A run is looked for this long after Flo found the step: her wake comes a little later. */
 const LOOK_MS = 2 * 60_000;
 
-type Row = Record<string, unknown>;
-const rows = (a: FactoryAnswer | null): Row[] | null => (a?.status === 200 && Array.isArray(a.body) ? a.body as Row[] : null);
+export type Row = Record<string, unknown>;
+export const rows = (a: FactoryAnswer | null): Row[] | null => (a?.status === 200 && Array.isArray(a.body) ? a.body as Row[] : null);
 const wokenBy = (r: Row, run: string): boolean => String(r.actor ?? '').startsWith('run:') && String(r.actor).endsWith(`:${run}`);
-const goesOn = (r: Row): boolean => !ENDED.has(String(r.state));
+export const goesOn = (r: Row): boolean => !ENDED.has(String(r.state));
+/** It helps that run, or was woken by it. */
+export const causedBy = (r: Row, run: string): boolean => r.parentRunId === run || wokenBy(r, run);
 
 /**
  * Notes for one map which awaited runs have ended. `read` is a read of the factory, which a check round makes once for each path; `agentId` is an agent's id there. What

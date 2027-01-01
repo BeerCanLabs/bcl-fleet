@@ -10,6 +10,7 @@ import { fileLock } from '../file-lock.ts';
 import { writeDataFileSync } from '../data-folder-write.ts';
 import type { FlowRunRecord } from '../registry/product.ts';
 import type { StoryRecord } from '../stories/board.ts';
+import type { Missed } from './missed-runs.ts';
 import { isUnfinished } from './run-watch.ts';
 
 /**
@@ -20,6 +21,8 @@ export const QUIET_MS = 60 * 60_000;
 export const MOST_WAKES = 3;
 /** After the run that Flo waits for has ended, this long is enough for its answer to reach her. */
 export const ENDED_MS = 3 * 60_000;
+/** When Flo missed what she was told, each further wake waits this many times longer: her model may need a while to answer again. */
+export const MISSED_TIMES = 4;
 /** A map on which nothing has happened for this long is a person's to take up again. */
 export const OLD_MS = 7 * 24 * 60 * 60_000;
 /** After this many refusals in a row the portal asks this seldom. */
@@ -48,6 +51,8 @@ export interface MapFacts extends MapPlace {
   heard: string[];
   /** When the run of the agent Flo waits for ended. Absent while it goes on, and when the portal cannot tell. */
   ended?: string | undefined;
+  /** Flo's run ended without looking at the map, or Cody's ended without waking her, and nobody is at it. */
+  missed?: Missed | undefined;
   /** The fleet's agents, by every name they go by, in lower case. Somebody else whom a story waits for is a person. */
   agents: ReadonlySet<string>;
   /** After how many minutes a story that is being built is looked at again. */
@@ -87,6 +92,8 @@ export interface Standing {
   /** What Flo's tool found last, when nothing has moved since. */
   said?: StepNote;
   refused?: MapWatch['refused'];
+  /** Why nothing moves, when Flo missed what she was told. */
+  missed?: Missed;
   /** A wake without an answer: Flo may be starting. `long`: for so long that a person may start her all the same. */
   asked?: { at: string; long: boolean };
 }
@@ -137,8 +144,9 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   const asked = latest?.open ? { at: latest.at, long: now - time(latest.at) >= QUIET_MS } : undefined;
   let said: StepNote | undefined;
   const refused = w.refused && time(w.refused.at) > event ? w.refused : undefined;
+  let missed: Missed | undefined;
   const as = (state: Standing['state'], still = idle >= quiet): Standing =>
-    ({ state, since: iso(progressAt || event), still, wakes: wakes.length, ...(said ? { said } : {}), ...(refused ? { refused } : {}), ...(asked ? { asked } : {}) });
+    ({ state, since: iso(progressAt || event), still, wakes: wakes.length, ...(said ? { said } : {}), ...(refused ? { refused } : {}), ...(missed ? { missed } : {}), ...(asked ? { asked } : {}) });
 
   if (f.demos.length && f.demos.every((d) => d.state === 'done')) return as('finished', false);
   if (isLive(f.flow, now) || isLive(f.productRun, now)) return as('moving', false);
@@ -147,9 +155,16 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   if (said?.do === 'tell_team' && !building) return as('person', true);
   if (f.demos.length && !canMove(f)) return as('person');
   if (now - event > OLD_MS) return as('old');
+  // Over once her tool has found a step, or a person told her to go.
+  if (f.missed && time(f.missed.at) > Math.max(time(w.step?.at), time(f.flow.goAt))) missed = f.missed;
   if (asked) return as(now - time(asked.at) < SENDING_MS ? 'moving' : 'due');
   if (wakes.length >= MOST_WAKES) return as(idle >= quiet ? 'stopped' : 'moving');
   if (refused && now - time(refused.at) < (refused.times >= MANY_REFUSALS ? SLOW_MS : QUIET_MS)) return as('moving');
+  // What other agents do meanwhile on the map does not tell her, so it is no reason to wait.
+  if (missed) {
+    const since = Math.max(time(missed.at), ...w.wakes.map((x) => time(x.at)));
+    return as(now - since >= ENDED_MS * MISSED_TIMES ** wakes.length ? 'due' : 'moving');
+  }
   // Nobody is at work any more, so there is nothing to wait an hour for.
   if (f.ended && Math.min(idle, now - time(f.ended)) >= ENDED_MS) return as('due');
   return as(idle >= quiet * 2 ** wakes.length ? 'due' : 'moving');

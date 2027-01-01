@@ -159,6 +159,32 @@ test('the run Flo woke ends without its result: that agent is woken again within
   }
 });
 
+test('Cody ended and woke Flo, and her model gave no answer: the portal wakes her within minutes, and she takes the step', async (t) => {
+  for (const token of [true, false]) {
+    const w = await ChainWorld.start({ watch: true, token });
+    t.after(() => w.stop());
+    await w.go();
+    await w.settle();
+    arrived(w);
+    const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString();
+    const row = (runId: string, role: string, actor: string, state = 'DONE') => ({ runId, agentId: `127-${role}`, state, actor, createdAt: now(), updatedAt: now() });
+    const steps = w.steps().length;
+    w.github.ahead += 20 * 60; // longer than the portal trusts what it read of her run without a token
+    const cody = row('c1', 'cody', 'run:127-flow:run-of-a-wake', 'WORKING');
+    w.agentRuns = [cody];
+    assert.equal(await w.minutes(5), false, 'Cody works');
+    Object.assign(cody, { state: 'DONE', updatedAt: now() });
+    w.agentRuns = [cody, row('f2', 'flow', 'run:127-cody:c1')];
+    assert.equal(await w.minutes(2), false, 'it has just ended');
+    assert.match(await w.page(), /id="flow-missed"[^]*without looking at this map[^]*within a few minutes/);
+    assert.equal(await w.minutes(1.5), true, 'the portal wakes her');
+    await w.settle();
+    assert.equal(w.steps().length, steps + 1, 'her tool looked');
+    for (const minutes of [5, 15, 30]) assert.equal(await w.minutes(minutes), false, 'once');
+    assert.doesNotMatch(await w.page(), /id="flow-missed"/);
+  }
+});
+
 /** The map's review was lost with Rev, so the work stands still. */
 async function lostReview(t: TestContext, o: { hook?: boolean; token?: boolean } = {}): Promise<ChainWorld> {
   const w = await ChainWorld.start({ watch: true, ...o });

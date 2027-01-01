@@ -197,6 +197,7 @@ import { goPanel, STARTING, standsStill, withGoPanel, type MapWatchView } from '
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
+import { lookForMissed, type Missed } from './fleet/missed-runs.ts';
 import { LostWork, isLive, type MapFacts, type WakeAnswer } from './fleet/lost-work.ts';
 import { FlowHook } from './setup/flow-hook.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
@@ -1466,6 +1467,8 @@ export function createPortal(deps: PortalDeps) {
   let testProductInFlight: Promise<{ status: number; body: Record<string, unknown> }> | null = null;
   /** Which of Flo's runs is looking at an approved map now. */
   const flowTurns = new FlowTurns({ dataDir: deps.lostWorkDir });
+  /** What Flo missed on each map, as the last run check found it. */
+  const missed = new Map<string, Missed>();
   /** Sends to Archie in progress, per map, so concurrent sends start Archie once (section 6). */
   const archieSendInFlight = new Map<string, Promise<void>>();
   const comments = deps.comments ?? new MapCommentStore();
@@ -1563,7 +1566,7 @@ export function createPortal(deps: PortalDeps) {
         ...[...records.changes, ...records.checks, ...records.signOffs].filter((x) => x.map === mapId).map((x) => x.at),
       ],
       heard: [...own.flatMap((s) => (s.checkedAt ? [s.checkedAt] : [])), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
-      ended: flowTurns.endedAt(`${productId}::${mapId}`, clockNow()),
+      ended: flowTurns.endedAt(`${productId}::${mapId}`, clockNow()), missed: missed.get(`${productId}::${mapId}`),
       agents: agentNames,
       checkAfterMinutes: resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).stories.check_after_minutes,
     };
@@ -1583,7 +1586,11 @@ export function createPortal(deps: PortalDeps) {
             try {
               await lookAtWoken(productId, mapId, reads).catch((e) => failed(`whether the run Flo waits for on ${mapId} of ${productId} has ended`, e));
               const facts = await mapFacts(productId, mapId);
-              if (facts) out.push(facts);
+              if (!facts) continue;
+              // What the check before found is only for the page: it may be over by now.
+              facts.missed = await lookAtMissed(facts, reads).catch((e) => { failed(`what Flo missed on ${mapId} of ${productId}`, e); return undefined; });
+              if (facts.missed) missed.set(`${productId}::${mapId}`, facts.missed); else missed.delete(`${productId}::${mapId}`);
+              out.push(facts);
             } catch (e) { failed(`${mapId} of ${productId}`, e); }
           }
         } catch (e) { failed(productId, e); }
@@ -1595,16 +1602,29 @@ export function createPortal(deps: PortalDeps) {
   /** Reads whether the agents Flo waits for on this map still work, each list once in a check round (`reads`), with the rights of someone of the team where the portal has no token. */
   const lookAtWoken = async (productId: string, mapId: string, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<void> => {
     const key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
-    if (!lock || !factoryUrl || !isFactoryFlowRunner(flowRunner) || !flowTurns.awaited(key, clockNow()).some((w) => !w.ended && !w.passed)) return;
+    if (!lock || !flowTurns.awaited(key, clockNow()).some((w) => !w.ended && !w.passed)) return;
+    const runs = await runsReader(productId, lock, reads);
+    if (runs) await lookAtAwaited({ turns: flowTurns, map: key, now: clockNow(), ...runs });
+  };
+  /** What Flo missed on the map, unless it is finished, waits for a person or is left alone. */
+  const lookAtMissed = async (facts: MapFacts, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<Missed | undefined> => {
+    const { productId, mapId } = facts, key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
+    if (!lostWork || !lock || ['finished', 'person', 'old'].includes(lostWork.standing(facts).state)) return undefined;
+    const looked = flowTurns.looked(clockNow()), runs = looked && await runsReader(productId, lock, reads);
+    return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, ...looked, ...runs })) || undefined;
+  };
+  /** How the factory's lists of runs are read for a map. Null when nobody's rights are there to read them with. */
+  const runsReader = async (productId: string, lock: MapLock, reads: Map<string, Promise<FactoryAnswer | null>>) => {
+    if (!factoryUrl || !isFactoryFlowRunner(flowRunner)) return null;
     const product = serviceToken?.() ? null : await deps.registry.get(productId);
     const auth = serviceToken?.() ? SERVICE_READER : product && rightsFor(product, lock.flow.startedBy);
     const client = new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt });
     const grant = auth && client.readerGrant(auth);
-    if (grant) await lookAtAwaited({ turns: flowTurns, map: key, now: clockNow(), agentId: (role) => flowRunner.flowAgentId.replace(/flow$/, role), read: (path) => {
+    return grant ? { agentId: (role: string) => flowRunner.flowAgentId.replace(/flow$/, role), read: (path: string) => {
       const as = `${auth.sessionId} ${path}`, known = reads.get(as) ?? client.read(auth.sessionId, grant, path);
       reads.set(as, known);
       return known;
-    } });
+    } } : null;
   };
   const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, forGo = false): Promise<WakeAnswer> => productLock.run(productId, async () => {
     const [lock, product] = [locks.get(productId, mapId), await deps.registry.get(productId)];
