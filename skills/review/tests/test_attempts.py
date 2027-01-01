@@ -76,6 +76,36 @@ class AttemptsTest(unittest.TestCase):
                 self.assertEqual((got["stopped"], got["failed_attempts"]), (stopped, 5 if stopped else 0))
         self.assertEqual(attempts(github([*FIVE[:3], (DEV, "looks close"), FIVE[4]]))["failed_attempts"], 4, "before the stop it changes nothing")
 
+    def test_flos_record_of_a_go_after_the_stop_starts_a_new_count_once(self):
+        flo = {"login": "acme-flo[bot]", "type": "Bot"}
+        go = lambda at, step="story_goes_on", said="The team told Flo to go.": with_marker(said, format_marker("fleet-next-step", {"v": 1, "step": step, "key": "k", "epic": 1, **({"go": at} if at else {})}))  # noqa: E731
+        after = go("2026-01-01T00:04:30Z")  # the five failures are at 00:00 to 00:04
+        for name, posts, want in (
+                ("after the stop", [(flo, after)], (False, 0)),
+                ("older than the stop", [(flo, go("2025-12-31T00:00:00Z"))], (True, 5)),
+                ("without its time", [(flo, go(""))], (True, 5)),
+                ("a time to come", [(flo, go("9999-01-01T00:00:00Z"))], (True, 5)),
+                ("later than its own comment", [(flo, go("2026-01-01T00:30:00Z"))], (True, 5)),
+                ("no time", [(flo, go("zzz"))], (True, 5)),
+                ("no date of the calendar", [(flo, go("2026-01-00T00:04:30Z"))], (True, 5)),
+                ("a workflow of the product", [({"login": "github-actions[bot]", "type": "Bot"}, after)], (True, 5)),
+                ("who wrote the code", [(CODY, after)], (True, 5)),
+                ("another step", [(flo, go("2026-01-01T00:04:30Z", "story_stopped"))], (True, 5)),
+                ("free text", [(flo, "story_goes_on: the team told Flo to go")], (True, 5)),
+                ("a person wrote it", [(DEV, "please\n" + after)], (True, 5)),
+                ("an app nobody trusts", [({"login": "ghost", "type": "User"}, after)], (True, 5)),
+                ("the count works again", [(flo, after), *FIVE], (True, 5)),
+                ("the same go does not reset twice", [(flo, after), *FIVE, (flo, after)], (True, 5))):
+            with self.subTest(name):
+                answers = github([*FIVE, *posts])
+                if name in ("the count works again", "the same go does not reset twice"):  # the later failures are after that go
+                    for c in answers[f"/repos/{REPO}/issues/{PR}/comments{PAGE}"][6:]:
+                        c["created_at"] = c["created_at"].replace("T00:", "T01:")
+                got = attempts(answers)
+                self.assertEqual((got["stopped"], got["failed_attempts"]), want)
+        plain = {"login": "dev", "type": "User"}  # an agent on a plain account is known by the records it posts
+        self.assertFalse(attempts(github([*FIVE, (plain, go("", "story_stopped")), (plain, after)]))["stopped"])
+
     def test_a_comment_on_the_story_itself_restarts_it(self):
         answers = github(FIVE)
         answers[f"/repos/{REPO}/issues/{STORY}/comments{PAGE}"] = [{"user": DEV, "body": "try again", "created_at": "2026-01-01T01:00:00Z"}]

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.47.1",
-  "bclFleetCommit": "16bf1d2f2ddfafef378c9f8bce49c4545ed9bf73",
+  "bclFleetCommit": "89343c678e254ab02df9ac1d1598bdf64edd46cf",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.4"
+          "version": "0.7.5"
         },
         {
           "id": "flow-ops",
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         }
       ],
       "routes": [
@@ -191,15 +191,15 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.4"
+          "version": "0.7.5"
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         },
         {
           "id": "self-check",
-          "version": "0.3.9"
+          "version": "0.3.10"
         }
       ],
       "routes": [
@@ -248,16 +248,16 @@
       "skills": [
         {
           "id": "review",
-          "version": "0.9.13",
+          "version": "0.9.14",
           "addon": "fleet"
         },
         {
           "id": "tally",
-          "version": "0.6.5"
+          "version": "0.6.6"
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         }
       ],
       "routes": [
@@ -334,7 +334,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         }
       ],
       "routes": [
@@ -404,7 +404,7 @@
       "skills": [
         {
           "id": "qa",
-          "version": "0.5.9",
+          "version": "0.5.10",
           "addon": "fleet"
         },
         {
@@ -417,7 +417,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         }
       ],
       "routes": [
@@ -501,7 +501,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.13"
+          "version": "0.4.14"
         }
       ],
       "routes": [

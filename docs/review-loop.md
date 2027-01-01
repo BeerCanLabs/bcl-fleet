@@ -31,7 +31,9 @@ Review send-backs, QA failures and juror errors share `review.max_retry_loops` (
 does not depend on an agent's memory. A record counts when an app installed on the repo, or a person who may write to
 it, posted it. A failed QA run leaves the record `fleet-qa-result` in the comment that `flow_ops_record_qa` posts.
 `flow_ops_sync_stop` posts why a story stopped, once, and sets the label `blocked` or takes it off.
-Only a comment from a person who may write to the repo restarts a stopped story.
+A comment from a person who may write to the repo restarts a stopped story, and so does their go: `flow_ops_next_step`
+writes it down (`fleet-next-step` with the step `story_goes_on` and the time of the go). Only such a record of an app or
+an agent account counts, and only for a go after the last failure.
 
 The story's pull requests are those by an app or a person who may write to the repo that close it, or that close no story
 and name it in their text (or did once). A stranger's pull request never joins it, and neither does one that only someone

@@ -13,6 +13,7 @@ import flow_next
 import flow_ops
 import flow_story
 from fleet_github import GateReadError
+from fleet_markers import format_marker
 from tests import fake_hub
 from tests.fake_hub import EPIC, REPO, Hub
 
@@ -76,6 +77,43 @@ class NextTest(unittest.TestCase):
         self.assertEqual({step for step, _ in asked}, {"stories_missing"})
         self.assertEqual(asked[0], asked[1])
         self.assertNotEqual(asked[1], asked[2])
+
+    def test_a_go_after_the_stop_takes_up_a_held_epic_once(self):
+        rev = {"login": "acme-rev[bot]", "type": "Bot"}
+        sha = flow_next.digest("the epic")
+
+        def review(go, posts=0):
+            hub, e = Hub(), flow_next._Epic(REPO, IDS, False, None)
+            e.number, e.go = EPIC, go
+            hub.clock = 3600  # what Flo writes now is later than the reports
+            for n in range(1, 6):
+                said = format_marker("fleet-epic-verdict", {"v": 1, "epic": EPIC, "text_sha256": sha, "round": n, "outcome": "needs_human" if n == 5 else "send_back", "send_backs": n, "jurors": [{"id": "juror-1"}]})
+                hub.comments[EPIC].append({"id": n, "user": rev, "body": f"report\n\n{said}", "created_at": f"2026-01-01T00:0{n}:00Z"})
+            hub.env = {"SDLC_REVIEWER_LOGIN": rev["login"]}
+            steps = []
+            with hub, mock.patch.object(fleet_portal, "call", return_value=(404, {})):
+                for _ in range(1 + posts):
+                    with self.assertRaises(flow_next._Stop) as got:
+                        flow_next._review(e, "the epic")
+                    steps.append(got.exception.step)
+            return steps, [c["body"] for c in hub.comments[EPIC] if "story_goes_on" in c["body"]]
+
+        stopped = datetime(2026, 1, 1, 0, 5, tzinfo=timezone.utc).timestamp()
+        for go in (0.0, stopped - 60):
+            steps, written = review(go)
+            self.assertEqual(([s["step"] for s in steps], written), (["epic_held"], []), go)
+            self.assertIn("press Tell Flo to go", steps[0]["why"])
+        steps, written = review(stopped + 60, 1)
+        self.assertEqual((steps[0]["step"], steps[0]["do"], [w["agent"] for w in steps[0].get("wakes", [])], len(written)), ("epic_review", "wake", ["rev"], 1), steps)
+
+    def test_a_go_from_a_time_to_come_is_refused(self):
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+        with mock.patch.object(flow_next, "_now", return_value=now):
+            for said, want in (("2025-12-31T23:00:00Z", now - 3600), ("2026-01-01T00:04:00Z", now), (None, 0.0), ("zzz", 0.0)):
+                self.assertEqual(flow_next._go_time(said), want, said)
+            with self.assertRaises(GateReadError) as got:
+                flow_next._go_time("2026-01-01T00:10:00Z")
+        self.assertEqual(got.exception.error, "input_invalid")
 
     def test_a_wake_about_something_else_is_named_as_such(self):
         hub = Hub()

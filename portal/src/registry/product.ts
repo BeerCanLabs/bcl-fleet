@@ -79,7 +79,7 @@ export interface FlowRunRecord {
   purpose?: 'onboarding' | 'map-handoff';
   /** The portal started it by itself, because the work stood still (fleet/lost-work.ts). `startedBy` is who had told Flo to go. */
   again?: true;
-  /** When a person's go started it, where the portal looks for lost work. */
+  /** When a person last told her to go, where the portal looks for lost work. A run the portal started keeps it. */
   goAt?: string;
   /** The product's team on the factory that the run belongs to. Without one, the agents it wakes have none either. */
   teamId?: string;

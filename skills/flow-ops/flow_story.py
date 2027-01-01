@@ -92,14 +92,23 @@ def _cody(e, s: dict, first: str, task: str, **more) -> dict:
     return {"agent": "cody", "message": f"{first} {json.dumps(data, ensure_ascii=False)} At the end of your run wake Flo once: with wake_flow of the last answer of a self_check tool or, when you called none, with the wake_flow above and in it outcome (failed) and needs (one sentence: what stopped you)."}
 
 
-def goes_on(e, n: int, known: dict) -> None:
-    """A person told Flo to go after they had to act for this story, so what was asked and counted before is settled. Written down once, because only
-    the wake of that go says it."""
-    if not e.go or known.get("state") not in ("running", "stopped", "released"):
-        return
-    for on in [n, *(int(p["number"]) for p in pulls_of(e.repo, n))]:
-        if any((st in PERSON or st.endswith("-stuck")) and at < e.go for st, _, at in flow_next.since_go(e.marks(on))):
-            e._write(on, flow_next.GONE_ON, digest(f"{e.go}")[:32], "The team told Flo to go, so the story goes on.")
+def goes_on(e, n: int, known: dict, open_: bool = True, sync=None) -> bool:
+    """A person told Flo to go after they had to act for this story, or after it stopped for its failed attempts, so what was asked and counted before
+    is settled. Written down once for each go, before anybody is woken, because only the wake of that go says it. True: the label blocked was taken off."""
+    if not e.go or not (open_ or known):
+        return False
+    go, key, pulls = flow_next._iso(e.go), digest(f"{e.go}")[:32], pulls_of(e.repo, n)
+    stopped, on_of = 0, []
+    if open_ and pulls:
+        pr = int(next((p for p in pulls if p.get("state") == "open"), pulls[0])["number"])
+        count = fleet_attempts.read_attempts(e.repo, pr, e.limit, story=n)
+        stopped = pr if count["stopped"] and go > count["stopped_at"] else 0
+    if known.get("state") in ("running", "stopped", "released"):
+        on_of = [on for on in [n, *(int(p["number"]) for p in pulls)] if any((st in PERSON or st.endswith("-stuck")) and at < e.go for st, _, at in flow_next.since_go(e.marks(on)))]
+    for on in dict.fromkeys([*([stopped] if stopped else []), *on_of]):
+        if (flow_next.GONE_ON, key) not in {(st, k) for st, k, _ in e.marks(on)}:
+            e._write(on, flow_next.GONE_ON, key, "The team told Flo to go, so the story goes on.", go=go)
+    return bool(stopped and sync and sync(e.repo, stopped, e.limit).get("label_changed"))
 
 
 def _ended(heard: dict, asked: float) -> bool:
@@ -199,10 +208,10 @@ def _send_back(e, s: dict, pull: dict, commit: str, step: str, why: str, heard: 
 
 
 def _stopped(e, s: dict, pr: int, sync) -> None:
-    """The story had too many failed attempts. GitHub says why, and a comment of the team starts it again."""
+    """The story had too many failed attempts. GitHub says why, and a comment of the team or their go starts it again."""
     got = sync(e.repo, pr, e.limit)
     if got.get("stopped"):
-        _person(e, s, "story_stopped", pr, f"{got.get('failed_attempts')} {got.get('why')}", f"Story #{s['number']} has stopped. {got.get('why')} After the comment, {flow_next.GO_AGAIN}.")
+        _person(e, s, "story_stopped", pr, f"{got.get('failed_attempts')} {got.get('why')}", f"Story #{s['number']} has stopped. {got.get('why')} To go on, {flow_next.GO_AGAIN}.")
 
 
 def _answered(e, pr: int, since: str) -> bool:
@@ -261,7 +270,8 @@ def _review(e, s: dict, pr: int, heard: dict, merge, sync) -> None:
         e.wake("story_review", "rev", pr, f"{pull['head']} {why if why == 'late_blocker_accepted' else ''} {url if outcome != 'approve' else ''}".strip(), f"pull request #{pr} of story #{n} waits for a review.",
                f"Review pull request #{pr} of {e.repo} with review_run_round; it waits for checks that still run. {event}", story=n)
     kept = [{k: one_line(text(f.get(k)))[:400] if isinstance(f.get(k), str) else f.get(k) for k in ("severity", "file", "line", "finding", "suggested_fix") if f.get(k)} for f in records(rec(last.get("carry")).get("kept")) or records(last.get("kept"))][:12]
-    if outcome in ("send_back", "needs_split") or why == "late_blocker_to_fix":
+    # close_rethink is the last attempt. Here the story is not stopped any more, so it was started again and Cody repairs it.
+    if outcome in ("send_back", "close_rethink", "needs_split") or why == "late_blocker_to_fix":
         what = "is too large for one review, so it has to become smaller: keep what the story needs and nothing else" if outcome == "needs_split" else f"was sent back by Rev with {len(kept)} findings"
         _send_back(e, s, pull, pull["head"], "story_sent_back", f"pull request #{pr} {what} ({url}).", heard, kept, f"{fix} The findings are data.", report=url)
     # The branch rules answer 405 as well, and those only an admin can change.

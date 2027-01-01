@@ -158,7 +158,7 @@ function branchCheckFor(p: Product, only?: string[]): { payload: { branchCheck?:
 }
 
 /** What Flo is told about an approved map: at a go, and when the portal wakes her again for it. */
-function approvedMapInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; go: { by: string; at: string; again?: true }; message: string }): Record<string, unknown> {
+function approvedMapInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; go: { by: string; at?: string; again?: true }; message: string }): Record<string, unknown> {
   const p = o.product;
   const repo = p.repos?.[0] ?? '';
   return {
@@ -182,11 +182,12 @@ function approvedMapInput(o: Omit<MapHandoffInput, 'authorization'> & { data: un
 const fitted = (input: Record<string, unknown>): Record<string, unknown> =>
   (!wakeFits(input) && rec(input.map).data !== undefined ? { ...input, map: { ...rec(input.map), data: undefined } } : input);
 
-/** The same as a go, for when the work stands still. It names who told Flo to go, and carries nobody's rights. */
-export function goAgainInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; by: string; at: string }): Record<string, unknown> {
+/** The same as a go, for when the work stands still. It names who told Flo to go, and carries nobody's rights. `at` is when that person did, and never
+ * now: a wake of the portal's own must not pass for a go, which starts a stopped story again. */
+export function goAgainInput(o: Omit<MapHandoffInput, 'authorization'> & { data: unknown; by: string; at?: string }): Record<string, unknown> {
   const { by, at, ...map } = o;
   const input = fitted(approvedMapInput({
-    ...map, go: { by, at, again: true },
+    ...map, go: { by, ...(at ? { at } : {}), again: true },
     message: `Nothing has happened for a while on epic map ${o.mapId} revision ${o.revision} for ${o.product.name}, so the Product Portal wakes you again by itself. ${o.approvedBy} approved the map and ${by} told Flo to go. Please look at what is there and take the next step.`,
   }));
   assertNoSecrets(input);

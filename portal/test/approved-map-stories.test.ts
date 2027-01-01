@@ -198,3 +198,63 @@ test('a product that the fleet does not deploy: its stories are done with the me
     assert.deepEqual(w.wakesOf('tessa'), []);
   }
 });
+
+test('a story that stopped after five failed attempts goes on with a go: Rev reviews again, each go resets once, and the count goes on', async (t) => {
+  const w = await building(t);
+  let sent = '', broken = true;
+  w.storyFindings = (p) => { const f = /src\/story-\d+\.ts/.exec(p)![0]; sent ||= f; return broken && f === sent ? [{ ...blocker, file: f }] : []; };
+  await w.go();
+  await w.settle();
+  const story = Number(/\d+/.exec(sent)![0]);
+  const pull = [...w.github.pulls.values()].find((p) => p.body.includes(`Closes #${story}.`))!;
+  const said = (mark: string) => [...w.github.comments.values()].flat().filter((c) => String(c.body).includes(mark)).length;
+  const reviews = () => w.runs.filter((r) => r.agent === 'rev' && r.message.includes(`"pr": ${pull.number}`));
+  const count = async () => (await w.tool('rev', 'review', 'review_attempts', { repo: w.github.repo, pr: pull.number })) as Record<string, any>;
+  assert.deepEqual([(await count()).stopped, (await count()).failed_attempts], [true, 5]);
+  assert.equal(w.runs.filter((r) => r.agent === 'flow').at(-1)!.answer.do, 'tell_team');
+
+  // A go from before the stop changes nothing.
+  const first = w.runs.length;
+  w.push('flow', `The team told you to go. ${JSON.stringify({ repo: w.github.repo, product_id: 'widget-shop', map_id: MAP_ID, go_at: '2020-01-01T00:00:00Z' })}`);
+  await w.settle();
+  assert.deepEqual(w.runs.slice(first).map((r) => [r.agent, r.answer.do]), [['flow', 'tell_team']]);
+  assert.deepEqual([said('"step":"story_goes_on"'), (await count()).stopped], [0, true]);
+
+  // The story still fails: the go starts one new count of five, and it stops again.
+  const before = reviews().length;
+  w.github.ahead += 300;
+  assert.equal(await w.go(), true);
+  await w.settle();
+  assert.equal(reviews().length - before, 5, 'Rev reviews again, five times');
+  assert.deepEqual(reviews().slice(before).map((r) => r.answer.outcome), ['send_back', 'send_back', 'send_back', 'send_back', 'close_rethink'], 'his rounds really run');
+  assert.deepEqual([said('"step":"story_goes_on"'), (await count()).stopped, (await count()).failed_attempts], [1, true, 5]);
+
+  broken = false;
+  w.github.ahead += 300;
+  assert.equal(await w.go(), true);
+  await w.settle();
+  assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
+  assert.equal(said('"step":"story_goes_on"'), 2);
+  rounds(w);
+});
+
+test('a wake of the portal\'s own is no go: a stopped story stays stopped while the portal wakes Flo for the lost run of another one', async (t) => {
+  const w = await building(t, { watch: true });
+  let sent = '', lose = true, woke = 0;
+  w.storyFindings = (p) => { const f = /src\/story-\d+\.ts/.exec(p)![0]; sent ||= f; return f === sent ? [{ ...blocker, file: f }] : []; };
+  // What Tessa is told for the other story is lost, while the first one fails until it stops.
+  w.lose = (wake) => lose && wake.agent === 'tessa';
+  await w.go();
+  await w.settle();
+  const story = Number(/\d+/.exec(sent)![0]);
+  const pull = [...w.github.pulls.values()].find((p) => p.body.includes(`Closes #${story}.`))!;
+  const reviews = () => w.runs.filter((r) => r.agent === 'rev' && r.message.includes(`"pr": ${pull.number}`)).length;
+  const open = () => stories(w).filter((s) => s.number !== story && s.state === 'open').length;
+  assert.deepEqual([reviews(), open() > 0], [5, true]);
+  lose = false;
+  for (let i = 0; i < 8; i++) { if (await w.minutes(70)) woke++; await w.settle(); }
+  assert.ok(woke > 0, 'the portal woke Flo by itself');
+  assert.ok(w.steps().includes('story_test'));
+  assert.equal(reviews(), 5);
+  assert.equal([...w.github.comments.values()].flat().filter((c) => String(c.body).includes('"step":"story_goes_on"')).length, 0);
+});

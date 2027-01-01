@@ -41,7 +41,7 @@ flowchart TD
   UX -- yes --> UV[UX Designer verdict<br/>browser tests, screenshots, a11y]
   I -- kept blocker or bug --> J{failed attempts<br/>< max_retry_loops?}
   J -- yes --> K[Cody fixes on same PR] --> H
-  J -- no --> L[Story stops and says why] -- comment from the team --> F
+  J -- no --> L[Story stops and says why] -- comment from the team, or its go --> F
   I -- owner-decision or contradiction,<br/>no kept blocker or bug --> Qn[Safe placeholder,<br/>open question on PR<br/>and digest] --> M
   I -- clean, nits are notes --> M{CI green on<br/>reviewed head?}
   M -- no --> K
@@ -150,7 +150,7 @@ flowchart TD
     lists the question on the PR ([review-loop.md](review-loop.md)). A finding that contradicts the previous round
     (same file and rule, opposite change) also becomes an open question instead of another send-back. Review send-backs, QA failures and juror errors share one limit, `max_retry_loops` (default 5).
     At the limit the story stops and says why; when a kept blocker or bug was the last failure, Cody also closes the PR and writes a rethink note on
-    the story. A comment from someone on the team sends the story back to step 7 with a fresh count
+    the story. A comment from someone on the team, or telling Flo to go, sends the story back to step 7 with a fresh count
     ([review-loop.md](review-loop.md#when-a-story-stops)). Before a story is blocked, the gate retries a truncated or failed coder reply once and
     checks for an open pull request. A QA failure sends the story back to Cody with the failing
     criteria listed. A UX verdict is not a Rev send-back.

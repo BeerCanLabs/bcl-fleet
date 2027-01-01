@@ -1,5 +1,5 @@
 id: board-ops
-version: 0.7.4
+version: 0.7.5
 summary: Phase issue lifecycle and card moves on the product's board. Every item's column matches its real state. Never edits board views.
 needs:
   access:

@@ -41,7 +41,7 @@ const FAST = 'Nine of ten deliveries arrive within 5 seconds';
 function dataOf(message: string): Json {
   if (message.includes('```json')) {
     const said = wokenWith({ message });
-    return { repo: said.event.repo, product_id: said.product.id, map_id: said.map?.id ?? said.demo.map, event: said.event.type, go_at: said.go?.at };
+    return { repo: said.event.repo, product_id: said.product.id, map_id: said.map?.id ?? said.demo.map, event: said.event.type, go_at: said.go?.at, again: said.go?.again };
   }
   const said = JSON.parse(message.slice(message.indexOf('{'), message.lastIndexOf('}') + 1)) as Json;
   return { ...said, ...(said.payload ?? {}) };
@@ -77,6 +77,8 @@ export class ChainWorld {
   /** How long flow_ops_next_step waits for checks. */
   waitSeconds = 60;
   cookie = '';
+  /** How far the clock was ahead at the last go. */
+  private goAhead = 0;
   /** What the last go was answered. */
   told: Json = {};
   base = '';
@@ -133,6 +135,7 @@ export class ChainWorld {
 
   /** A person opens the map's page and presses the go. True when it started Flo. */
   async go(): Promise<boolean> {
+    this.goAhead = this.github.ahead;
     // The page asks the factory whether Flo's run has ended.
     await (await fetch(`${this.base}/ui/products/${PRODUCT}/maps/${MAP_ID}`, { headers: { cookie: this.cookie } })).text();
     const before = this.factory.calls.length;
@@ -236,7 +239,8 @@ export class ChainWorld {
     if (data.event) assert.match(sheet!.text, /flow_ops_next_step/, 'the rules name the tool to call');
     const ask: Json = Object.fromEntries(['repo', 'product_id', 'map_id', 'epic', 'pr', 'checks', 'needs', 'story', 'agent', 'outcome', 'sha', 'run', 'go_at'].filter((k) => data[k] !== undefined).map((k) => [k, data[k]]));
     // The portal's clock does not know of the time that passes here.
-    if (ask.go_at) ask.go_at = new Date(Date.parse(ask.go_at) + this.github.ahead * 1000).toISOString();
+    // The time of the person's go is shifted by how far the clock was ahead then. A wake of the portal's own has it from its clock, which is.
+    if (ask.go_at && data.event && !data.again) ask.go_at = new Date(Date.parse(ask.go_at) + this.goAhead * 1000).toISOString();
     if (this.atOnce) {
       const both = await Promise.all(['a', 'b'].map((n) => this.tool('flow', 'flow-ops', 'flow_ops_next_step', ask, `run-${this.runs.length}-${n}`)));
       if (both[1]!.do === 'wake') both.reverse();

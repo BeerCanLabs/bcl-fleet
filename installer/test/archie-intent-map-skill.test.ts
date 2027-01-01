@@ -15,7 +15,7 @@ import { tempHome } from './helpers.ts';
 test('the definition gives Archie the intent-map skill, and Flo keeps epic-map (and onboard-product); both have triage', () => {
   for (const def of [buildDefinition({ version: '0.1.0', commit: 'abcdef1' }), loadPublishedDefinition()]) {
     const archie = def.roles.find((r) => r.role === 'archie')!;
-    assert.deepEqual(archie.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.3', addon: 'fleet' }, { id: 'triage', version: '0.4.4', addon: 'fleet' }, { id: 'rules', version: '0.4.13' }]);
+    assert.deepEqual(archie.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.3', addon: 'fleet' }, { id: 'triage', version: '0.4.4', addon: 'fleet' }, { id: 'rules', version: '0.4.14' }]);
     assert.match(archie.soul, /intent map skill/);
     const flow = def.roles.find((r) => r.role === 'flow')!;
     assert.deepEqual(flow.skills.map((s) => s.id), ['board-ops', 'flow-ops', 'epic-map', 'onboard-product', 'stories', 'triage', 'rules']);
@@ -45,7 +45,7 @@ test('the one install command gives Archie intent-map on a local factory fake', 
       env: { BCL_FLEET_HOME: tempHome() },
       io: { say: (t) => lines.push(t), err: (t) => lines.push(t) },
     });
-    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.3' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.13' }], lines.join('\n'));
+    assert.deepEqual(factory.agents.get('acme-archie')?.skills, [{ id: 'intent-map', version: INTENT_MAP_SKILL.version }, { id: 'plan-ops', version: '0.3.3' }, { id: 'triage', version: '0.4.4' }, { id: 'rules', version: '0.4.14' }], lines.join('\n'));
     assert.deepEqual(factory.agents.get('acme-flow')?.skills.map((s) => s.id), ['board-ops', 'flow-ops', 'epic-map', 'onboard-product', 'stories', 'triage', 'rules']);
   } finally {
     await factory.close();

@@ -1,5 +1,5 @@
 id: review
-version: 0.9.13
+version: 0.9.14
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -114,7 +114,7 @@ rules:
   - a pull request that changes nothing against its base gets no juror. review_run_round sends it back with one kept blocker that says what the story needs, and it counts as a failed attempt. review_run_jurors answers no_changes for it
   - on the pull request that only saves an intent map the team approved in the Product Portal, review_run_round counts everything below a blocker as a note and approves. The team decided what is in that map. Never send it back yourself, and never ask for a change of it
   - a helper-ended wake for a round you already counted needs nothing; end the turn
-  - run every round of an epic that is ready for review with review_run_epic_round and the product's id, and nothing else. epic_held means it reached the limit of failed attempts and waits for someone on the team to comment; start nobody. needs_split means its text is too long for the jurors; tell Flo, who asks Archie to shorten or split it
+  - run every round of an epic that is ready for review with review_run_epic_round and the product's id, and nothing else. epic_held means it reached the limit of failed attempts and waits for someone on the team to comment or to tell Flo to go; start nobody. needs_split means its text is too long for the jurors; tell Flo, who asks Archie to shorten or split it
   - start nothing on a draft, also when it was handed to you; Cody's self-check marks it ready for review (process/self-check.md). The same holds for self_check_not_current, a commit pushed after the check: tell Flo, who has Cody run it again
   - review_run_round counts the failed attempts itself and posts a round that ended in review_error too, because it is one of them. review_attempts only shows the count
   - jurors run at the same time; one that does not answer within review.juror_timeout_seconds is asked once more, then replaced; the panel never shrinks

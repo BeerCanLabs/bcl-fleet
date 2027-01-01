@@ -29,6 +29,7 @@ from fleet_write import comment, plain_text
 MARK = "fleet-next-step"
 #: A person had to act, and told Flo to go since.
 GONE_ON = "story_goes_on"
+CLOCKS_DIFFER = 300
 #: How long this waits for the checks of the map's pull request. Nothing tells Flo on a factory that checks have finished.
 WAIT_SECONDS, LOOK_SECONDS = 15 * 60, 15
 #: One run of Flo's at a time looks at a map (portal/src/stories/flow-turns.ts). Another one waits this long and
@@ -123,8 +124,8 @@ class _Epic:
                 return True
         return self._deploys
 
-    def _write(self, on: int, step: str, key: str, said: str) -> None:
-        comment(self.repo, on, with_marker(said, format_marker(MARK, {"v": 1, "step": step, "key": key, "epic": self.number})))
+    def _write(self, on: int, step: str, key: str, said: str, **more) -> None:
+        comment(self.repo, on, with_marker(said, format_marker(MARK, {"v": 1, "step": step, "key": key, "epic": self.number, **more})))
 
     def tell(self, step: str, on: int, key: str, why: str, **more):
         """A person decides. It is said once on GitHub, and in every answer."""
@@ -183,12 +184,28 @@ def _time_of(said) -> float:
         return 0.0
 
 
+def _go_time(said) -> float:
+    """The same for the go itself. One that is later than now is refused; clocks may differ a little."""
+    try:
+        at = datetime.fromisoformat(said.replace("Z", "+00:00")).timestamp() if isinstance(said, str) else 0.0
+    except ValueError:
+        at = 0.0
+    if at > _now() + CLOCKS_DIFFER:
+        raise GateReadError("input_invalid", "go_at is later than now. It is go.at of your wake, unchanged; leave it out when the wake has none.")
+    return _time_of(said)
+
+
 def _needs(said: str) -> str:
     """One sentence of another agent. It can quote a log, and a secret or a record in it stops nothing: it is only left out."""
     try:
         return one_line(plain_text(said))[:500] if said.strip() else ""
     except GateReadError:
         return "(what it said is left out here, because it looks like it holds a secret; its run in the factory has it)"
+
+
+def _iso(at: float) -> str:
+    """A time as GitHub writes one."""
+    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _seconds(at: str) -> float:
@@ -545,7 +562,7 @@ def _test_workflow(e: _Epic, merge, waited: float) -> bool:
     return True
 
 
-def _stories(e: _Epic, board: dict) -> list[dict]:
+def _stories(e: _Epic, board: dict, sync=None) -> list[dict]:
     """The epic's story issues, without those closed as not planned."""
     states, out = {str(s.get("story")).rpartition("#")[2]: s for s in records(board.get("stories")) if str(s.get("story")).rpartition("#")[0].lower() in ("", e.repo.lower())}, []
     for page in range(1, 31):
@@ -555,11 +572,11 @@ def _stories(e: _Epic, board: dict) -> list[dict]:
             if "pull_request" in issue or not re.search(rf"(?m)^epic:[ \t]*['\"]?#{e.number}\b", header) or issue.get("state_reason") == "not_planned":
                 continue
             known = rec(states.get(str(issue["number"])))
-            flow_story.goes_on(e, int(issue["number"]), known)
+            unblocked = flow_story.goes_on(e, int(issue["number"]), known, issue.get("state") == "open", sync)
             out.append({"number": int(issue["number"]), "title": one_line(text(issue.get("title"))), "map": _field(header, "map"), "demo": _field(header, "demo"), "needs": _refs(header, "dependencies", e.repo), "hours": _field(header, "size_hours"),
                         "phase": known.get("phase"), "since": text(known.get("updatedAt")), "done": known.get("state") == "done" or (issue.get("state") == "closed" and not known), "state": text(known.get("state")),
                         # Blocked: a person makes it go on. Lost twice: it is tried anew after a while.
-                        "held": "blocked" in labels_of(issue) or flow_story.held(e.repo, issue, known, e.marks)})
+                        "held": ("blocked" in labels_of(issue) and not unblocked) or flow_story.held(e.repo, issue, known, e.marks)})
         if len(batch) < 100:
             return sorted(out, key=lambda s: s["number"])
     raise GateReadError("incomplete_read", f"{e.repo} has too many stories to read")
@@ -583,7 +600,8 @@ def _reports(e: _Epic) -> tuple[list[tuple[dict, str]], dict]:
     reviewer = reviewer_login(read_settings(e.repo, epic_maps.default_branch(e.repo)))
     if not reviewer:
         raise GateReadError("reviewer_identity_not_configured", "Set SDLC_REVIEWER_LOGIN or review.reviewer_login, so Rev's reports on the epic can be found.")
-    reports, events, team = [], [], {}
+    reports, events, team, failed_at = [], [], {}, ""
+    agents, wrote = {reviewer.lower()}, None
     for post in sorted(read_all(f"/repos/{e.repo}/issues/{e.number}/comments"), key=lambda c: text(c.get("created_at"))):
         user, said = rec(post.get("user")), text(post.get("body"))
         who = text(user.get("login"))
@@ -598,12 +616,20 @@ def _reports(e: _Epic) -> tuple[list[tuple[dict, str]], dict]:
                     events.append({"kind": "review", "id": f"{found['text_sha256']}:{found.get('round')}"})
                 elif found["outcome"] == "review_error" and found.get("jurors"):
                     events.append({"kind": "juror"})
+                if found["outcome"] != "pass_to_approval" and found["outcome"] != "not_ready":
+                    failed_at = text(post.get("created_at"))
+        elif read_marker(said, MARK) is not None and not fleet_attempts.is_go(said):
+            if trusted(e.repo, post):
+                agents.add(who.lower())
+        elif fleet_attempts.is_go(said) and fleet_attempts.go_of(post, agents, wrote := fleet_attempts.coders(e.repo) if wrote is None else wrote) > failed_at and trusted(e.repo, post):
+            events.append({"kind": "comment", "team": True})
+            e.answered = True  # like a comment of the team, so Rev judges the text again
         elif who and said.strip() and user.get("type") == "User" and not post.get("performed_via_github_app") and "<!-- fleet-" not in said:
             team[who] = team[who] if who in team else may_write(e.repo, who)
             events.append({"kind": "comment", "team": team[who]})
             e.answered = e.answered or team[who]
             e.stays = e.stays or (team[who] and bool(MAP_STAYS.search(said)))
-    return reports, fleet_attempts.count(events, fleet_attempts.check_limit(e.limit))
+    return reports, {**fleet_attempts.count(events, fleet_attempts.check_limit(e.limit)), "stopped_at": failed_at}
 
 
 def _review(e: _Epic, said: str) -> None:
@@ -613,11 +639,15 @@ def _review(e: _Epic, said: str) -> None:
     if kept.get("text_sha256") == sha and kept.get("outcome") == "pass_to_approval":
         return
     reports, attempts = _reports(e)
+    key = digest(f"{e.go}")[:32]
+    if attempts["stopped"] and e.go and _iso(e.go) > attempts["stopped_at"] and (GONE_ON, key) not in {(st, k) for st, k, _ in e.marks(epic)}:
+        e._write(epic, GONE_ON, key, "The team told Flo to go, so the epic goes on.", go=_iso(e.go))
+        reports, attempts = _reports(e)
     here = [r for r in reports if r[0]["text_sha256"] == sha]
     last, url = here[-1] if here else ({}, "")
     outcome = text(last.get("outcome"))
     if attempts["stopped"] and outcome != "pass_to_approval":
-        e.tell("epic_held", epic, f"{sha[:32]}-{attempts['failed_attempts']}", f"{attempts['why']} After the comment, {GO_AGAIN}.")
+        e.tell("epic_held", epic, f"{sha[:32]}-{attempts['failed_attempts']}", f"{attempts['why']} To go on, {GO_AGAIN}.")
     carry = rec(last.get("carry"))
     unasked = bool(carry.get("sections")) and "map_approved" not in carry  # a round from before Rev looked whether the map is approved
     if outcome == "needs_human" and (e.answered or unasked):
@@ -728,7 +758,7 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
     shape = epic_maps.view({**data, "epic": {**rec(data.get("epic")), "number": e.number}}, e.number)
     product, heard = e.ids["product"], heard or {}
     board = _asked(lambda: fleet_portal.call("GET", f"/api/products/{product}/stories"))
-    stories = _stories(e, board)
+    stories = _stories(e, board, sync)
     # What is being built goes on first: nothing that is wrong with the epic holds it up.
     steps = flow_story.progress(e, stories, heard, merge, sync)
     wakes: list[dict] = []
@@ -848,7 +878,7 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
             raise
         ids = None
     e = _Epic(repo, ids or {"product": None, "map": None}, again is True, limit, checks or "", _needs(needs) if needs else "", failed)
-    e.go = _time_of(go_at)
+    e.go = _go_time(go_at)
     try:
         if ids:
             _take_turn(e)

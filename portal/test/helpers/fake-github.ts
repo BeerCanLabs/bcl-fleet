@@ -151,6 +151,11 @@ export class FakeGitHub {
     }
     if (path[0] === 'issues' && path.length === 2) return [200, Object.assign(this.issues.get(Number(path[1]))!, body)];
     if (path[0] === 'issues' && path[2] === 'comments') return [201, this.say(Number(path[1]), user, body.body)];
+    if (path[0] === 'issues' && path[2] === 'labels') {
+      const issue = (this.issues.get(Number(path[1])) ?? this.pulls.get(Number(path[1]))) as { labels?: Array<{ name: string }> };
+      issue.labels = method === 'DELETE' ? (issue.labels ?? []).filter((l) => l.name !== path[3]) : [...(issue.labels ?? []), ...(body.labels as string[]).map((name) => ({ name }))];
+      return [200, issue.labels];
+    }
     if (at === 'git/refs') { this.branches.set(String(body.ref).replace('refs/heads/', ''), { ...this.branches.get('main')! }); return [201, {}]; }
     if (at === 'git/trees') {
       const blobs = new Map([...this.branches.values()].flatMap((f) => Object.values(f)).map((said) => [createHash('sha1').update(said).digest('hex'), said]));

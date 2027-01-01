@@ -143,7 +143,7 @@ the story standing.
 | the team says that a demo is not right | its last story starts again, with what they wrote |
 
 A story that is stopped or waits for a person holds up no other one, and the map's page has the go button as long as one does. When a person tells Flo to go after
-that, she gets the time of the go (`go_at`), writes it on the story or pull request once, and what was asked and counted before is settled. Every wake is written on the issue or pull request first, so asking twice wakes nobody twice.
+that, she gets the time of the go (`go_at`), writes it on the story or pull request once, and what was asked and counted before is settled. So a story or epic that stopped for its failed attempts starts again with a fresh count. Every wake is written on the issue or pull request first, so asking twice wakes nobody twice.
 
 Tests: `portal/test/approved-map-stories.test.ts`, and those of `tessa_test_story` and `thanos_wait_deployed` in their skills.
 
