@@ -103,6 +103,16 @@ def _next_version(was: str, number: int, make) -> str:
     return same if not was or _unfinished(was, number) or same_text(_own(was), plain_text(same).replace(issue_docs.OWN, str(number))) else make(now + 1)
 
 
+def _no_second_epic(repo: str, said) -> None:
+    """A text whose header has the number of an epic that is there is that epic's text. Saved under a key it would be a second one."""
+    head = re.match(r"---\n(.*?)\n---(\n|$)", said.replace("\r\n", "\n"), re.S) if isinstance(said, str) else None
+    for n in dict.fromkeys(re.findall(r"(?m)^(?:number:[ \t]*['\"]?|epic_map:.*/epic-)([1-9]\d{0,8})\b", head.group(1)) if head else []):
+        there = rec(read(f"/repos/{repo}/issues/{n}", (404,)))
+        if there and "pull_request" not in there and "epic" in labels_of(there):
+            raise GateReadError("epic_known", f"this is the text of the epic {repo}#{n}, which is there already, so no second epic is made. To change one whose map was approved in the Product Portal give product_id, map and content, "
+                                "and no key, title or text. The tool writes its stories list from the real issues: their numbers are right, also where the map has others.")
+
+
 def _save_epic(repo, key, title, said, replaces=None, product=None, map_id=None, content=None) -> dict:
     repo, ids = checked(repo, 1)[0], epic_maps.portal_ids(product, map_id)
     if (ids is None) == (key is None):
@@ -110,7 +120,7 @@ def _save_epic(repo, key, title, said, replaces=None, product=None, map_id=None,
     if ids is None:
         if content is not None:
             raise GateReadError("input_invalid", "content is for the epic of a map from the Product Portal, with product_id and map; give title and text with a key")
-        return save(repo, "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces)
+        return save(repo, "epic", "fleet-epic", {"key": _key(key)}, title, said, replaces, may_create=lambda: _no_second_epic(repo, said))
     if said is not None or not isinstance(content, dict):
         raise GateReadError("input_invalid", "for a map from the Product Portal give content and no text: the tool writes the text from it (plan_ops_instructions shows an example)")
     content = {**({"title": title} if title is not None else {}), **content}

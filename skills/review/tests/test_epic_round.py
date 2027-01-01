@@ -159,7 +159,19 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual([json.loads(epic_round._as_approved(odd)) for odd in ('{"demos": 3}', "[1]")], [{"demos": 3, "approval": {"state": "approved"}}, [1]])
         given = {"map_approved": True, "round": 1, "sections": ["Stories"], "part": (1, 1), "pieces": [{"file": "Stories", "map": False, "text": "- #3"}], "voter_list": []}
         for said in (epic_jurors.review_prompt("juror-1", given), epic_jurors.vote_prompt("voter-1", given)):
-            self.assertIn("the numbers in the epic are the right ones", said)
+            self.assertIn("those in the epic are the right ones", said)
+
+    def test_an_epic_sent_back_when_jurors_still_saw_the_numbers_is_reviewed_anew(self):
+        self.approve()
+        got, _ = self.round(juror([{**BUG, "severity": "blocker"}]))
+        self.assertEqual(got["outcome"], "send_back", got)
+        again, _ = self.round(juror([]))
+        self.assertTrue(again.get("already_reviewed"), again)
+        body = self.answers[COMMENTS][-1]["body"]
+        self.assertIn(',"map_numbers":"hidden"', body)
+        self.answers[COMMENTS][-1]["body"] = body.replace(',"map_numbers":"hidden"', "")
+        got, _ = self.round(juror([]))
+        self.assertEqual((got["outcome"], got.get("already_reviewed")), ("pass_to_approval", None))
 
     def test_only_a_map_the_team_approved_is_softened_and_shown_as_approved(self):
         self.edit("## Scope", "## Signatures (epic version 1)\n\nNone.\n\n## Epic map\n\nThe map.\n\n## Scope")

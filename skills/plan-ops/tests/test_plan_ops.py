@@ -44,6 +44,16 @@ class PlanOpsTest(unittest.TestCase):
         self.assertTrue(call(hub, "plan_ops_save_epic", **{**given, "text": "b"}, replaces_sha256=seen)["changed"])
         self.assertEqual(call(hub, "plan_ops_save_epic", **{**given, "key": "Other Name"})["error"], "input_invalid")
 
+    def test_the_text_of_an_epic_that_is_there_makes_no_second_one(self):
+        hub, given = Hub(ARCHIE), {"repo": REPO, "key": "guest-checkout", "title": "Guest checkout", "text": "---\nkind: epic\nnumber: {{number}}\n---\n"}
+        self.assertEqual(call(hub, "plan_ops_save_epic", **given)["number"], 41)
+        for head in ("number: 41", 'number: "41"', 'epic_map: "docs/epic-maps/epic-41.json"'):
+            got = call(hub, "plan_ops_save_epic", **{**given, "key": "shop", "text": f"---\nkind: epic\n{head}\n---\n"})
+            self.assertEqual((got["error"], max(hub.issues)), ("epic_known", 41), head)
+            self.assertIn("give product_id, map and content", got["reason"])
+        for head in ("number: 0", "number: 9999", "title: epic 41"):
+            self.assertTrue(call(hub, "plan_ops_save_epic", **{**given, "key": f"k{max(hub.issues)}", "text": f"---\nkind: epic\n{head}\n---\n"})["created"], head)
+
     def test_a_changed_map_of_an_epic_finds_the_issue_the_epic_has(self):
         epic = {"id": "guest-checkout", "title": "Guest checkout", "outcome": "guests can pay"}
         maps = {"epic-1": a_map(epic=epic), "epic-2": a_map(epic={**epic, "title": "Guest checkout and gifts"}), "epic-3": a_map(epic={**epic, "id": "returns"}), "epic-4": a_map(epic={**epic, "id": "old", "number": EPIC})}

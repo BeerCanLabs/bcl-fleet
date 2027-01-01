@@ -53,7 +53,7 @@ def _approved(repo: str, epic: int, map_text: str) -> bool:
 
 def _as_approved(map_text: str) -> str:
     """The map as the jurors read it. The file keeps the approval field it was drawn with, and the approval itself is in the portal. It is drawn
-    before its stories have issues, so a story number in it is no issue of this repo: a juror who compares it with the epic's list finds a
+    before its stories have issues, so a story number in it may be no issue of this repo: a juror who compares it with the epic's list finds a
     difference that nobody can put right."""
     try:
         data = json.loads(map_text)
@@ -137,6 +137,8 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     stays = approved and ((same_map and before.get("map_stays") is True) or _stays(repo, epic, reviewer))
     # A round that did not ask whether the map is approved, or whose blocker the team answered, is held again.
     knew = last.get("outcome") == "pass_to_approval" or not (before or approved) or ("map_approved" in before and (not approved or (before["map_approved"] is True and (not stays or before.get("map_stays") is True))))
+    # One that sent an approved map's epic back while its jurors still compared the map's story numbers may have done so over those alone.
+    knew = knew and (last.get("outcome") == "pass_to_approval" or not approved or before.get("map_numbers") == "hidden")
     if last.get("text_sha256") == sha and last["outcome"] in ("pass_to_approval", "send_back") and (same_map or not before) and knew:
         return {**none, "outcome": last["outcome"], "already_reviewed": True, "round": last.get("round"), **_record(product_id, repo, epic, last["outcome"], sha)}
 
@@ -184,7 +186,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     named = [f for r in first["reviews"] for f in r["late_blockers"]]
     late = late_hints([*(first.get("late_seen") or []), *named]) or hints
     carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if named or "late_seen" in first or everything else {})} if result["outcome"] == "review_error" else {
-        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha, "map_approved": approved, **({"map_stays": True} if stays else {})}
+        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha, "map_approved": approved, **({"map_numbers": "hidden"} if approved else {}), **({"map_stays": True} if stays else {})}
     void = _still(repo, epic, sha)
     if void:
         return {**none, "outcome": void, "started": started, "reason": "The epic changed while the jurors ran, so their verdict is void."}
