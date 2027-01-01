@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 import fleet_attempts
 from fleet_findings import NO_FILE, NOTHING_ID, FindingError, parse_ballot, parse_findings, reverted, scope_later_round
 from fleet_github import GateReadError, NoRedirect, checks_not_green, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, segment, text
-from fleet_markers import is_int, parse_verdict
+from fleet_markers import is_int, parse_verdict, read_marker
 from fleet_retry import read_again
 from round_tally import WHY, late_hints
 
@@ -613,16 +613,25 @@ def _part_note(given: dict, fence) -> list[str]:
             "because it is not in this part. All files the change touches:", fence("CHANGED FILES", "\n".join(given["all_files"]))]
 
 
+def _repair_asked(repo: str, pr: int, commit: str) -> bool:
+    """Whether Flo wrote on a merged pull request that what it merged needs a repair (story_again in skills/flow-ops/flow_story.py)."""
+    for post in read_all(f"/repos/{repo}/issues/{pr}/comments"):
+        mark = read_marker(text(post.get("body")), "fleet-next-step") if rec(post.get("user")).get("type") == "Bot" else None
+        if mark and (mark.get("step"), mark.get("key")) == ("story_again", commit):
+            return True
+    return False
+
+
 def merged_before(pull: dict, attempts: dict) -> list[dict]:
-    """The pull requests of the same story that are already merged into the default branch, oldest first, as GitHub has them. Who may
-    join a story is settled in fleet_attempts: an app, or a person who may write to the repo."""
+    """The pull requests of the same story that are merged into the default branch and that Flo then sent back for a repair, oldest first.
+    That a pull request names the story is not enough: its text can be anyone's, and the real work would be judged as a small repair."""
     out = []
     for n in attempts.get("closing") or []:
         if not attempts.get("story") or n == pull["number"]:
             continue
         other = rec(read(f"/repos/{pull['repo']}/pulls/{int(n)}"))
         sha, at = text(other.get("merge_commit_sha")), text(other.get("merged_at"))
-        if at and re.fullmatch(r"[0-9a-f]{40}", sha) and text(rec(other.get("base")).get("ref")) == pull["default_branch"]:
+        if at and re.fullmatch(r"[0-9a-f]{40}", sha) and text(rec(other.get("base")).get("ref")) == pull["default_branch"] and _repair_asked(pull["repo"], int(n), sha):
             out.append((at, {"pr": int(n), "commit": sha}))
     return [m for _, m in sorted(out, key=lambda o: o[0])]
 

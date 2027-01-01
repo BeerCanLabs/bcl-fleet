@@ -486,11 +486,15 @@ class RoundTest(unittest.TestCase):
             self.assertIn(said, told, stage)
             self.assertEqual("run the page's own script with data" in told, stage == "review")
 
-    def merged(self, n=41, by=CODY, **more) -> dict:
-        """Another pull request of the story, as GitHub has it: merged, unless `more` says otherwise."""
+    def merged(self, n=41, by=CODY, asked=None, **more) -> dict:
+        """Another pull request of the story, as GitHub has it: merged, and sent back by Flo, unless the arguments say otherwise."""
         answers = github([], others=[(n, [], by)])
         other = {"state": "closed", "user": by, "body": "", "merged_at": "2025-12-02T00:00:00Z", "merge_commit_sha": sha(41), "base": {"ref": "main"}, **more}
-        return {k: v for k, v in answers.items() if k.endswith(f"/timeline{PAGE}") or f"/{n}/" in k} | {f"/repos/{REPO}/pulls/{n}": other}
+        return {k: v for k, v in answers.items() if k.endswith(f"/timeline{PAGE}") or f"/{n}/" in k} | {f"/repos/{REPO}/pulls/{n}": other, f"/repos/{REPO}/issues/{n}/comments{PAGE}": [self.sent_back(sha(41))] if asked is None else asked}
+
+    def sent_back(self, commit: str, step="story_again", kind="Bot") -> dict:
+        mark = json.dumps({"v": 1, "step": step, "key": commit, "epic": 1})
+        return {"user": {"login": "flo[bot]", "type": kind}, "created_at": "2025-12-02T01:00:00Z", "body": f"Flo wakes Cody.\n\n<!-- fleet-next-step {mark} -->"}
 
     def test_a_repair_after_the_merge_is_judged_as_a_follow_up_and_not_against_the_whole_story(self):
         reply = lambda prompt, model, n: (0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
@@ -505,7 +509,8 @@ class RoundTest(unittest.TestCase):
             self.assertEqual("vote" in factory.started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0].lower(), stage == "vote")
 
     def test_only_merged_work_that_github_knows_of_makes_a_follow_up(self):
-        for name, answers in (("none", {}), ("not merged", self.merged(merged_at=None)), ("another branch", self.merged(base={"ref": "next"})), ("a stranger's", self.merged(by={"login": "stranger", "type": "User"}))):
+        for name, answers in (("none", {}), ("not merged", self.merged(merged_at=None)), ("another branch", self.merged(base={"ref": "next"})), ("a stranger's", self.merged(by={"login": "stranger", "type": "User"})),
+                              ("only names the story", self.merged(asked=[])), ("another step", self.merged(asked=[self.sent_back(sha(41), "deployed")])), ("another commit", self.merged(asked=[self.sent_back(sha(42))])), ("a person's words", self.merged(asked=[self.sent_back(sha(41), kind="User")]))):
             got, factory = run(repo(**answers), nothing)
             self.assertNotIn("merged_before", got, name)
             self.assertNotIn("follow-up", factory.started[0]["prompt"], name)
