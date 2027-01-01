@@ -52,12 +52,19 @@ def _approved(repo: str, epic: int, map_text: str) -> bool:
 
 
 def _as_approved(map_text: str) -> str:
-    """The map as the jurors read it. The file keeps the approval field it was drawn with, and the approval itself is in the portal."""
+    """The map as the jurors read it. The file keeps the approval field it was drawn with, and the approval itself is in the portal. It is drawn
+    before its stories have issues, so a story number in it is no issue of this repo: a juror who compares it with the epic's list finds a
+    difference that nobody can put right."""
     try:
         data = json.loads(map_text)
     except (ValueError, RecursionError):
         return map_text
-    return json.dumps({**data, "approval": {**rec(data.get("approval")), "state": "approved"}}, ensure_ascii=False, indent=2) if isinstance(data, dict) else map_text
+    if not isinstance(data, dict):
+        return map_text
+    shown = {k: v for k, v in data.items() if k != "stories"}
+    if isinstance(data.get("demos"), list):
+        shown["demos"] = [{k: v for k, v in d.items() if k != "stories"} if isinstance(d, dict) else d for d in data["demos"]]
+    return json.dumps({**shown, "approval": {**rec(data.get("approval")), "state": "approved"}}, ensure_ascii=False, indent=2)
 
 
 def _stays(repo: str, epic: int, reviewer: str) -> bool:
