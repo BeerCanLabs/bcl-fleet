@@ -34,9 +34,12 @@ export interface PrdFileNote {
 /** Why a file was not taken, and what to do. Nothing of it was sent to Archie. */
 export class PrdFileError extends IntakeError {
   readonly status: number;
-  constructor(code: string, message: string, status = 400) {
+  /** In how many seconds to send it again, when that is known. */
+  readonly retryAfter: number | undefined;
+  constructor(code: string, message: string, status = 400, retryAfter?: number) {
     super(code, [message]);
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -67,6 +70,7 @@ const REFUSED: Record<string, (kind: PrdFileKind) => [code: string, message: str
   empty: (k) => ['prd_file_no_text', k === 'pdf' ? `There is no text in this PDF that can be read. It is probably a scan, which is a picture of the text. Send the document it was made from, such as the .docx, ${PASTE}.`
     : `There is no text in the file that can be read${k === 'docx' || k === 'pptx' ? '. Text in a picture is not read' : ''}. Send another file, ${PASTE}.`],
   busy: () => ['prd_file_busy', 'The portal is reading other files just now, so this one was not read. Try again in a minute.', 503],
+  own: () => ['prd_file_busy', 'The portal is still reading another file that you sent, so this one was not read. Try again in a minute.', 503],
   missing: () => ['prd_file_unreadable', 'This portal cannot read such files now. Paste the text instead, and tell a fleet admin.', 503],
 };
 const refuse = (why: string, kind: PrdFileKind): PrdFileError => new PrdFileError(...(REFUSED[why] ?? REFUSED.damaged!)(kind));
@@ -88,14 +92,21 @@ function notesOf(kind: PrdFileKind, u: Record<string, unknown>): string[] {
   if (u.embedded) out.push(`${count(u.embedded, 'document')} inside the file ${wasNot(u.embedded)}.`);
   if (u.comments) out.push(`${count(u.comments, 'comment')} in the margin ${wasNot(u.comments)}.`);
   if (u.headers) out.push('The header and footer of the pages were not read.');
+  if (u.footers) out.push('The header, footer and date at the edge of the slides were not read.');
+  if (u.contents) out.push('The table of contents was not read. It only lists the headings.');
+  if (u.unfilled) out.push(`${count(u.unfilled, 'field')} of the template ${Number(u.unfilled) === 1 ? 'is' : 'are'} not filled in, so there is nothing to read in ${Number(u.unfilled) === 1 ? 'it' : 'them'}.`);
+  if (u.signs) out.push(`${count(u.signs, 'sign')} could not be read, because only ${Number(u.signs) === 1 ? 'its font says what it is' : 'their fonts say what they are'}. Each is marked with \ufffd in the text.`);
+  if (u.equations) out.push('Equations were written on one line, such as (a + b)/2. Check that they still say the same.');
   if (u.hidden) out.push('Hidden text was not read.');
   if (u.changes) out.push('The file has tracked changes. It was read as if they were all accepted.');
+  if (u.struck) out.push(`${count(u.struck, 'mark')} in the PDF ${Number(u.struck) === 1 ? 'strikes' : 'strike'} out text. That text was read like any other.`);
+  if (u.marksUnknown) out.push('It could not be found out whether all pages of the PDF have comments or text that was added to them. What they have was not read.');
   if (u.fields) out.push('What was filled in on the form in this PDF was not read.');
   if (Array.isArray(u.pages)) {
     const pages = u.pages as number[];
     out.push(`There is no text that can be read on page${pages.length === 1 ? '' : 's'} ${pages.slice(0, 20).join(', ')}${pages.length > 20 ? ` and ${pages.length - 20} more` : ''}. ${pages.length === 1 ? 'It' : 'They'} may be scanned.`);
   }
-  if (kind === 'pdf') out.push('A PDF does not say what is a heading or a table, so that was worked out from how it looks. Charts that are drawn in it are not read. A .docx is read more exactly.');
+  if (kind === 'pdf') out.push('A PDF does not say what is a heading or a table, so that was worked out from how it looks. A raised or lowered number, such as in 10\u2076, is not marked as one. Charts that are drawn in it are not read. A .docx is read more exactly.');
   return out;
 }
 
@@ -109,34 +120,52 @@ export interface PrdFileReaderOptions {
   atOnce?: number;
   maxWaiting?: number;
   waitMs?: number;
+  /** Where the operator is told that a reader cannot run. */
+  log?: (line: string) => void;
+}
+
+/** Who sent a file. One person has one file read at a time, and the time it may take is counted before it is read. */
+export interface PrdFileSender {
+  id: string;
+  /** Throws when the person has used up their reading time. */
+  take?: (seconds: number) => void;
+  giveBack?: (seconds: number) => void;
 }
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 const OFFICE = here('./read-office.py'), PDF = here('./read-pdf.mjs');
-/** The PDF reader may read itself and PDF.js, and nothing else: no other file, no write, no other program. */
+/**
+ * The PDF reader may read itself and PDF.js and no other file, write none, and start no other program. Its network is not cut:
+ * Node 22 has no switch for that, and in a container the portal's user may normally not make a network of its own for it. What
+ * keeps a file from using the network is that the readers never open an address. The same is so for the Python reader.
+ */
 const commandOf = (kind: PackedKind): string[] => (kind === 'pdf'
   ? [process.execPath, '--permission', `--allow-fs-read=${PDF}`, `--allow-fs-read=${here('../../node_modules/pdfjs-dist')}/*`, '--max-old-space-size=384', PDF]
   : ['python3', '-I', '-B', OFFICE, kind]);
 /** Sets what the program may use, then becomes it. A system that does not know one of the limits goes on without it. */
 const LIMITED = 'ulimit -c 0; ulimit -f 0; ulimit -t "$1"; ulimit -d "$2"; shift 2; exec "$@"';
+/** What a reader says when a part of it is not there or may not be read. A file cannot cause it: the readers answer for every fault of one. */
+const NOT_THERE = /^.*(?:can't open file|ModuleNotFoundError|ImportError|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)|ERR_ACCESS_DENIED).*$/m;
 
 export class PrdFileReader {
   private reading = 0;
   private readonly waiting: Array<() => void> = [];
+  /** Who has a file here now, read or waiting. */
+  private readonly senders = new Set<string>();
   private readonly o: Required<PrdFileReaderOptions>;
 
   constructor(opts: PrdFileReaderOptions = {}) {
-    this.o = { command: commandOf, timeoutMs: 20_000, memoryKb: 512_000, atOnce: 2, maxWaiting: 10, waitMs: 20_000, ...opts };
+    this.o = { command: commandOf, timeoutMs: 20_000, memoryKb: 512_000, atOnce: 2, maxWaiting: 10, waitMs: 20_000, log: (line) => console.error(line), ...opts };
   }
 
   /** The text of a file, or a PrdFileError that says why not. */
-  async read(file: { name: string; bytes: Buffer }): Promise<{ text: string; note: PrdFileNote }> {
+  async read(file: { name: string; bytes: Buffer }, sender?: PrdFileSender): Promise<{ text: string; note: PrdFileNote }> {
     // Only ever shown: the name is no path here.
     const name = (file.name.split(/[\\/]/).at(-1) ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, ' ').trim().slice(-150) || 'file';
     const bytes = file.bytes;
     if (bytes.length > MAX_PRD_FILE_BYTES) throw fileTooLarge();
     const kind = this.kindOf(/\.([a-z0-9]{1,10})$/i.exec(name)?.[1]?.toLowerCase() ?? '', bytes);
-    const { text, unread } = kind === 'md' || kind === 'txt' ? { text: plainText(bytes, kind), unread: {} } : await this.inTurn(kind, bytes);
+    const { text, unread } = kind === 'md' || kind === 'txt' ? { text: plainText(bytes, kind), unread: {} } : await this.alone(kind, bytes, sender);
     // Signs that only steer a screen have no place in text that Archie reads.
     const clean = text.replace(/\r\n?/g, '\n').replace(/(?![\n\t])[\p{Cc}\p{Cs}]/gu, '').trim();
     if (!/[\p{L}\p{N}]/u.test(clean)) throw refuse('empty', kind);
@@ -161,12 +190,31 @@ export class PrdFileReader {
     throw refuse(want === 'text' ? 'type' : 'damaged', k);
   }
 
-  private async inTurn(kind: PackedKind, bytes: Buffer): Promise<Read> {
+  /** One file at a time for a person, so that nobody fills all the places. */
+  private async alone(kind: PackedKind, bytes: Buffer, sender?: PrdFileSender): Promise<Read> {
+    if (!sender) return this.inTurn(kind, bytes, () => {});
+    if (this.senders.has(sender.id)) throw refuse('own', kind);
+    // The longest it can take is counted first, and what it did not take is given back. Waiting for a turn is not counted.
+    const most = this.o.timeoutMs / 1000;
+    sender.take?.(most);
+    this.senders.add(sender.id);
+    let took = 0;
+    try {
+      return await this.inTurn(kind, bytes, (seconds) => { took = seconds; });
+    } finally {
+      this.senders.delete(sender.id);
+      sender.giveBack?.(Math.max(0, most - took));
+    }
+  }
+
+  private async inTurn(kind: PackedKind, bytes: Buffer, took: (seconds: number) => void): Promise<Read> {
     if (this.reading < this.o.atOnce) this.reading++;
     else await this.turn(kind);
+    const started = performance.now();
     try {
       return await this.run(kind, bytes);
     } finally {
+      took((performance.now() - started) / 1000);
       const next = this.waiting.shift();
       if (next) next();
       else this.reading--;
@@ -192,9 +240,16 @@ export class PrdFileReader {
         timeout: this.o.timeoutMs, killSignal: 'SIGKILL', maxBuffer: 20_000_000, encoding: 'utf8',
         // None of the portal's settings, which hold secrets.
         env: { PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8' },
-      }, (err, stdout) => {
-        // 127: the program is not there. Any other end without an answer is one of the limits.
-        if (err) return reject(refuse((err.code as unknown) === 127 ? 'missing' : 'heavy', kind));
+      }, (err, stdout, stderr) => {
+        if (err) {
+          // 126 and 127: the program may not run or is not there. A word as the code: not even the shell could be started.
+          const code = err.code as unknown, why = NOT_THERE.test(stderr) ? (/^\w*Error\b.*$/m.exec(stderr) ?? NOT_THERE.exec(stderr))![0].trim() : undefined;
+          const ours = why !== undefined || code === 126 || code === 127 || (typeof code === 'string' && code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER');
+          // Any other end without an answer is one of the limits.
+          if (!ours) return reject(refuse('heavy', kind));
+          this.o.log(`The portal cannot read .${kind} files: its reader did not start (${String(code)}). ${(why ?? stderr.trim().split('\n').at(-1) ?? '').slice(0, 300)}`.trim());
+          return reject(refuse('missing', kind));
+        }
         try {
           const out = JSON.parse(stdout) as Partial<Read> & { refused?: string };
           if (out.refused) return reject(refuse(out.refused, kind));

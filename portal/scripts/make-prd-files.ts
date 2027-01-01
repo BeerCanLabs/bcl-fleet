@@ -25,7 +25,7 @@ export function zip(parts: Part[]): Buffer {
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const OFFICE = 'http://schemas.openxmlformats.org';
-const NAMES = `xmlns:w="${OFFICE}/wordprocessingml/2006/main" xmlns:p="${OFFICE}/presentationml/2006/main" xmlns:a="${OFFICE}/drawingml/2006/main" xmlns:r="${OFFICE}/officeDocument/2006/relationships" xmlns:pic="${OFFICE}/drawingml/2006/picture" xmlns:c="${OFFICE}/drawingml/2006/chart" xmlns:mc="${OFFICE}/markup-compatibility/2006" xmlns:v="urn:schemas-microsoft-com:vml"`;
+const NAMES = `xmlns:w="${OFFICE}/wordprocessingml/2006/main" xmlns:p="${OFFICE}/presentationml/2006/main" xmlns:a="${OFFICE}/drawingml/2006/main" xmlns:r="${OFFICE}/officeDocument/2006/relationships" xmlns:pic="${OFFICE}/drawingml/2006/picture" xmlns:c="${OFFICE}/drawingml/2006/chart" xmlns:m="${OFFICE}/officeDocument/2006/math" xmlns:mc="${OFFICE}/markup-compatibility/2006" xmlns:v="urn:schemas-microsoft-com:vml"`;
 
 /** An XML part with the names Word and PowerPoint use. */
 export const part = (name: string, root: string, inside: string, before = ''): Part => ({ name, data: `${XML}${before}<${root} ${NAMES}>${inside}</${root}>` });
@@ -64,19 +64,24 @@ export const shape = (text: string, place?: string): string => `<p:sp><p:nvSpPr>
 
 export interface Line { text: string; x?: number; y: number; size?: number }
 
-/** A PDF with lines of text at places. `pictures`: how many it has. `raw`: a page's content as it is, already packed. */
-export function pdf(pages: Array<Line[] | { raw: Buffer }>, o: { pictures?: number; encrypt?: boolean } = {}): Buffer {
+/** A PDF with lines of text at places. `pictures`: how many it has. `marks`: what is written onto its first page, as PDF has it.
+ * `unknown`: a letter whose sign only the font knows. `raw`: a page's content as it is, already packed. */
+export function pdf(pages: Array<Line[] | { raw: Buffer }>, o: { pictures?: number; encrypt?: boolean; marks?: string; unknown?: string } = {}): Buffer {
   const objects: Buffer[] = [], obj = (...data: Array<string | Buffer>) => objects.push(Buffer.concat(data.map((d) => Buffer.from(d as string, 'latin1'))));
   const first = 4 + (o.pictures ?? 0);
   obj('<</Type/Catalog/Pages 2 0 R>>');
   obj(`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${first + 2 * i} 0 R`).join(' ')}]>>`);
-  obj('<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>');
+  obj(`<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding${o.unknown ? `/ToUnicode ${first + 2 * pages.length} 0 R` : ''}>>`);
   for (let i = 0; i < (o.pictures ?? 0); i++) obj('<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream\n\0\nendstream');
   pages.forEach((page, i) => {
-    obj(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R>>>>/Contents ${first + 2 * i + 1} 0 R>>`);
+    obj(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 3 0 R>>>>/Contents ${first + 2 * i + 1} 0 R${o.marks && !i ? `/Annots[${o.marks}]` : ''}>>`);
     const raw = 'raw' in page, data = raw ? page.raw : Buffer.from(page.map((l) => `BT /F ${l.size ?? 11} Tf ${l.x ?? 72} ${l.y} Td (${l.text.replace(/[\\()]/g, '\\$&')}) Tj ET\n`).join(''), 'latin1');
     obj(`<<${raw ? '/Filter/FlateDecode' : ''}/Length ${data.length}>>stream\n`, data, '\nendstream');
   });
+  if (o.unknown) {
+    const map = `begincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<${o.unknown.charCodeAt(0).toString(16)}> <E123>\nendbfchar\nendcmap`;
+    obj(`<</Length ${map.length}>>stream\n${map}\nendstream`);
+  }
   if (o.encrypt) obj(`<</Filter/Standard/V 1/R 2/P -4/O<${'41'.repeat(32)}>/U<${'42'.repeat(32)}>>>`);
   let at = 9;
   const places: number[] = [], out = [Buffer.from('%PDF-1.4\n')];

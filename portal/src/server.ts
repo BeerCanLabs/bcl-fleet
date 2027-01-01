@@ -104,7 +104,7 @@ import { FleetModels } from './setup/fleet-models.ts';
 import { FleetApprovals, type FleetApprovalsView } from './setup/fleet-approvals.ts';
 import { FLEET_APPROVALS_PAGE, fleetApprovalsPage } from './ui/fleet-approvals.ts';
 import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
-import { fileInJson, fileTooLarge, MAX_PRD_BODY_BYTES, PrdFileError, prdFiles, type PrdFileNote } from './intake/prd-file.ts';
+import { fileInJson, fileTooLarge, MAX_PRD_BODY_BYTES, PrdFileError, prdFiles, type PrdFileNote, type PrdFileSender } from './intake/prd-file.ts';
 import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
@@ -1195,12 +1195,14 @@ async function sentPrd(req: IncomingMessage): Promise<SentPrd> {
 }
 
 /** The text that Archie gets, and where it was read from. */
-async function prdOf(sent: SentPrd): Promise<{ prd: string; file?: PrdFileNote }> {
+async function prdOf(sent: SentPrd, sender: PrdFileSender): Promise<{ prd: string; file?: PrdFileNote }> {
   if (!sent.file) return { prd: sent.prd };
   if (sent.prd.trim()) throw new PrdFileError('prd_file_and_text', 'There is a file and pasted text, and a PRD is one of them. Send only the file, or only the text.');
-  const { text, note } = await prdFiles.read(sent.file);
+  const { text, note } = await prdFiles.read(sent.file, sender);
   return { prd: text, file: note };
 }
+
+const retryHeader = (err: unknown): Record<string, string> => (err instanceof PrdFileError && err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {});
 
 function isForm(req: IncomingMessage): boolean {
   return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
@@ -2026,6 +2028,19 @@ export function createPortal(deps: PortalDeps) {
       fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read));
       if (files) fairUse.giveBack(who, 'files', Math.min(files, Math.max(0, MAX_PRD_BODY_BYTES - read)));
     });
+  };
+  /** Whose file is read: the time it takes counts for their fair use, whether it is large or small. */
+  const fileSender = (person: string): PrdFileSender => {
+    const who: User = { kind: 'person', id: person };
+    return {
+      id: person,
+      take: (seconds) => {
+        try { fairUse?.take(who, { reading: seconds }); } catch (err) {
+          throw err instanceof TooManyRequestsError ? new PrdFileError(err.code, err.message, 429, err.retryAfter) : err;
+        }
+      },
+      giveBack: (seconds) => fairUse?.giveBack(who, 'reading', seconds),
+    };
   };
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
   const trackedRuns = portalRuns({
@@ -3390,7 +3405,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             try {
               const submitted = await submitPrdToFactoryArchie({
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
-                actor: session.principal, sessionId: session.id, ...await prdOf(await sentPrd(req)),
+                actor: session.principal, sessionId: session.id, ...await prdOf(await sentPrd(req), fileSender(session.principal)),
               });
               return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
                 session: submitted.session,
@@ -3400,7 +3415,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 url: `/ui/products/${saved.productId}/archie/${submitted.session.id}`,
               });
             } catch (err) {
-              if (err instanceof IntakeError) return send(res, err instanceof PrdFileError ? err.status : 400, { error: err.code, errors: err.errors });
+              if (err instanceof PrdFileError) throw err; // answered at the end, like a file that did not get this far
+              if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
               if ((err as { code?: string }).code === 'secret_rejected') return send(res, 400, { error: 'secret_rejected', errors: ['the PRD looks like it contains a secret'] });
               throw err;
             }
@@ -3413,7 +3429,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               productId: saved.productId,
               productName: saved.name,
               actor: session.principal,
-              ...await prdOf(await sentPrd(req)),
+              ...await prdOf(await sentPrd(req), fileSender(session.principal)),
             });
             return send(res, 201, {
               session: published.session,
@@ -3422,8 +3438,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               url: `/ui/products/${saved.productId}/archie/${published.session.id}`,
             });
           } catch (err) {
+            if (err instanceof PrdFileError) throw err;
             if (err instanceof IntakeError || err instanceof DraftError) {
-              return send(res, err instanceof PrdFileError ? err.status : 400, { error: err.code, errors: err.errors });
+              return send(res, 400, { error: err.code, errors: err.errors });
             }
             throw err;
           }
@@ -3876,7 +3893,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           try {
             const sent = await sentPrd(req);
             pasted = sent.prd;
-            const input = await prdOf(sent);
+            const input = await prdOf(sent, fileSender(session.principal));
             const { session: opened } = archieRunner
               ? await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: session.principal, sessionId: session.id, ...input })
               : publishAfterSubmit({ intake, drafts, revisions, productId: product.productId, productName: product.name, actor: session.principal, ...input });
@@ -3886,7 +3903,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             // What the person pasted is not lost, unless it holds a secret.
             return html(res, err instanceof PrdFileError ? err.status : 400, e.code === 'secret_rejected' && archieRunner
               ? await productView('The PRD looks like it contains a secret.')
-              : await productView((e.errors ?? [e.message ?? 'error']).join(' '), e.code === 'secret_rejected' ? '' : pasted));
+              : await productView((e.errors ?? [e.message ?? 'error']).join(' '), e.code === 'secret_rejected' ? '' : pasted), retryHeader(err));
           }
         }
         if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {
@@ -4993,7 +5010,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
       if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
-      if (err instanceof PrdFileError) return send(res, err.status, { error: err.code, errors: err.errors });
+      if (err instanceof PrdFileError) return send(res, err.status, { error: err.code, errors: err.errors, ...(err.retryAfter ? { retryAfterSeconds: err.retryAfter } : {}) }, retryHeader(err));
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const dataFolder = dataFolderError(err);
       if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }

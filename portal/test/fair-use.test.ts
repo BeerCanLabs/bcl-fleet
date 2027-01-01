@@ -18,7 +18,7 @@ import { sessionCookieFor } from './helpers/signed-in.ts';
 const TOKEN = 'flow-test-credential-0123456789abcdef';
 const pat = { kind: 'person', id: 'pat' } as const;
 const limits = (requests: number, changes: number, bytes = 1_000_000): FairUseLimits =>
-  ({ requests: { size: requests, perSecond: requests / 60 }, changes: { size: changes, perSecond: changes / 60 }, bytes: { size: bytes, perSecond: bytes / 3_600 }, files: { size: 20_000_000, perSecond: 1 } });
+  ({ requests: { size: requests, perSecond: requests / 60 }, changes: { size: changes, perSecond: changes / 60 }, bytes: { size: bytes, perSecond: bytes / 3_600 }, files: { size: 20_000_000, perSecond: 1 }, reading: { size: 600, perSecond: 1 } });
 const refusal = (run: () => void): TooManyRequestsError => {
   try { run(); } catch (err) { assert.ok(err instanceof TooManyRequestsError); return err; }
   throw new assert.AssertionError({ message: 'it was let through' });

@@ -229,7 +229,7 @@ The portal answers every request on one thread, so it bounds the work one reques
 | Limit | Value |
 |---|---|
 | Request body | 512 KB, nested at most 64 levels |
-| PRD as a file (`src/intake/prd-file.ts`) | 10 MB, only for the PRD's two addresses and only after access is checked. A program of its own reads it, without the portal's settings: 20 s, 512 MB of memory, two at a time and ten waiting. An Office file may hold 5,000 files and 200 MB unpacked; a PDF 1,000 pages |
+| PRD as a file (`src/intake/prd-file.ts`) | 10 MB, only for the PRD's two addresses and only after access is checked. A program of its own reads it, without the portal's settings: 20 s, 512 MB of memory, two at a time and ten waiting, one for each person. The time counts for fair use. An Office file may hold 5,000 files and 200 MB unpacked; a PDF 1,000 pages |
 | Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
 | One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing; a source that could nest over 200 levels is refused before it is parsed |
 | One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |
