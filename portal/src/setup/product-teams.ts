@@ -412,7 +412,10 @@ export class ProductTeams implements TeamSource {
     for (const role of REMEMBER) {
       const id = agents.find((a) => a.role === role)!.id;
       const put = await this.o.send(session.id, 'PUT', `/api/v1/agents/${encodeURIComponent(id)}/settings`, { memory: { archetype: 'team-member' } });
-      if (!put || !done(put)) return { status: 503, message: `Approved, and each product has its team. ${id} does not remember its products yet: the factory did not take that${put?.status ? ` (HTTP ${put.status})` : ''}. Press Approve again.` };
+      if (!put || !done(put)) {
+        const said = put?.status ? `the factory did not take that (HTTP ${put.status})` : 'the factory did not answer';
+        return { status: whyStatus(said), message: `Approved, and each product has its team. ${id} does not remember its products yet: ${said}. Press Approve again.` };
+      }
     }
     this.keep({ memoryWaits: false });
     return { status: 200, message: `Approved. Each product has its own team, and new products get theirs without an admin.${cody ? '' : ` ${NO_CODY}`}` };

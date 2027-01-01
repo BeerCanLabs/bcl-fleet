@@ -630,7 +630,7 @@ on with it. A repo with another product's mark, or only the topic `fleet-created
 again itself after a failed run.
 
 The answers go to `POST /portal-api/products/<id>/repo`, with `action` `code`, `check`, `rename`, `other-repo`, `drop-repo`, `retry` or `leave`. Only
-the product's own team may use it, never an agent, and the factory is asked again who the person is. Marks and code hashes
+the product's own team may use it, never an agent (for the fleet's test product also a fleet admin), and the factory is asked again who the person is. Marks and code hashes
 are kept in `repo-ownership.json` in the portal data folder. If that file is lost, Flo treats repos from unfinished tries
 as someone else's, and the team proves them or picks another name.
 
@@ -1065,6 +1065,10 @@ as an admin, not everyone who can sign in. On a portal pointed at a factory (`PO
   admins, compared exactly with the signed-in person's identity, and the factory is not asked.
 - The check fails closed. If the session has no factory authorization, the factory cannot be reached, refuses
   the read, or answers in a shape that is not a whoami answer, the person is not a fleet admin.
+  Where that is why something is refused, the answer says so: 503 `identity_not_confirmed` when the factory could not say,
+  such as while it restarts, and 401 when it does not accept the person's sign-in any more. 403 only when it said no.
+- The factory keeps sign-ins through a restart or an update. A renewal that gets no clear answer ends nothing and is tried
+  again with the next request, so the person does not sign in again and does not approve their AI again.
   So during a factory outage a fleet admin who opens `/ui/setup` is sent to product onboarding, on purpose, until
   the factory answers again.
 - An expired factory authorization is refreshed once, the same way the Flo and Archie calls refresh it.
