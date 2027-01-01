@@ -167,7 +167,7 @@ told only what is theirs, or what an agent did not solve in three tries in a day
 | GitHub refuses the merge because the branch is behind | Flo | takes the default branch in, once a day; checks and Rev look at the new commit |
 | Rev sent the approved map back (`map_sent_back`) | product team | tells them: a changed map, or a merge by hand. Agents may not change what was approved |
 | the map in the repo was changed by someone, or its approval is for another epic (`map_changed_by_someone`, `map_of_another_epic`) | product team | tells them |
-| someone closed the epic or a pull request of Flo's (`epic_closed`, `map_pull_closed`) | whoever wants it built | tells them to open it again |
+| a person closed the epic, or someone a pull request of Flo's (`epic_closed`, `map_pull_closed`) | whoever wants it built | tells them to open it again |
 | Rev's GitHub login is not set, two agents share one app, a draft, no allowed merge method, a rule that refuses the merge (`map_not_merged`) | fleet admin or repo admin, named for each | tells them which setting |
 | the epic failed too many rounds, or Rev asks for a decision (`epic_held`, `epic_needs_a_person`) | product team | tells them; the limit is the product's `max_retry_loops` |
 | Thanos or Cody says that a person has to act, for example a missing permission or credential | the one the agent names | tells them in the agent's words |
@@ -177,6 +177,7 @@ told only what is theirs, or what an agent did not solve in three tries in a day
 | a merged story cannot be deployed for want of a permission, a credential or quota (`story_deploy`) | the one it names | tells them in Thanos's words |
 | a story is `blocked` | a person | says it; the other stories go on |
 | every story that may start runs (`stories_running`) | nobody | Cody's end wakes her |
+| every story and demo is done (`stories_done`) | nobody | she has closed the phase issues and the epic; a demo that is not right, a new story or a changed map opens them again |
 | GitHub or the portal does not answer | time | calls the tool again, up to twice in the run |
 | the factory refuses a wake | fleet admin | says which agent; for a story she gives its place back |
 
@@ -408,6 +409,7 @@ restart, and the owner may go again after a `lost` run.
 **The service token is off unless configured.** Give it only `runs.read` and `ledger.read` in the factory. The portal uses it only to
 read: it has no session, so it cannot start a run. With `ledger.read` it also reads what each run cost
 ([modules/cost/README.md](../modules/cost/README.md)); fleet setup shows whether it can, in the item **Run costs**. It is never written to a record, a log or a page. Without it
+the portal reads the costs with the sign-in of someone of a product's team, while one of them is signed in. Otherwise
 the checks read nothing and judge each run by its stored times, so the alert still comes, but a run that finished may be
 reported as stuck until someone opens its page.
 

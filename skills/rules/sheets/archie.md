@@ -1016,15 +1016,16 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 ## phases.md: One phase, one phase issue [agent]
 
 Each phase gets exactly one tracking issue on the product's board ([templates/phase.md](templates/phase.md)). Flo
-opens it when the owner starts the phase and closes it after the retro. The time box, if the owner set one, is
-recorded on this issue at phase start. Unset means the phase has no time box. Its board status moves through three
-stages:
+opens it when the owner starts the phase and closes it when the phase's stories are Done and its demos are green. The
+epic's issue closes when all its phases are done. A retro can come later and holds neither. When a demo or story is open
+again, so are they. The time box, if the owner set one, is recorded on this issue at phase start. Unset means the phase
+has no time box. Its board status moves through three stages:
 
 | Stage | Phase issue status |
 |---|---|
 | Planning and the work itself | in progress (the board's "current" status) |
-| Demos and retro | *In Review* |
-| Retro closed | *Done* |
+| Demos | *In Review* |
+| Every story Done, every demo green | *Done* |
 
 The board's status option names belong to the adopter's board; the fleet maps them and never renames them. A
 coordination issue may link several phases but never stands in for a phase issue. The epic map's phase number and
@@ -1044,8 +1045,8 @@ the epic issue are named on the phase issue.
    running. Each story that is Done is shown (merged, and deployed with a passing smoke check when the product
    deploys). A demo that needs a person is signed off or its work is reopened. With no time box, the phase runs until
    those demos are green. With a time box, the demos are still live; planning had already kept the stories inside the box.
-4. **Retro.** Carry-overs (with why), spend versus budget, and any process change. Process changes are made by PR to
-   this repo or the product's configuration, never silently.
+4. **Retro.** It holds no issue open. Carry-overs (with why), spend versus budget, and any process change. Process
+   changes are made by PR to this repo or the product's configuration, never silently.
 
 ## phases.md: Other rules [agent]
 

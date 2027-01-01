@@ -25,7 +25,7 @@ import { FileStoryBoard, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
 import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, keptStory, knownStories } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
-import { costAgentsFrom, FactoryCosts, runCostsItem } from './stories/factory-costs.ts';
+import { costAgentsFrom, FactoryCosts, runCostsItem, whyNoCosts } from './stories/factory-costs.ts';
 import { isDataFolderWrite, removeLeftoverTemporaryFiles } from './data-folder-write.ts';
 import { errorEntry, writeLog, type LogEntry } from './request-log.ts';
 import { FileProductRegistry, InMemoryProductRegistry, mainRepoWaited, productNameProblem, RegistryFileError, slugify, type FlowRunRecord, type Product, type RegistrationInput } from './registry/product.ts';
@@ -1944,12 +1944,31 @@ export function createPortal(deps: PortalDeps) {
   });
   // What runs cost, from the factory's ledger (docs/flow-handoff.md, section 7).
   const costReader = factoryUrl && serviceToken ? new FactoryClient({ factoryUrl, sessions, serviceToken, ...factoryFetchOpt }) : null;
+  /** Whose rights the ledger is read with: the portal's own token, else the sign-ins of the products' teams. What is read is only stored, each run for its own product. */
+  const costReaders = async function* (): AsyncGenerator<FlowRunAuthorization> {
+    if (serviceToken?.()) return yield SERVICE_READER;
+    const tried = new Set<string>();
+    for (const productId of await deps.registry.listIds()) {
+      const product = await deps.registry.get(productId);
+      for (const id of product ? [product.techLead, ...(product.team ?? []).map((m) => m.id)] : []) {
+        const auth = rightsFor(product!, id);
+        if (auth && !tried.has(auth.sessionId)) { tried.add(auth.sessionId); yield auth; }
+      }
+    }
+  };
   const factoryCosts = costReader && deps.factoryCosts?.agents.size ? new FactoryCosts({
     ...deps.factoryCosts,
-    canRead: () => Boolean(serviceToken!()),
+    canRead: () => Boolean(serviceToken!()) || Boolean(sessions.signedIn && deps.runChecks!.intervalMs > 0),
+    ...(serviceToken!() ? {} : { signedIn: async () => !(await costReaders().next()).done }),
     read: async (path) => {
-      const grant = costReader.readerGrant({ sessionId: '', service: true });
-      return grant ? costReader.read('', grant, path) : null;
+      let answer: FactoryAnswer | null = null;
+      for await (const auth of costReaders()) {
+        const grant = costReader.readerGrant(auth);
+        answer = grant ? await costReader.read(auth.sessionId, grant, path) : null;
+        // A sign-in that is over, or may not read this, does not keep somebody else's from being used.
+        if (answer && answer.status !== 401 && answer.status !== 403) break;
+      }
+      return answer;
     },
     known: async (runId) => {
       const row = await runCosts.getByRunId(runId);
@@ -3373,9 +3392,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const product = await deps.registry.get(parts[2] ?? '');
         const maps = product ? approvedMaps(product.productId) : [];
         const who = session ? { kind: 'person' as const, id: session.principal } : { kind: 'agent' as const, id: String(agent) };
+        if (product && session && mayActForTeam(who, product.team)) lookedAt.set(product.productId, session.id);
         const answer = await answerDemos(demoRecords, stories, SIGNING_AGENTS, {
           method: req.method ?? '', path: parts.slice(4), product: product ?? { productId: '', name: '' }, map: parts[3] ?? '', maps, who, body: () => body(req),
-          ...(product ? { costs: runCosts.listByProduct(product.productId) } : {}),
+          ...(product ? { costs: runCosts.listByProduct(product.productId), costsNote: whyNoCosts(factoryCosts) } : {}),
           // An agent that signs off has no sign-in to wake Flo with; it tells her itself (skills/qa).
           ...(product && session && flowRunner.demoChanged ? { tellFlo: async (change) => {
             try {

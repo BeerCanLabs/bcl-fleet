@@ -39,6 +39,73 @@ test('from the go to green demos: every story is built, reviewed, merged, deploy
   assert.deepEqual(w.github.missed, []);
 });
 
+const phasesOf = (w: ChainWorld) => [...w.github.issues.values()].filter((i) => i.labels.some((l) => l.name === 'phase'));
+const epicOf = (w: ChainWorld) => [...w.github.issues.values()].find((i) => i.labels.some((l) => l.name === 'epic'))!;
+
+test('each phase issue is brought up to date and closed when its stories and demos are done, and then the epic; what is open again opens them', async (t) => {
+  const w = await building(t);
+  await w.go();
+  await w.settle();
+  const last = (await demos(w)).filter((d) => d.try_it).at(-1)!;
+  assert.equal(epicOf(w).state, 'open', 'a demo still waits for a person');
+  await tryAll(w);
+  const closed = () => phasesOf(w).map((i) => [i.state, /\*\*Status:\*\* (.*)/.exec(i.body)![1], /\*\*Done:\*\* .*/.exec(i.body)![0].includes('every demo of this phase'), i.body.includes('nothing yet')]);
+  assert.ok(phasesOf(w).length > 1);
+  assert.deepEqual(closed(), phasesOf(w).map(() => ['closed', 'Done', true, false]));
+  assert.equal(epicOf(w).state, 'closed');
+  assert.equal(w.github.said(epicOf(w).number, 'fleet-next-step').filter((c) => c.includes('"epic_done"')).length, 1);
+
+  // Another wake about what is done changes nothing and wakes nobody.
+  const [wakes, writes] = [w.woken.length, w.github.writes.length];
+  w.push('flow', `Look again: ${JSON.stringify({ repo: REPO, product_id: 'widget-shop', map_id: MAP_ID })}`);
+  await w.settle();
+  assert.deepEqual([w.steps().at(-1), w.woken.length, w.github.writes.length], ['stories_done', wakes, writes]);
+
+  // A demo that is taken back opens its phase and the epic, and they close again with it.
+  const back = await w.post(`/api/demos/widget-shop/${MAP_ID}/withdraw`, { demo: last.demo, reason: 'It was another version.' });
+  assert.ok(back.status < 300, JSON.stringify(back.body));
+  w.push('flow', `Look again: ${JSON.stringify({ repo: REPO, product_id: 'widget-shop', map_id: MAP_ID })}`);
+  await w.settle();
+  assert.deepEqual([epicOf(w).state, phasesOf(w).filter((i) => i.state === 'open').length], ['open', 1]);
+  const again = (await demos(w)).find((d) => d.demo === last.demo)!;
+  await w.tried(again, false, 'It loses the last item.');
+  await w.settle();
+  assert.equal(epicOf(w).state, 'open');
+  await tryAll(w);
+  assert.ok(w.runs.some((r) => r.agent === 'cody' && r.message.includes('It loses the last item.')));
+  assert.equal(epicOf(w).state, 'closed');
+  assert.deepEqual(closed(), phasesOf(w).map(() => ['closed', 'Done', true, false]));
+  assert.deepEqual(w.github.missed, []);
+
+  // One that a person closed stays closed.
+  Object.assign(epicOf(w), { closed_by: { login: 'pat', type: 'User' } });
+  w.push('flow', `Look again: ${JSON.stringify({ repo: REPO, product_id: 'widget-shop', map_id: MAP_ID })}`);
+  await w.settle();
+  assert.equal(w.steps().at(-1), 'epic_closed');
+});
+
+test('a second deploy result for the same commit does not wake Tessa again; another version does', async (t) => {
+  for (const [sha, want] of [[undefined, 1], ['same', 1], ['e'.repeat(40), 2]] as const) {
+    const w = await building(t);
+    let sent = false, tests = 0;
+    // Her test is still going when the result comes a second time.
+    w.lose = (wake) => wake.agent === 'tessa';
+    await w.go();
+    await w.settle((run) => {
+      if (run.agent !== 'flow' || sent || run.answer.wakes?.every((x: any) => x.agent !== 'tessa') !== false) return;
+      sent = true;
+      const data = JSON.parse(/\{.*\}/.exec(run.answer.wakes.find((x: any) => x.agent === 'tessa').message)![0]);
+      tests = 1;
+      const { type: _type, commit, sha: _sha, ...about } = data;
+      w.push('flow', `thanos is done: ${JSON.stringify({ ...about, agent: 'thanos', outcome: 'deployed', run: 'run-y', ...(sha ? { sha: sha === 'same' ? commit : sha } : {}) })}`);
+      const one = data.story;
+      w.lose = (wake) => { if (wake.agent !== 'tessa') return false; if (new RegExp(`"story": ?${one}\\b`).test(wake.message)) tests++; return true; };
+    });
+    assert.ok(sent);
+    assert.equal(tests, want, String(sha));
+  }
+});
+
 test('a demo whose stories have not started is not checked nor offered to try, and the page lists its stories from the start', async (t) => {
   const w = await building(t);
   w.github.statuses = (sha) => [{ context: 'thanos/deploy/test', state: 'success', target_url: `https://shop.example.test/${sha.slice(0, 7)}`, creator: { login: 'acme-thanos[bot]', type: 'Bot' } }];

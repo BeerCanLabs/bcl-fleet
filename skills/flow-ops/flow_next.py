@@ -786,7 +786,7 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
         e.wake("epic_missing", "archie", 0, "", "the approved map has no epic issue in the repo yet.",
                f"Save the epic of the approved map as an issue of {e.repo} with plan_ops_save_epic. One that is there already is not made twice. {_data(task='save-epic', **e.names)} Then wake Flo with repo, epic, product_id and map_id.")
     issue = read_issue(e.repo, e.number)
-    if issue.get("state") != "open":
+    if issue.get("state") != "open" and not flow_story.closed_as_done(e, issue):
         e.tell("epic_closed", e.number, "closed", f"This epic is closed, so nothing is built from its map. Open it again if it is still wanted. Then, {GO_AGAIN}.")
     # The map was drawn before its epic had an issue, so the epic it is saved for decides and not a number on it.
     # A late wake can name a map that a later one of the same epic has replaced.
@@ -805,13 +805,16 @@ def _walk(e: _Epic, epic: int, merge, sync=None, heard: dict | None = None) -> N
     steps = flow_story.progress(e, stories, heard, merge, sync)
     wakes: list[dict] = []
     try:
-        _epic_text(e, issue, data)
-        _map(e, data, merge)
         if any(s["done"] for s in stories):
             board = _asked(lambda: fleet_portal.call("GET", f"/api/products/{product}/stories"))
             wakes = flow_story.demos(e, board, stories)
             board = _asked(lambda: fleet_portal.call("GET", f"/api/products/{product}/stories"))
         green = {text(d.get("demo")) for m in records(board.get("maps")) if m.get("map") == e.ids["map"] for d in records(m.get("demos")) if d.get("state") == "done"}
+        if flow_story.close_done(e, issue, shape, stories, green):
+            _map(e, data, merge)
+            e.stop("stories_done", "none", "Every story and every demo of this epic is done, so its issue is closed. It opens again when a demo is not right, a story is added or the team approves a changed map.")
+        _epic_text(e, issue, data)
+        _map(e, data, merge)
         said = text(issue.get("body"))
         _all_stories(e, shape, said, stories, green)
         _review(e, said)

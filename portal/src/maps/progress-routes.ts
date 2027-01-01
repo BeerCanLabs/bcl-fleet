@@ -27,6 +27,8 @@ export interface DemoRequest {
   body: () => Promise<unknown>;
   /** What the product's runs cost so far. Only the team sees it. */
   costs?: RunCost[];
+  /** Why the portal cannot read what runs cost now. */
+  costsNote?: string;
   /**
    * Wakes Flo, who works on events: work behind a demo may start, or an agent has something to try. Answers why it could
    * not, or null. What was recorded stays recorded either way.
@@ -91,6 +93,7 @@ export async function answerDemos(store: MapProgressStore, board: StoryBoard, ag
           delegations: records.delegations.filter((d) => d.map === map.mapId && !d.endedAt),
           agents,
           story_totals: storyTotals(board.list(id).filter((s) => p.demos.some((d) => d.stories.some((x) => x.story === s.story))), req.costs ?? []),
+          ...(req.costsNote ? { costs_note: req.costsNote } : {}),
         } : {}),
         may_sign: p.demos.filter((d) => d.interactive && (onTeam || delegationsFor(records, map.mapId, d.demo).some((x) => same(x.to, who)))).map((d) => d.demo),
         on_team: onTeam,

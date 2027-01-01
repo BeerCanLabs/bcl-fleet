@@ -36,7 +36,7 @@ Estimates use each agent's live factory model and the factory model list. There 
 
 ### Where the recorded costs come from
 
-With a service token ([flow-handoff.md](../../docs/flow-handoff.md), section 7) and `PORTAL_FLEET_COMPANY`, the portal reads
+With a service token ([flow-handoff.md](../../docs/flow-handoff.md), section 7), or else the sign-in of someone of a product's team, and `PORTAL_FLEET_COMPANY`, the portal reads
 what each run of the six agents and of the jurors cost from the factory's ledger, at every run check (90 seconds), whether or
 not this module is on (`portal/src/stories/factory-costs.ts`):
 
@@ -53,8 +53,8 @@ not this module is on (`portal/src/stories/factory-costs.ts`):
 - A cost that an agent names is used only until the factory's is known.
 
 When the ledger cannot be read, budgets count what Flo reports, as without a service token. The portal says why in its log
-and to the fleet admin, in the setup item **Run costs**. A portal that runs on the factory cannot be given a token yet
-([install-path.md](../../docs/it/install-path.md), "Budgets need the runs' costs"). A run
+and to the fleet admin, in the setup item **Run costs**. A portal that runs on the factory cannot be given a token
+and reads with a sign-in ([install-path.md](../../docs/it/install-path.md), "Budgets need the runs' costs"). A run
 that is not settled yet is kept in `open-runs.json`. Finley works for the whole factory, so his runs are not read; Flo
 reports them. Infrastructure is not in the ledger. Tests: `portal/test/factory-costs.test.ts`.
 
