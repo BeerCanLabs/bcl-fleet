@@ -533,6 +533,164 @@ class NextTest(unittest.TestCase):
                 flow_story.close_done(e, dict(hub.issues[EPIC]), shape, [{"number": 51, "demo": "cart", "done": True}], {"cart", "pay"})
         self.assertEqual(hub.issues[EPIC]["state"], "open")
 
+    def test_phase_issues_that_cannot_be_read_hold_up_no_story(self):
+        e = flow_next._Epic(REPO, IDS, False, None)
+        e.number = EPIC
+        shape = {"title": "T", "version": 1, "phases": {1: "a", 2: "b"}, "slices": [{"id": "cart", "name": "Cart", "phase": 1, "after": []}, {"id": "pay", "name": "Pay", "phase": 2, "after": []}]}
+        story = lambda n, demo, done=False: {"number": n, "title": "t", "map": "epic-104", "demo": demo, "needs": [], "hours": "1", "phase": None, "since": "", "done": done, "state": "", "held": False}  # noqa: E731
+        unread = GateReadError("github_failed", "GitHub answered 502 for the phase issue.")
+        with mock.patch.object(flow_story, "read", side_effect=unread):
+            self.assertFalse(flow_story.close_done(e, {"state": "open"}, shape, [story(51, "cart", True), story(52, "pay")], {"cart"}))
+            with self.assertRaises(GateReadError):  # the epic is not closed over phases that nobody saw
+                flow_story.close_done(e, {"state": "open"}, shape, [story(51, "cart", True)], {"cart", "pay"})
+
+        def start(broken, refused=()):
+            asked = []
+
+            def phase(_e, _shape, n, _stories):
+                if n in broken:
+                    raise unread
+                return 60 + n
+
+            def portal(method, path, body=None):
+                asked.append(body["phase"])
+                return (503, {"error": "busy"}) if body["phase"] in refused else (200, {"start": [f"{REPO}#{50 + body['phase'] - 60}"]})
+            with mock.patch.object(flow_next, "_phase", phase), mock.patch.object(fleet_portal, "call", portal), mock.patch.object(flow_story, "start_more", return_value={}), \
+                    mock.patch.object(flow_next.flow_plan, "check_ready", lambda repo, product, of: {"stories": [{"story": n, "ready": True, "errors": []} for n in of]}):
+                try:
+                    flow_next._start(e, shape, [story(51, "cart"), story(52, "pay")], set())
+                except flow_next._Stop as found:
+                    return found.step["started"], [w["agent"] for w in found.step["wakes"]], found.step.get("then"), asked
+        self.assertEqual(start(()), ([51, 52], ["cody", "cody"], None, [61, 62]))
+        self.assertEqual(start((1,)), ([52], ["cody"], "again", [62]))
+        self.assertEqual(start((2,)), ([51], ["cody"], "again", [61]))
+        self.assertEqual(start((), (62,)), ([51], ["cody"], "again", [61, 62]), "a place that was taken has its wake")
+        with self.assertRaises(GateReadError):
+            start((1, 2))
+        # A story that is not Ready, whose Archie was woken before, does not hide that the other one could not start.
+        not_ready = lambda repo, product, of: {"stories": [{"story": n, "ready": n != 52, "errors": ["No estimate."]} for n in of]}  # noqa: E731
+
+        def beside(answer):
+            with mock.patch.object(flow_next, "_phase", side_effect=unread), mock.patch.object(flow_next.flow_plan, "check_ready", not_ready), mock.patch.object(e, "ask", return_value=answer):
+                return self._step(lambda: flow_next._start(e, shape, [story(51, "cart"), story(52, "pay")], set()))
+        with self.assertRaises(GateReadError):
+            beside({"do": "wait", "why": "Archie was woken"})
+        found = beside(None)
+        self.assertEqual(([w["agent"] for w in found["wakes"]], found.get("then")), (["archie"], "again"))
+
+    def _step(self, work):
+        try:
+            work()
+        except flow_next._Stop as found:
+            return found.step
+        return {}
+
+    def test_codys_end_is_known_from_the_factory_and_he_is_woken_again_at_once_but_never_while_he_works(self):
+        now = flow_next._now()
+        iso = lambda ago: datetime.fromtimestamp(now - ago, timezone.utc).isoformat()  # noqa: E731
+        pull = {"number": 7}
+
+        def look(ended=None, since=600, retry=True, steps=False, pr=pull):
+            e, asked = flow_next._Epic(REPO, IDS, False, None), []
+            e.number, e.now = EPIC, now
+            e.ended = {"cody_story:5": iso(ended)} if ended is not None else {}
+            e.out_of_steps = ["cody_story:5"] if steps else []
+            s = {"number": 5, "phase": 61, "since": iso(since).replace("+00:00", "Z"), "state": "running", "held": False}
+            with mock.patch.object(e, "_write"), mock.patch.object(e, "marks", return_value=[]), mock.patch.object(flow_story, "_branch", return_value=""), \
+                    mock.patch.object(fleet_portal, "call", lambda method, path, body=None: asked.append((path.rpartition("/")[2], body.get("outcome"))) or (200, {"retry": retry})):
+                step = self._step(lambda: flow_story._building(e, s, pr, {}, now - since, "its pull request is still a draft"))
+            return step, asked, list(e.waits.values())
+        for pr in (pull, None):
+            step, asked, waits = look(pr=pr)
+            self.assertEqual((step["step"], step["do"], asked), ("story_building", "wait", []), "he still works, as far as anybody knows")
+            self.assertEqual(waits, [{"agent": "cody", "ref": "cody_story:5", "woken": False}], "the portal looks for the end of his run")
+            step, asked, waits = look(ended=60, pr=pr)
+            self.assertEqual((step["step"], step["do"], [w["agent"] for w in step["wakes"]], asked), ("story_retry", "wake", ["cody"], [("finish", "lost")]))
+            self.assertEqual(waits, [{"agent": "cody", "ref": "cody_story:5", "woken": True}], "his new run is waited for")
+        self.assertEqual(look(ended=900)[0]["do"], "wait", "that was the run before this one")
+        self.assertIn("used all the steps", look(ended=60, steps=True)[0]["why"])
+        step, _, waits = look(ended=60, retry=False)
+        self.assertEqual((step["do"], waits), ("tell_team", []), "the second time a person looks, as before, and the portal wakes nobody for it")
+
+    def test_a_repair_whose_run_ended_is_given_again_within_the_same_limits(self):
+        now, commit = flow_next._now(), "a" * 40
+        iso = lambda ago: datetime.fromtimestamp(now - ago, timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
+
+        def look(ended, go):
+            e, asked = flow_next._Epic(REPO, IDS, False, None), []
+            e.number, e.ended = EPIC, {"cody_story:5": iso(ended)} if ended else {}
+            s = {"number": 5, "phase": 61, "since": iso(600), "state": "running", "held": False}
+
+            def portal(method, path, body=None):
+                asked.append(body)
+                return 200, ({"go": go, "reason": "its rounds are used up"} if body.get("no_live_run") else {"go": False, "again": True})
+            with mock.patch.object(e, "_write"), mock.patch.object(e, "marks", return_value=[("story_checks", commit, now - 590)]), mock.patch.object(flow_story, "_branch", return_value=""), \
+                    mock.patch.object(flow_story, "pulls_of", return_value=[]), mock.patch.object(fleet_portal, "call", portal):
+                return self._step(lambda: flow_story._send_back(e, s, {"number": 7}, commit, "story_checks", "a check fails.", {}, [], "Repair it."))["do"], sum(bool(b.get("no_live_run")) for b in asked)
+        self.assertEqual(look(None, True), ("wait", 0))
+        self.assertEqual(look(700, True), ("wait", 0), "the end of an earlier run")
+        self.assertEqual(look(60, True), ("wake", 1))
+        self.assertEqual(look(60, False), ("tell_team", 1), "the portal's budgets decide as before")
+
+    def test_which_version_tessa_was_asked_for_decides_whether_she_is_woken(self):
+        commit, a, b = "c" * 40, "a" * 40, "b" * 40
+        now = flow_next._now()
+        mark = lambda step, key, ago, **more: {"step": step, "key": key, "at": now - ago, **more}  # noqa: E731
+        key = lambda said: flow_next.digest(said)[:32]  # noqa: E731
+        deploy, there = mark("story_deploy", key(commit), 900), lambda v, ago=600: mark(flow_story.DEPLOYED, f"{commit} {v}", ago)
+        test = lambda v, ago=590, **more: mark("story_test", key(f"{commit} {v}"), ago, **({"version": v} if not more else {}))  # noqa: E731
+
+        def look(written, sha, status="ahead", by="thanos", outcome="deployed"):
+            e, wrote = flow_next._Epic(REPO, IDS, False, None), []
+            e.number = EPIC
+
+            def read(path, missing=()):
+                return {"status": status} if "/compare/" in path else {"merge_commit_sha": commit}
+            with mock.patch.object(e, "written", return_value=written), mock.patch.object(e, "_write", lambda on, step, k, said, **more: wrote.append((step, more))), mock.patch.object(flow_story, "read", read), \
+                    mock.patch.object(flow_story, "qa_of", return_value=None), mock.patch.object(flow_story, "told", return_value=[]), mock.patch.object(fleet_portal, "call", return_value=(200, {"repository": REPO})):
+                step = self._step(lambda: flow_story._merged(e, {"number": 5, "since": "", "phase": 61}, {"number": 9}, {"agent": by, "outcome": outcome, "sha": sha}, None))
+            return step["step"], step["do"], wrote, step["why"]
+        # The first result.
+        step, do, wrote, _ = look([deploy], a)
+        self.assertEqual((step, do, wrote), ("story_test", "wake", [(flow_story.DEPLOYED, {}), ("story_test", {"version": a})]), "the version is written down with the wake")
+        for old in ({}, {"old": True}):  # a record from before it held the version counts the same
+            asked = [deploy, there(a), test(a, **old)]
+            self.assertEqual(look(asked, a)[1:3], ("wait", []), "the same result again")
+            self.assertEqual(look(asked, b, "behind")[1:3], ("wait", []), "a late result of an older version")
+            self.assertEqual(look(asked, b)[1], "wake", "a later version runs there now")
+            step, do, wrote, why = look([*asked, mark("story_deploy", key(commit), 300)], a)
+            self.assertEqual((do, "had to be deployed again" in why), ("wake", True))
+            self.assertEqual(look([*asked, mark("story_deploy", key(commit), 300)], b, "behind")[1], "wake", "the answer to a new deploy is never late")
+        # Flo's run broke off after she had written down what is deployed.
+        for written in ([deploy, there(a)], [deploy, there(a), test(a), there(b, 300)]):
+            step, do, wrote, why = look(written, written[-1]["key"][-40:])
+            self.assertEqual((step, do, [w[0] for w in wrote]), ("story_test", "wake", ["story_test"]))
+            self.assertNotIn("deployed again", why)
+        self.assertNotIn("came to nothing", look([deploy, there(a)], a)[3], "nothing was tried before")
+        step, do, wrote, _ = look([deploy, there(a), test(a), there(b, 300)], a, "behind")
+        self.assertEqual((do, wrote), ("wake", [("story_test", {"version": b})]), "she is asked for the later one")
+
+    def test_a_story_in_a_repo_that_is_not_deployed_says_on_its_issue_what_is_missing_and_wakes_nobody(self):
+        main = "example/main-repo"
+
+        def look(**environment):
+            hub, e = Hub(), flow_next._Epic(REPO, IDS, False, None)
+            e.number = EPIC
+            hub.issue(51, "story", ("story",))
+            portal = lambda method, path, body=None: (200, {"deploy": True, "repository": main, **environment} if path.endswith("/environment") else {})  # noqa: E731
+            with hub, mock.patch.object(fleet_portal, "call", portal), mock.patch.object(e, "written", return_value=[]), mock.patch.object(flow_story, "qa_of", return_value=None), \
+                    mock.patch.object(flow_story, "read", return_value={"merge_commit_sha": "c" * 40}):
+                merged = lambda: self._step(lambda: flow_story._merged(e, {"number": 51, "since": "", "phase": 61}, {"number": 9}, {}, None))  # noqa: E731
+                steps = [merged()]
+            return steps[0], [c["body"] for c in hub.comments[51]]
+        step, said = look()
+        self.assertEqual((step["step"], step["do"], step["said_on"], "wakes" in step, len(said)), ("story_repo_not_deployed", "tell_team", 51, False, 1))
+        for words in (main, REPO, "neither deployed nor tested", "a CI/CD job"):
+            self.assertIn(words, said[0])
+        for other in ({"repository": REPO.upper()}, {"repository": None}, {"deploy": False}):
+            with mock.patch.object(flow_next._Epic, "_write"):
+                self.assertEqual(look(**other)[0]["step"], "story_deploy", other)
+
     def test_the_portal_is_told_the_demo_of_every_open_story_and_an_older_one_holds_up_nothing(self):
         stories = [{"number": n, "map": "epic-1", "demo": d, "done": done} for n, d, done in ((4, "list", True), (5, "add", False), (6, "add", False), (7, "", False))]
         before, after = {"maps": [{"map": "epic-1", "demos": [{"demo": "add", "stories": [{"story": "6"}]}]}]}, {"maps": []}

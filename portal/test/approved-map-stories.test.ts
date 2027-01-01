@@ -86,9 +86,10 @@ test('each phase issue is brought up to date and closed when its stories and dem
   assert.equal(w.steps().at(-1), 'epic_closed');
 });
 
-test('a second deploy result for the same commit does not wake Tessa again; another version does', async (t) => {
-  for (const [sha, want] of [[undefined, 1], ['same', 1], ['e'.repeat(40), 2]] as const) {
+test('a second deploy result for the same commit does not wake Tessa again, nor does one of an older version; a later version does', async (t) => {
+  for (const [sha, want] of [[undefined, 1], ['same', 1], ['e'.repeat(40), 2], ['f'.repeat(40), 1]] as const) {
     const w = await building(t);
+    w.github.older.add('f'.repeat(40));
     let sent = false, tests = 0;
     // Her test is still going when the result comes a second time.
     w.lose = (wake) => wake.agent === 'tessa';
@@ -177,6 +178,41 @@ test('two stories in parallel: nobody is woken again for one while the latest ru
     for (let n = 0; n < 4; n++) { await w.minutes(4); await w.settle(); await look(); }
     assert.equal(of(a).length, 2);
     lost = false;
+  }
+});
+
+test('Cody ended without a word and left a draft pull request or none: he is woken again within minutes, once, and not while he works', async (t) => {
+  for (const left of ['nothing', 'a draft']) {
+    const w = await building(t, { watch: true });
+    const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString();
+    const rows: Array<{ agentId: string; state: string } & Record<string, unknown>> = [];
+    w.agentRuns = rows;
+    let silent = true, runs = 0;
+    w.lose = (wake, by) => {
+      if (wake.agent === 'flow') { wake.runId = `flo-${++runs}`; return false; }
+      if (!silent || wake.agent !== 'cody') return false;
+      const story = Number(/"story": ?(\d+)/.exec(wake.message)![1]);
+      rows.push({ runId: `cody-${rows.length}`, agentId: '127-cody', state: 'WORKING', trigger: 'agent', actor: by, createdAt: now(), updatedAt: now() });
+      if (left === 'a draft') w.github.pulls.get(w.github.push(`story-${story}-draft`, { [`src/story-${story}.ts`]: 'export const built = 0;\n' }, `Closes #${story}.`, { login: 'acme-cody[bot]', type: 'Bot' }))!.draft = true;
+      return true;
+    };
+    w.cody = (data) => { for (const p of w.github.pulls.values()) if (p.body === `Closes #${data.story}.`) p.draft = false; return null; };
+    const look = async () => { w.queue.push({ agent: 'flow', message: `Look again: ${JSON.stringify({ repo: REPO, product_id: 'widget-shop', map_id: MAP_ID })}`, runId: `flo-${++runs}` }); await w.settle(); };
+    await w.go();
+    await w.settle();
+    const first = w.wakesOf('cody').map((d) => d.story as number);
+    assert.ok(first.length, left);
+    for (let n = 0; n < 3; n++) { await w.minutes(5); await w.settle(); await look(); }
+    assert.deepEqual(w.wakesOf('cody').map((d) => d.story), first, `${left}: he still works`);
+    for (const r of rows) Object.assign(r, { state: 'DONE', updatedAt: now() });
+    silent = false;
+    const before = w.github.ahead;
+    for (let n = 0; n < 4 && w.wakesOf('cody').length === first.length; n++) { await w.minutes(4); await w.settle(); }
+    assert.ok(w.github.ahead - before <= 16 * 60, left);
+    const woken = w.wakesOf('cody').map((d) => d.story as number);
+    for (const s of first) assert.equal(woken.filter((x) => x === s).length, 2, `${left}: #${s} once more`);
+    assert.ok(w.steps().includes('story_retry'), left);
+    assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), [], left);
   }
 });
 
@@ -317,6 +353,8 @@ test('the team says that a demo is not right: its story starts again with their 
   await w.tried(d, false, 'The list is empty after a reload.');
   await w.settle();
   assert.match(w.wakesOf('cody').slice(before)[0]!.needs, /The list is empty after a reload/);
+  const repair = [...w.github.pulls.values()].filter((p) => p.body === `Closes #${w.wakesOf('cody').slice(before)[0]!.story}.`).at(-1)!;
+  assert.match(w.github.said(repair.number, 'fleet-verdict').join(), /A follow-up to work on the same story that is already merged/);
   await tryAll(w);
   assert.deepEqual((await demos(w)).filter((x) => x.state !== 'done'), []);
 });
@@ -409,6 +447,8 @@ test('a fault that is found after a go reaches Cody with what was found', async 
   const fix = w.wakesOf('cody').filter((c) => c.task === 'fix-story');
   assert.equal(fix.length, 1);
   assert.match(JSON.stringify(fix[0]!.findings), /AC1 did not show the item/);
+  const repair = [...w.github.pulls.values()].filter((p) => p.body === `Closes #${fix[0]!.story}.`).at(-1)!;
+  assert.match(w.github.said(repair.number, 'fleet-verdict').join(), /A follow-up to work on the same story that is already merged/);
   assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
 });
 

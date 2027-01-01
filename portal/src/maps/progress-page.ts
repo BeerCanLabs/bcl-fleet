@@ -174,7 +174,7 @@ const SCRIPT = `
 })();
 `;
 
-export function progressPage(opts: { productId: string; productName: string; mapId: string; title: string; onTeam: boolean }): string {
+export function progressPage(opts: { productId: string; productName: string; mapId: string; title: string; onTeam: boolean; /** Where the product runs. */ url?: string }): string {
   const product = encodeURIComponent(opts.productId), map = encodeURIComponent(opts.mapId);
   return `<!doctype html>
 <html lang="en">
@@ -187,6 +187,7 @@ export function progressPage(opts: { productId: string; productName: string; map
 <body>
   ${opts.onTeam ? `<p><a id="map" href="/ui/products/${product}/maps/${map}">The map</a> · <a href="/ui/products/${product}/maps">All maps</a></p>` : ''}
   <h1>${escapeHtml(opts.title)}</h1>
+  ${opts.url ? `<p><a id="running" href="${escapeHtml(opts.url)}" target="_blank" rel="noopener noreferrer">Open ${escapeHtml(opts.productName)}</a></p>` : ''}
   <p id="fresh" class="quiet" role="status">Reading the states.</p>
   <p id="said" class="problem" role="alert"></p>
   <div id="demos" data-base="/api/demos/${product}/" data-map="${escapeHtml(opts.mapId)}"></div>

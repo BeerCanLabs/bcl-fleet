@@ -614,9 +614,11 @@ def _part_note(given: dict, fence) -> list[str]:
 
 
 def _repair_asked(repo: str, pr: int, commit: str) -> bool:
-    """Whether Flo wrote on a merged pull request that what it merged needs a repair (story_again in skills/flow-ops/flow_story.py)."""
+    """Whether Flo wrote on a merged pull request that what it merged needs a repair (story_again in skills/flow-ops/flow_story.py).
+    A workflow of the product writes as github-actions, and it could ask for an easier review of its own work."""
     for post in read_all(f"/repos/{repo}/issues/{pr}/comments"):
-        mark = read_marker(text(post.get("body")), "fleet-next-step") if rec(post.get("user")).get("type") == "Bot" else None
+        user = rec(post.get("user"))
+        mark = read_marker(text(post.get("body")), "fleet-next-step") if user.get("type") == "Bot" and text(user.get("login")).lower() != "github-actions[bot]" else None
         if mark and (mark.get("step"), mark.get("key")) == ("story_again", commit):
             return True
     return False

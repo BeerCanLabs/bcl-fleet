@@ -116,7 +116,7 @@ whenever Archie or Rev wakes her about the epic. It remembers nothing itself. Th
 - **Slow checks.** GitHub's check events do not reach Flo on a factory. After 15 minutes the tool answers `again`, and Flo calls it once more in the same
   run. When they still run after that, the agent who can look at them is woken.
 - **Asked twice.** Before Flo wakes Rev or Archie the tool writes that on GitHub, with the text or commit it is for (marker `fleet-next-step`).
-  Asked again within an hour (Thanos: 30 minutes, Cody: two hours), it answers `wait`. After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
+  Asked again within an hour (Thanos: 30 minutes, Cody: two hours), it answers `wait`, unless the factory says that the agent's run has ended (for Cody: a run that builds or repairs a story). After that the wake counts as lost and is given again, at most three times in a day; then a person is told.
   The first step, the epic, has no issue to write on, so a second go wakes Archie again; his tool finds the epic that is there.
 - **An approved map that Rev sends back** cannot be changed in its pull request. The team has a changed map drawn and approves that one, or someone who may
   write to the repo merges the pull request.
@@ -131,13 +131,15 @@ the story standing.
 
 | What is there | What happens |
 |---|---|
-| Cody's run ended and left no pull request that is ready | he is woken once more with what stopped him; the second time the product team is told; their go starts it again at once, and so does any wake after 30 minutes, at most three times in a day |
+| Cody's run ended, as he or the factory says, and left no pull request that is ready | he is woken once more with what stopped him; the second time the product team is told; their go starts it again at once, and so does any wake after 30 minutes, at most three times in a day |
 | a pull request that is ready | Flo wakes Rev, whose tool waits up to 20 minutes for its checks |
 | a check failed, none runs, Rev sent it back, or its branch is behind | Flo wakes Cody with the findings, within the story's budget of rounds and as often as `max_retry_loops` allows |
 | Rev approved and the checks are green | the tool merges through the merge gate |
 | merged | Flo wakes Thanos; `thanos_wait_deployed` waits up to 25 minutes for the product's CI/CD job. When the product's infrastructure or job is not there, it makes them first, up to 35 minutes in all |
 | the deploy failed, or there is no Dockerfile | the story is opened again, and Cody repairs it in a new pull request; what only a person can repair is said to the team |
 | deployed | Flo wakes Tessa; `tessa_test_story` runs the checks and posts the result on the merged pull request |
+| the same version is reported again, or late an older one | nobody is woken: the wake of Tessa holds the version she was asked to test, and a newer one or a new deploy is another reason to ask |
+| the story is in another repo than the product's main one | its issue says once that only the main repo has a place to deploy and a CI/CD job, and what the team can do; nobody is woken |
 | the product is not deployed by the fleet | the story is done with its merge and green checks |
 | Tessa's result is a fail | the story is opened again, and Cody repairs it in a new pull request |
 | Tessa's result is a pass | the story is done, its issue is closed, and the next ones start |
@@ -189,6 +191,8 @@ told only what is theirs, or what an agent did not solve in three tries in a day
 | a story used up its rounds or failed too often (`story_held`, `story_stopped`), or Rev asks for a decision (`story_needs_a_person`) | product team | tells them on the pull request; the other stories go on |
 | a merged story cannot be deployed for want of a permission, a credential or quota (`story_deploy`) | the one it names | tells them in Thanos's words |
 | no cloud is connected, the environment was removed, or Thanos could not make the place to deploy (`cloud_missing`, `cloud_removed`, `cloud_needs_a_person`) | a fleet admin, or the one it names | tells them on the epic; stories are built and not merged |
+| a merged story is in a repo of the product that is not deployed (`story_repo_not_deployed`) | product team | says on the story's issue what is missing and what they can do |
+| a phase issue cannot be read or changed | time | the stories of the other phases start all the same; the next look does the rest |
 | a story is `blocked` | a person | says it; the other stories go on |
 | every story that may start runs (`stories_running`) | nobody | Cody's end wakes her |
 | every story and demo is done (`stories_done`) | nobody | she has closed the phase issues and the epic; a demo that is not right, a new story or a changed map opens them again |
@@ -215,9 +219,10 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
   It learns only that a run of Flo's is about to end, from the step that this run tells it.
 - **Within minutes when the awaited run has ended.** Flo's tool tells the portal with its step everybody it waits for or wakes, for each story. Who is woken again has a new run, and the end of the one before counts no more. Two runs of one agent that the same run of Flo's woke count as ended when both have. At each run check the portal looks on the factory for the run that Flo's run woke
   (`GET /api/v1/runs?agent=<agent>`, where `actor` names the run that woke it). When that run has ended and neither its helpers nor a run it woke still works, the portal wakes Flo three minutes later, and her tool
-  wakes that agent once more without waiting for the hour. After the third wake that changed nothing it says `tell_team`, and the map's page says who has to look at what, and that the run had no steps left when the factory says so (`result.stopped: "step_limit"`). This holds for Archie, Rev, Tessa and Thanos.
-  For Cody her tool keeps its two hours, because Rev still looks at his repair after his run; when Flo was not told of his end, see the next point. The portal reads with its token or, without one, with the rights of somebody of the team who is signed in
-  (the person who gave the go, else who looked at the product last). When nobody is, or the run is not found, it cannot tell, and the hour stays.
+  wakes that agent once more without waiting for the hour. After the third wake that changed nothing it says `tell_team`, and the map's page says who has to look at what, and that the run had no steps left when the factory says so (`result.stopped: "step_limit"`). This holds for Archie, Rev, Tessa and Thanos,
+  and for Cody when he builds or repairs a story: he is woken again at once when his run left no pull request that is ready, within the same limits as when he says so himself. For the checks of the map her tool keeps his two hours, because Rev still looks at his repair after his run. The portal reads with its token or, without one, with the rights of somebody of the team who is signed in
+  (the person who gave the go, else who looked at the product last, else who opened its demos last). When nobody is, or the run is not found, it cannot tell, and the hour stays.
+- **Within minutes when Flo's run ended before she sent a wake.** Her tool found whom to wake, and her model stopped before the call. When her own run is over for two minutes (not stopped by a person), the factory has no run of that agent that her run started, and neither she nor the agent has a live run for the product, that wait counts as ended two minutes after the later of her run's end and the agent's last run's end, as the wake may have gone into a run that was already live. The portal then wakes Flo three minutes after that end, and her tool wakes the agent. In every other case the hour stays. This is for Archie, Rev, Tessa and Thanos, and for Cody when he builds or repairs a story; a lost wake of Cody for the checks of the map still waits for the two hours of her tool.
 - **Within minutes when Flo missed what she was told.** Her model can give an empty answer: her run then ends `DONE` without calling her tool. The portal sees that, because her tool tells it which run found a step.
   At each run check it reads the runs of the fleet's agents and looks for two things:
   - a run of Flo's that ended without a step, and since whose start no step was found for the map. That is the run the portal or a person started last for the map, when it also woke nobody, or a run that an agent's run woke. Which map that one was for
@@ -227,7 +232,7 @@ When an agent's run ends, crashes or is lost without waking Flo, **the portal wa
   Three minutes after that run ended Flo is woken, so at the next check after that, within about five minutes. When her model still gives no answer, the next wakes come 12 and 48 minutes after the last, and then they stop like all others. They count toward the same three.
   Other stories that are being built do not put this off. Nobody is woken for it while a run of Flo's is live (unless it is for another product's team), while an agent, juror or helper still works on what that run led to,
   while a person decides or has to try a demo, when a person stopped the run, or when the factory does not answer or the runs do not say which map it was; the hour stays then. The map's page says that the next step was not taken, why, and what the portal does.
-  The wake only makes her look. When Cody left a draft pull request, or none, her tool does not learn from it that his run has ended: it waits for him until his two hours are over, and then the work goes on.
+  The wake only makes her look. When Cody left a draft pull request, or none, her tool learns from the point before that his run has ended. When the portal cannot tell, it waits for him until his two hours are over, and then the work goes on.
   It needs a token, or somebody of the team who is signed in, to read the runs with. Without the token the portal can also take up to ten minutes longer, because it trusts for that long what it last read of Flo's own run.
 - **Never** while the portal knows that a run of Flo's for the product is live, when all demos are done, when a later map took its place, when the stored map is not the one that
   was approved, or when only a person can go on: Flo's tool last said `tell_team` and no story is being built, or every demo that is left waits for somebody who is no agent of the fleet by name, role or id, or for a demo that does.

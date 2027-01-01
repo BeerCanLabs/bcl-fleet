@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lookForMissed, type MissedOptions } from '../src/fleet/missed-runs.ts';
+import { causedBy, causesOf, lookAtAwaited } from '../src/fleet/awaited-runs.ts';
 import { LostWork, type MapFacts } from '../src/fleet/lost-work.ts';
 import { goPanel, standsStill } from '../src/maps/go-panel.ts';
 import type { MapLock } from '../src/maps/lock.ts';
@@ -194,4 +195,73 @@ test('a portal that cannot wake her says so at once and has the button', () => {
   const { w, lost } = world(facts({ missed: { kind: 'unsaid', at: at(30) } }));
   assert.match(panel(w.facts, lost, false), /Cody's run ended at .*Flo was not told\. This portal cannot wake Flo by itself\. Press Tell Flo to go.*id="flow-go"/);
   assert.equal(standsStill({ standing: lost.standing(w.facts), wakes: true, seesRuns: true }), false);
+});
+
+/** Flo's run f1 found at minute 1 that she wakes Rev (twice when `refs` has two), and said so to the portal. */
+async function awaited(rows: Row[], o: { refs?: string[]; now?: number; teamId?: string } = {}) {
+  const turns = new FlowTurns(), refs = o.refs ?? ['r'], now = START + (o.now ?? 5) * 60_000;
+  turns.found('m', 'f1', { step: 'map_review', do: 'wake', waits: refs.map((ref) => ({ agent: 'rev', ref, woken: true })) }, START + 60_000);
+  await lookAtAwaited({ turns, map: 'm', now, teamId: o.teamId, agentId: (role) => `acme-${role}`, read: async (path) => {
+    const q = new URL(path, 'https://factory.example').searchParams;
+    return { status: 200, body: rows.filter((r) => (q.get('active') ? r.state === 'WORKING' : r.agentId === q.get('agent'))) };
+  } });
+  return { turns, ended: turns.awaited('m', now).map((w) => w.ended) };
+}
+
+test('Flo found whom to wake and her run ended before she sent the wake: that wait is over within minutes, and once', async () => {
+  const hers = run('f1', 'flow', 0, 2);
+  const { turns, ended } = await awaited([hers]);
+  assert.deepEqual(ended, [at(2)]);
+  // She wakes Rev now: the new wait is open, so nothing wakes him for it again.
+  turns.found('m', 'f2', { step: 'map_review', do: 'wake', waits: [{ agent: 'rev', ref: 'r', woken: true }] }, START + 6 * 60_000);
+  assert.equal(turns.endedAt('m', START + 6 * 60_000), undefined);
+  for (const state of ['FAILED', 'TIMED_OUT']) assert.deepEqual((await awaited([{ ...hers, state }])).ended, [at(2)], state);
+  // One of two wakes was sent, and that run is over.
+  assert.deepEqual((await awaited([hers, run('r1', 'rev', 2, 3, by('flow', 'f1'))], { refs: ['a', 'b'] })).ended, [at(3), at(3)]);
+  // Rev is busy for another product's team: that is not this wake.
+  assert.deepEqual((await awaited([hers, run('r9', 'rev', 2, null, { teamId: 'b' })], { teamId: 'a' })).ended, [at(2)]);
+});
+
+test('a wake that may have been sent, or may still be sent, is left alone', async () => {
+  const hers = run('f1', 'flow', 0, 2);
+  const cases: Array<[string, Row[], Parameters<typeof awaited>[1]?]> = [
+    ['her run goes on', [run('f1', 'flow', 0, null)]],
+    ['her run has just ended', [hers], { now: 3 }],
+    ['her run is not in the list', []],
+    ['a person stopped her run', [{ ...hers, state: 'CANCELLED' }]],
+    ['Rev is at work, and the wake may have gone to that run', [hers, run('r9', 'rev', 0, null)]],
+    ['one of two wakes was sent, and that run goes on', [hers, run('r1', 'rev', 2, null, by('flow', 'f1'))], { refs: ['a', 'b'] }],
+  ];
+  for (const [name, rows, o] of cases) assert.ok((await awaited(rows, o)).ended.every((e) => e === undefined), name);
+});
+
+test('a wake that went into a run of somebody else\'s, and one of two that was not sent, wait until that run\'s end is a while old', async () => {
+  const hers = run('f1', 'flow', 0, 2);
+  // Flo's wake joined Rev's live run r0, which ends at minute 20 and wakes her as f2.
+  const joined = [hers, run('r0', 'rev', 0, 20, { actor: 'user:pat.po' })];
+  const f2 = run('f2', 'flow', 20, null, by('rev', 'r0'));
+  for (const [rows, o] of [
+    [[...joined, f2], { now: 20.2 }], [joined, { now: 20.2 }], [[...joined, f2], { now: 30 }],
+    [[hers, run('r1', 'rev', 2, 20, by('flow', 'f1'))], { now: 20.1, refs: ['a', 'b'] }],
+    [[...joined, run('j1', 'juror', 19, null, { parentRunId: 'r0' })], { now: 30 }],
+  ] as Array<[Row[], Parameters<typeof awaited>[1]]>) assert.ok((await awaited(rows, o)).ended.every((e) => e === undefined), JSON.stringify([rows, o]));
+  // Then the end counts from the later run, so the three minutes for its word to reach her start there.
+  assert.deepEqual((await awaited(joined, { now: 22 })).ended, [at(20)]);
+  assert.deepEqual((await awaited([hers, run('r1', 'rev', 2, 20, by('flow', 'f1'))], { now: 22, refs: ['a', 'b'] })).ended, [at(20), at(20)]);
+  // A run of Flo's for another product's team does not hold it up.
+  assert.deepEqual((await awaited([hers, { ...f2, teamId: 'b' }], { teamId: 'a' })).ended, [at(2)]);
+});
+
+test('what a run caused is indexed by the same rule as it is asked', () => {
+  for (const row of [{ parentRunId: 'a' }, { actor: 'run:acme-flow:a' }, { actor: 'run:acme-flow:x:a' }, { actor: 'user:a' }, { actor: 'run:a' }, {}] as Row[]) {
+    for (const id of ['a', 'x:a', 'acme-flow:a', 'x', 'undefined']) assert.equal(causesOf(row).has(id), causedBy(row, id), `${JSON.stringify(row)} ${id}`);
+  }
+});
+
+test('thousands of runs are gone through without going through all of them again for each one', async () => {
+  const chain: Row[] = [run('f0', 'flow', 0, 0.1)];
+  for (let n = 0; n < 20_000; n++) chain.push(run(`c${n}`, 'cody', 1, 2, by('flow', `f${n}`)), run(`f${n + 1}`, 'flow', 2, 3, by('cody', `c${n}`)));
+  const began = Date.now();
+  assert.deepEqual(await look(chain, { flowRun: 'f0', looked: {}, stepAt: undefined }), { kind: 'empty', at: at(3) });
+  assert.ok(Date.now() - began < 5_000, `${Date.now() - began}ms`);
 });

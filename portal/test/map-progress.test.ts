@@ -22,6 +22,8 @@ import { inlineScripts } from '../src/security-headers.ts';
 import { FileStoryBoard } from '../src/stories/board.ts';
 import { RunCostStore } from '../src/stories/run-costs.ts';
 import { sessionCookieFor } from './helpers/signed-in.ts';
+import { writeDeployment, writeInfra, type DeploymentRecord, type InfraRecord } from '../../thanos/src/record.ts';
+import { saveProductEnvironment } from '../src/setup/thanos-env.ts';
 
 const COMMIT = 'c'.repeat(40);
 const MAP = 'epic-104';
@@ -123,6 +125,34 @@ test('a demo that is ready to try has the address of the running product, and on
       assert.equal((await p.see('d2')).try_it!.address, shown);
     }
     assert.match((await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`)).text, /Try it here: /);
+  } finally { p.close(); }
+});
+
+test('the demos page says where to open the running product, when a deployment with an address is recorded', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'map-progress-state-'));
+  await saveProductEnvironment(stateDir, 'shop', { cloud: 'aws', account: '123456789012', region: 'us-east-1', environment: 'test', credentialRef: 'aws-default', allowedFrom: ['203.0.113.7'] });
+  const p = await portal(undefined, undefined, undefined, { fleetStateDir: stateDir });
+  const deployed = (url: string | null) => writeDeployment(stateDir, { product: 'shop', environment: 'test', cloud: 'aws', url, sha: COMMIT, deployedBy: 'thanos', via: 'codebuild', status: url === null ? 'failed' : 'deployed', deployedAt: clock() } as DeploymentRecord);
+  const page = async () => (await p.as('pat.po', 'GET', `/ui/demos/shop/${MAP}`)).text;
+  const said = async () => (await p.as('pat.po', 'GET', `/api/demos/shop/${MAP}`)).body.product as Body;
+  try {
+    const silent = async (why: string) => {
+      assert.doesNotMatch(await page(), /id="running"|>Open Shop</, why);
+      assert.equal('url' in await said(), false, why);
+    };
+    await silent('nothing is deployed');
+    for (const url of [null, 'javascript:alert(1)', 'file:///etc/passwd', 'http://someone@shop.example.test/', 'not an address']) { await deployed(url); await silent(String(url)); }
+    await deployed('http://shop.example.test:8080/a?b="><i>');
+    const url = 'http://shop.example.test:8080/a?b=%22%3E%3Ci%3E';
+    assert.equal((await said()).url, url);
+    const shown = await page();
+    assert.ok(shown.includes(`<a id="running" href="${url}" target="_blank" rel="noopener noreferrer">Open Shop</a>`), shown);
+    assert.ok(shown.indexOf('id="running"') < shown.indexOf('id="demos"'), 'at the top');
+    await deployed('https://shop.example.test/?x=1&y=2');
+    assert.match(await page(), /href="https:\/\/shop\.example\.test\/\?x=1&amp;y=2"/);
+    await writeInfra(stateDir, { product: 'shop', environment: 'test', cloud: 'aws', stack: 's', resources: [], appliedAt: '', status: 'failed', nothingMade: true } as unknown as InfraRecord);
+    await silent('nothing was ever made there');
+    assert.equal((await p.as('out.sider', 'GET', `/api/demos/shop/${MAP}`)).status, 404, 'no more people see it than saw the demos');
   } finally { p.close(); }
 });
 

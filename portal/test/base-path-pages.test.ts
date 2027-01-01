@@ -112,6 +112,8 @@ async function lookAtAll(w: World, from: string[], rulesSeen: Set<string>, notYe
     if (!rule) { wrong.push(`${to}, linked on ${on}, is no address of the portal`); continue; }
     rulesSeen.add(rule.path);
     const got = await w.ask('GET', to);
+    // A page the walk starts from has to be there, whatever its kind, unless it is said that it is not yet.
+    if (on === 'the start') assert.ok(got.status !== 404 || notYet.includes(to), `${to} answers 404`);
     if ((got.status === 404) !== notYet.includes(to)) wrong.push(`${to}, linked on ${on}, is ${got.status === 404 ? 'not' : 'already'} there`);
     if (got.to) { if (got.to.startsWith('/')) queue.push({ to: got.to, on: to }); continue; }
     if (!/html|javascript/.test(got.type)) continue;
@@ -145,7 +147,9 @@ test('under a base path every address on every page starts with it, and the go b
   assert.equal((await w.ask('POST', `${MAP}/approve`, { revision: 2 })).status, 201);
   const approved = await lookAtAll(w, [PAGE, `${PAGE}/revisions/1`, DEMOS, `${BASE}/ui/products/library`, `${BASE}/ui/products/library/maps`], rules);
   const page = approved.get(PAGE)!;
-  assert.match(approved.get(DEMOS) ?? '', /id="demos"/, 'the page of the demos was opened');
+  assert.equal((await w.ask('GET', DEMOS)).status, 200, 'the demos page is there');
+  assert.ok(approved.has(DEMOS), 'the page of the demos was opened');
+  assert.match(approved.get(DEMOS)!, /id="demos"/);
   for (const id of ['flow-go-panel', 'archie-revision-panel', 'archie-talk']) assert.ok(page.includes(`id="${id}"`), id);
   assert.ok(page.includes(`href="${BASE}/ui/demos/library/epic-40"`), 'See each demo');
 

@@ -409,20 +409,22 @@ export function productSteps(f: ProductFacts): Step[] {
     return { ...step, title: `${step.title}: ${listOf(repos.map((r) => r.repo))}`, state: 'done' };
   };
 
-  const idea = (): Draft => {
-    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go.' };
-    // A map that is approved, or waits for it, counts whatever became of a later idea.
-    if (f.idea.state === 'working' || f.idea.state === 'drawn' || f.maps.length) return { ...step, state: 'done' };
-    return { ...step, ...(f.idea.state === 'failed' ? { title: `Send the PRD again: ${f.idea.detail || 'Archie could not draw a map from it'}` } : {}), state: 'open' };
-  };
-
   const open = f.maps.find((m) => !m.approved);
   const approved = f.maps.filter((m) => m.approved);
   /** Approved, and Flo was not told to go on it: that comes before another map is approved. */
   const waitsForGo = approved.find((m) => !m.go);
+  const idea = (): Draft => {
+    const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go.' };
+    const why = f.idea.state === 'failed' ? f.idea.detail || 'Archie could not draw a map from it' : '';
+    // The maps are from an earlier PRD. That is said, and what was approved on them still goes on first.
+    if (why && f.maps.length) return { ...step, title: `The newest PRD did not become a map: ${why}`, click: 'Send the PRD again. The map you see is from an earlier PRD.', state: 'open', ...(waitsForGo ? { after: ['tell-flo-to-go'] } : open && !open.archie ? { after: ['approve-map'] } : {}) };
+    if (f.idea.state === 'working' || f.idea.state === 'drawn' || f.maps.length) return { ...step, state: 'done' };
+    return { ...step, ...(why ? { title: `Send the PRD again: ${why}` } : {}), state: 'open' };
+  };
+
   const mapLink = (mapId: string) => `${productPage}/maps/${mapId}`;
   const approve = (): Draft => {
-    const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: open && waitsForGo ? ['tell-flo-to-go'] : ['send-prd'] };
+    const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: open && waitsForGo ? ['tell-flo-to-go'] : open && f.idea.state === 'failed' ? [] : ['send-prd'] };
     const last = open ?? approved[0];
     const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
       : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
@@ -433,6 +435,7 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, state: 'open', title: `Have Archie correct the intent map: ${open.title}`, ai: 'may', link: mapLink(open.mapId), call: { method: 'POST', path: `/api/products/${id}/maps/${open.mapId}/talk`, body: { action: 'say', message: `The map names the repo ${open.strangeRepo}, but this product's is ${of}. Correct it.` } },
         click: `The map names the repo ${open.strangeRepo}, which is not this product's, so it cannot be approved. Tell Archie there that it is ${of}.` };
     }
+    if (open && f.idea.state === 'failed') return { ...step, ...call, title: `Approve the map of an earlier PRD: ${open.title}`, click: 'The newest PRD did not become a map. This one is from an earlier PRD. To use it, read it and press Approve, or else send the PRD again.', state: 'open' };
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
     if (approved.length) return { ...step, ...call, state: 'done' };
     if (f.idea.state === 'working') return { ...step, ...call, ...working(`Archie is drawing the map. That takes some minutes.${f.idea.detail ? ` ${f.idea.detail}` : ''}`, AGENT_WAIT) };

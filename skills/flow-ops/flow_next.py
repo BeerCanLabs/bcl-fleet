@@ -42,8 +42,8 @@ RENEW_SECONDS = 5 * 60
 NO_CHECKS_SECONDS = 3 * 60
 #: An agent that was woken has this long before it is woken for the same thing again, and is woken this often in a day.
 AGAIN_SECONDS, MOST_WAKES, DAY = 30 * 60, 3, 24 * 3600
-#: Cody has longer: his repair has to be reviewed and merged before the checks can pass. Rev and Archie can work for more than
-#: half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
+#: Cody has longer: his repair has to be reviewed and merged before the checks can pass. For a story Flo learns from the portal
+#: when his run has ended (cody_over). Rev and Archie can work for more than half an hour. The Product Portal waits as long as they have before it wakes Flo (portal/src/fleet/lost-work.ts).
 LONGER = {"cody": 2 * 3600, "story_deploy": 40 * 60, "cloud_setup": 40 * 60, "tessa": 3600, "rev": 3600, "archie": 3600}
 #: The checks of one pull request are started again this often in a day.
 MOST_RUNS = 3
@@ -94,6 +94,7 @@ class _Epic:
         self.turn: _Turn | None = None  # the turn this run has
         self.go = 0.0  # when a person last told Flo to go
         self._deploys: bool | None = None
+        self._deployed_repo = ""  # the one repo of the product that has a place to deploy and a CI/CD job
         self.no_deploy_yet = False  # the product deploys, and its CI/CD job is not there yet
         self.number, self.did = 0, []
         self.stays = False  # that the approved map stays as it is, as MAP_STAYS says it
@@ -107,14 +108,14 @@ class _Epic:
     def stop(self, step: str, do: str, why: str, **more):
         raise _Stop({"step": step, "do": do, "why": why, **self.at, **({"epic": self.number} if self.number else {}), "did": self.did, **more})
 
+    def written(self, on: int) -> list[dict]:
+        """The records on an issue or pull request, oldest first, each with `at`, when it was written."""
+        posts = [(read_marker(text(p.get("body")), MARK), p) for p in read_all(f"/repos/{self.repo}/issues/{on}/comments")]
+        return [{**mark, "at": _seconds(text(p.get("created_at")))} for mark, p in posts if mark and trusted(self.repo, p)]
+
     def marks(self, on: int) -> list[tuple[str, str, float]]:
         """(step, key, when) of what was written down on an issue or pull request, oldest first."""
-        out = []
-        for post in read_all(f"/repos/{self.repo}/issues/{on}/comments"):
-            mark = read_marker(text(post.get("body")), MARK)
-            if mark and trusted(self.repo, post):
-                out.append((text(mark.get("step")), text(mark.get("key")), _seconds(text(post.get("created_at")))))
-        return out
+        return [(text(m.get("step")), text(m.get("key")), m["at"]) for m in self.written(on)]
 
     def _said(self, on: int, step: str, key: str) -> list[float]:
         """When this step was said about this very text or commit, oldest first."""
@@ -126,9 +127,14 @@ class _Epic:
             try:
                 status, got = fleet_portal.call("GET", f"/api/agent/products/{self.ids['product']}/environment")
                 self._deploys = not (status == 200 and rec(got).get("deploy") is False and rec(got).get("thanos") != "unreadable")
+                self._deployed_repo = text(rec(got).get("repository")) if status == 200 else ""
             except fleet_portal.PortalError:
                 return True
         return self._deploys
+
+    def other_repo(self) -> str:
+        """The repo the fleet deploys for this product, when that is not this one. '' when it is, when nothing is deployed and when nobody can say."""
+        return self._deployed_repo if self.deploys() and self._deployed_repo and not same_login(self._deployed_repo, self.repo) else ""
 
     def _write(self, on: int, step: str, key: str, said: str, **more) -> None:
         comment(self.repo, on, with_marker(said, format_marker(MARK, {"v": 1, "step": step, "key": key, "epic": self.number, **more})))
@@ -140,9 +146,9 @@ class _Epic:
             self._write(on, step, key, f"**This waits for a person.** {why}")
         self.stop(step, "tell_team", why, said_on=on, posted=posted, **more)
 
-    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0, first=lambda: None) -> dict | None:
+    def ask(self, step: str, agent: str, on: int, about: str, why: str, since: float = 0, first=lambda: None, record: dict | None = None) -> dict | None:
         """None when the agent may be woken for this very text or commit, which is then written down; else what to do instead. A wake from before
-        `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken."""
+        `since` was answered, so it is no reason to wait. It counts all the same. `first` makes what the agent needs: when that fails, it was not woken. `record` is written down with the wake."""
         key, name = digest(about)[:32], agent.capitalize()
         asked = [at for at in self._said(on, step, key) if at > _now() - DAY]
         ref = f"{step}:{on}:{key}"
@@ -154,7 +160,7 @@ class _Epic:
             self.waits.pop(ref, None)  # a person is next, so the portal wakes nobody for it
             return {"do": "tell_team", "key": f"{key}-{int(asked[0])}", "why": f"{name} was woken {len(asked)} times in a day and this did not change: {why}{self.reason} Look at {name}'s last runs in the factory, then, {GO_AGAIN}."}
         first()
-        self._write(on, step, key, f"Flo wakes {name}: {why}")
+        self._write(on, step, key, f"Flo wakes {name}: {why}", **(record or {}))
         self._woken(ref)
         return None
 
@@ -164,6 +170,17 @@ class _Epic:
             self.waits.setdefault(ref, {"agent": agent, "ref": ref, "woken": False})
         self.reason = " The last run used all the steps it is allowed before it was done." if ref in self.out_of_steps else ""
         return agent != "cody" and _time_of(self.ended.get(ref)) > asked
+
+    def cody_over(self, story: int, asked: float) -> bool:
+        """Whether the run of Cody that was woken for this story at `asked` has ended, as the factory says. The portal says so only when whom he woke is done
+        too, and forgets it when he is woken again. Asking tells the portal that Flo waits for him."""
+        ref = f"cody_story:{story}"
+        self.waits.setdefault(ref, {"agent": "cody", "ref": ref, "woken": False})
+        return _time_of(self.ended.get(ref)) > asked
+
+    def cody_woken(self, story: int) -> None:
+        ref = f"cody_story:{story}"
+        self.waits[ref] = {"agent": "cody", "ref": ref, "woken": True}
 
     def _woken(self, ref: str) -> None:
         if ref in self.waits:
@@ -182,12 +199,12 @@ class _Epic:
             return None
         return {"do": "wait", "why": f"{agent.capitalize()} was woken for this {max(int(_now() - at), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, that wake was lost: {GO_AGAIN}."}
 
-    def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, **more):
+    def wake(self, step: str, agent: str, on: int, about: str, why: str, message: str, record: dict | None = None, **more):
         """Rev or Archie. `about` is the text or commit it is for; `on` 0: there is no issue yet to write it on, and the agent finds what is there."""
         failed = self.failed.get(agent, "")
         if failed:
             why = f"{why} {'The last review could not be held' if agent == 'rev' else 'The last try came to nothing'}: {failed}"
-        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0) if on else self._lately(step, agent, why)
+        instead = self.ask(step, agent, on, about, why, since=float("inf") if failed else 0, record=record) if on else self._lately(step, agent, why)
         if instead and instead["do"] == "tell_team" and not on:
             self.stop(f"{step}-stuck", "tell_team", instead["why"], **more)
         if instead and instead["do"] == "tell_team":
@@ -752,12 +769,21 @@ def _start(e: _Epic, shape: dict, stories: list[dict], green: set[str]) -> None:
     wait = lambda s: s["number"] in wrong or s["held"]  # noqa: E731
     may = lambda s: s["demo"] in place and not wait(s) and all(d in green for d in place[s["demo"]]["after"])  # noqa: E731
     phases = sorted({place[s["demo"]]["phase"] for s in left if may(s)})
-    wakes, started, waiting, issues = [], [], [], {}
+    wakes, started, waiting, issues, unread = [], [], [], {}, None
     for phase in phases:
-        issues[phase] = number = _phase(e, shape, phase, stories)
+        try:
+            number = _phase(e, shape, phase, stories)
+        except GateReadError as err:
+            unread = unread or err  # the stories of the other phases start all the same
+            continue
+        issues[phase] = number
         given = [{"story": f"{repo}#{s['number']}", "map": s["map"], "demo": s["demo"], **({"done": True} if s["done"] else {"ready": False} if wait(s) else {"depends_on": s["needs"]})}
                  for s in stories if s["map"] and s["demo"] and (s["done"] or wait(s) or rec(place.get(s["demo"])).get("phase") == phase)]
-        got = _asked(lambda: fleet_portal.call("POST", f"/api/products/{product}/stories/next", {"phase": number, "stories": given}))
+        try:
+            got = _asked(lambda: fleet_portal.call("POST", f"/api/products/{product}/stories/next", {"phase": number, "stories": given}))
+        except GateReadError as err:
+            unread = unread or err
+            continue
         for story in got.get("start") or []:
             n, on = int(str(story).rpartition("#")[2]), story in (got.get("resumed") or [])
             started.append(n)
@@ -772,12 +798,14 @@ def _start(e: _Epic, shape: dict, stories: list[dict], green: set[str]) -> None:
         message = (f"Correct these stories of epic #{e.number} of {repo}: the Ready check does not take them. {_data(task='fix-stories', **e.names, stories=fix)} "
                    "Then wake Flo with repo, epic, product_id, map_id and stories.")
         more["not_ready"] = sorted(wrong)
-        if not wakes:
+        if not wakes and not unread:  # else what could not be read is said, and not hidden behind a wait for Archie
             e.wake(*asked, message, **more)
         if e.ask(*asked) is None:
             wakes.append({"agent": "archie", "message": message})
+    if unread and not wakes:
+        raise unread
     if wakes:
-        e.stop("stories_start", "wake", "These stories have their place. When the factory refuses the wake of one, call stories_finish with released for it.", wakes=wakes, **more)
+        e.stop("stories_start", "wake", "These stories have their place. When the factory refuses the wake of one, call stories_finish with released for it." + (f" Those of another phase could not start yet: {unread.reason}" if unread else ""), wakes=wakes, **more, **({"then": "again"} if unread else {}))
     e.stop("stories_running", "none", "No other story may start now. Flo is woken when one goes on or a demo changes.", **more)
 
 

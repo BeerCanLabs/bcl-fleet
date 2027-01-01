@@ -5,7 +5,7 @@
 // follows from the runs themselves: a run of hers that looked at this map woke an agent, and that agent's run, or one after it, woke her.
 
 import type { FactoryAnswer } from '../setup/factory-client.ts';
-import { causedBy, goesOn, rows, type Row } from './awaited-runs.ts';
+import { causedBy, causesOf, goesOn, rows, type Row } from './awaited-runs.ts';
 
 /** `empty`: Flo's run ended without a step for the map. `unsaid`: Cody's run ended and did not wake her. `at`: when that run ended. */
 export interface Missed {
@@ -67,9 +67,16 @@ export async function lookForMissed(o: MissedOptions): Promise<Missed | null> {
   add(active);
 
   const runs = [...all.values()], found: Missed[] = [];
+  // Gone through once, so that thousands of runs are not gone through again for each one: what each run caused, and when each agent was last woken for a helper.
+  const caused = new Map<string, Row[]>(), helped = new Map<unknown, number>();
+  for (const r of runs) {
+    for (const by of causesOf(r)) { const list = caused.get(by); if (list) list.push(r); else caused.set(by, [r]); }
+    if (r.trigger === 'helper-run-ended') helped.set(r.agentId, Math.max(helped.get(r.agentId) ?? 0, time(r.createdAt)));
+  }
+  const by = (run: unknown): Row[] => caused.get(String(run)) ?? [];
   const note = (at: number, more: Omit<Missed, 'at'>) => { if (at) found.push({ ...more, at: new Date(at).toISOString() }); };
   // A run of hers that woke somebody did take a step, also when the portal did not keep that.
-  const wokeSomebody = (r: Row) => runs.some((x) => x.agentId !== flow && causedBy(x, String(r.runId)));
+  const wokeSomebody = (r: Row) => by(r.runId).some((x) => x.agentId !== flow);
   const noteEmpty = (r: Row) => {
     if (!open(r) || !CAME_TO_NOTHING.has(String(r.state)) || wokeSomebody(r)) return;
     note(time(r.updatedAt), { kind: 'empty', ...(r.state === 'FAILED' || r.state === 'TIMED_OUT' ? { state: r.state } : {}), ...(o.asked?.includes(String(r.runId)) ? { asked: true } : {}) });
@@ -81,10 +88,10 @@ export async function lookForMissed(o: MissedOptions): Promise<Missed | null> {
   const others = new Set(Object.entries(o.looked).flatMap(([map, ids]) => (map === o.map ? [] : ids)));
   const ours = new Set([...(o.looked[o.map] ?? []), o.flowRun].filter((id) => !others.has(id)));
   // Grows while it is gone through: a run of hers further on that woke somebody is the map's too. What was kept of her runs can be lost, or older than this check.
-  for (const id of ours) for (const root of runs.filter((r) => r.agentId !== flow && causedBy(r, id))) {
+  for (const id of ours) for (const root of by(id).filter((r) => r.agentId !== flow)) {
     // What that agent's run led to: its helpers, whom it woke and whom those woke, up to Flo.
     const work = new Set([root]), told: Row[] = [];
-    for (const at of work) for (const r of runs) if (causedBy(r, String(at.runId))) { if (r.agentId === flow) told.push(r); else work.add(r); }
+    for (const at of work) for (const r of by(at.runId)) { if (r.agentId === flow) told.push(r); else work.add(r); }
     for (const r of told) if (!others.has(String(r.runId)) && wokeSomebody(r)) ours.add(String(r.runId));
     // The factory wakes an agent again when its helper ended, and does not say here for which run.
     if ([...work, ...told].some(goesOn) || active.some((r) => r.trigger === 'helper-run-ended' && [...work].some((w) => w.agentId === r.agentId))) continue;
@@ -92,7 +99,7 @@ export async function lookForMissed(o: MissedOptions): Promise<Missed | null> {
     if (last) noteEmpty(last);
     if (last && time(root.updatedAt) - time(last.createdAt) <= LAST_WORD_MS) continue;
     // A later run of the same agent after its helper ended can be this one going on, and is not linked to it.
-    if (runs.some((r) => r.trigger === 'helper-run-ended' && time(r.createdAt) > time(root.createdAt) && [...work].some((w) => w.agentId === r.agentId))) continue;
+    if ([...work].some((w) => (helped.get(w.agentId) ?? 0) > time(root.createdAt))) continue;
     // The other agents are in what her tool says she waits for (awaited-runs.ts).
     // Whoever Cody woke, such as Rev, may have told her after his end.
     const ended = last ? time(root.updatedAt) : Math.max(...[...work].map((r) => time(r.updatedAt)));
