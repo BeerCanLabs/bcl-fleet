@@ -602,6 +602,25 @@ class FirstDeployTest(Case):
         self.fake.runs.clear()
         self.assertEqual(self.go()["outcome"], "failed", "Flo has him look again")
 
+    def test_a_build_whose_result_cannot_be_read_is_treated_as_one_that_left_none(self):
+        real, broken = thanos_jobs._finished, [1]
+
+        def finished(product, now, run_id, wait):
+            got = real(product, now, run_id, wait)
+            if self.actions()[-1] == "cicd-build" and broken:
+                broken.pop()
+                raise thanos_jobs.JobError("unreadable_result", "The job's result could not be read.")
+            return got
+        with mock.patch.object(thanos_jobs, "_finished", finished):
+            self.assertEqual(self.go()["outcome"], "deployed")
+            self.assertEqual(self.actions()[2:], ["cicd-create", "cicd-build", "cicd-build", "deployment"])
+            self.kept["deployments"], self.built = {}, []
+            broken.extend([1] * 99)
+            before = self.actions().count("cicd-build")
+            self.fake.runs.clear()
+            self.assertEqual(self.go()["outcome"], "failed", "Flo has him look again")
+            self.assertEqual(self.actions().count("cicd-build"), before + thanos_jobs.DROPPED_TRIES, "no more often than a dropped one")
+
     def test_a_stack_that_still_changes_is_waited_for(self):
         busy = {"ok": False, "exitCode": 1, "reason": "stack bcl-notes-test is still changing (CREATE_IN_PROGRESS); run apply again when it has finished", "records": {}}
         self.says["apply"] = [busy] * 5

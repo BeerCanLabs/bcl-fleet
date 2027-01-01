@@ -317,6 +317,8 @@ TRIES = 2
 _CHANGING = re.compile(r"\bstill (changing|working)\b", re.I)
 #: A job that GitHub dropped left no result. It is started again this often in a call.
 DROPPED_TRIES = 3
+#: What such a job looks like, and one whose result was cut off on its way. The portal's record says what was deployed.
+_NOTHING_LEFT = ("no_result", "unreadable_result")
 _AGAIN = re.compile(r"\b(run|start) (\w+ )?again\b|time limit|timed? ?out|\block|overlap|conflict|concurrent|temporar|unavailable|too many requests|\b(429|50[0234])\b", re.I)
 #: What Google Cloud says while an account that was just made is not known everywhere, or while two products change the project's
 #: permissions at once. It takes a minute or two, so this is tried more often.
@@ -532,15 +534,15 @@ def _deployed(product: str, repo: str, commit: str) -> dict:
                 if got["finished"]:
                     other = other or broke
         except (JobError, fleet_portal.PortalError) as err:
-            dropped += err.error == "no_result"
-            if not (_passes(err) or (err.error == "no_result" and dropped < DROPPED_TRIES)) or time.monotonic() >= until:
+            dropped += err.error in _NOTHING_LEFT
+            if not (_passes(err) or (err.error in _NOTHING_LEFT and dropped < DROPPED_TRIES)) or time.monotonic() >= until:
                 raise
             last = err.reason
         time.sleep(min(LOOK_SECONDS, max(until - time.monotonic(), 0)))
 
 
 def _stopped(err: JobError | fleet_portal.PortalError) -> dict:
-    return {"outcome": "failed" if _passes(err) or err.error in ("still_creating", "no_result") else "person", "needs": f"{'' if err.error in PLAIN else err.error + ': '}{' '.join(err.reason.split())[:500]}"}
+    return {"outcome": "failed" if _passes(err) or err.error in ("still_creating", *_NOTHING_LEFT) else "person", "needs": f"{'' if err.error in PLAIN else err.error + ': '}{' '.join(err.reason.split())[:500]}"}
 
 
 def _wait_deployed(arguments: dict) -> dict:

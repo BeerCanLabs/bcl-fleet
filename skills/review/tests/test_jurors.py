@@ -492,9 +492,9 @@ class RoundTest(unittest.TestCase):
         other = {"state": "closed", "user": by, "body": "", "merged_at": "2025-12-02T00:00:00Z", "merge_commit_sha": sha(41), "base": {"ref": "main"}, **more}
         return {k: v for k, v in answers.items() if k.endswith(f"/timeline{PAGE}") or f"/{n}/" in k} | {f"/repos/{REPO}/pulls/{n}": other, f"/repos/{REPO}/issues/{n}/comments{PAGE}": [self.sent_back(sha(41))] if asked is None else asked}
 
-    def sent_back(self, commit: str, step="story_again", kind="Bot") -> dict:
+    def sent_back(self, commit: str, step="story_again", kind="Bot", by="flo[bot]", said="Flo wakes Cody.") -> dict:
         mark = json.dumps({"v": 1, "step": step, "key": commit, "epic": 1})
-        return {"user": {"login": "flo[bot]", "type": kind}, "created_at": "2025-12-02T01:00:00Z", "body": f"Flo wakes Cody.\n\n<!-- fleet-next-step {mark} -->"}
+        return {"user": {"login": by, "type": kind}, "created_at": "2025-12-02T01:00:00Z", "body": f"{said}\n\n<!-- fleet-next-step {mark} -->"}
 
     def test_a_repair_after_the_merge_is_judged_as_a_follow_up_and_not_against_the_whole_story(self):
         reply = lambda prompt, model, n: (0, {"findings": [BUG]} if who(prompt).startswith("juror") else {"votes": [{"finding_id": "m1", "vote": "keep"}]})
@@ -508,9 +508,20 @@ class RoundTest(unittest.TestCase):
             self.assertEqual(stage == "review" and len(got["reviews"][0]["findings"]), stage == "review", "a bug in the change counts")
             self.assertEqual("vote" in factory.started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0].lower(), stage == "vote")
 
+    def test_a_repair_after_a_failed_test_or_a_demo_that_is_not_right_is_a_follow_up(self):
+        # The words of skills/flow-ops/flow_story.py, _merged and _not_right.
+        for said in ("Flo wakes Cody: Tessa tested story #7 where it is deployed, and it did not pass (https://github.example/c/1).", "The team tried the demo \"Cart\", and it is not right yet. They wrote: The list is empty after a reload."):
+            workflow = self.sent_back(sha(41), by="github-actions[bot]")
+            got, factory = run(repo(**self.merged(asked=[workflow, self.sent_back(sha(41), said=said)])), nothing)
+            self.assertEqual(got["merged_before"], [{"pr": 41, "commit": sha(41)}], said)
+            told = factory.started[0]["prompt"].split("----- BEGIN UNTRUSTED", 1)[0]
+            self.assertIn("This pull request is a follow-up", told)
+            self.assertNotIn(said[:30], told, "numbers and commits only")
+
     def test_only_merged_work_that_github_knows_of_makes_a_follow_up(self):
         for name, answers in (("none", {}), ("not merged", self.merged(merged_at=None)), ("another branch", self.merged(base={"ref": "next"})), ("a stranger's", self.merged(by={"login": "stranger", "type": "User"})),
-                              ("only names the story", self.merged(asked=[])), ("another step", self.merged(asked=[self.sent_back(sha(41), "deployed")])), ("another commit", self.merged(asked=[self.sent_back(sha(42))])), ("a person's words", self.merged(asked=[self.sent_back(sha(41), kind="User")]))):
+                              ("only names the story", self.merged(asked=[])), ("another step", self.merged(asked=[self.sent_back(sha(41), "deployed")])), ("another commit", self.merged(asked=[self.sent_back(sha(42))])), ("a person's words", self.merged(asked=[self.sent_back(sha(41), kind="User")])),
+                              ("a workflow's words", self.merged(asked=[self.sent_back(sha(41), by="github-actions[bot]")])), ("in capitals", self.merged(asked=[self.sent_back(sha(41), by="GitHub-Actions[bot]")]))):
             got, factory = run(repo(**answers), nothing)
             self.assertNotIn("merged_before", got, name)
             self.assertNotIn("follow-up", factory.started[0]["prompt"], name)

@@ -22,6 +22,8 @@ export class FakeGitHub {
   readonly missed: string[] = [];
   /** What was posted on a commit, newest first. */
   statuses: (sha: string) => unknown[] = () => [];
+  /** Commits that are older than every other one they are compared with. */
+  readonly older = new Set<string>();
   /** Who holds which run token. */
   readonly tokens = new Map<string, User>();
   /** The checks of a head, asked each time; `look` counts how often for that head. */
@@ -112,6 +114,7 @@ export class FakeGitHub {
     if (at === 'branches/main') return { commit: { sha: this.sha('main'), commit: { tree: { sha: this.tree(this.branches.get('main')!) } } }, protection: { required_status_checks: { contexts: [], checks: [] } } };
     if (path[0] === 'branches') { const b = path.slice(1).join('/'); return this.branches.has(b) ? { commit: { sha: this.sha(b), commit: { tree: { sha: this.tree(this.branches.get(b)!) } } } } : undefined; }
     if (at === 'rules/branches/main') return [];
+    if (path[0] === 'compare' && this.older.has(path[1]!.split('...')[1]!)) return { status: 'behind' };
     if (at === 'commits') return [{ sha: this.sha('main'), html_url: `https://github.example/${this.repo}/commit/${this.sha('main')}` }];
     if (path[0] === 'commits' && path[2] === 'check-runs') {
       const look = (this.looks.get(path[1]!) ?? 0) + 1;

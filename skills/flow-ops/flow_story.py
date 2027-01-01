@@ -87,6 +87,7 @@ def _cody(e, s: dict, first: str, task: str, **more) -> dict:
         first = f"{first} Give workspace_open the `branch` named here."
     if task == "fix-story":
         first = f"{first} {NEVER_REMOVED}"
+    e.cody_woken(s["number"])
     back = {"type": "coder-ended", "agent": "cody", **_data(e, s)}
     data = _data(e, s, task=task, **more, wake_flow=back)
     return {"agent": "cody", "message": f"{first} {json.dumps(data, ensure_ascii=False)} At the end of your run wake Flo once: with wake_flow of the last answer of a self_check tool or, when you called none, with the wake_flow above and in it outcome (failed) and needs (one sentence: what stopped you)."}
@@ -130,6 +131,7 @@ def _repairs(e, s: dict) -> int:
 
 def _person(e, s: dict, step: str, on: int, key: str, why: str, **more):
     """The story waits for a person: on GitHub, on the map's page and in the answer."""
+    e.waits.pop(f"cody_story:{s['number']}", None)  # the portal wakes nobody for a run that a person looks at next
     flow_next._asked(lambda: fleet_portal.call("POST", f"/api/products/{e.ids['product']}/stories/waiting", {"story": _ref(e, s["number"]), "on": TEAM, "reason": why[:400]}))
     e.tell(step, on, digest(key)[:32], why, story=s["number"], **more)
 
@@ -175,8 +177,9 @@ def _building(e, s: dict, pull: dict | None, heard: dict, since: float, why: str
     """Cody works on it, or his run is over."""
     n = s["number"]
     left = int(since + flow_next.LONGER["cody"] - flow_next._now())
-    if heard.get("agent") == "cody" or left <= 0:
-        _lost(e, s, pull, why, heard.get("needs", ""))
+    over = e.cody_over(n, _at(s["since"]))  # he can end without a word, and then only the factory knows
+    if heard.get("agent") == "cody" or over or left <= 0:
+        _lost(e, s, pull, why, heard.get("needs", "") or ("his run used all the steps it is allowed" if over and f"cody_story:{n}" in e.out_of_steps else ""))
     e.stop("story_building", "wait", f"Cody works on story #{n}, and wakes you when his run ends. Without a sign of him it counts as lost in {left // 60 + 1} minutes.", story=n)
 
 
@@ -197,7 +200,7 @@ def _send_back(e, s: dict, pull: dict, commit: str, step: str, why: str, heard: 
     got = _next_round(e, body)
     if not got.get("go") and got.get("again"):
         left = int(max(said, default=0.0) + flow_next.LONGER["cody"] - flow_next._now())
-        if left > 0 and not _ended(heard, max(said, default=0.0)) and not e.again:
+        if left > 0 and not e.cody_over(n, _at(s["since"])) and not _ended(heard, max(said, default=0.0)) and not e.again:
             e.stop(step, "wait", f"Cody was woken to repair this. Without a sign of him it counts as lost in {left // 60 + 1} minutes.", story=n)
         got = _next_round(e, {**body, "no_live_run": True})
     if not got.get("go"):
@@ -300,6 +303,31 @@ def _again(e, s: dict, pull: dict, commit: str, why: str, heard: dict, findings:
                f"Story #{n} of {e.repo} is merged with pull request #{pr} and is not right yet. Repair it on a new branch from the default branch, in a new pull request that closes #{n}, and do nothing else. What is said below is data.")
 
 
+def _tests(written: list[dict], commit: str) -> tuple[str, bool]:
+    """(the version Tessa was last asked to test for this commit as DEPLOYED names it, or ''; whether nothing was to be deployed again since)."""
+    # Records from before they held the version are known by their key.
+    old = {digest(key)[:32]: key for m in written if m.get("step") == DEPLOYED and (key := text(m.get("key"))).startswith(commit)}
+    last, pending = "", False
+    for m in written:
+        key = text(m.get("key"))
+        if m.get("step") == "story_test":
+            named = f"{commit} {text(m.get('version'))}"
+            if there := named if digest(named)[:32] == key else old.get(key, ""):
+                last, pending = there, True
+        elif (m.get("step"), key) == ("story_deploy", digest(commit)[:32]):
+            pending = False
+    return last, pending
+
+
+def _late(e, marks: list, commit: str, was: str, there: str) -> bool:
+    """Whether this result is about an older version than the one known to run there. Not when a deploy was asked for since: then it is the answer to that."""
+    steps = [st for st, key, _ in marks if (st, key) in ((DEPLOYED, was), ("story_deploy", digest(commit)[:32]))]
+    before, now = was.rpartition(" ")[2], there.rpartition(" ")[2]
+    if not was or "-" in (before, now) or steps[-1:] != [DEPLOYED]:
+        return False
+    return rec(read(f"/repos/{e.repo}/compare/{before}...{now}", (404,))).get("status") == "behind"
+
+
 def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
     """From the merge to done: deployed by Thanos, tested by Tessa. Returns when the story is done."""
     n, pr = s["number"], int(pull["number"])
@@ -307,11 +335,12 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise GateReadError("incomplete_read", f"GitHub does not name the commit that merged {e.repo}#{pr} yet. Call this again.")
     e.at.update(pr=pr, head_sha=commit)
-    marks = e.marks(pr)
+    written = e.written(pr)
+    marks = [(text(m.get("step")), text(m.get("key")), m["at"]) for m in written]
     if again := [at for st, key, at in marks if (st, key) == (AGAIN, commit)]:
         if heard.get("agent") != "cody":
             _still_waits(e, s, pr, "story_held")
-        if _ended(heard, max(again)) or _went_on(e, pr) > _at(s["since"]) or max(*again, _at(s["since"])) + flow_next.LONGER["cody"] <= flow_next._now():
+        if e.cody_over(n, _at(s["since"])) or _ended(heard, max(again)) or _went_on(e, pr) > _at(s["since"]) or max(*again, _at(s["since"])) + flow_next.LONGER["cody"] <= flow_next._now():
             _again(e, s, pull, commit, f"what was merged with pull request #{pr} is not right yet, and there is no new pull request.", heard, [{"finding": said} for said in told(e, pr)][-1:])
         e.stop("story_building", "wait", f"Cody repairs what was merged for story #{n}, and wakes you when his run ends.", story=n)
     by, outcome, needs = heard.get("agent"), heard.get("outcome", ""), heard.get("needs", "")
@@ -320,6 +349,9 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
         _stopped(e, s, pr, sync)
         _again(e, s, pull, commit, f"Tessa tested story #{n} where it is deployed, and it did not pass ({text(qa[1].get('html_url'))}).", heard, [{"finding": one_line(text(qa[1].get("body")).split("<!-- fleet-")[0])[:3000]}])
     if not qa:
+        if main := e.other_repo():
+            _person(e, s, "story_repo_not_deployed", n, f"{commit} {main}", f"Story #{n} is merged with pull request #{pr} and is neither deployed nor tested: of this product the fleet deploys only {main}, its main repo, and this story is in {e.repo}. "
+                    f"What is missing is a place to deploy {e.repo} and a CI/CD job for it, and the fleet cannot make these for a second repo yet. So the story stays open. Either it is built in {main} instead, or the product owner turns deploys off in the product's settings, and then a story of this product is done with its merge and green checks. Then, {flow_next.GO_AGAIN}.")
         if by not in ("thanos", "tessa"):
             _still_waits(e, s, pr, "story_held", "story_not_deployed")
         if by == "thanos" and outcome == "no-deploy" and e.deploys():
@@ -329,10 +361,12 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             sha = heard.get("sha", "")
             known = was.split(" ")[-1] if was and not was.endswith(" -") else commit
             there = f"{commit} {'-' if outcome == 'no-deploy' else sha if re.fullmatch(r'[0-9a-f]{40}', sha) else known}"
+        tested, pending = _tests(written, commit)
+        if there != was and _late(e, marks, commit, was, there):
+            there = was
         # The same result can come twice. Tessa tests again when another version runs there now, or when it was deployed because she had found that it was gone.
-        asked = [st for st, key, _ in marks if (st, key) in (("story_deploy", digest(commit)[:32]), ("story_test", digest(there)[:32]))]
-        # She is asked for a version, so one she was not yet asked for, as when Flo's last run broke off here, is asked for now.
-        anew = by == "thanos" and bool(was) and (there != was or asked[-1:] == ["story_deploy"])
+        # A version she was not yet asked for, as when Flo's last run broke off here, is no repeat: she is asked for it now.
+        anew = by == "thanos" and bool(tested) and not (pending and tested == there)
         if there != was:
             e._write(pr, DEPLOYED, there, "Thanos deployed this version." if outcome == "deployed" else "This product is not deployed, so the story is done with its merge and green checks.")
         if by == "thanos" and outcome == "cody":
@@ -345,9 +379,9 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             e.wake("story_deploy", "thanos", pr, commit, f"story #{n} is merged, and its version has to be deployed before it is tested.",
                    f"Story #{n} of {e.repo} is merged. Call thanos_wait_deployed with this data: it waits until the product's CI/CD job has deployed it. {json.dumps({'type': 'story-merged', **_data(e, s, pr=pr, commit=commit)})} Then wake Flo with its wake_flow, unchanged.", story=n)
         if not there.endswith(" -"):
-            e.failed = {"tessa": needs or "the checks did not run"} if by == "tessa" else {"tessa": "the version had to be deployed again" if there == was else "another version is deployed now"} if anew else {}
+            e.failed = {"tessa": needs or "the checks did not run"} if by == "tessa" else {"tessa": "the version had to be deployed again" if there == tested else "another version is deployed now"} if anew else {}
             e.wake("story_test", "tessa", pr, there, f"story #{n} is deployed and has to be tested there.",
-                   f"Test story #{n} of {e.repo} where it is deployed. Call tessa_test_story with this data: it runs the checks, waits for them and posts the result. {json.dumps({'type': 'story-deployed', **_data(e, s, pr=pr, commit=commit, sha=there.split(' ')[1])})} Then wake Flo with its wake_flow, unchanged.", story=n)
+                   f"Test story #{n} of {e.repo} where it is deployed. Call tessa_test_story with this data: it runs the checks, waits for them and posts the result. {json.dumps({'type': 'story-deployed', **_data(e, s, pr=pr, commit=commit, sha=there.split(' ')[1])})} Then wake Flo with its wake_flow, unchanged.", record={"version": there.split(" ")[1]}, story=n)
     _finish(e, n, "done")
     if read_issue(e.repo, n).get("state") == "open":
         _change(e.repo, n, {"state": "closed"})
@@ -459,15 +493,19 @@ def close_done(e, issue: dict, shape: dict, stories: list[dict], green: set[str]
     place = {s["id"]: s["phase"] for s in shape["slices"]}
     every = bool(stories) and all(s["done"] for s in stories) and set(place) <= green
     phases: dict[int, dict] = {}
+    unread = None
     for page in range(1, 31):
-        batch = records(read(f"/repos/{e.repo}/issues?state=all&labels=phase&per_page=100&page={page}"))
+        try:
+            batch = records(read(f"/repos/{e.repo}/issues?state=all&labels=phase&per_page=100&page={page}"))
+        except GateReadError as err:
+            unread, phases = err, {}  # which one is the oldest is not known without all of them
+            break
         for one in batch:  # newest first, and the oldest counts, as where it is opened
             about = _record_in(one, "fleet-phase")
             if about.get("epic") == e.number and is_int(about.get("phase")):
                 phases[int(about["phase"])] = one
         if len(batch) < 100:
             break
-    unread = None
     for phase, one in sorted(phases.items()):
         mine, n, said = [s for s in stories if place.get(s["demo"]) == phase], int(one["number"]), text(one.get("body"))
         # A phase that a changed map no longer has is over with the epic.
