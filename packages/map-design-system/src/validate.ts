@@ -310,6 +310,147 @@ function sliceProblems(data: Obj): string[] {
   return out;
 }
 
+
+const OUTPUT_KINDS = ['code', 'decision-record', 'report', 'dataset', 'document'];
+const OUTPUT_KEYS = new Set(['kind', 'location', 'done_test']);
+const TEST_CASE_KEYS = new Set(['given', 'expect']);
+const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const BAD_SCHEME_PREFIX = /^(?:javascript|data|vbscript|file|http):|^\/\//i;
+const PLACEHOLDER_EXACT = new Set(['tbd', 'todo', 'pending', 'placeholder', 'none', 'n/a', 'na', '...', '-', 'unassigned', 'to be determined', 'to be added']);
+const PLACEHOLDER_PREFIX = /^(?:tbd|todo|pending)(?:\s*[:\-\u2013\u2014]|\s+)/i;
+const BRACKET_PLACEHOLDER = /^(?:<[^>]+>|\[[^\]]+\])$/;
+
+/** Python repr of a string, so a refusal names the value the way the skill does. */
+function pyRepr(value: string): string {
+  const quote = value.includes("'") && !value.includes('"') ? '"' : "'";
+  let out = '';
+  for (const ch of value) {
+    if (ch === '\\') out += '\\\\';
+    else if (ch === quote) out += '\\' + quote;
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else out += ch;
+  }
+  return quote + out + quote;
+}
+
+/** An https:// URL with a host, or a relative link with no scheme (is_safe_link in core/outputs.py). */
+function isSafeOutputLink(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  if (!text || textLength(text) > 300) return false;
+  if (/[\s\\\u0000-\u001f\u007f]/.test(text)) return false;
+  if (text.startsWith('//')) return false;
+  const scheme = /^([a-z][a-z0-9+.\-]*):/i.exec(text)?.[1];
+  if (!scheme) return true;
+  if (scheme.toLowerCase() !== 'https') return false;
+  const rest = text.slice(scheme.length + 1);
+  if (!rest.startsWith('//')) return false;
+  const host = rest.slice(2).split(/[/?#]/, 1)[0] ?? '';
+  return host.length > 0;
+}
+
+function isPlaceholderText(text: string): boolean {
+  const s = text.trim();
+  if (!s) return true;
+  return PLACEHOLDER_EXACT.has(s.toLowerCase()) || PLACEHOLDER_PREFIX.test(s) || BRACKET_PLACEHOLDER.test(s);
+}
+
+function isPlaceholderLocation(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const s = text.trim();
+  if (!s) return true;
+  if (BAD_SCHEME_PREFIX.test(s)) return false;
+  if (PLACEHOLDER_EXACT.has(s.toLowerCase())) return true;
+  if (PLACEHOLDER_PREFIX.test(s)) return true;
+  if (BRACKET_PLACEHOLDER.test(s)) return true;
+  return false;
+}
+
+/** The skill's checks for epic-map-v4 outputs, output home and test cases (core/outputs.py). */
+function checkV4Outputs(data: Obj, errors: string[]): void {
+  if (data.template !== 'epic-map-v4') return;
+  if ('output_home' in data && data.output_home !== null && data.output_home !== undefined) {
+    const home = data.output_home;
+    if (typeof home !== 'string' || !home.trim() || textLength(home) > 300) {
+      errors.push('output_home must be a non-empty string (<= 300 chars)');
+    } else if (CTRL.test(home)) {
+      errors.push('output_home contains control characters');
+    } else if (home !== home.trim() || !isSafeOutputLink(home)) {
+      errors.push(`output_home ${pyRepr(home)} is not a safe link or path: use an https:// URL or a relative path (no javascript:, data:, http:, file:, or protocol-relative // links)`);
+    }
+  }
+  const demos = Array.isArray(data.demos) ? data.demos : [];
+  for (const demo of demos) {
+    if (!isObj(demo)) continue;
+    const did = String(demo.id);
+    if (!('output' in demo) || demo.output === null || demo.output === undefined) {
+      errors.push(`demo ${did} needs an output object (kind, location, done_test)`);
+    } else if (!isObj(demo.output)) {
+      errors.push(`demo ${did} output must be an object with kind, location, and done_test`);
+    } else {
+      const out = demo.output;
+      const extra = Object.keys(out).filter((k) => !OUTPUT_KEYS.has(k));
+      if (extra.length) errors.push(`demo ${did} output has unknown fields: ${extra.sort().join(', ')}`);
+      if (!OUTPUT_KINDS.includes(out.kind as string)) {
+        errors.push(`demo ${did} output.kind must be one of ${OUTPUT_KINDS.join(', ')}, got ${pyRepr(String(out.kind))}`);
+      }
+      const loc = out.location;
+      if (typeof loc !== 'string' || !loc.trim() || textLength(loc) > 300) {
+        errors.push(`demo ${did} output.location must be a non-empty string (<= 300 chars)`);
+      } else if (CTRL.test(loc)) {
+        errors.push(`demo ${did} output.location contains control characters`);
+      } else if (loc !== loc.trim()) {
+        errors.push(`demo ${did} output.location must not have leading or trailing whitespace`);
+      } else if (!isPlaceholderLocation(loc) && !isSafeOutputLink(loc)) {
+        errors.push(`demo ${did} output.location ${pyRepr(loc)} is not a safe link or path: use an https:// URL, a relative path, or a placeholder (e.g. 'TBD') until the demo is done`);
+      }
+      const done = out.done_test;
+      if (typeof done !== 'string' || !(textLength(done.trim()) >= 10 && textLength(done.trim()) <= 500)) {
+        errors.push(`demo ${did} output.done_test must be 10 to 500 characters stating what the output must contain`);
+      } else if (CTRL.test(done)) {
+        errors.push(`demo ${did} output.done_test contains control characters`);
+      } else if (isPlaceholderText(done)) {
+        errors.push(`demo ${did} output.done_test cannot be a placeholder (${pyRepr(done.trim())})`);
+      }
+    }
+    if (!('test_cases' in demo) || demo.test_cases === null || demo.test_cases === undefined) continue;
+    const cases = demo.test_cases;
+    if (!Array.isArray(cases) || !cases.length) {
+      errors.push(`demo ${did} test_cases must be a non-empty list of {given, expect} outcomes`);
+      continue;
+    }
+    cases.forEach((tc, i) => {
+      if (!isObj(tc)) {
+        errors.push(`demo ${did} test_cases[${i}] must be an object with given and expect`);
+        return;
+      }
+      if ('kind' in tc) {
+        errors.push(`demo ${did} test_cases[${i}] must state a plain outcome only (given/expect); do not include a 'kind' field (agents own test methods)`);
+      }
+      const extra = Object.keys(tc).filter((k) => !TEST_CASE_KEYS.has(k) && k !== 'kind');
+      if (extra.length) errors.push(`demo ${did} test_cases[${i}] has unknown fields: ${extra.sort().join(', ')}`);
+      const given = tc.given;
+      if (typeof given !== 'string' || !(textLength(given.trim()) >= 3 && textLength(given.trim()) <= 300)) {
+        errors.push(`demo ${did} test_cases[${i}].given must be 3 to 300 characters`);
+      } else if (CTRL.test(given)) {
+        errors.push(`demo ${did} test_cases[${i}].given contains control characters`);
+      } else if (isPlaceholderText(given)) {
+        errors.push(`demo ${did} test_cases[${i}].given cannot be a placeholder`);
+      }
+      const expect = tc.expect;
+      if (typeof expect !== 'string' || !(textLength(expect.trim()) >= 5 && textLength(expect.trim()) <= 300)) {
+        errors.push(`demo ${did} test_cases[${i}].expect must be 5 to 300 characters`);
+      } else if (CTRL.test(expect)) {
+        errors.push(`demo ${did} test_cases[${i}].expect contains control characters`);
+      } else if (isPlaceholderText(expect)) {
+        errors.push(`demo ${did} test_cases[${i}].expect cannot be a placeholder`);
+      }
+    });
+  }
+}
+
 /** The parts maps have since the skill's v0.4: people's steps, decisions, progress, handoff and parallel demos. */
 function checkNewerParts(data: Obj, errors: string[]): void {
   const demos = data.demos as Obj[];
@@ -340,6 +481,7 @@ function checkNewerParts(data: Obj, errors: string[]): void {
   const open = decisions.filter((d) => d.status !== 'answered').length;
   if (approved && open) errors.push(`the map is approved while ${open} upfront decision(s) are open`);
   for (const item of data.shared_contract ?? []) if (item.schema_url !== undefined && !safeLink(item.schema_url)) errors.push(`shared_contract ${item.name} schema_url must be an https or relative address`);
+  checkV4Outputs(data, errors);
   const read = data.cold_read as Obj | undefined;
   if (!read) return;
   if (!isDate(read.at)) errors.push('cold_read.at must be an ISO 8601 date or date-time');
