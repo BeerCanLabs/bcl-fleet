@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { aiMay, matchRoute, ROUTES } from '../src/access-policy.ts';
 import { AiRecords } from '../src/ai-records.ts';
 import { CALLS, NOT_OFFERED, PAGE_ACTIONS } from '../src/calls.ts';
@@ -16,6 +17,8 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { freePort } from './helpers/free-port.ts';
 import { peopleFactory } from './helpers/people-factory.ts';
+import { docx, p } from '../scripts/make-prd-files.ts';
+import '../../fleet/test/no-lookup.ts';
 
 const SRC = join(import.meta.dirname, '../src');
 const routeOf = (key: string) => { const [m, p] = key.split(' ') as [string, string]; return matchRoute(m, p.split('/').filter(Boolean))?.rule ?? null; };
@@ -75,7 +78,7 @@ test('every place in the pages that sends something is one of the known actions'
     'ui/intake.ts': ['Let Flo create the repo, or start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
     'ui/registration.html': ['Register a product'],
-    'maps/go-panel.ts': ['Tell Flo to go'],
+    'maps/go-panel.ts': ['Tell Flo to go', 'Write to Flo'],
     'maps/map-page.ts': ['Approve'],
     'maps/progress-page.ts': ['Sign a demo off, or say it is not right'],
     'maps/talk-panel.ts': ['Talk with Archie'],
@@ -174,6 +177,21 @@ test('MCP: hello, the tools, and what is not there', async (t) => {
   // A page on another site, with its own origin.
   assert.equal((await w.call({ ...ana.headers, origin: 'https://ai.example' }, 'POST', '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' })).json.error, 'cross_site_request');
   assert.deepEqual([(await w.call(ana.headers, 'GET', '/api/mcp')).status, (await w.call(ana.headers, 'DELETE', '/api/mcp')).status, (await w.call(ana.headers, 'POST', '/api/mcp', '[]')).status], [405, 405, 400]);
+});
+
+test('an AI sends a PRD as a file, by MCP and by the call, and a large one only by the call', async (t) => {
+  const w = await world(t), ana = await w.aiFor(ANA);
+  const schemas = [(await w.mcp(ana.headers, 'tools/list')).json.result.tools.find((x: any) => x.name === 'send_prd').inputSchema, (openApi('https://x') as any).paths['/portal-api/products/{product}/prd'].post.requestBody.content['application/json'].schema];
+  for (const s of schemas) assert.deepEqual([s.properties.file.required, s.properties.prd.type, (s.required ?? []).includes('prd')], [['name', 'contentBase64'], 'string', false]);
+  const product = (await w.call(ana.headers, 'GET', '/portal-api/products')).json.products[0].productId;
+  const file = (bytes: Buffer) => ({ name: 'prd.docx', contentBase64: bytes.toString('base64') });
+  const sent = await w.tool(ana.headers, 'send_prd', { product, file: file(docx(p('People track their orders.'))) });
+  const body = JSON.parse(sent.text.replace(/^HTTP \d+ /, ''));
+  assert.deepEqual([body.session.prd, body.session.file.kind, body.session.file.notes], ['People track their orders.', 'docx', []], sent.text);
+  assert.match((await w.tool(ana.headers, 'send_prd', { product })).text, /prd_required/);
+  const large = file(docx(p('Large.'), { parts: [{ name: 'word/media/a.png', data: randomBytes(2_000_000) }] }));
+  assert.equal((await w.mcp(ana.headers, 'tools/call', { name: 'send_prd', arguments: { product, file: large } })).status, 413);
+  assert.equal((await w.call(ana.headers, 'POST', `/portal-api/products/${product}/prd`, { file: large })).json.session.prd, 'Large.');
 });
 
 test('MCP and OpenAPI are for someone who is signed in, and the tools for an AI only', async (t) => {

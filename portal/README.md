@@ -16,7 +16,7 @@ FLEET_MODULES=cost node src/server.ts       # same, with the optional cost modul
 # Brand-new product: POST /api/setup/new-product/confirm then GET /api/products/:id
 # Sign in at /auth/login, then open /ui/setup for Flo's guided setup: fleet setup for a fleet admin,
 # product onboarding (/ui/setup/product) for everyone else.
-# After a product is registered, a team member opens /ui/products, pastes a PRD, and a session with Archie opens.
+# After a product is registered, a team member opens /ui/products, pastes a PRD or chooses a file, and a session with Archie opens.
 # The session shows the submitted PRD as readable formatted text. Archie then publishes draft epics and an epic map.
 # Open /ui/products/<id>/drafts to read them.
 # Admin settings: http://localhost:8787/ui/admin/settings
@@ -82,7 +82,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Real sign-in through the Agent Factory | `src/factory-signin.ts`, `src/server.ts`, `src/ui/login.html` | `/auth/login` offers **Sign in with the Agent Factory**. The portal is an OAuth client of the factory (authorization code + PKCE), asks `GET /api/v1/whoami` who signed in, and creates a session only for that verified `actor`. A typed name creates no session unless the development stub is on. Pages show who is signed in and a **Sign out** button. See [`docs/portal-sign-in.md`](../docs/portal-sign-in.md) |
 | Fleet admin settings (company name, cloud, new-product GitHub and board rules) | `src/admin/` | Done; names and rules only, never secrets |
 | Admin settings and new-product plan pages | `src/ui/html.ts`, `/ui/admin/settings`, `/ui/setup/product` | Admin saves settings and sees them; a missing setting is named on brand-new product onboarding |
-| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD or chooses a file (.docx, .pptx, .pdf, .md or .txt), and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map page is the one the intent map skill draws ([docs/archie-intent-map.md](../docs/archie-intent-map.md), section 11). Team comments, revised maps, and approval are later slices |
 | UX Designer live wake (Flo wakes the agent; it loads its skill and replies; no merge or deploy) | `src/uxdesigner/` | Done for the live-agent demo; model stays unset until chosen |
 | UX Designer optionality check (fleet without the role grooms and reviews a UI story as today) | `src/uxoptional/` | Done for the merge demo; model and verdict policy stay unset |
@@ -95,7 +95,7 @@ from the repo root) at `/fleet` on the factory's address, with its data in `ADDO
 | Team comments on interactive maps | `src/maps/` | Done; any team member can comment on an epic, slice, demo, or dependency. Comments stay anchored to that target |
 | Archie publishes revised maps | `src/maps/revise.ts`, `src/maps/revisions.ts` | Done; sending comments to Archie publishes a new epic map revision with a change summary. Earlier revisions stay available. Maps stay proposed until an authorized approval |
 | Authorized approval hands off to Flo | `src/approval/authority.ts`, `src/maps/lock.ts` | Done; only a roster member whose role holds decision authority can approve. Approval locks the stored revision the team agreed on. Then a team member whose role holds decision authority tells Flo to go. Review stays in the portal |
-| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD, and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
+| Submit a PRD and open a session with Archie | `src/intake/`, `src/ui/intake.ts`, `src/ui/prd.ts` | A signed-in team member opens a registered product, pastes a PRD or chooses a file (.docx, .pptx, .pdf, .md or .txt), and a session with Archie opens. The session shows the PRD as readable formatted text. Flo and Rev are not in that session |
 | Archie drafts epics and the epic map | `src/intake/drafts.ts`, `src/intake/maps.ts` | After the PRD is submitted, Archie publishes draft epics and an epic map, stored with revision history. The map page is the one the intent map skill draws ([docs/archie-intent-map.md](../docs/archie-intent-map.md), section 11) |
 
 Rules this package follows: no secrets in files or config (writes with secret-shaped values return `secret_rejected`),
@@ -229,6 +229,7 @@ The portal answers every request on one thread, so it bounds the work one reques
 | Limit | Value |
 |---|---|
 | Request body | 512 KB, nested at most 64 levels |
+| PRD as a file (`src/intake/prd-file.ts`) | 10 MB, only for the PRD's two addresses and only after access is checked. A program of its own reads it, without the portal's settings: 20 s, 512 MB of memory, two at a time and ten waiting, one for each person. The time counts for fair use. An Office file may hold 5,000 files and 200 MB unpacked; a PDF 1,000 pages |
 | Small-work title and body | 200 and 8,000 characters, checked before the text is scanned for secret shapes |
 | One YAML document (story, epic, epic map or PRD header) | 128 KB, 5,000 keys and list items, 40 levels, 300 ms of parsing; a source that could nest over 200 levels is refused before it is parsed |
 | One Ready check (`POST /api/products/:id/ready`) | 100 stories, 500 ms of parsing in all |

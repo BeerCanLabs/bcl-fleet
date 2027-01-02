@@ -16,7 +16,7 @@ import type { AddonAction } from './types.ts';
 /** The top-level keys a factory skill package manifest may hold (agent-factory packages/contract/src/skill.ts). */
 const MANIFEST_KEYS = new Set(['spec', 'id', 'version', 'name', 'description', 'language', 'entry', 'dataClass', 'dataCategory', 'requires', 'actions', 'smoke']);
 const REQUIRED_KEYS = ['id', 'version', 'name', 'description', 'language', 'entry', 'smoke'];
-const SKIP = new Set(['.git', '__pycache__', '.DS_Store', 'node_modules']);
+const SKIP = new Set(['.git', '__pycache__', '.pytest_cache', '.DS_Store', 'node_modules']);
 
 export function skillDir(id: string, root = REPO_ROOT): string {
   return join(root, 'skills', id);

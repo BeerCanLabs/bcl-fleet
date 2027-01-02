@@ -30,7 +30,7 @@ export const SKILL_FILES = ['SKILL.md', 'README.md', 'LICENSE', 'references', 'c
 const vendoredVersion = (root, dir) => packageVersion(vendoredCommitTime(dir), packageRevision(root));
 
 function skip(src) {
-  return !/(^|\/)(__pycache__|\.DS_Store)(\/|$)/.test(src) && !src.endsWith('.pyc');
+  return !/(^|\/)(__pycache__|\.pytest_cache|\.DS_Store)(\/|$)/.test(src) && !src.endsWith('.pyc');
 }
 
 /** Applies the fleet's local changes to a copy of the skill's files that may not have them. */

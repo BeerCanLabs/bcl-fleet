@@ -256,7 +256,7 @@ test('a commit that Rev and Tessa both send back wakes Cody once, also for small
       assert.match(both.find((b) => !b.go).reason, /^this commit was sent back already/);
       assert.equal((await p.sentBack(n, head('a'), { ...more, no_live_run: true })).body.go, true, 'the first wake came to nothing');
       const third = (await p.sentBack(n, head('a'), { ...more, no_live_run: true })).body;
-      assert.deepEqual([third.go, third.again, /so a person has to look; a new commit starts it again$/.test(third.reason)], [false, true, true], 'no endless paying for a run that always fails');
+      assert.deepEqual([third.go, third.again, /^Cody was woken twice for this commit and left no new one$/.test(third.reason)], [false, true, true], 'no endless paying for a run that always fails');
       assert.equal((await p.sentBack(n, head('b'), more)).body.go, true, 'the next commit is a new send-back');
     }
     assert.equal((await p.board()).body.stories.find((s: { story: string }) => s.story === '11').round, 3, 'a second send-back of one commit is no round');

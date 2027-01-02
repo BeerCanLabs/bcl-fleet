@@ -88,10 +88,12 @@ that changes something got a 503 or no answer, look first whether it happened be
    the call that starts her again.
    For an existing repo Flo makes a board and adds one file, `sdlc.yaml`, by a pull request that she merges herself where the repo
    allows it. Tell the person before they connect it.
-3. Send the PRD: `POST /portal-api/products/<id>/prd` with `{"prd":"<text>"}`. Or talk to Flo:
+3. Send the PRD: `POST /portal-api/products/<id>/prd` with `{"prd":"<text>"}`, or a .docx, .pptx, .pdf, .md or .txt file of up to
+   10 MB with `{"file":{"name":"<name>","contentBase64":"<content>"}}`; show the person what `session.file.notes` in the answer says was not read. Or talk to Flo:
    `/portal-api/products/<id>/chat`. Archie then draws a map, which takes some minutes: `approve-map` is `working` until it is there.
 4. Read the map: `GET /api/products/<id>/maps`, then `GET /api/products/<id>/maps/<map>`. Show it to the person, with its `url`.
-   Approving it and telling Flo to go are two decisions of theirs.
+   Approving it and telling Flo to go are two decisions of theirs. Flo is told once for a map. After that nothing has to be started again:
+   work that stops goes on by itself, and the map's page says what is going on and what waits for whom.
    To get it changed first: `POST /api/products/<id>/maps/<map>/talk` with `{"action":"say","message":"<what is wrong>"}`, or send the PRD again.
 
 ## 5. Every call

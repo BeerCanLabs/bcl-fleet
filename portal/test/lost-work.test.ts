@@ -1,4 +1,4 @@
-// Work on an approved map that stands still: when the portal wakes Flo again, how often, and what is kept
+// Work on an approved map that stopped: when the portal starts Flo again, how often, and what is kept
 // (docs/flow-handoff.md, "Lost wakes"). The way through the whole portal is in approved-map-chain.test.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileLock } from '../src/file-lock.ts';
 import { judgeRun, runLimits } from '../src/fleet/run-watch.ts';
-import { LostWork, MOST_WAKES, OLD_MS, QUIET_MS, type MapFacts, type WakeAnswer } from '../src/fleet/lost-work.ts';
+import { LostWork, MOST_AN_HOUR, OLD_MS, QUIET_MS, type MapFacts, type WakeAnswer } from '../src/fleet/lost-work.ts';
 import { goPanel, type MapWatchView } from '../src/maps/go-panel.ts';
 import type { MapLock } from '../src/maps/lock.ts';
 import type { DemoProgress } from '../src/maps/progress.ts';
@@ -49,67 +49,111 @@ function world(o: { dataDir?: string; facts?: MapFacts; ready?: boolean } = {}) 
   return { w, lost, make, run };
 }
 const LOCK = { productId: 'shop', mapId: 'epic-1', revision: 1, approvedBy: 'user:pat.po', role: 'product_owner', lockedAt: at(-60), flow: facts().flow } as MapLock;
-/** The panel of a map for which a story has begun. */
-const panel = (watch: MapWatchView | null) => goPanel({ productId: 'shop', mapId: 'epic-1', lock: LOCK, canGo: true, factoryRunner: true, workBegun: true, watch, now: START });
+/** The panel of a map for which a person told Flo to go. */
+const panel = (watch: MapWatchView | null, lock: MapLock = LOCK) => goPanel({ productId: 'shop', mapId: 'epic-1', lock, canGo: true, factoryRunner: true, told: true, watch: watch && { now: START, ...watch } });
 const temp = () => mkdtempSync(join(tmpdir(), 'lost-'));
 
 test('the limits are those of Flo\'s own tool', () => {
-  const said = /^AGAIN_SECONDS, MOST_WAKES, DAY = (\d+) \* 60, (\d+), /m.exec(readFileSync(new URL('../../skills/flow-ops/flow_next.py', import.meta.url), 'utf8'))!;
-  assert.equal(Number(said[2]), MOST_WAKES);
-  const longer = /^LONGER = \{.*"rev": (\d+), "archie": (\d+)\}/m.exec(readFileSync(new URL('../../skills/flow-ops/flow_next.py', import.meta.url), 'utf8'))!;
-  assert.deepEqual([Number(longer[1]) * 1000, Number(longer[2]) * 1000], [QUIET_MS, QUIET_MS]);
+  const longer = /^LONGER = \{.*"rev": (\d+) \* 60, "archie": (\d+) \* 60\}/m.exec(readFileSync(new URL('../../skills/flow-ops/flow_next.py', import.meta.url), 'utf8'))!;
+  for (const minutes of longer.slice(1).map(Number)) assert.ok(minutes * MINUTE < QUIET_MS && minutes * MINUTE >= QUIET_MS - 5 * MINUTE, 'a start of the portal never comes before her tool calls the wake lost');
 });
 
-test('nothing moves: Flo is woken after an hour, then further apart, three times and no more; progress starts it anew', async () => {
+test('nothing moves: Flo is woken after an hour, then further apart, and never for the last time; progress starts the pauses anew', async () => {
   const { w, lost, run } = world();
-  assert.deepEqual(await run(60 * 24), [60, 180, 420]);
-  const still = lost.standing(w.facts);
-  assert.deepEqual(still, { state: 'stopped', since: at(0), still: true, wakes: 3 });
+  assert.deepEqual(await run(60 * 24), [60, 180, 420, 900]);
+  const now = lost.standing(w.facts);
+  assert.deepEqual([now.state, now.since, now.wakes, now.next], ['moving', at(0), 4, at(1860)]);
   const from = (w.t - START) / MINUTE;
   w.facts = facts({ progress: [at(from)] });
-  assert.equal(lost.standing(w.facts).state, 'moving');
+  assert.equal(lost.standing(w.facts).wakes, 0);
   assert.deepEqual((await run(600)).map((m) => m - from), [60, 180, 420]);
-  // A person's go counts as progress too; the portal's own run does not.
+  // The portal's own run is no progress, so the pause goes on.
   const later = (w.t - START) / MINUTE;
   w.facts = facts({ progress: [at(from)], flow: { ...facts().flow, runId: 'run-2', again: true, goAt: undefined, watch: { since: at(later) } } });
-  assert.deepEqual(await run(600), []);
-  const go = (w.t - START) / MINUTE;
-  w.facts = facts({ flow: { ...facts().flow, goAt: at(go) } });
-  assert.deepEqual((await run(70)).map((m) => m - go), [60]);
+  assert.deepEqual((await run(600)).map((m) => m - later), [480]);
 });
 
-test('the run Flo waits for has ended: she is woken minutes later, within the same three times, and never while a run of hers is live', async () => {
+test('the run Flo waits for has ended: she is woken minutes later, with growing pauses, and never while a run of hers is live', async () => {
   const { w, lost, run } = world({ facts: facts({ ended: at(5) }) });
   w.t = START + 7 * MINUTE;
   await lost.check();
   assert.deepEqual(w.sent, [], 'its answer may still be on its way');
   w.t = START;
-  assert.deepEqual(await run(600), [10, 20, 30]);
-  assert.equal(lost.standing(w.facts).state, 'stopped');
+  assert.deepEqual(await run(24 * 60), [10, 20, 40, 70, 120, 220, 420, 810]);
   const live = world({ facts: facts({ ended: at(5), flow: { ...facts().flow, state: 'running', watch: { since: at(0), readAt: at(60) } } }) });
   live.w.t = START + 60 * MINUTE;
   await live.lost.check();
   assert.deepEqual(live.w.sent, []);
 });
 
-test('a step Flo\'s tool had not found before is progress, one it finds again is not', async () => {
+test('a step Flo\'s tool had not found before is progress, one it finds again is not; what a person had to do and did is', async () => {
   const { w, lost, run } = world();
-  lost.note(w.facts, { step: 'map_review', do: 'wait', why: 'Rev was woken.' });
-  await run(24 * 60);
-  assert.equal(w.sent.length, 3);
-  lost.note(w.facts, { step: 'map_review', do: 'wake', why: 'Again.' });
-  assert.equal((await run(24 * 60)).length, 0);
-  lost.note(w.facts, { step: 'stories_missing', do: 'wake', why: 'On.' });
-  assert.equal((await run(24 * 60)).length, 3);
+  const note = (step: string, how = 'wake') => lost.note(w.facts, { step, do: how, why: 'On.' });
+  note('map_review', 'wait');
+  await run(300);
+  const two = lost.standing(w.facts).wakes;
+  assert.equal(two, 2);
+  note('map_review');
+  assert.equal(lost.standing(w.facts).wakes, two);
+  note('stories_missing');
+  assert.equal(lost.standing(w.facts).wakes, 0);
+  note('epic_closed', 'tell_team');
+  assert.deepEqual(await run(24 * 60), []);
+  note('stories_missing');
+  assert.equal(lost.standing(w.facts).since, new Date(w.t).toISOString(), 'the person did it');
+});
+
+test('what the run waited for is over in every way it can be: the portal starts Flo after the pause for it', () => {
+  const f = facts().flow, none = (o: Partial<MapFacts> = {}) => facts(o);
+  const note = { step: 'map_review', do: 'wake', why: 'Rev.' };
+  const cases: Array<[string, MapFacts, { step: string; do: string; why: string } | null, number | undefined]> = [
+    ['the run of the agent ended and Flo was not told', none({ ended: at(0) }), note, 3],
+    ['Cody\'s run ended without a word', none({ missed: { kind: 'unsaid', at: at(1) } }), note, 4],
+    ['Flo\'s run ended without a step', none({ missed: { kind: 'empty', at: at(1) } }), note, 4],
+    ['Flo\'s run failed, and nothing else is known of it', none({ flow: { ...f, state: 'failed', watch: { since: at(2) } } }), null, 5],
+    ['the factory lost it', none({ flow: { ...f, state: 'lost', watch: { since: at(2) } } }), null, 5],
+    ['the factory could not start her on the go', none({ flow: { ...f, state: 'failed', later: true } }), null, 3],
+    ['nothing was heard of her since she was started', none({ flow: { ...f, state: 'unknown' } }), null, 15],
+    ['she found nobody to wake', none(), { step: 'board', do: 'none', why: 'Nothing.' }, 3],
+    ['an agent did not manage its work twice', none(), { step: 'story_lost', do: 'tell_team', why: 'Twice.' }, 31],
+    ['a person signed off and Flo was not told', none({ acted: at(4), demos: [demo('d1', { state: 'waiting', waiting_on: 'your team' })] }), note, 7],
+    ['a person decides, and can do it where the portal does not see it', none(), { step: 'story_blocked', do: 'tell_team', why: 'Choose.' }, 24 * 60],
+    ['an agent was asked too often today', none(), { step: 'map_review-stuck', do: 'tell_team', why: 'Rev.' }, 24 * 60],
+    ['the epic is closed', none(), { step: 'epic_closed', do: 'tell_team', why: 'Closed.' }, undefined],
+    ['a person stopped the run of the agent', none({ ended: at(1), cancelled: { who: 'rev', at: at(1) } }), note, undefined],
+    ['a person stopped Flo\'s run', none({ flow: { ...f, state: 'failed', watch: { since: at(2), factoryState: 'CANCELLED' } } }), null, undefined],
+    ['nothing says how it stopped', none(), note, 60],
+  ];
+  for (const [name, f2, said, minutes] of cases) {
+    const { w, lost } = world({ facts: f2 });
+    if (said) lost.note(f2, said);
+    w.t = START + 4 * MINUTE;
+    assert.equal(lost.standing(f2).next, minutes && at(minutes), name);
+  }
+});
+
+test('whatever goes wrong, Flo is started at most six times an hour for one map, and goes on after that', async () => {
+  const { w, lost } = world();
+  const woken: number[] = [];
+  // Each run seems to move the work on and then comes to nothing at once, so no pause grows.
+  for (let m = 0; m < 180; m++) {
+    w.t = START + m * MINUTE;
+    w.facts = facts({ progress: [at(m - 4)], ended: at(m - 4) });
+    const before = w.sent.length;
+    await lost.check();
+    if (w.sent.length > before) woken.push(m);
+  }
+  for (const m of woken) assert.ok(woken.filter((x) => x >= m && x < m + 60).length <= MOST_AN_HOUR, String(woken));
+  assert.ok(woken.length > 2 * MOST_AN_HOUR, String(woken));
 });
 
 test('nobody is woken while a run is live, when the map is finished, or while only a person can go on', async () => {
   const live = (t: number) => ({ ...facts().flow, state: 'running' as const, watch: { since: at(0), readAt: at(t) } });
   const cases: Array<[string, Partial<MapFacts>, boolean]> = [
     ['finished', { demos: [demo('d1', { state: 'done' })] }, false],
-    ['the team has to try it', { demos: [demo('d1', { state: 'waiting', waiting_on: 'your team', reason: 'Ready to try.' }), demo('d2')], needs: new Map([['d2', ['d1']]]) }, false],
+    ['the team has to try it, and what is said in the portal is seen there', { demos: [demo('d1', { state: 'waiting', waiting_on: 'your team', reason: 'Ready to try.' }), demo('d2')], needs: new Map([['d2', ['d1']]]) }, false],
     ['the product owner was named', { demos: [demo('d1', { state: 'waiting', waiting_on: 'the product owner', stories: [{ story: 'o/r#1', state: 'stopped' }] })] }, false],
-    ['its run was lost twice', { demos: [demo('d1', { state: 'waiting', waiting_on: 'Flo', stories: [{ story: 'o/r#1', state: 'released' }] })], stories: [story({ state: 'released', retried: true })] }, false],
+    ['its run was lost twice', { demos: [demo('d1', { state: 'waiting', waiting_on: 'Flo', stories: [{ story: 'o/r#1', state: 'released' }] })], stories: [story({ state: 'released', retried: true })] }, true],
     ['somebody whose name only begins like an agent', { demos: [demo('d1', { state: 'waiting', waiting_on: 'Flo Smith in finance' })] }, false],
     ['an agent by its id', { demos: [demo('d1', { state: 'waiting', waiting_on: 'acme-cody' })] }, true],
     ['another demo can go on', { demos: [demo('d1', { state: 'waiting', waiting_on: 'your team' }), demo('d2')] }, true],
@@ -125,8 +169,12 @@ test('nobody is woken while a run is live, when the map is finished, or while on
     assert.deepEqual(w.sent, [], `${which} is live`);
   }
   // Read long ago, or never: the portal does not know, and goes by what happens on the map.
-  assert.deepEqual(await world({ facts: facts({ flow: live(0) }) }).run(70), [60]);
-  assert.deepEqual(await world({ facts: facts({ flow: { ...facts().flow, state: 'running' } }) }).run(70), [60]);
+  for (const flow of [live(0), { ...facts().flow, state: 'running' as const }]) {
+    assert.deepEqual(await world({ facts: facts({ flow }) }).run(70), [20, 40, 60], 'nothing was heard of her');
+    const heard = world({ facts: facts({ flow }) });
+    heard.lost.note(heard.w.facts, { step: 'map_review', do: 'wake', why: 'Rev.' });
+    assert.deepEqual(await heard.run(70), [60]);
+  }
 });
 
 test('a story that is being built is looked at after the time set for it, and an agent that asks about the map is somebody at work', async () => {
@@ -137,39 +185,76 @@ test('a story that is being built is looked at after the time set for it, and an
   assert.deepEqual(await run(70), [80]);
 });
 
-test('Flo said that a person decides: nobody is woken until something changes', async () => {
+test('Flo said that a person decides: the map waits for that person, and Flo looks once a day whether it is done', async () => {
   const { w, lost, run } = world();
-  lost.note(w.facts, { step: 'epic_closed', do: 'tell_team', why: 'This epic is closed.' });
-  assert.deepEqual(await run(600), []);
-  assert.equal(lost.standing(w.facts).state, 'person');
+  lost.note(w.facts, { step: 'story_blocked', do: 'tell_team', why: 'The owner has to choose.', on: 'o/r#7' });
+  assert.deepEqual(await run(2 * 24 * 60), [1440, 2880]);
+  const now = lost.standing(w.facts);
+  assert.equal(now.state, 'person');
+  const page = panel({ standing: now, wakes: true });
+  assert.match(page, /This waits for a person<\/strong>, since .*Flo said: The owner has to choose\. <a href="https:\/\/github\.com\/o\/r\/issues\/7">Open #7 on GitHub<\/a>/);
+  assert.match(page, /For anything done elsewhere, such as on GitHub, write to Flo here and she goes on at once\. By herself she looks at .*2026-12-30 10:00 UTC/);
+  assert.match(page, /<form method="post" action="\/api\/products\/shop\/maps\/epic-1\/write-to-flo"/);
+  assert.doesNotMatch(page, /Tell Flo|Work is going on/);
   w.facts = facts({ progress: [new Date(w.t).toISOString()] });
   assert.equal((await run(60)).length, 1);
 
   // Something else is being built meanwhile, and its run can be lost.
   const other = world({ facts: facts({ stories: [story()] }) });
   other.lost.note(other.w.facts, { step: 'story_blocked', do: 'tell_team', why: 'Another story waits for a person.' });
-  assert.deepEqual(await other.run(24 * 60), [60, 180, 420]);
+  assert.equal(other.lost.standing(other.w.facts).state, 'moving');
+  assert.deepEqual(await other.run(24 * 60), [60, 180, 420, 900]);
 });
 
-test('a map on which nothing has happened for a week wakes nobody, and its page has the button', async () => {
-  const { w, lost, run } = world();
-  w.t = START + OLD_MS + MINUTE;
-  assert.deepEqual(await run(24 * 60), []);
-  const now = lost.standing(w.facts);
-  assert.equal(now.state, 'old');
-  assert.match(panel({ standing: now, wakes: true, seesRuns: true }), /After a week the portal does not wake Flo by itself.*id="flow-go"/);
-  lost.hear(w.facts);
-  assert.equal((await run(60)).length, 1, 'an agent asked about it');
+test('for a week nothing came further and nobody did anything: the map rests, whatever Flo found meanwhile, until a person acts', async () => {
+  const old = world();
+  old.w.t = START + OLD_MS + MINUTE; // also one that was that old when the portal was upgraded
+  assert.deepEqual(await old.run(3 * 24 * 60), []);
+  const rests = old.lost.standing(old.w.facts);
+  assert.deepEqual([rests.state, rests.restsSince, rests.next], ['resting', new Date(START + OLD_MS).toISOString(), undefined]);
+  const page = panel({ standing: rests, wakes: true, now: old.w.t });
+  assert.match(page, /This map rests<\/strong> since .*2027-01-03 10:00 UTC.*Nothing on it has come further since .*2026-12-27 10:00 UTC.*If its epic is closed on GitHub, open it again first/);
+  assert.match(page, /write-to-flo/);
+  assert.doesNotMatch(page, /Work is going on|flow-next/);
+  old.lost.hear(old.w.facts);
+  assert.deepEqual(await old.run(24 * 60), [], 'an agent that asks is no person');
+  old.lost.write(old.w.facts, 'user:pat.po', 'Go on.');
+  assert.equal((await old.run(10)).length, 1);
+  old.lost.note(old.w.facts, { step: 'epic_closed', do: 'tell_team', why: 'This epic is closed.' });
+  assert.equal(old.lost.standing(old.w.facts).state, 'person');
+  assert.deepEqual(await old.run(14 * 24 * 60), [], 'a closed epic ends it');
 });
 
-test('a story is being built and Flo said that a person decides: she is still woken, and the page shows what she said with the button', async () => {
-  const { w, lost, run } = world({ facts: facts({ stories: [story()] }) });
+test('a story is being built and Flo said that a person decides: she is still woken, and the page shows both', async () => {
+  const { w, lost, run } = world({ facts: facts({ stories: [story()], waits: [{ agent: 'cody', ref: 'cody_story:12', at: at(0), seen: at(0), state: 'WORKING' }] as MapFacts['waits'] }) });
   lost.note(w.facts, { step: 'story_blocked', do: 'tell_team', why: 'The <owner> has to choose a color.' });
-  const page = panel({ standing: lost.standing(w.facts), wakes: true, seesRuns: true });
-  assert.match(page, /This waits for a person.*Flo said: The &lt;owner&gt; has to choose a color\. Another story is being built meanwhile.*id="flow-go"/);
+  const page = panel({ standing: lost.standing(w.facts), wakes: true });
+  assert.match(page, /Work is going on\..*Cody is building story #12 \(since .*10:00 UTC<\/time>\).*One part waits for a person.*Flo said: The &lt;owner&gt; has to choose a color\. The rest goes on meanwhile/);
+  assert.match(page, /write-to-flo/);
   assert.deepEqual(await run(70), [60]);
-  w.facts = { ...w.facts, flow: { ...w.facts.flow, state: 'running', watch: { since: at(0), readAt: new Date(w.t).toISOString() } } };
-  assert.doesNotMatch(panel({ standing: lost.standing(w.facts), wakes: true, seesRuns: true }), /id="flow-go"/, 'not while she is at work');
+});
+
+test('an agent works: nobody is started while its run is seen, and the page says who, since when and what comes next', async () => {
+  const { w, lost } = world();
+  lost.note(w.facts, { step: 'map_review', do: 'wake', why: 'Rev.', did: 'opened the pull request with the map' });
+  for (let m = 0; m < 300; m += 5) {
+    w.t = START + m * MINUTE;
+    w.facts = facts({ waits: [{ agent: 'rev', ref: 'map_review', at: at(1), seen: at(m), state: 'WORKING' }] as MapFacts['waits'] });
+    await lost.check();
+  }
+  assert.deepEqual(w.sent, []);
+  const now = lost.standing(w.facts);
+  assert.deepEqual([now.state, now.next], ['moving', undefined]);
+  const page = panel({ standing: now, wakes: true });
+  assert.match(page, /Work is going on\.<\/strong><\/p><p>Rev is reviewing the map \(since <time[^>]*>2026-12-27 10:01 UTC<\/time>\)\./);
+  assert.match(page, /Last: Flo opened the pull request with the map \(.*Next: the stories\./);
+  assert.doesNotMatch(page, /<button|Tell Flo|flow-next/);
+  // Asked, and not begun yet: the short gap between two agents.
+  const gap = panel({ standing: { ...now, waits: [{ agent: 'tessa', ref: 'story_test:3', at: at(2) }] as never }, wakes: true });
+  assert.match(gap, /Work is going on\..*Flo asked Tessa to test a story \(at/);
+  // Its budget is spent: who can change it, and that it then goes on.
+  const held = panel({ standing: { ...now, waits: [{ agent: 'rev', ref: 'map_review', at: at(2), seen: at(2), state: 'BLOCKED_BUDGET_EXCEEDED' }] as never }, wakes: true });
+  assert.match(held, /Rev<\/strong> has no budget left in the factory, so the run waits\. A factory admin can raise it\. The work then goes on by itself/);
 });
 
 test('the page shows when the work last moved, not when Flo found the same step again after a wake or an agent asked', async () => {
@@ -196,27 +281,24 @@ test('one check asks for one map when no answer comes, and a map that stays with
   assert.deepEqual(sent, ['a', 'a', 'b']);
 });
 
-test('only a wake that is still open is changed by an answer, and one that was sent before is not forgotten', async () => {
+test('no answer comes: the page says that the portal goes on asking, and the map is not called stopped', async () => {
   const { w, lost, run } = world();
   w.answer = { kind: 'unknown' };
   await run(60);
-  // The answer to an earlier try comes while a later one is on its way.
-  await lost.finishOpen(w.facts, async () => { await lost.finishOpen(w.facts, async () => ({ kind: 'started' })); return { kind: 'refused', why: 'late' }; });
-  assert.deepEqual(lost.watchOf(w.facts), { wakes: [{ at: at(60) }], progressAt: at(0) });
-
-  const other = world();
-  other.w.answer = { kind: 'unknown' };
-  await other.run(60);
-  await other.lost.finishOpen(other.w.facts, async () => ({ kind: 'not-sent' }));
-  assert.deepEqual(other.lost.standing(other.w.facts).asked, { at: at(60), long: false });
+  assert.deepEqual(lost.standing(w.facts).asked, { at: at(60) });
+  const page = panel({ standing: lost.standing(w.facts), wakes: true });
+  assert.match(page, /Work is going on\..*The portal is starting Flo since .*goes on asking/);
+  assert.doesNotMatch(page, /<button/);
 });
 
-test('a run the factory never names counts as a wake when the next one is due, and there are three at most', async () => {
+test('a run the factory never names counts as a wake when the next one is due', async () => {
   const { w, lost, run } = world();
   w.answer = { kind: 'unknown', taken: true };
   await run(24 * 60);
-  assert.deepEqual([...new Set(w.sent)], [at(60), at(180), at(420)]);
-  assert.equal(lost.standing(w.facts).state, 'stopped');
+  const calls = [...new Set(w.sent)];
+  assert.deepEqual(calls.slice(0, 2), [at(60), at(180)]);
+  assert.ok(calls.length >= 4 && calls.length <= 6, String(calls));
+  assert.equal(lost.standing(w.facts).state, 'moving');
 });
 
 test('a map that fails does not keep the next one from its turn, and is logged', async () => {
@@ -245,7 +327,7 @@ test('a restart forgets nothing, and of two portals on one data folder one wakes
   const dataDir = temp();
   const { w, make, run } = world({ dataDir });
   assert.deepEqual(await run(200), [60, 180]);
-  assert.deepEqual(await run(24 * 60, make()), [420], 'the restarted portal counts on');
+  assert.deepEqual(await run(720, make()), [420, 900], 'the restarted portal counts on');
   const from = w.t;
   w.facts = facts({ progress: [new Date(from).toISOString()] });
   w.t += 61 * MINUTE;
@@ -281,8 +363,8 @@ test('no answer: the same call again; a refusal is no wake, is tried again later
 
   const no = world();
   no.w.answer = { kind: 'refused', why: 'Flo\'s budget is spent' };
-  assert.deepEqual(await no.run(24 * 60), [60, 120, 180, 540, 900, 1260]);
-  assert.deepEqual(no.lost.watchOf(no.w.facts).refused, { at: at(1260), why: 'Flo\'s budget is spent', times: 6 });
+  assert.deepEqual(await no.run(300), [60, 70, 80, 100, 140, 200, 260]);
+  assert.deepEqual(no.lost.watchOf(no.w.facts).refused, { at: at(260), why: 'Flo\'s budget is spent', times: 7 });
   assert.equal(no.lost.watchOf(no.w.facts).wakes.length, 0);
   no.w.answer = { kind: 'started' };
   no.lost.tryAgain();
@@ -297,24 +379,19 @@ test('without the secret nothing is asked and nobody is woken', async () => {
   assert.deepEqual(w.sent, []);
 });
 
-test('the page says what stands still and what the person can do, and gives the button back', () => {
-  const can = { wakes: true, seesRuns: true };
-  const moving = { state: 'moving', since: at(0), still: false, wakes: 0 } as const;
-  const stopped = panel({ ...can, standing: { state: 'stopped', since: at(0), still: true, wakes: 3, said: { step: 'x', do: 'wait', why: 'Rev was <woken>.', at: at(0) } } });
-  assert.match(stopped, /stands still\.<\/strong> Nothing has moved since <time[^>]*>2026-12-27 10:00 UTC<\/time>\. The portal woke Flo 3 times/);
-  assert.match(stopped, /Rev was &lt;woken&gt;/);
-  assert.match(stopped, /What you can do:.*Then press Tell Flo to go/);
-  assert.match(stopped, /id="flow-go"/);
-  for (const watch of [null, { ...can, standing: moving }, { ...can, wakes: false, standing: moving }, { ...can, standing: { ...moving, state: 'due', still: true } } as const]) assert.doesNotMatch(panel(watch), /id="flow-go"|stands still/);
-  const refused = { at: at(0), why: 'Flo is paused', times: 1 };
-  const no = panel({ ...can, standing: { ...moving, still: true, refused } });
-  assert.match(no, /could not wake Flo by itself at .*: Flo is paused\./);
-  assert.match(no, /id="flow-go"/);
-  assert.doesNotMatch(no, /fleet setup/);
-  assert.match(panel({ ...can, wakes: false, broken: true, standing: { ...moving, still: true, refused } }), /A fleet admin sets it up again in fleet setup\. The portal goes on trying/);
-  // It cannot wake her at all: the page says so and has the button, also when a story has begun.
-  const none = panel({ wakes: false, seesRuns: false, standing: { ...moving, state: 'due', still: true } });
-  assert.match(none, /Nothing has moved on this map since .*This portal cannot wake Flo by itself\. Press Tell Flo to go.*cannot see whether a run of Flo's is still going.*id="flow-go"/);
+test('the page says why the portal could not start Flo, who can change it, and when it tries again; there is never a second button', () => {
+  const moving = { state: 'moving', since: at(0), wakes: 0, next: at(30) } as const;
+  const refused = { at: at(0), why: 'Flo is paused, and a factory admin can resume her', times: 1 };
+  const no = panel({ wakes: true, standing: { ...moving, refused } });
+  assert.match(no, /The portal could not start Flo<\/strong> at .*: Flo is paused, and a factory admin can resume her\. It tries again at .*10:30 UTC/);
+  const broken = panel({ wakes: false, broken: true, standing: { ...moving, refused } });
+  assert.match(broken, /cannot start Flo by itself any more.*A fleet admin lets it, once, in <a href="\/ui\/setup">fleet setup<\/a>/);
+  const failed = { ...LOCK, flow: { ...LOCK.flow, state: 'failed', failure: 'The model did not answer.' } } as MapLock;
+  const missed = { kind: 'empty', at: at(20), state: 'FAILED' } as const;
+  const run = panel({ wakes: true, standing: { ...moving, missed } }, failed);
+  assert.match(run, /Flo's last run failed at .*10:20 UTC<\/time> \(The model did not answer\)\. The portal starts her again by itself at .*10:30 UTC/);
+  const all = [no, broken, run, panel(null), panel({ wakes: false, standing: moving }), panel({ wakes: true, standing: { ...moving, state: 'person' } }), panel({ wakes: true, standing: { ...moving, state: 'finished' } })];
+  for (const page of all) assert.doesNotMatch(page, /Tell Flo to go|stands still|action="[^"]*\/go"/);
 });
 
 // --- the secret and the signed call -------------------------------------------------------------------------------------
@@ -426,8 +503,8 @@ test('what is missing is said, and nothing is called ready before the factory to
   const { f, ask, fetchFake } = factory();
   const hook = new FlowHook({ factoryUrl: 'https://factory.example', dataDir: temp(), fetch: fetchFake });
   const item = (checks = true) => hook.item('acme-flow', (p) => ask('GET', p), checks);
-  assert.match((await item(false)).detail, /run checks are turned off.*lost work is not picked up by itself/);
-  assert.match((await item()).detail, /do not share a secret for it yet.*lost work is not picked up by itself/);
+  assert.match((await item(false)).detail, /run checks are turned off.*Until then the work on a map stops when an agent's run is lost.*goes on by itself/);
+  assert.match((await item()).detail, /do not share a secret for it yet.*Until then the work on a map stops when an agent's run is lost/);
   f.store = 403;
   assert.match((await hook.setUp('acme-flow', ask))!, /you may not store the secret/);
   assert.equal(hook.ready(), false);

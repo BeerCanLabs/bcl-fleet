@@ -179,7 +179,7 @@ def tools() -> list[dict]:
         },
         {
             "name": "flow_ops_sync_stop",
-            "description": "Counts the story's failed attempts (the same as board_ops_attempts) and makes GitHub say it: when the story has stopped it posts why, once, and puts the label blocked on the story; when someone on the team has restarted it, or told Flo to go, it takes the label off. Start no agent on the story while stopped is true.",
+            "description": "Counts the story's failed attempts (the same as board_ops_attempts) and makes GitHub say it: when the story has stopped it posts why, once, and puts the label blocked on the story; when someone on the team has restarted it, or wrote to Flo, it takes the label off. Start no agent on the story while stopped is true.",
             "parameters": {"type": "object", "properties": {"repo": repo, "pr": pr, "max_retry_loops": limit, **dry}, "required": ["repo", "pr"]},
             "handler": _tool(_sync_stop, "repo", "pr", "max_retry_loops"),
         },

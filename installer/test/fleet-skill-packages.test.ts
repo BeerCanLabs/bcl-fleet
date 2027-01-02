@@ -1,8 +1,9 @@
 // Map demo d6, "Fleet skills register on a factory" (#180): every fleet skill is a factory skill package, packs, and
 // registers in the factory's skill catalog; the test factory refuses to adopt a skill that is not registered.
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
+import { promisify } from 'node:util';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -90,18 +91,27 @@ for (const id of FLEET_SKILLS) {
   test(`${id}: every model takes the parameters of its tools`, () => {
     assert.deepEqual(toolProblems(skillDir(id)), []);
   });
-
-  test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, () => {
-    // On the unpacked package alone: a test that reads a file of this repo passes here and is refused by the factory.
-    const alone = mkdtempSync(join(tmpdir(), `package-${id}-`));
-    try {
-      execFileSync('tar', ['-xzf', '-', '-C', alone], { input: packSkillDir(skillDir(id)) });
-      const manifest = execFileSync('find', [alone, '-name', 'skill.yaml', '-not', '-path', '*/tests/*'], { encoding: 'utf8' }).trim();
-      const out = execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: dirname(manifest), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
-      assert.equal(typeof out, 'string');
-    } finally { rmSync(alone, { recursive: true, force: true }); }
-  });
 }
+
+/** The tests call only servers of their own, without TLS. Python reads every root certificate for each call all the same, which is half of the time. */
+const NO_CERTIFICATES = { SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null' };
+
+// Most of this file's time is here, in Python and not in this program, so several packages run side by side.
+describe('each package\'s own tests', { concurrency: 4 }, () => {
+  // The longest first, so that none of them is left over at the end.
+  for (const id of ['review', GCP_THANOS_SKILL, 'aws-deploy', 'self-check', ...FLEET_SKILLS].filter((x, n, all) => all.indexOf(x) === n)) {
+    test(`${id}: the package's own tests pass (python -m unittest discover, as the factory's skill check runs them)`, async () => {
+      // On the unpacked package alone: a test that reads a file of this repo passes here and is refused by the factory.
+      const alone = mkdtempSync(join(tmpdir(), `package-${id}-`));
+      try {
+        execFileSync('tar', ['-xzf', '-', '-C', alone], { input: packSkillDir(skillDir(id)) });
+        const manifest = execFileSync('find', [alone, '-name', 'skill.yaml', '-not', '-path', '*/tests/*'], { encoding: 'utf8' }).trim();
+        // Rejects with what the tests printed when one fails.
+        await promisify(execFile)('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: dirname(manifest), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', ...NO_CERTIFICATES } });
+      } finally { rmSync(alone, { recursive: true, force: true }); }
+    });
+  }
+});
 
 test('the old fleet skill.yaml is refused for the reasons the factory gives (#180)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'old-skill-'));

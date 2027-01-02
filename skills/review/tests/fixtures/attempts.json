@@ -76,7 +76,7 @@
      "juror": 1
     },
     "stopped": true,
-    "why": "Stopped after 5 failed attempts (limit 5): 2 review send-backs, 2 QA failures, 1 juror error. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    "why": "Stopped after 5 failed attempts (limit 5): 2 review send-backs, 2 QA failures, 1 juror error. A comment from someone on the team starts it again with a fresh count."
    }
   },
   {
@@ -113,7 +113,7 @@
      "juror": 0
     },
     "stopped": true,
-    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 5 QA failures, 0 juror errors. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 5 QA failures, 0 juror errors. A comment from someone on the team starts it again with a fresh count."
    }
   },
   {
@@ -145,7 +145,7 @@
      "juror": 5
     },
     "stopped": true,
-    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 0 QA failures, 5 juror errors. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    "why": "Stopped after 5 failed attempts (limit 5): 0 review send-backs, 0 QA failures, 5 juror errors. A comment from someone on the team starts it again with a fresh count."
    }
   },
   {
@@ -238,7 +238,7 @@
      "juror": 0
     },
     "stopped": true,
-    "why": "Stopped after 5 failed attempts (limit 5): 5 review send-backs, 0 QA failures, 0 juror errors. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    "why": "Stopped after 5 failed attempts (limit 5): 5 review send-backs, 0 QA failures, 0 juror errors. A comment from someone on the team starts it again with a fresh count."
    }
   },
   {
@@ -348,7 +348,7 @@
      "juror": 1
     },
     "stopped": true,
-    "why": "Stopped after 2 failed attempts (limit 2): 1 review send-back, 0 QA failures, 1 juror error. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    "why": "Stopped after 2 failed attempts (limit 2): 1 review send-back, 0 QA failures, 1 juror error. A comment from someone on the team starts it again with a fresh count."
    }
   },
   {

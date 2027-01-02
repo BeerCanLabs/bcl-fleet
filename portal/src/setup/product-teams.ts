@@ -497,7 +497,7 @@ export class ProductTeams implements TeamSource {
   private async noMemory(): Promise<string> {
     const ids = new Set(await this.o.underWay?.() ?? []);
     const names = (await this.o.registry.list()).filter((p) => ids.has(p.productId)).map((p) => p.name);
-    return names.length ? `Flo and Archie do not remember their products yet, because work began before its product had a team: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' and more' : ''}. When it is finished, or somebody told Flo to go again there, ${this.memoryByItself ? 'the portal switches it on by itself' : 'press Approve again'}` : '';
+    return names.length ? `Flo and Archie do not remember their products yet, because work began before its product had a team: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ' and more' : ''}. When it is finished, or the portal has started Flo there again, ${this.memoryByItself ? 'the portal switches it on by itself' : 'press Approve again'}` : '';
   }
 
   /** Whether Flo or Archie keeps no memory. Undefined when the factory did not show it. */

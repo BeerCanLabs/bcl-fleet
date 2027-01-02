@@ -22,14 +22,14 @@ _CLOSES = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:https
 
 def why(by: dict, limit: int) -> str:
     parts = [f"{by[k]} {name}{'' if by[k] == 1 else 's'}" for k, name in KINDS]
-    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count."
+    return f"Stopped after {sum(by.values())} failed attempts (limit {limit}): {', '.join(parts)}. A comment from someone on the team starts it again with a fresh count."
 
 
 def count(events: list[dict], limit: int) -> dict:
     """`events` in time order: {kind: review|qa|juror, id?} for a failure, {kind: comment, team} for a comment,
     {kind: stop} for the record that the story stopped, whatever its limit was then.
 
-    The same id counts once. A stopped story starts again only with a comment from the team or their go to Flo; before it stops, no
+    The same id counts once. A stopped story starts again only with a comment from the team or what they write to Flo; before it stops, no
     comment changes the count. When the product has raised its limit since a recorded stop, the story goes on with its count, and the
     team's next comment still restarts it until another attempt has failed.
     """
@@ -162,7 +162,7 @@ def is_record(body: str) -> bool:
 
 
 def go_of(post: dict, agents: set[str], coders: set[str]) -> str:
-    """When a person told Flo to go, as Flo's `story_goes_on` record says it, or "". It is one only from an app or an agent account (`agents`): what
+    """When a person told Flo to go or wrote to her, as Flo's `story_goes_on` record says it, or "". It is one only from an app or an agent account (`agents`): what
     a person writes restarts as their comment does. Never from a workflow of the product or from who writes its code (`coders`), which could write
     one for themselves. The time is a real one and not later than the comment. Logins are in lower case."""
     body, user = text(post.get("body")), rec(post.get("user"))

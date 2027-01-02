@@ -28,6 +28,8 @@ export interface StoryRecord {
   /** When it first started, once it started again. */
   firstStartedAt?: string;
   updatedAt: string;
+  /** When it last came further: its first start, a new commit that was looked at, or its end. Starting it again is not that. Absent on records from before. */
+  movedAt?: string;
   /** When Flo was last asked to check on it. */
   checkedAt?: string;
   /** The last run of Cody that Flo reported as ended, so one ended run is checked once. */
@@ -36,10 +38,13 @@ export interface StoryRecord {
   retried?: boolean;
 }
 
+/** When it last came further. A record from before this was kept knows only its first start and its end. */
+export const movedAt = (s: StoryRecord): string => s.movedAt ?? (s.state === 'done' ? s.updatedAt : s.firstStartedAt ?? s.startedAt);
+
 export const roundOf = (s: StoryRecord): number => s.round ?? 1;
 
 function ended({ reason: _reason, ...story }: StoryRecord, state: 'done' | 'released', at: string): StoryRecord {
-  return { ...story, state, updatedAt: at };
+  return { ...story, state, updatedAt: at, ...(state === 'done' ? { movedAt: at } : {}) };
 }
 
 export interface NextStories extends StoryPlan {
@@ -62,7 +67,7 @@ export interface NextRound {
 /** Why a second send-back of the same head wakes nobody. */
 export const ALREADY_SENT_BACK = 'this commit was sent back already, and Cody was to be woken for it then; what was found since is on the pull request';
 /** Why there is no third wake for one head. */
-export const WOKEN_TWICE = 'Cody was woken twice for this commit and left no new one, so a person has to look; a new commit starts it again';
+export const WOKEN_TWICE = 'Cody was woken twice for this commit and left no new one';
 
 type Products = Map<string, Map<string, StoryRecord>>;
 type SmallWork = Map<string, Record<string, { head: string; rewoken?: true }>>;
@@ -143,7 +148,7 @@ export class StoryBoard {
       });
       for (const story of plan.start) {
         const was = stories.get(story);
-        stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, ...(was?.sentBackHead ? { sentBackHead: was.sentBackHead } : {}), startedAt: at, ...(was ? { firstStartedAt: was.firstStartedAt ?? was.startedAt } : {}), updatedAt: at });
+        stories.set(story, { story, phase: input.phase, state: 'running', round: was ? roundOf(was) + 1 : 1, ...(was?.sentBackHead ? { sentBackHead: was.sentBackHead } : {}), startedAt: at, ...(was ? { firstStartedAt: was.firstStartedAt ?? was.startedAt } : {}), updatedAt: at, movedAt: was ? movedAt(was) : at });
       }
       const due = Date.parse(at) - input.checkAfterMinutes * 60_000;
       const justEnded = (s: StoryRecord) => input.ended?.story === s.story && input.ended.run !== s.endedRun;
@@ -175,8 +180,8 @@ export class StoryBoard {
         return { go: true, round };
       }
       const reason = hold(known);
-      if (reason) stories.set(story, { ...known, state: 'stopped', reason, sentBackHead: head, updatedAt: at });
-      else stories.set(story, { ...onward, round: round + 1, sentBackHead: head, updatedAt: at });
+      if (reason) stories.set(story, { ...known, state: 'stopped', reason, sentBackHead: head, updatedAt: at, movedAt: at });
+      else stories.set(story, { ...onward, round: round + 1, sentBackHead: head, updatedAt: at, movedAt: at });
       return reason ? { go: false, round, reason } : { go: true, round: round + 1 };
     });
   }
@@ -206,8 +211,9 @@ export class StoryBoard {
 
   /**
    * Its run of Cody ended with nothing to show and nothing to wait for. The first time, Cody may try again and the story
-   * keeps its place (true). The second time it gives its place back, for a person to look at (false), so a run that
-   * always fails is not paid for again and again. Null: the story is not in progress.
+   * keeps its place (true). The second time it gives its place back (false). Flo starts it again after a while, and stops for the
+   * team after five such runs in all without anything new between them (skills/flow-ops/flow_story.py), so a run that always fails is
+   * not paid for without end. Null: the story is not in progress.
    */
   lost(productId: string, story: string): Promise<boolean | null> {
     return this.change(productId, (stories, at) => {

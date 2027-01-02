@@ -21,7 +21,7 @@ import { gateCountedQaResult } from './qa/gate.ts';
 import { type ReviewRoundRecord, startReviewRound } from './config/review-round.ts';
 import { FileReviewRoundStore, InMemoryReviewRoundStore } from './config/review-rounds-store.ts';
 import { KeptFileError } from './kept-file.ts';
-import { FileStoryBoard, StoryBoard } from './stories/board.ts';
+import { FileStoryBoard, movedAt, StoryBoard } from './stories/board.ts';
 import { phaseBudget, smallWorkHold } from './stories/budget.ts';
 import { answerStories, placeSaid, recordMeasured, recordRunCost, runPlace, keptStory, knownStories } from './stories/routes.ts';
 import { FileRunCostStore, RunCostStore, type CostAgent } from './stories/run-costs.ts';
@@ -43,7 +43,7 @@ import { againText, MOST_REFUSED_MS, orAgain, OUT_OF_STEPS, waitsForStart, type 
 import { ARCHIE_END_FAILED, FactoryArchieRunner, archieAgentIdFromEnv, type ArchieRunRecord, type ArchieStartResult, type LaterTry } from './intake/factory-archie.ts';
 import { IntentMapUpdater } from './intake/intent-map-updater.ts';
 import { portalRuns, reconcilerSettings, RunReconciler, systemClock, type RaisedAlert, type ReconcilerClock, type ReconcilerSettings } from './fleet/run-reconciler.ts';
-import { endedWithoutWork, heldUpText, isHeldUp, isUnfinished, mayStartAgain, viewStores } from './fleet/run-watch.ts';
+import { heldUpText, isHeldUp, isUnfinished, viewStores } from './fleet/run-watch.ts';
 import { FactoryClient, rec as recordOf, type FactoryAnswer } from './setup/factory-client.ts';
 import { ProductTeams } from './setup/product-teams.ts';
 import { FlowTurns, waitsIn } from './stories/flow-turns.ts';
@@ -104,6 +104,7 @@ import { FleetModels } from './setup/fleet-models.ts';
 import { FleetApprovals, type FleetApprovalsView } from './setup/fleet-approvals.ts';
 import { FLEET_APPROVALS_PAGE, fleetApprovalsPage } from './ui/fleet-approvals.ts';
 import { LOCAL_TIME_SCRIPT, actsForYouLine, askPage, withActsForYou, yourAiPage } from './ui/ai-access.ts';
+import { fileInJson, fileTooLarge, MAX_PRD_BODY_BYTES, PrdFileError, prdFiles, type PrdFileNote, type PrdFileSender } from './intake/prd-file.ts';
 import { inlineScripts, sameOriginWrite, securityHeaders } from './security-headers.ts';
 import {
   FactorySignIn, LOGIN_COOKIE, devTypedLoginFromEnv, factorySignInFromEnv, internalFactoryFetch,
@@ -193,12 +194,12 @@ import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEp
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
-import { goPanel, STARTING, standsStill, withGoPanel, type MapWatchView } from './maps/go-panel.ts';
+import { goPanel, withGoPanel, type MapBlockedView, type MapWatchView } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
 import { lookForMissed, type Missed } from './fleet/missed-runs.ts';
-import { LostWork, isLive, type MapFacts, type WakeAnswer } from './fleet/lost-work.ts';
+import { LostWork, type MapFacts, type WakeAnswer, type Wrote } from './fleet/lost-work.ts';
 import { FlowHook } from './setup/flow-hook.ts';
 import { answerDemos, mayActForTeam, SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { MapProgressStore } from './maps/progress-store.ts';
@@ -398,21 +399,27 @@ const MAX_BODY_BYTES = 512_000;
 /** A body that was read before its handler, for a call of a person's AI. */
 const readBodies = new WeakMap<IncomingMessage, string>();
 
-async function rawBody(req: IncomingMessage): Promise<string> {
-  const read = readBodies.get(req);
-  if (read !== undefined) return read;
+/** Requests that may bring a PRD as a file, so a larger body. Put here only once it is known that the person may send one. */
+const fileRequests = new WeakSet<IncomingMessage>();
+
+async function rawBytes(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
+  const most = fileRequests.has(req) ? MAX_PRD_BODY_BYTES : MAX_BODY_BYTES;
   let size = 0;
   let tooLarge = false;
   // A body over the limit is read to its end and thrown away, so the 413 answer reaches the client
   // instead of the connection being reset while the client is still sending.
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY_BYTES) { tooLarge = true; chunks.length = 0; continue; }
+    if (size > most) { tooLarge = true; chunks.length = 0; continue; }
     chunks.push(c as Buffer);
   }
-  if (tooLarge) throw new RequestBodyTooLargeError();
-  return chunks.length ? Buffer.concat(chunks).toString('utf8') : '';
+  if (tooLarge) throw fileRequests.has(req) ? fileTooLarge() : new RequestBodyTooLargeError();
+  return Buffer.concat(chunks);
+}
+
+async function rawBody(req: IncomingMessage): Promise<string> {
+  return readBodies.get(req) ?? (await rawBytes(req)).toString('utf8');
 }
 
 /** A body that is not valid JSON on a route that reads JSON: refused with 400, not a server error. */
@@ -736,12 +743,14 @@ function publishAfterSubmit(opts: {
   productName: string;
   actor: string;
   prd: string;
+  file?: PrdFileNote;
 }): { session: ReturnType<ArchieIntakeStore['open']>; draft: DraftRevision } {
   const opened = opts.intake.open({
     productId: opts.productId,
     productName: opts.productName,
     actor: opts.actor,
     prd: opts.prd,
+    file: opts.file,
   });
   try {
     const draft = opts.drafts.publish({
@@ -1099,6 +1108,7 @@ async function submitPrdToFactoryArchie(opts: {
   actor: string;
   sessionId: string;
   prd: string;
+  file?: PrdFileNote;
   /** From the chat about an idea: the session of an earlier try, when there was one. */
   chat?: { before?: string };
 }): Promise<{ session: ArchieSession; run: ArchieRunRecord }> {
@@ -1112,6 +1122,7 @@ async function submitPrdToFactoryArchie(opts: {
     productName: opts.product.name,
     actor: opts.actor,
     prd: opts.prd,
+    file: opts.file,
     runner: 'factory',
     archieReply: 'The Product Portal is handing your PRD to Archie in the factory.',
   });
@@ -1154,16 +1165,44 @@ async function renderDraftMap(productId: string, draft: DraftRevision, which: st
   return mapPage(found.json, mapLinks(productId, draft, 'epic'));
 }
 
-async function readPrd(req: IncomingMessage): Promise<string> {
-  const raw = await rawBody(req);
+/** Where a PRD is sent to, as a page's form or as a call. */
+const bringsPrd = (method: string | undefined, parts: readonly string[]): boolean =>
+  method === 'POST' && parts.length === 4 && (parts[0] === 'ui' || parts[0] === 'portal-api') && parts[1] === 'products' && parts[3] === 'prd';
+
+interface SentPrd { prd: string; file?: { name: string; bytes: Buffer } }
+
+/** A PRD as it was sent: the pasted text, or a file that is not read yet. Called once it is known that the person is on the team. */
+async function sentPrd(req: IncomingMessage): Promise<SentPrd> {
   const ctype = String(req.headers['content-type'] ?? '');
-  if (ctype.includes('application/json')) {
-    const parsed = raw ? parseJsonBody(raw) as { prd?: string } : {};
-    return String(parsed.prd ?? '');
+  const json = ctype.includes('application/json');
+  if (ctype.includes('multipart/form-data')) {
+    fileRequests.add(req);
+    const bytes = await rawBytes(req);
+    let form;
+    try { form = await new Response(new Uint8Array(bytes), { headers: { 'content-type': ctype } }).formData(); } catch { throw new PrdFileError('prd_file_invalid', 'The form did not arrive whole, so nothing was sent. Send it again.'); }
+    const [prd, file] = [form.get('prd'), form.get('file')];
+    // A form without a chosen file still has an empty one.
+    return { prd: typeof prd === 'string' ? prd : '', ...(file instanceof File && (file.name || file.size) ? { file: { name: file.name, bytes: Buffer.from(await file.arrayBuffer()) } } : {}) };
   }
-  return String(new URLSearchParams(raw).get('prd') ?? '');
+  if (!json) return { prd: String(new URLSearchParams(await rawBody(req)).get('prd') ?? '') };
+  fileRequests.add(req);
+  const raw = await rawBody(req);
+  const parsed = raw ? parseJsonBody(raw) as { prd?: unknown; file?: unknown } : {};
+  if (parsed.file !== undefined && parsed.file !== null) return { prd: String(parsed.prd ?? ''), file: fileInJson(parsed.file) };
+  // Only a file may be larger than any other body.
+  if (Buffer.byteLength(raw) > MAX_BODY_BYTES) throw new RequestBodyTooLargeError();
+  return { prd: String(parsed.prd ?? '') };
 }
 
+/** The text that Archie gets, and where it was read from. */
+async function prdOf(sent: SentPrd, sender: PrdFileSender): Promise<{ prd: string; file?: PrdFileNote }> {
+  if (!sent.file) return { prd: sent.prd };
+  if (sent.prd.trim()) throw new PrdFileError('prd_file_and_text', 'There is a file and pasted text, and a PRD is one of them. Send only the file, or only the text.');
+  const { text, note } = await prdFiles.read(sent.file, sender);
+  return { prd: text, file: note };
+}
+
+const retryHeader = (err: unknown): Record<string, string> => (err instanceof PrdFileError && err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {});
 
 function isForm(req: IncomingMessage): boolean {
   return String(req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded');
@@ -1550,7 +1589,7 @@ export function createPortal(deps: PortalDeps) {
   /** The products with an approved map that agents work on since before the product had its team. */
   const withoutTeam = async (): Promise<string[]> => (await deps.registry.listIds()).filter((id) => progressNow(id).some((m) => {
     const flow = locks.get(id, m.map)?.flow;
-    return m.done < m.total && flow && !flow.teamId && (flow.state === 'unknown' || (!mayStartAgain(flow) && !endedWithoutWork(flow, workBegun(id, m.map))));
+    return m.done < m.total && flow && !flow.teamId && (flow.state === 'unknown' || (flow.runId && flow.state !== 'failed' && flow.state !== 'lost' && (flow.state !== 'succeeded' || workBegun(id, m.map))));
   }));
   /** What a story can say it waits for when that is an agent: its name, its role or its id. */
   const agentNames = new Set([
@@ -1558,14 +1597,22 @@ export function createPortal(deps: PortalDeps) {
     'flo', ...installedFleetAgents().keys(),
   ].map((name) => name.toLowerCase()));
   const clockNow = () => (deps.runChecks?.clock ?? systemClock).now();
-  /** What is known about the map's work, when Flo was told to go and nothing else is in the way of waking her. */
-  const mapFacts = async (productId: string, mapId: string): Promise<MapFacts | null> => {
+  /** What is known about the map's work, when Flo was told to go. A text: why nobody may be started for it, and who changes that. Null: she was not told to. */
+  const mapFacts = async (productId: string, mapId: string): Promise<MapFacts | string | null> => {
     const lock = locks.get(productId, mapId);
-    const product = lock && (lock.flow.runId || lock.flow.state === 'unknown') ? await deps.registry.get(productId) : null;
-    if (!lock || !product || mainRepoWaited(product)) return null;
+    const product = lock && (lock.flow.runId || lock.flow.state === 'unknown' || lock.flow.later) ? await deps.registry.get(productId) : null;
+    if (!lock || !product) return null;
+    const waited = mainRepoWaited(product);
+    if (waited) return `The work stands still, because the repo ${waited} is not connected to ${product.name} yet. An admin of that repo connects it on the product's page, and the work then goes on by itself.`;
     const maps = approvedMaps(productId);
     const map = currentMaps(maps).find((m) => m.mapId === mapId);
-    if (!map || (map.contentHash && hashContent(map.data) !== map.contentHash)) return null;
+    if (!map) {
+      return maps.some((m) => m.mapId === mapId) ? 'A later approved map of the same epic took the place of this one, so nothing more is built from this one. The work goes on with the later map, on its own page.'
+        : 'The work stands still, because the portal cannot find the approved map in its data folder. A fleet admin puts the folder back from its backup, or the team has Archie draw the map again and approves it.';
+    }
+    if (map.contentHash && hashContent(map.data) !== map.contentHash) {
+      return 'The work stands still, because the map that the portal holds is not the one that was approved. A fleet admin puts the approved one back from the backup of the data folder, or the team has Archie draw the map again and approves it. Nothing is built from a map that nobody approved.';
+    }
     const all = stories.list(productId);
     const records = currentRecords(demoRecords.get(productId), maps);
     const planned = planMap(map, all, records);
@@ -1578,10 +1625,13 @@ export function createPortal(deps: PortalDeps) {
       ...(product.flowRun && product.flowRun.runId !== lock.flow.runId ? { productRun: product.flowRun } : {}),
       demos: [...planned.demos.values()], needs: planned.needs, stories: own,
       progress: [
-        lock.lockedAt, ...own.flatMap((s) => [s.startedAt, s.updatedAt]), ...(review ? [review.recordedAt] : []),
+        lock.lockedAt, ...own.map(movedAt), ...(review ? [review.recordedAt] : []),
         ...[...records.changes, ...records.checks, ...records.signOffs].filter((x) => x.map === mapId).map((x) => x.at),
       ],
-      heard: [...own.flatMap((s) => (s.checkedAt ? [s.checkedAt] : [])), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
+      heard: [...own.flatMap((s) => [s.startedAt, s.updatedAt, ...(s.checkedAt ? [s.checkedAt] : [])]), ...[...records.waits, ...records.holds].filter((x) => mine.has(x.story)).map((x) => x.since)],
+      waits: flowTurns.awaited(`${productId}::${mapId}`, clockNow()), looking: flowTurns.looking(`${productId}::${mapId}`, clockNow()),
+      cancelled: flowTurns.awaited(`${productId}::${mapId}`, clockNow()).flatMap((w) => (w.cancelled && !w.passed ? [{ who: w.agent, ...w.cancelled }] : [])).sort((a, b) => a.at.localeCompare(b.at)).at(-1),
+      acted: [...records.signOffs, ...records.changes].filter((x) => x.map === mapId).map((x) => x.at).sort().at(-1),
       ended: flowTurns.endedAt(`${productId}::${mapId}`, clockNow()), missed: missed.get(`${productId}::${mapId}`),
       agents: agentNames,
       checkAfterMinutes: resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).stories.check_after_minutes,
@@ -1602,7 +1652,7 @@ export function createPortal(deps: PortalDeps) {
             try {
               await lookAtWoken(productId, mapId, reads).catch((e) => failed(`whether the run Flo waits for on ${mapId} of ${productId} has ended`, e));
               const facts = await mapFacts(productId, mapId);
-              if (!facts) continue;
+              if (!facts || typeof facts === 'string') continue;
               // What the check before found is only for the page: it may be over by now.
               facts.missed = await lookAtMissed(facts, reads).catch((e) => { failed(`what Flo missed on ${mapId} of ${productId}`, e); return undefined; });
               if (facts.missed) missed.set(`${productId}::${mapId}`, facts.missed); else missed.delete(`${productId}::${mapId}`);
@@ -1613,7 +1663,7 @@ export function createPortal(deps: PortalDeps) {
       }
       return out;
     },
-    wake: (map, at) => wakeForMap(map, at),
+    wake: (map, at, wrote) => wakeForMap(map, at, wrote),
   }) : null;
   /** Reads whether the agents Flo waits for on this map still work, each list once in a check round (`reads`), with the rights of someone of the team where the portal has no token. */
   const lookAtWoken = async (productId: string, mapId: string, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<void> => {
@@ -1625,7 +1675,7 @@ export function createPortal(deps: PortalDeps) {
   /** What Flo missed on the map, unless it is finished, waits for a person or is left alone. */
   const lookAtMissed = async (facts: MapFacts, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<Missed | undefined> => {
     const { productId, mapId } = facts, key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
-    if (!lostWork || !lock || ['finished', 'person', 'old'].includes(lostWork.standing(facts).state)) return undefined;
+    if (!lostWork || !lock || ['finished', 'person', 'stopped', 'resting'].includes(lostWork.standing(facts).state)) return undefined;
     const looked = flowTurns.looked(clockNow()), runs = looked && await runsReader(productId, lock, reads);
     return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, ...looked, ...runs })) || undefined;
   };
@@ -1642,15 +1692,17 @@ export function createPortal(deps: PortalDeps) {
       return known;
     } } : null;
   };
-  const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, forGo = false): Promise<WakeAnswer> => productLock.run(productId, async () => {
+  const wakeForMap = ({ productId, mapId, flow }: MapFacts, at: string, wrote?: Wrote): Promise<WakeAnswer> => productLock.run(productId, async () => {
     const [lock, product] = [locks.get(productId, mapId), await deps.registry.get(productId)];
     // A person's go, or a repo that is being set up, comes first.
-    if (!lock || !product || lock.flow.runId !== flow.runId || (!forGo && goInFlight.has(`${productId}::${mapId}`)) || githubRepoSetup?.busy(productId)) return { kind: 'not-sent' as const };
+    if (!lock || !product || lock.flow.runId !== flow.runId || goInFlight.has(`${productId}::${mapId}`) || githubRepoSetup?.busy(productId)) return { kind: 'not-sent' as const };
     let input: Record<string, unknown>;
+    // What somebody wrote to her counts as the team's word, as a go does: what waited for them is settled.
+    const goAt = wrote?.at ?? lock.flow.goAt;
     try {
       input = goAgainInput({
         product, mapId, revision: lock.revision, approvedBy: lock.approvedBy, approvedRole: lock.role, lockedAt: lock.lockedAt,
-        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at: lock.flow.goAt,
+        data: approvedMaps(productId).find((m) => m.mapId === mapId)?.data, by: lock.flow.startedBy, at: goAt, ...(wrote ? { wrote } : {}),
       });
     } catch { return { kind: 'refused' as const, why: 'what the portal has to tell her could not be put together' }; }
     const team = await productTeams?.known(productId) ?? {};
@@ -1658,7 +1710,7 @@ export function createPortal(deps: PortalDeps) {
     const answer = await flowHook!.wake(input, `go-again:${productId}:${mapId}:r${lock.revision}:${at}`, team.teamId);
     if (answer.kind !== 'started' || !answer.runId) return answer;
     const started: FlowRunRecord = applyRunState({
-      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(lock.flow.goAt ? { goAt: lock.flow.goAt } : {}), ...(team.teamId ? { teamId: team.teamId } : {}),
+      runId: answer.runId, state: 'queued', progress: '', startedBy: lock.flow.startedBy, purpose: 'map-handoff', again: true, ...(goAt ? { goAt } : {}), ...(team.teamId ? { teamId: team.teamId } : {}),
     }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow());
     locks.setFlow(productId, mapId, started);
     // The go is recorded on the product too, unless Flo was started for something else since.
@@ -1699,12 +1751,13 @@ export function createPortal(deps: PortalDeps) {
     const at = p.boardPull && nextLook(p.boardPull);
     return at === undefined ? {} : { at, now: clockNow() };
   };
-  /** What the portal does about a map whose work stands still, for its page and for a go. */
-  const watchOf = async (productId: string, mapId: string): Promise<MapWatchView | null> => {
+  /** What goes on with the map and what the portal does about it, for its page. */
+  const watchOf = async (productId: string, mapId: string): Promise<MapWatchView | MapBlockedView | null> => {
     const facts = lostWork ? await mapFacts(productId, mapId) : null;
     if (!lostWork || !facts) return null;
+    if (typeof facts === 'string') return { blocked: facts };
     const broken = Boolean(flowHook?.broken());
-    return { standing: lostWork.standing(facts), wakes: Boolean(flowHook?.ready()) && !broken, seesRuns: Boolean(serviceToken?.()), broken };
+    return { standing: lostWork.standing(facts), wakes: Boolean(flowHook?.ready()) && !broken, broken, github: githubWebOrigin(), now: clockNow() };
   };
   /** An agent asked or said something about these maps: the one that is named, that of an epic, or those of the stories. */
   const heard = async (productId: string, about: { map?: string; epics?: number[]; stories?: unknown[] }): Promise<void> => {
@@ -1722,14 +1775,9 @@ export function createPortal(deps: PortalDeps) {
       for (const mapId of maps) if (locks.get(productId, mapId)) lostWork.hear({ productId, mapId });
     } catch (e) { console.log(`Lost work: a call about ${productId} was not noted (${e instanceof Error ? e.message : String(e)})`); }
   };
-  /** Flo may be told to go: she was not started, it failed, she ended and no story of the map is being built or done, or it is a person's turn. */
-  const mayGo = async (productId: string, mapId: string, lock: MapLock): Promise<boolean> => {
-    if (mayStartAgain(lock.flow) || endedWithoutWork(lock.flow, workBegun(productId, mapId))) return true;
-    const watch = await watchOf(productId, mapId);
-    return Boolean(watch && standsStill(watch)) && !isLive(lock.flow, clockNow());
-  };
-  /** The portal has woken Flo by itself a short while ago, and the factory has not said whether she started. */
-  const isStarting = async (productId: string, mapId: string): Promise<boolean> => (await watchOf(productId, mapId))?.standing.asked?.long === false;
+  /** A person's go on this approved map counts. It is given once: from then on the portal keeps the work going (docs/flow-handoff.md, "Lost wakes").
+   * A go that the factory did not take counts only when the portal can start Flo itself. */
+  const wasTold = (lock: MapLock): boolean => Boolean(lock.flow.runId) || ((lock.flow.state === 'unknown' || Boolean(lock.flow.later)) && Boolean(flowHook?.ready()));
   /** Models and prices for an estimate, read as the person who asks. */
   const estimateSource = (sessionId: string) => {
     if (!factoryUrl) return undefined;
@@ -1962,19 +2010,37 @@ export function createPortal(deps: PortalDeps) {
     deps.log?.(errorEntry(err, { id: requestIds.get(req) ?? '', method: req.method ?? '', route: routes.get(req) ?? '' }));
   const fairUse = deps.fairUse === undefined ? new FairUse() : deps.fairUse;
   /** Counts a request against its sender's fair use, or throws TooManyRequestsError. */
-  const countUse = (req: IncomingMessage, res: ServerResponse, who: User): void => {
+  const countUse = (req: IncomingMessage, res: ServerResponse, who: User, file: boolean): void => {
     if (!fairUse) return;
     if (req.method === 'GET' || req.method === 'HEAD') return fairUse.take(who, { requests: 1 });
     // A body over the portal's limit is thrown away, so no more than the limit counts. One that is sent in pieces does not
     // say its size: the most it can be is counted first, and what it was not is given back at the end.
     const pieces = req.headers['transfer-encoding'] !== undefined;
-    const bytes = pieces ? MAX_BODY_BYTES : Math.min(Number(req.headers['content-length'] ?? 0) || 0, MAX_BODY_BYTES);
-    fairUse.take(who, { requests: 1, changes: 1, bytes });
+    const length = pieces ? Infinity : Number(req.headers['content-length'] ?? 0) || 0;
+    // A file is read and thrown away, and only its text is kept, so what is larger than any other body counts by itself.
+    const [bytes, files] = [Math.min(length, MAX_BODY_BYTES), file ? Math.max(0, Math.min(length, MAX_PRD_BODY_BYTES) - MAX_BODY_BYTES) : 0];
+    fairUse.take(who, { requests: 1, changes: 1, bytes, ...(files ? { files } : {}) });
     if (!pieces) return;
     let read = req.readableLength; // what came with the headers is here already
     const push = req.push.bind(req);
     req.push = (chunk: Buffer | null, encoding?: BufferEncoding) => { read += chunk?.length ?? 0; return push(chunk, encoding); };
-    res.once('close', () => fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read)));
+    res.once('close', () => {
+      fairUse.giveBack(who, 'bytes', Math.max(0, MAX_BODY_BYTES - read));
+      if (files) fairUse.giveBack(who, 'files', Math.min(files, Math.max(0, MAX_PRD_BODY_BYTES - read)));
+    });
+  };
+  /** Whose file is read: the time it takes counts for their fair use, whether it is large or small. */
+  const fileSender = (person: string): PrdFileSender => {
+    const who: User = { kind: 'person', id: person };
+    return {
+      id: person,
+      take: (seconds) => {
+        try { fairUse?.take(who, { reading: seconds }); } catch (err) {
+          throw err instanceof TooManyRequestsError ? new PrdFileError(err.code, err.message, 429, err.retryAfter) : err;
+        }
+      },
+      giveBack: (seconds) => fairUse?.giveBack(who, 'reading', seconds),
+    };
   };
   const setupLimitMs = deps.setupLimitMs ?? SETUP_LIMIT_MS;
   const trackedRuns = portalRuns({
@@ -2122,7 +2188,7 @@ export function createPortal(deps: PortalDeps) {
       }
       if (rule.access !== 'public' && (session || agent)) {
         try {
-          countUse(req, res, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) });
+          countUse(req, res, session ? { kind: 'person', id: session.principal } : { kind: 'agent', id: String(agent) }, bringsPrd(req.method, parts));
         } catch (err) {
           if (!(err instanceof TooManyRequestsError)) throw err;
           const wait = { 'retry-after': String(err.retryAfter), 'cache-control': 'no-store' };
@@ -2202,6 +2268,7 @@ export function createPortal(deps: PortalDeps) {
       let saidByPerson = '';
       if (ai && session && req.method !== 'GET' && req.method !== 'HEAD' && rule.access !== 'public' && rule.path !== MCP_PATH) {
         // Read here, so that the handler sees the same call without the AI's word that it was told to.
+        if (bringsPrd(req.method, parts)) fileRequests.add(req);
         const text = await rawBody(req);
         // The person may have ended it while the rest of the call was on its way.
         if (!aiAccess.find(aiToken!)) return send(res, 401, AI_ENDED);
@@ -2542,7 +2609,7 @@ export function createPortal(deps: PortalDeps) {
         await onPage(Promise.all(epics.filter((m) => !locks.isLocked(saved.productId, m.mapId)).map((m) => refreshMapArchieRevisions(saved.productId, m.mapId, signedIn, true))).then(() => {}), undefined);
         const maps = await Promise.all(epics.map(async ({ mapId, data }) => {
           const lock = locks.get(saved.productId, mapId), now = shownRevision(saved.productId, mapId, data), strange = strangeRepo(saved, now.data), archie = lock ? '' : archieAt(saved.productId, mapId);
-          return { mapId, title: mapTitle(now.data), revision: now.revision, approved: Boolean(lock), go: Boolean(lock) && !(await mayGo(saved.productId, mapId, lock!)), ...(strange ? { strangeRepo: strange } : {}), ...(archie ? { archie } : {}) };
+          return { mapId, title: mapTitle(now.data), revision: now.revision, approved: Boolean(lock), go: Boolean(lock && wasTold(lock)), ...(strange ? { strangeRepo: strange } : {}), ...(archie ? { archie } : {}) };
         }));
         const setup = setupOf(saved, atWork(saved));
         // Under the name it has now: after a rename the repo of before is not this one.
@@ -3338,7 +3405,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             try {
               const submitted = await submitPrdToFactoryArchie({
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
-                actor: session.principal, sessionId: session.id, prd: await readPrd(req),
+                actor: session.principal, sessionId: session.id, ...await prdOf(await sentPrd(req), fileSender(session.principal)),
               });
               return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
                 session: submitted.session,
@@ -3348,6 +3415,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 url: `/ui/products/${saved.productId}/archie/${submitted.session.id}`,
               });
             } catch (err) {
+              if (err instanceof PrdFileError) throw err; // answered at the end, like a file that did not get this far
               if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
               if ((err as { code?: string }).code === 'secret_rejected') return send(res, 400, { error: 'secret_rejected', errors: ['the PRD looks like it contains a secret'] });
               throw err;
@@ -3361,7 +3429,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               productId: saved.productId,
               productName: saved.name,
               actor: session.principal,
-              prd: await readPrd(req),
+              ...await prdOf(await sentPrd(req), fileSender(session.principal)),
             });
             return send(res, 201, {
               session: published.session,
@@ -3370,6 +3438,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               url: `/ui/products/${saved.productId}/archie/${published.session.id}`,
             });
           } catch (err) {
+            if (err instanceof PrdFileError) throw err;
             if (err instanceof IntakeError || err instanceof DraftError) {
               return send(res, 400, { error: err.code, errors: err.errors });
             }
@@ -3536,9 +3605,8 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ...(notYet ? { notYet } : {}),
             canGo: holdsDecisionAuthority(product.team ?? [], session.principal, roles).allowed,
             factoryRunner: isFactoryFlowRunner(flowRunner),
-            workBegun: workBegun(product.productId, mapId),
+            told: wasTold(shownLock),
             watch: await watchOf(product.productId, mapId),
-            now: clockNow(),
           });
           return html(res, 200, withGoPanel(shownPage, panel));
         } catch (err) {
@@ -3786,7 +3854,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             isAdmin: admin,
           }));
         }
-        const productView = async (error?: string) => {
+        const productView = async (error?: string, prd = '') => {
           const fresh = await onPage(withFreshFlowRun(product, session), product);
           return productPage({
             company: settings.company_name,
@@ -3800,7 +3868,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             ideaChat: Boolean(ideas),
             repoSetup: Boolean(appSetupFactory),
             connectUrl: await onPage(connectUrl(session, product), ''),
-            ...(error ? { error } : {}),
+            ...(error ? { error } : {}), prd,
           });
         };
         // One person more or one less, by anyone on the team.
@@ -3821,49 +3889,21 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return html(res, 200, renderSetup(settings.company_name, session.principal, 'idea', admin, product));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
-          if (archieRunner) {
-            try {
-              const submitted = await submitPrdToFactoryArchie({
-                intake, runs: archieRuns, runner: archieRunner, product,
-                actor: session.principal, sessionId: session.id, prd: await readPrd(req),
-              });
-              return redirect(res, `/ui/products/${product.productId}/archie/${submitted.session.id}`);
-            } catch (err) {
-              const e = err as { errors?: string[]; message?: string; code?: string };
-              return html(res, 400, productPage({
-                company: settings.company_name,
-                principal: session.principal,
-                isAdmin: admin,
-                product,
-                draft: drafts.current(product.productId),
-                archieRun: archieRuns.latestForProduct(product.productId),
-                factoryArchie: true,
-                ideaChat: Boolean(ideas),
-                error: e.code === 'secret_rejected' ? 'The PRD looks like it contains a secret.' : (e.errors ?? [e.message ?? 'error']).join(' '),
-              }));
-            }
-          }
+          let pasted = '';
           try {
-            const published = publishAfterSubmit({
-              intake,
-              drafts,
-              revisions,
-              productId: product.productId,
-              productName: product.name,
-              actor: session.principal,
-              prd: await readPrd(req),
-            });
-            return redirect(res, `/ui/products/${product.productId}/archie/${published.session.id}`);
+            const sent = await sentPrd(req);
+            pasted = sent.prd;
+            const input = await prdOf(sent, fileSender(session.principal));
+            const { session: opened } = archieRunner
+              ? await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: session.principal, sessionId: session.id, ...input })
+              : publishAfterSubmit({ intake, drafts, revisions, productId: product.productId, productName: product.name, actor: session.principal, ...input });
+            return redirect(res, `/ui/products/${product.productId}/archie/${opened.id}`);
           } catch (err) {
-            const e = err as { errors?: string[]; message?: string };
-            return html(res, 400, productPage({
-              company: settings.company_name,
-              principal: session.principal,
-              isAdmin: admin,
-              product,
-              draft: drafts.current(product.productId),
-              error: (e.errors ?? [e.message ?? 'error']).join(' '),
-            }));
+            const e = err as { errors?: string[]; message?: string; code?: string };
+            // What the person pasted is not lost, unless it holds a secret.
+            return html(res, err instanceof PrdFileError ? err.status : 400, e.code === 'secret_rejected' && archieRunner
+              ? await productView('The PRD looks like it contains a secret.')
+              : await productView((e.errors ?? [e.message ?? 'error']).join(' '), e.code === 'secret_rejected' ? '' : pasted), retryHeader(err));
           }
         }
         if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {
@@ -4429,25 +4469,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flo to go'] });
         // Two goes that arrive together start Flo once: the second waits for the first and returns its record.
         const goKey = `${id}::${mapId}`;
-        // The map's page says it too.
-        const starting = () => wantsPage ? redirect(res, back) : send(res, 409, { error: 'flow_starting', errors: [STARTING] });
+        const answer = (flow: FlowRunRecord, revision: number, alreadyStarted: boolean) => send(res, flow.state !== 'failed' || alreadyStarted ? 200 : flow.later && flowHook?.ready() ? 202 : whyStatus(flow.failure), {
+          productId: id, mapId, revision, alreadyStarted, flow, runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in', href: back,
+        });
         const earlier = goInFlight.get(goKey);
         if (earlier) {
           await earlier;
           const lock = locks.get(id, mapId);
           if (!lock)
             return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-          if (await isStarting(id, mapId)) return starting();
-          if (wantsPage) return redirect(res, back);
-          return send(res, lock.flow.state === 'failed' ? whyStatus(lock.flow.failure) : 200, {
-            productId: id,
-            mapId,
-            revision: lock.revision,
-            alreadyStarted: !(await mayGo(id, mapId, lock)),
-            flow: lock.flow,
-            runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
-            href: back,
-          });
+          return wantsPage ? redirect(res, back) : answer(lock.flow, lock.revision, wasTold(lock));
         }
         let releaseGo = () => {};
         goInFlight.set(goKey, new Promise<void>((resolve) => { releaseGo = resolve; }));
@@ -4455,7 +4486,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const lock = locks.get(id, mapId);
         if (!lock)
           return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-        let already = !(await mayGo(id, mapId, lock));
+        let already = wasTold(lock);
         if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
           return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
         let flow = lock.flow;
@@ -4465,14 +4496,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           if (notYet) return send(res, 409, { error: 'product_not_set_up', errors: [`${notYet} GET /api/products/${id}/enablement has the call.`] });
           // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
           if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
-          const open = lostWork ? await mapFacts(id, mapId) : null;
-          if (open) await lostWork!.finishOpen(open, (map, at) => wakeForMap(map, at, true)).catch(() => {});
           const run = await productLock.run(id, async () => {
             if (githubRepoSetup?.busy(id)) return null;
-            // The portal may have woken her by itself meanwhile.
-            if (await isStarting(id, mapId)) return 'starting' as const;
             const now = locks.get(id, mapId);
-            if (now && !(await mayGo(id, mapId, now))) { already = true; return now.flow; }
+            if (now && wasTold(now)) { already = true; return now.flow; }
             const run = flowRunner.takeOverApprovedMap
               ? await flowRunner.takeOverApprovedMap({
                 product: await deps.registry.get(id) ?? product,
@@ -4496,29 +4523,40 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return started;
           });
           if (!run) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
-          if (run === 'starting') return starting();
           flow = run;
           await Promise.all([allowJobsFor(session, await deps.registry.get(id)), setUpFlowHook(session)]);
-        } else if (await isStarting(id, mapId)) {
-          return starting();
         } else if (flowRunner.refreshRun) {
           flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
           locks.setFlow(id, mapId, flow);
         }
         if (wantsPage) return redirect(res, back);
-        return send(res, flow.state === 'failed' ? whyStatus(flow.failure) : 200, {
-          productId: id,
-          mapId,
-          revision: lock.revision,
-          alreadyStarted: already,
-          flow,
-          runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in',
-          href: back,
-        });
+        return answer(flow, lock.revision, already);
         } finally {
           goInFlight.delete(goKey);
           releaseGo();
         }
+      }
+
+      // Somebody of the team writes to Flo on the map's page (docs/flow-handoff.md, "Lost wakes"): what waited for the team is settled, and she is started with it.
+      if (parts[3] === 'maps' && parts[5] === 'write-to-flo' && parts.length === 6 && req.method === 'POST') {
+        const mapId = parts[4] ?? '', back = `/ui/products/${id}/maps/${mapId}`;
+        const wantsPage = isForm(req);
+        if (!session) return wantsPage ? html(res, 401, signInPage(back)) : send(res, 401, SIGN_IN_FIRST);
+        if (!(product.team ?? []).some((member) => member.id === session.principal)) return send(res, 404, { error: 'comment_forbidden' });
+        const raw = wantsPage ? new URLSearchParams(await rawBody(req)).get('message') : ((await jsonBody(req)) as { message?: unknown } | null)?.message;
+        const message = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim() : '';
+        if (!message || message.length > 2000) return send(res, 400, { error: 'validation_failed', errors: ['message is what you write to Flo, in 1 to 2000 characters'] });
+        if (findSecrets(message).length) return send(res, 400, { error: 'secret_rejected', errors: ['The message looks like it holds a secret, so it was not sent. Leave it out.'] });
+        const lock = locks.get(id, mapId);
+        if (!lock) return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you write to Flo about its work'] });
+        if (!lostWork || !wasTold(lock)) return send(res, 409, { error: 'not_told_to_go', errors: [lostWork ? 'Flo was not told to go on this map yet. Tell her to go first.' : 'Flo does not run in a factory here, so nobody reads it.'] });
+        const facts = await mapFacts(id, mapId);
+        if (typeof facts === 'string') return send(res, 409, { error: 'map_stands_still', errors: [facts] });
+        if (!flowHook?.ready()) return send(res, 409, { error: 'flow_cannot_be_started', errors: ['The portal cannot start Flo by itself yet. A fleet admin lets it, once, in fleet setup under "Lost work is picked up by itself".'] });
+        lostWork.write({ productId: id, mapId }, session.principal, message);
+        // She is started right away where nothing is in the way; else at the next check.
+        void lostWork.check().catch((e) => console.log(`Lost work: Flo could not be started for what ${session.principal} wrote (${e instanceof Error ? e.message : String(e)})`));
+        return wantsPage ? redirect(res, back) : send(res, 202, { productId: id, mapId, sent: true });
       }
 
       // The talk with Archie on a draft map's page (docs/archie-intent-map.md, section 12).
@@ -4877,7 +4915,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const mapId = parts[4] ?? '';
         const lock = locks.get(id, mapId);
         if (!lock) return send(res, 404, { error: 'map_not_approved' });
-        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown; waits?: unknown } | null;
+        const said = (await body(req)) as { step?: unknown; do?: unknown; why?: unknown; waits?: unknown; did?: unknown; on?: unknown; acted?: unknown } | null;
         const run = caller?.kind === 'agent' ? caller.run : undefined;
         const turn = `${id}::${mapId}`;
         // No step has a name like these, so a portal from before the turns refuses them, and Flo's tool then does without.
@@ -4890,7 +4928,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
         }
         flowTurns.found(turn, run, { step: said.step, do: said.do, waits: waitsIn(said.waits) }, clockNow(), lock.flow.goAt);
-        lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said') });
+        lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said'),
+          ...(typeof said.did === 'string' && said.did.trim() ? { did: keptText(said.did.replace(/\s+/g, ' ').trim(), 200, 'What Flo did') } : {}),
+          ...(typeof said.acted === 'string' && Date.parse(said.acted) ? { acted: said.acted } : {}),
+          ...(typeof said.on === 'string' && /^[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9}$/.test(said.on) ? { on: said.on } : {}) });
         // The factory signs which run is calling: this one is about to end, which a portal without a token cannot read.
         if (caller?.kind === 'agent' && caller.run === lock.flow.runId && isUnfinished(lock.flow.state)) {
           const now = new Date(clockNow()).toISOString();
@@ -4969,6 +5010,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       if (err instanceof RequestBodyError) return send(res, 400, { error: 'invalid_json', errors: [err.message] });
       if (err instanceof RequestBodyNotObjectError) return send(res, 400, { error: 'body_not_object', errors: [err.message] });
       if (err instanceof RequestBodyTooDeepError) return send(res, 400, { error: 'body_too_deep', errors: [err.message] });
+      if (err instanceof PrdFileError) return send(res, err.status, { error: err.code, errors: err.errors, ...(err.retryAfter ? { retryAfterSeconds: err.retryAfter } : {}) }, retryHeader(err));
       if (err instanceof RequestBodyTooLargeError) return send(res, 413, { error: 'body_too_large', errors: [err.message] });
       const dataFolder = dataFolderError(err);
       if (dataFolder) { logError(req, err); return send(res, 500, dataFolder); }

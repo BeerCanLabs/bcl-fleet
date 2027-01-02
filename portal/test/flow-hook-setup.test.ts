@@ -38,7 +38,7 @@ test('a fleet admin lets the portal wake Flo with one press, and the secret is s
   t.after(w.close);
   const before = await w.item();
   assert.deepEqual([before.state, before.canAllow], ['not-ready', true]);
-  assert.match(before.detail, /lost work is not picked up by itself/);
+  assert.match(before.detail, /the work on a map stops when an agent's run is lost.*Once this is set, it goes on by itself/);
   assert.equal((await w.call('POST', '/portal-api/flow-hook', 'text/plain')).status, 415);
   w.who.admin = false;
   assert.equal((await w.call('POST', '/portal-api/flow-hook')).status, 403);

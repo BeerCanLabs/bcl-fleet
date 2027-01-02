@@ -212,6 +212,8 @@ up again steadily; a full one can be used at once. All of a person's sign-ins sh
 | Requests | 600 a minute | 6,000 a minute |
 | Requests that change something | 300 a minute | 3,000 a minute |
 | Data sent | 20 MB a day | 200 MB an hour |
+| PRD files, over the size of other requests | 100 MB an hour | 100 MB an hour |
+| Reading PRD files, large or small | 10 minutes an hour | 10 minutes an hour |
 
 A request above that is answered 429 `too_many_requests` and is not carried out. The answer, and its `Retry-After` header,
 say in how many seconds to try again; a page says the same in words. A refused request is not counted. Signing in, the health

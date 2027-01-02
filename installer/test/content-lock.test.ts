@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -37,6 +37,17 @@ test('a skill that changes under the same version is found, and cannot be record
   const manifest = join(root, 'factory', 'intent-map', 'skill.yaml');
   writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('# Package revision: 4', '# Package revision: 5'));
   assert.doesNotThrow(() => recordContent(currentContent(root), lockFile));
+});
+
+test('what a test run leaves in a skill\'s folder is not in its package', () => {
+  const root = mkdtempSync(join(tmpdir(), 'content-lock-'));
+  for (const dir of ['skills', 'factory']) cpSync(join(REPO_ROOT, dir), join(root, dir), { recursive: true });
+  const before = currentContent(root);
+  for (const dir of ['skills/board-ops', 'factory/intent-map']) for (const left of ['.pytest_cache', '__pycache__']) {
+    mkdirSync(join(root, dir, left, 'v'), { recursive: true });
+    writeFileSync(join(root, dir, left, 'v', 'nodeids.txt'), 'x');
+  }
+  assert.deepEqual(currentContent(root), before);
 });
 
 test('a soul text that changes under the same definition version is found', () => {

@@ -109,7 +109,10 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'POST /portal-api/products/:product/repo': { name: 'answer_about_repo', does: `Answers what Flo asked about the product's repo. For an existing product, check and retry are the yes to this: ${BOARD}`, body: {
     'action!': oneOf('code: get a one-time code that shows the repo is yours. check: Flo looks for it. rename: another name for the new repo. other-repo: another repo instead. drop-repo: without it. retry: start Flo again, or let her look now at her open pull request. leave: do not protect the branch.', 'code', 'check', 'rename', 'other-repo', 'drop-repo', 'retry', 'leave'),
     repoName: text('For rename.'), repo: text('For other-repo: owner/name.'), protectBranch: yes('For check: true lets Flo protect the default branch. An AI sends true only with toldByPerson.') } },
-  'POST /portal-api/products/:product/prd': { name: 'send_prd', does: 'Sends a PRD to Archie, who draws the map from it.', body: { 'prd!': text('The PRD as text.') } },
+  'POST /portal-api/products/:product/prd': { name: 'send_prd', does: 'Sends a PRD to Archie, who draws the map from it. Send `prd` or `file`, not both. For a file the answer has `session.prd`, the text that was read and that Archie gets, and `session.file.notes`, what was not read: show both to the person.', body: {
+    prd: text('The PRD as text.'),
+    file: { ...group('The PRD as a Word (.docx), PowerPoint (.pptx), PDF, .md or .txt file of up to 10 MB. As an MCP tool call it may have up to 350 KB; send a larger one straight to this address.', { name: text('Its name with the ending, such as prd.docx.'), contentBase64: text('The whole file in base64.') }), required: ['name', 'contentBase64'] },
+  } },
   'GET /portal-api/products/:product/chat': { name: 'idea_chat', does: 'The chat with Flo about an idea, as it is now.' },
   'POST /portal-api/products/:product/chat': { name: 'talk_to_flo', does: 'Says something to Flo about an idea, or answers the short PRD she wrote from it.', body: { 'action!': oneOf('say: a message. new: a new idea. confirm: send her PRD to Archie. change: go on talking. retry: again.', 'say', 'new', 'confirm', 'change', 'retry'), message: text('For say and new.'), version: num('For confirm: the version of the PRD you read.') } },
   'GET /portal-api/products/:product/archie/:session': { name: 'archie_progress', does: 'How Archie gets on with a PRD.' },
@@ -126,7 +129,8 @@ export const CALLS: Readonly<Record<string, CallWords>> = {
   'GET /api/products/:product/maps/:map/talk': { name: 'map_talk', does: 'The talk with Archie about a map.' },
   'POST /api/products/:product/maps/:map/talk': { name: 'talk_to_archie', does: 'Says something to Archie about a map. He answers, or changes it.', body: { 'action!': oneOf('say: a message. retry: again.', 'say', 'retry'), message: text('For say.') } },
   'POST /api/products/:product/maps/:map/approve': { name: 'approve_map', does: 'Approves a map in the revision the person read. It is locked then.', body: { 'revision!': num('The revision the person read.') } },
-  'POST /api/products/:product/maps/:map/go': { name: 'tell_flo_to_go', does: 'Tells Flo to start work on an approved map.' },
+  'POST /api/products/:product/maps/:map/go': { name: 'tell_flo_to_go', does: 'Tells Flo to start work on an approved map. It is given once: after that work that stops goes on by itself, and a second call starts nothing (alreadyStarted).' },
+  'POST /api/products/:product/maps/:map/write-to-flo': { name: 'write_to_flo', does: 'Writes to Flo about the work on an approved map. It tells her that what waited for the team is settled, and starts her with it, also when the map rests, the epic was closed and is open again, or a person had stopped a run.', body: { 'message!': text('What the person says to her.') } },
   'GET /api/products/:product/map-approvals/:map': { name: 'map_approval', does: 'Who approved a map, which revision, and what it says.' },
 
   // Demos of an approved map.
@@ -234,6 +238,7 @@ export const PAGE_ACTIONS: ReadonlyArray<{ page: string; action: string; call: s
   { page: '/ui/products/:id/maps/:map', action: 'Talk with Archie', call: 'POST /api/products/:product/maps/:map/talk' },
   { page: '/ui/products/:id/maps/:map', action: 'Approve', call: 'POST /api/products/:product/maps/:map/approve' },
   { page: '/ui/products/:id/maps/:map', action: 'Tell Flo to go', call: 'POST /api/products/:product/maps/:map/go' },
+  { page: '/ui/products/:id/maps/:map', action: 'Write to Flo', call: 'POST /api/products/:product/maps/:map/write-to-flo' },
   { page: '/ui/demos/:product/:map', action: 'Sign a demo off, or say it is not right', call: 'POST /api/demos/:product/:map/sign-offs' },
   { page: '/ui/demos/:product/:map', action: 'Take an answer back', call: 'POST /api/demos/:product/:map/withdraw' },
   { page: '/ui/demos/:product/:map', action: 'Say what has to be tried', call: 'POST /api/demos/:product/:map/interaction' },

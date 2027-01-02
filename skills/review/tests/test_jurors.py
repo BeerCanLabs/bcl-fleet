@@ -414,6 +414,22 @@ class RoundTest(unittest.TestCase):
             self.assertIn(said, prompt)
         self.assertNotIn(self.SUM, prompt)
 
+    def test_what_the_program_asks_about_a_lock_file_is_not_said_as_the_authors_text(self):
+        # Jurors took the program's own request in the diff for the author's try to instruct them, twice in one round.
+        packages = {f"node_modules/p{n}": self.package(f"p{n}") for n in range(150)}
+        found = {"findings": [{**BUG, "file": "web/package-lock.json", "line": 1}]}
+        _, factory = run(self.without_diff("web/package-lock.json", self.lock(packages)), lambda p, m, n: (0, found))
+        prompts = [s["prompt"] for s in factory.started]
+        given = {"diff": re.search(r"UNTRUSTED DIFF \w+ -----\n(.*?)\n-----", prompts[0], re.S)[1], "all_files": {}, "voter_list": []}
+        prompts.append(jurors.vote_prompt("voter-1", given))
+        for prompt in prompts:
+            ours, theirs = prompt.split("----- BEGIN UNTRUSTED", 1)
+            self.assertIn(jurors.LOCK_CITE, ours)
+            self.assertIn(jurors.LOCK_SUMMARY, theirs)
+            self.assertNotRegex(theirs.lower(), r"report a finding|give the line|judge each")
+        _, factory = run(repo(), lambda p, m, n: (0, {"findings": []}))
+        self.assertNotIn(jurors.LOCK_CITE, factory.started[0]["prompt"])
+
     def test_nothing_unusual_in_a_lock_file_is_left_unsaid(self):
         own, checksum, odd = "not from the address that a registry gives this package and version (1", "without a sha512 checksum (1", "with fields or values that npm does not write (1"
         inside = "said to come inside another package, so without address or checksum (1"
@@ -433,7 +449,7 @@ class RoundTest(unittest.TestCase):
     def test_every_registry_of_a_changed_package_is_told(self):
         def at(host):
             return {**self.package("a"), "resolved": f"https://{host}/a/-/a-1.0.0.tgz"}
-        what, odd = "come from these registries, judge each one", "not from the address that a registry gives this package and version (1"
+        what, odd = "come from these registries", "not from the address that a registry gives this package and version (1"
         said = self.facts({}, {"node_modules/b": self.package("b"), "node_modules/c": self.package("c"), "node_modules/a": at("evil.example")})
         self.assertEqual((said[f"{what} (2"], said["from another registry than most of the file so far (1"]), ('"registry.npmjs.org: 2", "evil.example: 1"', '"node_modules/a: evil.example"'))
         self.assertEqual(self.facts({"node_modules/a": self.package("a")}, {"node_modules/a": at("evil.example")})[f"{what} (1"], '"evil.example: 1"')
@@ -469,7 +485,7 @@ class RoundTest(unittest.TestCase):
         self.assertEqual([k for k in packages if f'"{k}@1.0.0"' not in said], [])
         # A finding about a name is put on the line its list gives, and is voted on by who sees that list.
         last = f'"{list(packages)[-1]}@1.0.0"'
-        line = int(re.search(r"on line (\d+)", said[:said.index(last)].rsplit("What a program", 1)[0].rsplit("Report", 1)[1]).group(1))
+        line = int(re.findall(r" Line (\d+):\)", said[:said.index(last)])[-1])
         self.assertGreater(line, 1)
 
         def voter(prompt, model, n):

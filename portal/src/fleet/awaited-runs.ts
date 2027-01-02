@@ -11,6 +11,11 @@ const LOOK_MS = 2 * 60_000;
 export type Row = Record<string, unknown>;
 export const rows = (a: FactoryAnswer | null): Row[] | null => (a?.status === 200 && Array.isArray(a.body) ? a.body as Row[] : null);
 const wokenBy = (r: Row, run: string): boolean => String(r.actor ?? '').startsWith('run:') && String(r.actor).endsWith(`:${run}`);
+/** Who stopped a run, when the factory says so. */
+export const stoppedBy = (r: Row): string | undefined => {
+  const by = r.cancelledBy ?? r.canceledBy ?? r.cancelled_by;
+  return typeof by === 'string' && /^[\w.:@+ -]{1,100}$/.test(by) ? by : undefined;
+};
 export const goesOn = (r: Row): boolean => !ENDED.has(String(r.state));
 /** It helps that run, or was woken by it. */
 export const causedBy = (r: Row, run: string): boolean => r.parentRunId === run || wokenBy(r, run);
@@ -26,14 +31,15 @@ export function causesOf(r: Row): Set<string> {
  * `teamId`: the product's team on the factory, when it has one. What cannot be read or found changes nothing: Flo then waits as long as before.
  */
 export async function lookAtAwaited(o: { turns: FlowTurns; map: string; now: number; teamId?: string | undefined; agentId: (role: string) => string; read: (path: string) => Promise<FactoryAnswer | null> }): Promise<void> {
-  const all = o.turns.awaited(o.map, o.now), waits = all.filter((w) => !w.ended && !w.passed && o.now - Date.parse(w.at) >= LOOK_MS);
+  const all = o.turns.awaited(o.map, o.now), waits = all.filter((w) => !w.ended && !w.cancelled && !w.passed && o.now - Date.parse(w.at) >= LOOK_MS);
   if (!waits.length) return;
   const active = rows(await o.read('/api/v1/runs?active=true'))?.filter(goesOn);
   if (!active) return;
   for (const w of waits) {
     const id = o.agentId(w.agent);
     const mine = (r: Row) => r.agentId === id && wokenBy(r, w.run) && typeof r.runId === 'string';
-    if (active.some(mine)) continue;
+    const live = active.find(mine);
+    if (live) { o.turns.seen(o.map, w, String(live.state), o.now); continue; }
     // One run of Flo's can wake the same agent for two stories. The factory does not say which is which, so all of them have to be over.
     const runs = rows(await o.read(`/api/v1/runs?agent=${encodeURIComponent(id)}`))?.filter(mine) ?? [];
     if (runs.length < all.filter((x) => x.agent === w.agent && x.run === w.run).length) {
@@ -44,7 +50,9 @@ export async function lookAtAwaited(o: { turns: FlowTurns; map: string; now: num
       continue;
     }
     // Its helpers still work, the factory has just woken the agent again for one of them, or whom it woke at its end is at it.
-    if (runs.some((run) => goesOn(run) || active.some((r) => r.parentRunId === run.runId || wokenBy(r, String(run.runId)))) || active.some((r) => r.agentId === id && r.trigger === 'helper-run-ended')) continue;
+    if (runs.some((run) => goesOn(run) || active.some((r) => r.parentRunId === run.runId || wokenBy(r, String(run.runId)))) || active.some((r) => r.agentId === id && r.trigger === 'helper-run-ended')) { o.turns.seen(o.map, w, 'WORKING', o.now); continue; }
+    const last = runs.reduce((a, b) => (Date.parse(String(b.updatedAt)) >= Date.parse(String(a.updatedAt)) ? b : a));
+    if (last.state === 'CANCELLED') { o.turns.cancelled(o.map, w, Date.parse(String(last.updatedAt)) || o.now, stoppedBy(last), o.now); continue; }
     o.turns.ended(o.map, w, Math.max(...runs.map((r) => Date.parse(String(r.updatedAt)) || o.now)), o.now, (runs.at(-1)!.result as Row | null | undefined)?.stopped === 'step_limit');
   }
 }

@@ -47,7 +47,9 @@ gate in CD, is your company's decision, made through your branch protection and 
 
 ## Handing over a PRD
 
-Give Archie a PRD ([process/templates/prd.md](../../process/templates/prd.md)). Archie proposes epics and an epic
+Give Archie a PRD ([process/templates/prd.md](../../process/templates/prd.md)): paste it on your product's page, or choose a
+file there. Word (.docx), PowerPoint (.pptx), PDF, .md and .txt work, up to 10 MB. The page then shows the text that was read
+and says what was not, such as pictures and charts. An older .doc or .ppt has to be saved as .docx or .pptx first. Archie proposes epics and an epic
 map and sends that packet to your team for approval. Each proposed item is shown in your role view. Nothing is
 approved until a person on the team records a decision. Archie will not break an unapproved epic into stories.
 After the right role approves the current version, Archie writes the draft stories. Another product team cannot

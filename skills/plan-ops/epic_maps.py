@@ -26,7 +26,8 @@ def view(data, number=None) -> dict:
     if not is_int(version) or version < 1 or not is_int(epic.get("number")) or epic["number"] < 1 or not text(epic.get("title")).strip():
         raise GateReadError("map_invalid", "the map needs a version, epic.number (the epic issue) and epic.title")
     slices = [{"id": text(s.get("id")), "demo": s.get("demo"), "name": one_line(text(s.get("name"))), "phase": s.get("phase"), "demo_line": one_line(text(s.get("demo_line"))),
-               "stories": [i for i in s.get("stories") or [] if isinstance(i, str)], "after": [i for i in s.get("depends_on") or [] if isinstance(i, str)] if old else []} for s in records(data.get("slices" if old else "demos"))]
+               # The maps of the intent-map templates are drawn before their stories have issues, so a number there can be anybody's.
+               "stories": [i for i in s.get("stories") or [] if isinstance(i, str)] if old else [], "after": [i for i in s.get("depends_on") or [] if isinstance(i, str)] if old else []} for s in records(data.get("slices" if old else "demos"))]
     by_id = {s["id"]: s for s in slices}
     if not slices or len(by_id) != len(slices) or "" in by_id:
         raise GateReadError("map_invalid", "every slice needs an id of its own")
@@ -71,8 +72,10 @@ def as_text(shape: dict) -> str:
     for phase in sorted(shape["phases"]):
         out += [f'  subgraph P{phase}["Phase {phase}"]', *(f'    D{s["demo"]}["Demo {s["demo"]} · {label(s["name"])}"]' for s in shape["slices"] if s["phase"] == phase), "  end"]
     out += [f"  D{demo[d]} --> D{s['demo']}" for s in shape["slices"] for d in s["after"]]
-    out += ["```", "", "| Demo | Phase | Slice | What you will see | After | Stories |", "|---|---|---|---|---|---|"]
-    out += [f"| {s['demo']} | {s['phase']} | {cell(s['name'])} | {cell(s['demo_line'])} | {', '.join(f'Demo {demo[d]}' for d in s['after']) or '-'} | {cell(', '.join(s['stories'])) or '-'} |" for s in shape["slices"]]
+    listed = shape["file"].endswith(".yaml")
+    last = lambda said: f" {said} |" if listed else ""  # noqa: E731
+    out += ["```", "", f"| Demo | Phase | Slice | What you will see | After |{last('Stories')}", f"|---|---|---|---|---|{'---|' if listed else ''}"]
+    out += [f"| {s['demo']} | {s['phase']} | {cell(s['name'])} | {cell(s['demo_line'])} | {', '.join(f'Demo {demo[d]}' for d in s['after']) or '-'} |{last(cell(', '.join(s['stories'])) or '-')}" for s in shape["slices"]]
     return "\n".join([*out, "", *(f"- **Working at the end of phase {p}:** {shape['phases'][p]}" for p in sorted(shape["phases"]))])
 
 

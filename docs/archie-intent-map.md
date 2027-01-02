@@ -48,6 +48,10 @@ When a factory is configured (`PORTAL_FACTORY_URL`), submitting a PRD:
 
 1. Checks the PRD: it is not empty, not over 400,000 characters, and holds nothing that looks like a secret.
    A plain-language PRD is accepted, because the intent map skill reads a PRD, an issue or a conversation.
+   A PRD can also be a file: .docx, .pptx, .pdf, .md or .txt, up to 10 MB. Its text is read first, with headings, lists,
+   tables, slide titles and speaker notes, and goes the same way as pasted text. Archie gets the text that is stored, and
+   the page shows it. Pictures, charts and scanned pages are not read, and the page says so. A file that cannot be read
+   whole is refused with the reason, and nothing is sent. The file is not kept.
 2. Opens a session with Archie for that member and records an Archie run for it.
 3. Asks the factory to start Archie: `POST /api/v1/agents/<archie>/wake`, with the signed-in person's own
    factory authorization, the same way the Flo handoff does. The token stays on the server, tied to the
@@ -139,7 +143,7 @@ A finished run is stored once, even when several pages read the run at the same 
 has no "Send comments to Archie" button, because sending comments revises an epic map.
 
 The owner reviews, comments and approves the map as today. Approval locks the map and waits for the owner's
-**Tell Flo to go**.
+**Tell Flo to go**, which is given once.
 
 When the run is `DONE` but the result holds no intent map, or the map fails the check, the Archie run is
 recorded as `failed` with the reason, and no map is published.

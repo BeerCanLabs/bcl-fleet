@@ -317,7 +317,7 @@ export function countAttempts(events: AttemptEvent[], limit: number): Attempts {
   const parts = FAILURE_NAMES.map(([kind, name]) => `${by[kind]} ${name}${by[kind] === 1 ? '' : 's'}`).join(', ');
   return {
     failed_attempts: total, limit, by, stopped,
-    ...(stopped ? { why: `Stopped after ${total} failed attempts (limit ${limit}): ${parts}. A comment from someone on the team, or telling Flo to go, starts it again with a fresh count.` } : {}),
+    ...(stopped ? { why: `Stopped after ${total} failed attempts (limit ${limit}): ${parts}. A comment from someone on the team starts it again with a fresh count.` } : {}),
   };
 }
 

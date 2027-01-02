@@ -11,7 +11,9 @@
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS deps
 WORKDIR /app/portal
 COPY portal/package.json portal/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+# Without the optional packages: PDF.js needs one only to draw pictures, and the portal reads text. Its source maps are left out too.
+RUN npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund && npm cache clean --force \
+  && find node_modules/pdfjs-dist -name '*.map' -delete
 
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 ENV NODE_ENV=production \
@@ -29,6 +31,8 @@ COPY --from=deps /app/portal/node_modules /app/portal/node_modules
 RUN mkdir -p /data && chown node:node /data && chmod 0750 /data
 # Stops a build whose image could not draw a map.
 RUN python3 -I -B portal/src/maps/draw-map.py skills/intent-map < skills/intent-map/examples/webhook-delivery.json | grep -q epic-map-svg
+# The same for a PRD sent as a file: reads a small Word, PowerPoint and PDF file as the portal does.
+RUN node portal/scripts/check-prd-files.ts
 USER node
 VOLUME ["/data"]
 EXPOSE 8080

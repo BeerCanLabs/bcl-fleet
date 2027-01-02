@@ -900,7 +900,7 @@ withWorld('the address with GitHub\'s code is left at once, and the result is sh
 });
 
 test('no answer to the address with GitHub\'s code passes it on', async () => {
-  const w = await world({ offers: true, fairUse: new FairUse({ person: { requests: { size: 1, perSecond: 0.001 }, changes: { size: 9, perSecond: 1 }, bytes: { size: 1_000_000, perSecond: 1 } } }, () => 0) });
+  const w = await world({ offers: true, fairUse: new FairUse({ person: { requests: { size: 1, perSecond: 0.001 }, changes: { size: 9, perSecond: 1 }, bytes: { size: 1_000_000, perSecond: 1 }, files: { size: 1, perSecond: 1 }, reading: { size: 1, perSecond: 1 } } }, () => 0) });
   try {
     const seen = [await w.callback('x', null), await w.callback('x'), await w.callback('x'), await w.send('pat', 'POST', '/ui/setup/github-repo/callback?code=c&state=s', '{}')];
     assert.deepEqual(seen.map((r) => r.status), [401, 400, 429, 404]);
@@ -1451,7 +1451,7 @@ withWorld('a new product at work is not held up by a later start of Flo that cam
   await w.registry.recordFlowRun('widget-shop', failed());
   const again = await w.send('pat', RETRY.method, RETRY.path, JSON.stringify(RETRY.body));
   assert.equal(again.status, 200, again.text);
-  for (const no of [await go('epic-40'), await second()]) assert.deepEqual([no.status, no.json.error, /Tell her to go when she is done/.test(no.text)], [409, 'product_not_set_up', true], no.text);
+  for (const no of [await second()]) assert.deepEqual([no.status, no.json.error, /Tell her to go when she is done/.test(no.text)], [409, 'product_not_set_up', true], no.text);
   for (const [how, run] of Object.entries({
     failed: failed(),
     // A lost run is asked about again, and this factory says that every run is going, so that one has no id.
@@ -1464,7 +1464,8 @@ withWorld('a new product at work is not held up by a later start of Flo that cam
     const add = (await stepsOf(w))['add-agents'];
     assert.deepEqual([add.state, add.call], ['done', undefined], `${how}: ${add.why ?? add.click}`);
     const first = await go('epic-40');
-    assert.equal(first.status, 200, `${how}, the map that stands still: ${first.text}`);
+    assert.equal(first.status, 200, `${how}, the map she was told to go on: ${first.text}`);
+    assert.equal(first.json.alreadyStarted, true);
     await w.registry.recordFlowRun('widget-shop', run as never);
     const next = await second();
     assert.equal(next.status, 200, `${how}, the second map: ${next.text}`);

@@ -12,6 +12,10 @@ export interface FairUseLimits {
   changes: Allowance;
   /** Bytes sent to be stored or checked. */
   bytes: Allowance;
+  /** Bytes of a PRD's file beyond what any other request may have. The file is read and not kept. */
+  files: Allowance;
+  /** Seconds in which a program reads a PRD's file, however small the file is. */
+  reading: Allowance;
 }
 export type Use = keyof FairUseLimits;
 
@@ -21,9 +25,9 @@ const perDay = (n: number): Allowance => ({ size: n, perSecond: n / 86_400 });
 const perHour = (n: number): Allowance => ({ size: n, perSecond: n / 3_600 });
 
 /** For one person. */
-export const PERSON_LIMITS: FairUseLimits = { requests: perMinute(600), changes: perMinute(300), bytes: perDay(20 * MB) };
+export const PERSON_LIMITS: FairUseLimits = { requests: perMinute(600), changes: perMinute(300), bytes: perDay(20 * MB), files: perHour(100 * MB), reading: perHour(600) };
 /** For one agent: every run of it, for every product, counts as the same agent. */
-export const AGENT_LIMITS: FairUseLimits = { requests: perMinute(6_000), changes: perMinute(3_000), bytes: perHour(200 * MB) };
+export const AGENT_LIMITS: FairUseLimits = { requests: perMinute(6_000), changes: perMinute(3_000), bytes: perHour(200 * MB), files: perHour(100 * MB), reading: perHour(600) };
 
 export class FairUseSettingsError extends Error {}
 

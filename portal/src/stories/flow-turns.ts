@@ -15,8 +15,11 @@ const WOKE_MS = 7 * 24 * 60 * 60_000;
 /** Runs of hers kept for one map. */
 const MOST_LOOKED = 300;
 
-/** Longer than Flo waits for an agent whose run is looked at, so a wait that is older changes nothing. */
+/** Longer than Flo waits for an agent whose run is looked at, so a wait that is older changes nothing. One whose run was seen at work since is kept longer. */
 const AWAITED_MS = 2 * 60 * 60_000;
+const MOST_AWAITED_MS = 24 * 60 * 60_000;
+/** When a run was last seen is written down this seldom. */
+const SEEN_MS = 3 * 60_000;
 
 /** `times`: how often this step was found one after the other since a person's last go, from 2. */
 export interface LastWake { step: string; at: string; times?: number }
@@ -26,10 +29,15 @@ export interface Awaited {
   ref: string;
   run: string;
   at: string;
+  /** When the factory last said that its run goes on, or what that run led to, and in which state the run was. */
+  seen?: string;
+  state?: string;
   /** When the agent's run ended, once the factory said so. */
   ended?: string;
   /** It ended because it had used all the steps it is allowed. */
   outOfSteps?: true;
+  /** Somebody stopped its run in the factory, so nobody starts it again until a person says so. `by`: who, when the factory says it. */
+  cancelled?: { at: string; by?: string };
   /** Flo found something else since, so the work does not stand still for it. */
   passed?: true;
 }
@@ -57,16 +65,16 @@ export class FlowTurns {
   constructor(o: { dataDir?: string } = {}) { this.file = o.dataDir ? join(o.dataDir, 'flow-turns.json') : null; }
 
   /** `run` may look now, or another one is looking. The same run asks again to keep its turn. `last`: whom Flo was last told to wake, also when GitHub has no place yet to write it on.
-   * `ended`: the waits of hers that are over, each with when, because the agent's run has ended, `out_of_steps` those of them whose run had no steps left. `go`: a person's last go, which starts the count anew. */
-  take(map: string, run: string | undefined, now: number, go?: string): { turn: boolean; last?: LastWake; ended?: Record<string, string>; out_of_steps?: string[] } {
+   * `stopped`: those whose run a person stopped, each with when. `ended`: the waits of hers that are over, each with when, because the agent's run has ended, `out_of_steps` those of them whose run had no steps left. `go`: a person's last go, which starts the count anew. */
+  take(map: string, run: string | undefined, now: number, go?: string): { turn: boolean; last?: LastWake; ended?: Record<string, string>; out_of_steps?: string[]; stopped?: Record<string, string> } {
     return this.change(now, (k) => {
       const other = k.held[map];
       if (run && !k.looked[map]?.some((l) => l.run === run)) k.looked[map] = [...(k.looked[map] ?? []), { run, at: new Date(now).toISOString(), asked: true as const }].slice(-MOST_LOOKED);
       if (run && other && other.run !== run && other.until > now) return { turn: false };
       if (run) k.held[map] = { run, until: now + HELD_MS };
       const woke = k.woke[map], { times, ...last } = woke ?? {};
-      const over = (k.awaited[map] ?? []).filter((w) => w.ended), steps = over.filter((w) => w.outOfSteps).map((w) => w.ref);
-      return { turn: true, ...(woke ? { last: { ...last as LastWake, ...(times && !after(go, woke.at) ? { times } : {}) } } : {}), ...(over.length ? { ended: Object.fromEntries(over.map((w) => [w.ref, w.ended!])) } : {}), ...(steps.length ? { out_of_steps: steps } : {}) };
+      const over = (k.awaited[map] ?? []).filter((w) => w.ended), steps = over.filter((w) => w.outOfSteps).map((w) => w.ref), stopped = (k.awaited[map] ?? []).filter((w) => w.cancelled);
+      return { turn: true, ...(woke ? { last: { ...last as LastWake, ...(times && !after(go, woke.at) ? { times } : {}) } } : {}), ...(over.length ? { ended: Object.fromEntries(over.map((w) => [w.ref, w.ended!])) } : {}), ...(steps.length ? { out_of_steps: steps } : {}), ...(stopped.length ? { stopped: Object.fromEntries(stopped.map((w) => [w.ref, w.cancelled!.at])) } : {}) };
     }) ?? { turn: false }; // another portal is writing: Flo asks again in a few seconds
   }
 
@@ -98,9 +106,29 @@ export class FlowTurns {
   /** The agents Flo waits for on this map. */
   awaited(map: string, now: number): Awaited[] { return this.change(now, (k) => structuredClone(k.awaited[map] ?? [])) ?? []; }
 
+  /** The run of the agent she waits for goes on. */
+  seen(map: string, wait: Awaited, state: string, now: number): void {
+    if (wait.seen && wait.state === state && now - Date.parse(wait.seen) < SEEN_MS) return;
+    this.change(now, (k) => {
+      const mine = k.awaited[map]?.find((w) => w.ref === wait.ref && w.at === wait.at);
+      if (mine) Object.assign(mine, { seen: new Date(now).toISOString(), state });
+    });
+  }
+
+  /** A run of hers has the turn now, so it is at work. */
+  looking(map: string, now: number): boolean { return this.change(now, (k) => Boolean(k.held[map])) ?? true; }
+
   /** When the last run ended that she still waits for and has not gone past. */
   endedAt(map: string, now: number): string | undefined {
     return this.awaited(map, now).flatMap((w) => (w.ended && !w.passed ? [w.ended] : [])).sort().at(-1);
+  }
+
+  /** Somebody stopped the run she waits for. */
+  cancelled(map: string, wait: Awaited, at: number, by: string | undefined, now: number): void {
+    this.change(now, (k) => {
+      const mine = k.awaited[map]?.find((w) => w.ref === wait.ref && w.at === wait.at);
+      if (mine && !mine.cancelled) mine.cancelled = { at: new Date(Math.min(Math.max(at, Date.parse(mine.at)), now)).toISOString(), ...(by ? { by } : {}) };
+    });
   }
 
   /** The run Flo waits for has ended at `at`, unless she has woken that agent again since. */
@@ -121,7 +149,7 @@ export class FlowTurns {
       for (const [map, h] of Object.entries(this.kept.held)) if (h.until <= now) delete this.kept.held[map];
       for (const [map, w] of Object.entries(this.kept.woke)) if (Date.parse(w.at) < now - WOKE_MS) delete this.kept.woke[map];
       for (const [map, all] of Object.entries(this.kept.awaited)) {
-        const still = all.filter((w) => Date.parse(w.at) >= now - AWAITED_MS);
+        const still = all.filter((w) => (w.cancelled && !w.passed) || Math.max(Date.parse(w.at), Date.parse(w.seen ?? '') || 0) >= now - AWAITED_MS && Date.parse(w.at) >= now - MOST_AWAITED_MS);
         if (still.length) this.kept.awaited[map] = still; else delete this.kept.awaited[map];
       }
       for (const [map, all] of Object.entries(this.kept.looked)) {

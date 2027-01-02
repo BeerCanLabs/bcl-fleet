@@ -26,3 +26,5 @@ python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/render/html.py  # one table row written over two lines
 python.lang.correctness.common-mistakes.string-concat-in-list skills/intent-map/render/svg.py  # one element written over two lines
 python.lang.security.audit.dangerous-subprocess-use-audit skills/self-check/open_checked.py  # runs git, the test command and the story's check commands, each an argument list; the only shell text is fixed and passes them on as arguments
+python.lang.security.use-defused-xml portal/src/intake/read-office.py  # its parser refuses every document type and every entity, which is what defusedxml does
+javascript.lang.best-practice.zlib-async-loop portal/scripts/make-prd-files.ts  # packs a few small sample files in a script, not in the server

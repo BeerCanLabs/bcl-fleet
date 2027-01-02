@@ -16,7 +16,7 @@ export interface AgentTrigger { id: string; title: string; state: TriggerState; 
 /** What each webhook is for, by the name of its secret. */
 const about = (secretRef: string, id: string) => (secretRef === FLOW_HOOK_SECRET ? {
   title: 'The Product Portal wakes Flo when work stands still (webhook on the factory):',
-  without: 'Until then lost work waits until a person presses Tell Flo to go.',
+  without: 'Until then the work on a map stops when an agent\'s run is lost.',
   ready: 'the Product Portal wakes it by itself when work on an approved map stands still',
   steps: ['In the Product Portal, open fleet setup as a fleet admin and choose "Let the portal wake Flo when work stands still". The portal makes the secret and stores it. It also does so when an admin saves a product or tells Flo to go'],
 } : {

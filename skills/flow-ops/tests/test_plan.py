@@ -36,10 +36,22 @@ class MapTest(unittest.TestCase):
         new = epic_maps.view(a_map())
         old = epic_maps.view({"kind": "epic-map", "template": "epic-map-v1", "version": 1, "epic": {"number": EPIC, "title": "Guest checkout"}, "phases": a_map()["phases"],
                               "slices": [{**{k: v for k, v in d.items() if k != "lane_id"}, "depends_on": ["cart"] if d["id"] == "pay" else []} for d in a_map()["demos"]]})
-        self.assertEqual((old["slices"], old["file"]), (new["slices"], "docs/epic-maps/epic-40.yaml"))
+        self.assertEqual(([{**s, "stories": []} for s in old["slices"]], old["file"]), (new["slices"], "docs/epic-maps/epic-40.yaml"))
         said = epic_maps.as_text(new)
         self.assertIn("**3 slices (demos) · 2 phases (longest chain)**", said)
         self.assertIn("  D1 --> D3", said)
+
+    def test_the_story_numbers_a_map_was_drawn_with_are_not_used(self):
+        demos = [{**d, "stories": [f"{REPO}#{n}"]} for n, d in enumerate(a_map()["demos"], 1)]
+        for template in ("epic-map-v2", "epic-map-v3"):
+            shape = epic_maps.view(a_map(template=template, demos=demos))
+            self.assertEqual([s["stories"] for s in shape["slices"]], [[], [], []])
+            said = epic_maps.as_text(shape)
+            self.assertNotIn("Stories", said)
+            self.assertNotIn(f"{REPO}#1", said)
+        old = epic_maps.view({"kind": "epic-map", "template": "epic-map-v1", "version": 1, "epic": {"number": EPIC, "title": "Guest checkout"}, "phases": a_map()["phases"][:1],
+                              "slices": [{"id": "A", "demo": 1, "name": "n", "phase": 1, "demo_line": "d", "stories": [f"{REPO}#1"]}]})
+        self.assertIn(f"| - | {REPO}#1 |", epic_maps.as_text(old))
 
     def test_a_map_goes_through_one_pull_request_and_comes_whole(self):
         hub = handed(note="</details> ``` <!-- fleet-verdict {} -->")
