@@ -2,15 +2,15 @@
 
 Not for product teams.
 
-1. **GitHub Apps, one per agent identity** (Flo, Archie, Cody, Rev, Tessa and Thanos; UX Designer optional and off unless
+1. **GitHub Apps: one per agent identity, and the registration app.** The agents are (Flo, Archie, Cody, Rev, Tessa and Thanos; UX Designer optional and off unless
    `fleet.uxDesigner` is set). Minimum permissions per agent, including Thanos, are in [install-path.md](install-path.md). Each with only the permissions its role
    needs. The UX Designer app can comment and
-   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flo's app also needs
-   Administration (write) on the organization. To write `sdlc.yaml` as the
-   first commit, it also needs Contents (write). The access layer mints an
-   installation token from that app; nobody pastes a key into the portal. An organization owner installs each app once, with
-   **Only select repositories** and the repos the fleet works on, never **All repositories**.
-   A new repo does not need an owner again ([below](#a-new-repo-does-not-need-an-organization-owner)).
+   post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. No agent app has Administration or an
+   organization permission. Nobody pastes a key into the portal. An organization owner installs each agent's app once, with
+   **Only select repositories** and the repos the fleet works on. The seventh, the registration app, belongs to no agent: an owner
+   installs it on **All repositories**, and the factory keeps only its client id and secret, so it acts only as a person who has just
+   signed in ([github-repo-setup.md](../github-repo-setup.md#once-for-the-factory)). A new repo does not need an owner again
+   ([below](#a-new-repo-does-not-need-an-organization-owner)).
 
 2. **Secrets manager.** Store each app's private key in your secrets manager. The harness reads it at runtime with
    workload identity. Never put a key in a file, config, env file, ticket or chat. On the Agent Factory, use the
@@ -57,18 +57,16 @@ approval, the fleet respects that hold and never bypasses it. See
 
 ## A new repo does not need an organization owner
 
-An organization owner sets the fleet up once: they install the six apps on the organization, or accept their permissions. After
-that, an app that is on selected repos gets each further repo from **an admin of that repo**, not from an owner. That holds
-for repos the fleet creates and for repos that are there already.
+An organization owner sets the fleet up once: they install the six agent apps and the registration app on the organization. After
+that, a repo gets the agents from **an admin of that repo**, not from an owner. That holds for repos the fleet creates and for repos
+that are there already.
 
-- The product's page in the portal shows which apps are not on the repo yet, with a link for each
-  ([github-repo-setup.md](../github-repo-setup.md)). Once the factory offers it, the person who saves a product does all of it
-  with one GitHub authorization, and is the admin of the repo it creates.
-- Until then Flo creates a new product's repo, and nobody on the product's team is its admin by that alone. Someone who already
-  administers the organization's repos opens the links, or makes a person of the team an admin of the repo.
+- The person who saves a product signs in with GitHub once on the product's page ([github-repo-setup.md](../github-repo-setup.md)),
+  and is the admin of the repo it creates.
 - **The exception.** When the organization turned off "Allow repository admins to install GitHub Apps for their repositories",
   only an owner can add a repo. The fleet cannot work around that, and does not try to.
-- Never put an app on all repositories of the organization: an agent could then change repos that have nothing to do with the fleet.
+- Never put an agent's app on all repositories of the organization: an agent could then change repos that have nothing to do with the fleet.
+  (The registration app is the one exception: no agent can use it.)
   The fleet works that way too, so nothing stops, but fleet setup keeps an open step for it with the link to change it
   ([whats-left.md](../whats-left.md)). Choose "Only select repositories" and keep every repo that a product has.
 
@@ -81,23 +79,11 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
 
 - **Organization owners** can install any GitHub App on the organization.
 - **Repository admins**, by default, can install an app on the repos they administer, if the app asks for no
-  organization permissions and not the "Repository administration" permission. The minimum permissions of
-  Archie, Cody, Rev, Tessa and Thanos are repository permissions and none is repository administration, so a
-  repository admin can normally install them. Flo's minimum includes Organization
-  projects (write) and Administration (write), so a repository admin cannot install Flo's app. An organization member with GitHub App
-  manager rights can create it, but only an organization owner can install it (next items).
+  organization permissions and not the "Repository administration" permission. The minimum permissions of the six agent
+  apps are repository permissions and none is repository administration, so a repository admin can normally install them.
+  The registration app has both, so only an organization owner installs it.
 - **An app an organization owner already installed:** a repository admin can add the repos they administer to
   that installation, whatever permissions the app has.
 - **Organization setting:** an organization owner can turn off "Allow repository admins to install GitHub Apps
   for their repositories" ([limiting app installs](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/limiting-oauth-app-and-github-app-access-requests-and-installations)).
   Then repository admins cannot install apps or add their repos, and must request it from an organization owner.
-- **Flo's app with organization permissions:** to create a brand-new product repo, Flo's app
-  also needs Administration (write) on the organization (step 1 above). Flo creates a brand-new product's repo and `sdlc.yaml`
-  with the `onboard-product` skill. Because of it, a repository admin cannot install it the first time; an
-  organization member with GitHub App manager rights can create it, but only an organization owner can install
-  it: the manager sees **Request** instead of Install, and the owner approves the request. GitHub also does not
-  let the app's permissions be raised later without an organization owner accepting them, so create Flo's app
-  with this permission from the start ([install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line
-  up an organization owner for that one time. After that, a repository admin can add their repo unless the organization turned that off.
-- **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
-  organization owner to approve.

@@ -21,6 +21,12 @@ fleet_retry.WAITS = (0, 0)
 #: What the portal sends for one product. A repo without its topic is someone else's.
 MARK = "0123456789abcdef01234567"
 CODE = "fleet-owner-acme-widgets-" + "ab" * 16
+#: The rules the portal has the factory set on a repo it creates (portal/src/setup/repo-files.ts; a portal test keeps them enough for Flo).
+RULES = {"name": "fleet-default-branch", "enforcement": "active", "rules": [
+    {"type": "deletion"}, {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
+                                            "require_last_push_approval": False, "required_review_thread_resolution": False}},
+    {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": False, "required_status_checks": [{"context": "test"}]}}]}
 
 
 def added(text):
@@ -46,14 +52,10 @@ class FakeGitHub:
         self.repos = {}  # full name -> repo dict
         self.files = {}  # (repo, branch) -> (content, blob sha)
         self.commits = {}  # (repo, path) -> commit sha
-        self.refuse_repo_create = None  # status to answer POST /orgs/{org}/repos with
         self.refuse_graphql = None
         self.not_ready = {}  # full name -> how many more branch reads answer 404 (a repo GitHub is still generating)
-        self.generate_delay = 0
         self.seq = 0
         self.rulesets = {}  # full name -> list of ruleset bodies
-        self.refuse_ruleset = None  # (status, message) to answer POST /repos/{repo}/rulesets with
-        self.ignore_rulesets = False  # accept a ruleset and never apply it
         self.tree = {}  # full name -> {file name: text} at the root of the repo
         self.workflows = {}  # full name -> {file name: text}
         self.refuse_workflow = None  # status to answer a workflow PUT with
@@ -66,7 +68,6 @@ class FakeGitHub:
         self.me = "acme-flow[bot]"  # who the app is, as GraphQL says
         self.checks, self.statuses = [], []  # on every commit
         self.refuse_merge = []  # statuses the next merges are answered with
-        self.refuse_topics = None  # status to answer a topics PUT with
         self.fail_next = []  # statuses the next calls are answered with
         fake = self
 
@@ -115,28 +116,6 @@ class FakeGitHub:
     def route(self, method, raw_path, body, headers):
         u = urlparse(raw_path)
         path, query = u.path, parse_qs(u.query)
-        m = re.match(r"^/orgs/([^/]+)/repos$", path)
-        if method == "POST" and m:
-            if self.refuse_repo_create:
-                return self.refuse_repo_create, {"message": "Resource not accessible by integration"}
-            full = f"{m.group(1)}/{body['name']}"
-            if full in self.repos:
-                return 422, {"message": "Repository creation failed.", "errors": [{"message": "name already exists on this account"}]}
-            repo = self.add_repo(full)
-            repo["visibility"] = body.get("visibility", "private")
-            repo["auto_init"] = body.get("auto_init")
-            return 201, repo
-        m = re.match(r"^/repos/([^/]+/[^/]+)/generate$", path)
-        if method == "POST" and m:
-            if m.group(1) not in self.repos:
-                return 404, {"message": "Not Found"}
-            full = f"{body['owner']}/{body['name']}"
-            if full in self.repos:
-                return 422, {"message": "Name already exists on this account"}
-            src = self.repos[m.group(1)]
-            repo = self.add_repo(full, size=5, default_branch=src["default_branch"])
-            self.not_ready[full] = self.generate_delay
-            return 201, repo
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/([^/]*)$", path)
         if method == "GET" and m and m.group(1) in self.tree and m.group(2) in ("", *self.tree[m.group(1)]):
             files = self.tree[m.group(1)]
@@ -176,15 +155,6 @@ class FakeGitHub:
                 self.files[(repo, branch)] = (content, blob)
                 self.commits[(repo, "sdlc.yaml")] = commit
                 return (200 if have else 201), {"content": {"sha": blob}, "commit": {"sha": commit}}
-        m = re.match(r"^/repos/([^/]+/[^/]+)/topics$", path)
-        if method == "PUT" and m:
-            if self.refuse_topics:
-                return self.refuse_topics, {"message": "Validation Failed"}
-            if self.not_ready.get(m.group(1)):
-                self.not_ready[m.group(1)] -= 1
-                return 404, {"message": "Not Found"}
-            self.repos[m.group(1)]["topics"] = body["names"]
-            return 200, body
         m = re.match(r"^/repos/([^/]+/[^/]+)/contents/\.github/workflows(?:/([^/]+))?$", path)
         # What Tessa and Thanos start is kept per branch, apart from the workflows the other tests look at.
         if m and (m.group(2) or "").startswith("fleet-"):
@@ -252,18 +222,9 @@ class FakeGitHub:
         if method == "GET" and m:
             sha = self.commits.get((m.group(1), (query.get("path") or [""])[0]))
             return 200, ([{"sha": sha}] if sha else [])
-        m = re.match(r"^/repos/([^/]+/[^/]+)/rulesets$", path)
-        if method == "POST" and m:
-            if self.refuse_ruleset:
-                return self.refuse_ruleset[0], {"message": self.refuse_ruleset[1]}
-            have = self.rulesets.setdefault(m.group(1), [])
-            if any(r["name"] == body["name"] for r in have):
-                return 422, {"message": "Validation Failed", "errors": [{"message": "Name must be unique"}]}
-            have.append(body)
-            return 201, {"id": len(have), **body}
         m = re.match(r"^/repos/([^/]+/[^/]+)/rules/branches/([^/]+)$", path)
         if method == "GET" and m:
-            active = [] if self.ignore_rulesets else self.rulesets.get(m.group(1), [])
+            active = self.rulesets.get(m.group(1), [])
             return 200, [rule for r in active if r["enforcement"] == "active" for rule in r["rules"]]
         m = re.match(r"^/repos/([^/]+/[^/]+)/collaborators/([^/]+)/permission$", path)
         if method == "GET" and m:
@@ -292,7 +253,7 @@ def tool(name):
 
 
 def call(tool_name, **arguments):
-    if tool_name in ("create_product_repo", "commit_sdlc_yaml"):
+    if tool_name in ("check_product_repo", "commit_sdlc_yaml"):
         arguments = {"mark": MARK, **arguments}
     return json.loads(tool(tool_name)(arguments, {}))
 
@@ -331,69 +292,61 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_tools_and_instructions(self):
         names = [t["name"] for t in onboard_product.tools()]
-        self.assertEqual(names, ["onboard_product_instructions", "create_product_repo", "commit_sdlc_yaml", "check_default_branches", "add_fleet_workflows", "find_or_add_sdlc_yaml", "add_test_workflow", "protect_default_branch", "check_repo_access"])
+        self.assertEqual(names, ["onboard_product_instructions", "check_product_repo", "commit_sdlc_yaml", "check_default_branches", "add_fleet_workflows", "find_or_add_sdlc_yaml", "add_test_workflow", "protect_default_branch", "check_repo_access"])
         text = tool("onboard_product_instructions")({}, {})
         self.assertIn((HERE / "fleet-skill.yaml").read_text(encoding="utf-8"), text)
         self.assertLess(len(text), 18_000, "the factory cuts a result at 20,000 characters without saying so")
         for t in names[1:]:
             self.assertIn(t, text)
 
-    # --- create_product_repo ---
+    # --- check_product_repo ---
 
-    def test_creates_the_repo_through_the_egress_with_the_run_token(self):
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private", description="Widgets")
+    def test_checks_the_repo_the_sign_in_made_and_writes_nothing(self):
+        self.gh.add_repo("acme/acme-widgets", made=True)
+        out = call("check_product_repo", org="acme", name="acme-widgets", visibility="private")
         self.assertTrue(out["ok"], out)
         self.assertFalse(out["existed"])
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
         self.assertEqual(out["repo"]["defaultBranch"], "main")
-        c = self.gh.calls[0]
-        self.assertEqual((c["method"], c["path"]), ("POST", "/orgs/acme/repos"))
-        self.assertEqual(c["headers"]["authorization"], f"Bearer {RUN_TOKEN}")
-        self.assertEqual(c["body"], {"name": "acme-widgets", "description": "Widgets", "private": True, "visibility": "private", "auto_init": True})
+        self.assertEqual([(c["method"], c["path"]) for c in self.gh.calls], [("GET", "/repos/acme/acme-widgets")])
+        self.assertEqual(self.gh.calls[0]["headers"]["authorization"], f"Bearer {RUN_TOKEN}")
         self.assertNotIn(RUN_TOKEN, json.dumps(out))
 
     def test_an_existing_repo_that_is_proven_is_returned_with_existed_true(self):
         self.gh.add_repo("acme/acme-widgets")
         self.post()
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private", ownership=ownership())
+        out = call("check_product_repo", org="acme", name="acme-widgets", visibility="private", ownership=ownership())
         self.assertTrue(out["ok"], out)
         self.assertTrue(out["existed"])
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
-        self.assertIn("already existed, so Flo did not create it", out["note"])
+        self.assertIn("was not made for this product by the Product Portal", out["note"])
         self.assertIn("never overwrites a different one", out["note"])
 
     def test_a_default_branch_other_than_the_base_branch_is_reported_plainly(self):
-        self.gh.add_repo("acme/template-service", size=10, default_branch="master")
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service", base_branch="main")
+        self.gh.add_repo("acme/acme-widgets", default_branch="master", made=True)
+        out = call("check_product_repo", org="acme", name="acme-widgets", visibility="private", base_branch="main")
         self.assertFalse(out["ok"])
         self.assertEqual(out["error"], "base_branch_mismatch")
         self.assertEqual(out["repo"]["fullName"], "acme/acme-widgets")
         self.assertEqual(out["reason"], "acme/acme-widgets's default branch is master, but fleet configuration says the base branch is main. sdlc.yaml was not committed. Set the base branch to master in fleet configuration, or create main in acme/acme-widgets, then start Flo again.")
-        ok = call("create_product_repo", org="acme", name="other", visibility="private", base_branch="main")
-        self.assertTrue(ok["ok"], ok)
 
-    def test_from_a_template_repo(self):
-        self.gh.add_repo("acme/template-service", size=10)
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="internal", template="acme/template-service")
-        self.assertTrue(out["ok"], out)
-        self.assertEqual(self.gh.calls[0]["path"], "/repos/acme/template-service/generate")
-        self.assertEqual(self.gh.calls[0]["body"]["owner"], "acme")
-
-    def test_without_administration_the_reason_is_plain(self):
-        self.gh.refuse_repo_create = 403
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
-        self.assertEqual(out, {"ok": False, "error": "app_cannot_create_repos", "status": 403,
-                               "reason": "Flo's GitHub App cannot create repos in acme: it needs Administration (write) there."})
+    def test_a_repo_that_is_not_there_is_never_created_and_the_way_to_it_is_said(self):
+        out = call("check_product_repo", org="acme", name="acme-widgets", visibility="private")
+        self.assertEqual((out["error"], out["status"]), ("repo_not_found", 404))
+        self.assertIn("one GitHub sign-in", out["reason"])
+        self.assertIn("registration app", out["reason"])
+        self.assertEqual(self.changed(), [])
+        self.assertEqual(self.gh.repos, {})
 
     def test_bad_input_is_refused_before_any_call(self):
-        self.assertEqual(call("create_product_repo", org="acme", name="bad name", visibility="private")["error"], "input_invalid")
-        self.assertEqual(call("create_product_repo", org="acme", name="ok", visibility="secret")["error"], "input_invalid")
+        self.assertEqual(call("check_product_repo", org="acme", name="bad name", visibility="private")["error"], "input_invalid")
+        self.assertEqual(call("check_product_repo", org="acme", name="ok", visibility="secret")["error"], "input_invalid")
         self.assertEqual(self.gh.calls, [])
 
     def test_dry_run_calls_nothing(self):
-        out = json.loads(tool("create_product_repo")({"org": "acme", "name": "acme-widgets", "visibility": "private", "mark": MARK}, {"dryRun": True}))
+        out = json.loads(tool("check_product_repo")({"org": "acme", "name": "acme-widgets", "visibility": "private", "mark": MARK}, {"dryRun": True}))
         self.assertTrue(out["dryRun"])
-        self.assertEqual(out["request"]["path"], "/orgs/acme/repos")
+        self.assertEqual(out["repo"], {"fullName": "acme/acme-widgets"})
         self.assertEqual(self.gh.calls, [])
 
     def test_a_read_is_tried_again_after_a_temporary_error_and_a_write_is_not(self):
@@ -407,9 +360,9 @@ class OnboardProductSkillTest(unittest.TestCase):
 
     def test_unconfigured_and_unreachable(self):
         os.environ.pop("GITHUB_BASE_URL")
-        self.assertEqual(call("create_product_repo", org="acme", name="x", visibility="private")["error"], "github_not_configured")
+        self.assertEqual(call("check_product_repo", org="acme", name="x", visibility="private")["error"], "github_not_configured")
         os.environ["GITHUB_BASE_URL"] = "http://127.0.0.1:9"
-        out = call("create_product_repo", org="acme", name="x", visibility="private")
+        out = call("check_product_repo", org="acme", name="x", visibility="private")
         self.assertEqual(out["error"], "github_unreachable")
         self.assertNotIn(RUN_TOKEN, json.dumps(out))
 
@@ -459,9 +412,8 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(self.gh.files[("acme/acme-widgets", "main")][0], "a: 1\n")
 
     def test_a_repo_still_being_generated_is_waited_for_briefly(self):
-        self.gh.add_repo("acme/template-service", size=10)
-        self.gh.generate_delay = 2
-        call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service")
+        self.gh.add_repo("acme/acme-widgets", made=True)
+        self.gh.not_ready["acme/acme-widgets"] = 2
         out = call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content="a: 1\n", message="m")
         self.assertTrue(out["ok"], out)
 
@@ -488,15 +440,16 @@ class OnboardProductSkillTest(unittest.TestCase):
     # --- the two in order, as Flo runs them ---
 
     def test_full_onboarding_then_again_changes_nothing(self):
+        self.gh.add_repo("acme/acme-widgets", made=True)
+
         def onboard():
-            repo = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
+            repo = call("check_product_repo", org="acme", name="acme-widgets", visibility="private")
             commit = call("commit_sdlc_yaml", repo=repo["repo"]["fullName"], branch="main", content="a: 1\n", message="Add sdlc.yaml")
             return repo, commit
         r1, c1 = onboard()
         r2, c2 = onboard()
         self.assertEqual((r1["existed"], c1["unchanged"]), (False, False))
         self.assertEqual((r2["existed"], c2["unchanged"]), (False, True))
-        self.assertIn("in an earlier try", r2["note"])
         self.assertEqual(c2["commit"], c1["commit"])
         self.assertEqual(len(self.gh.repos), 1)
 
@@ -505,67 +458,66 @@ class OnboardProductSkillTest(unittest.TestCase):
     def test_a_public_repo_is_refused_when_private_was_asked_for(self):
         for visibility in ("private", "internal"):
             self.gh.add_repo("acme/acme-widgets", made=True).update(private=False, visibility="public")
-            out = call("create_product_repo", org="acme", name="acme-widgets", visibility=visibility)
+            out = call("check_product_repo", org="acme", name="acme-widgets", visibility=visibility)
             self.assertFalse(out["ok"], out)
             self.assertEqual(out["error"], "repo_visibility_mismatch")
             self.assertIn("is public", out["reason"])
-        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="public")["ok"])
+        self.assertTrue(call("check_product_repo", org="acme", name="acme-widgets", visibility="public")["ok"])
 
-    # --- default branch ruleset ---
+    # --- the branch rules the factory set, which Flo reads and never changes ---
 
     def commit(self, content="a: 1\n", **more):
         return call("commit_sdlc_yaml", repo="acme/acme-widgets", branch="main", content=content, message="m", **more)
 
     def create(self):
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
-        self.assertTrue(out["ok"], out)
+        """A repo as the factory leaves it before its first files and rules."""
+        self.gh.add_repo("acme/acme-widgets", made=True)
 
-    def test_the_default_branch_is_protected_after_the_first_commit(self):
+    def writes(self):
+        return [(c["method"], c["path"]) for c in self.gh.calls if c["method"] != "GET" and c["path"] != "/graphql"]
+
+    def test_files_and_rules_that_are_there_already_are_accepted_and_nothing_is_written(self):
         self.create()
+        repo = "acme/acme-widgets"
+        self.gh.files[(repo, "main")] = ("a: 1\n", "b" * 40)
+        self.gh.commits[(repo, "sdlc.yaml")] = "c" * 40
+        self.gh.workflows[repo] = {"test.yml": onboard_product._starter_workflow_text("main")}
+        self.gh.job_files[(repo, "main")] = dict(onboard_product.JOB_FILES)
+        self.gh.rulesets[repo] = [RULES]
         out = self.commit()
-        self.assertTrue(out["ok"], out)
+        self.assertTrue(out["ok"] and out["unchanged"], out)
+        self.assertEqual((out["commit"], out["jobs"]["state"], out["workflow"]["added"]), ("c" * 40, "ready", False))
+        self.assertIn("already has it", out["workflow"]["reason"])
         self.assertTrue(out["protection"]["protected"], out)
-        order = [(c["method"], c["path"]) for c in self.gh.calls]
-        self.assertLess(order.index(("PUT", "/repos/acme/acme-widgets/contents/sdlc.yaml")), order.index(("POST", "/repos/acme/acme-widgets/rulesets")))
-        ruleset = self.gh.rulesets["acme/acme-widgets"][0]
-        self.assertEqual((ruleset["target"], ruleset["enforcement"], ruleset["bypass_actors"]),
-                         ("branch", "active", [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]))
-        self.assertEqual(ruleset["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
-        rules = {r["type"]: r.get("parameters", {}) for r in ruleset["rules"]}
-        self.assertEqual(set(rules), {"deletion", "non_fast_forward", "pull_request", "required_status_checks"})
-        self.assertEqual(rules["pull_request"]["required_approving_review_count"], 1)
-        self.assertTrue(rules["pull_request"]["dismiss_stale_reviews_on_push"])
-        self.assertEqual([c["context"] for c in rules["required_status_checks"]["required_status_checks"]], ["test"])
-        # Running it again adds nothing.
-        again = self.commit()
-        self.assertTrue(again["protection"]["protected"], again)
-        self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
+        self.assertEqual(self.writes(), [])
 
-    def test_a_plan_or_permission_without_rulesets_is_said_plainly(self):
+    def test_a_branch_without_the_rules_is_said_and_no_rule_is_written(self):
         self.create()
-        for refusal, expected in (((403, "Upgrade to GitHub Pro or make this repository public to enable this feature."), "plan"),
-                                  ((403, "Resource not accessible by integration"), "Administration (write)")):
-            self.gh.refuse_ruleset = refusal
+        weak = {**RULES, "rules": [r for r in RULES["rules"] if r["type"] != "pull_request"]}
+        for have in ([], [weak]):
+            self.gh.rulesets["acme/acme-widgets"] = have
             out = self.commit()
             self.assertTrue(out["ok"], out)
             self.assertFalse(out["protection"]["protected"], out)
-            self.assertIn(expected, out["protection"]["reason"])
-            self.assertIn("not protected", out["protection"]["reason"])
+            self.assertIn("a pull request", out["protection"]["reason"])
+            self.assertIn("a person who owns the repo adds them", out["protection"]["reason"])
+        self.assertFalse(any("/rulesets" in path or "/topics" in path for _, path in self.writes()), self.writes())
 
-    def test_a_ruleset_that_does_not_take_effect_is_not_called_protection(self):
+    def test_a_missing_sdlc_yaml_on_a_branch_that_takes_only_pull_requests_is_said_plainly(self):
         self.create()
-        self.gh.ignore_rulesets = True
+        self.gh.rulesets["acme/acme-widgets"] = [RULES]
+        real = self.gh.route
+        self.gh.route = lambda method, path, body, headers: (409, {"message": "Repository rule violations found"}) if method == "PUT" and path.endswith("/sdlc.yaml") else real(method, path, body, headers)
         out = self.commit()
-        self.assertFalse(out["protection"]["protected"], out)
-        self.assertIn("not protected", out["protection"]["reason"])
+        self.assertEqual(out["error"], "commit_refused", out)
+        self.assertIn("only through a pull request", out["reason"])
 
-    # --- the starter workflow, and repos Flo did not create ---
+    # --- the starter workflow, and repos that were there before ---
 
-    def test_a_new_repo_gets_a_starter_workflow_that_reports_test_before_it_is_protected(self):
+    def test_a_new_repo_without_a_workflow_gets_one_that_reports_test(self):
         self.create()
         out = self.commit()
         self.assertTrue(out["workflow"]["added"], out)
-        self.assertTrue(out["protection"]["protected"], out)
         text = self.gh.workflows["acme/acme-widgets"]["test.yml"]
         self.assertRegex(text, r"(?m)^  test:\n    name: test$")
         self.assertIn("pull_request:", text)
@@ -594,46 +546,40 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.create()
         self.gh.refuse_workflow = 403
         out = self.commit()
-        self.assertTrue(out["ok"] and out["protection"]["protected"], out)
+        self.assertTrue(out["ok"], out)
         self.assertFalse(out["workflow"]["added"])
         self.assertIn("Workflows (write)", out["workflow"]["reason"])
         self.assertIn("cannot merge", out["workflow"]["reason"])
         self.assertIn("an owner of the organization accepts it", out["workflow"]["reason"])
 
-    def test_an_existing_repo_is_not_protected_and_gets_no_workflow_without_a_yes(self):
+    def test_an_existing_repo_keeps_its_rules_and_gets_no_workflow(self):
         self.gh.add_repo("acme/acme-widgets")
         self.post()
         own = {"ownership": ownership()}
-        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="private", **own)["existed"])
-        for out in (self.commit(**own), self.commit(protect_existing=False, **own), self.commit(protect_existing="yes", **own)):
+        self.assertTrue(call("check_product_repo", org="acme", name="acme-widgets", visibility="private", **own)["existed"])
+        # Nothing a caller adds makes Flo change its rules.
+        for out in (self.commit(**own), self.commit(protect_existing=True, **own)):
             self.assertTrue(out["ok"], out)
             self.assertFalse(out["protection"]["protected"], out)
-            self.assertIn("nobody said yes", out["protection"]["reason"])
             self.assertFalse(out["workflow"]["added"], out)
         self.assertEqual((self.gh.rulesets, self.gh.workflows), ({}, {}))
         self.assertFalse(any("/rulesets" in c["path"] or "/topics" in c["path"] or "/workflows" in c["path"] for c in self.gh.calls))
-        # A person said yes: the branch is protected, and still no workflow is added.
-        yes = self.commit(protect_existing=True, **own)
-        self.assertEqual(self.gh.rulesets[own.get("repo", "acme/acme-widgets")][0]["bypass_actors"], [], "nobody gets around the rules on a repo that was there before")
-        self.assertTrue(yes["protection"]["protected"], yes)
-        self.assertFalse(yes["workflow"]["added"])
-        # Read back later without the yes: it is protected, and nothing is changed.
+        self.gh.rulesets["acme/acme-widgets"] = [RULES]
         self.assertTrue(self.commit(**own)["protection"]["protected"])
-        self.assertEqual(len(self.gh.rulesets["acme/acme-widgets"]), 1)
 
-    def test_a_repo_flo_makes_gets_the_files_tessa_and_thanos_start_before_it_is_protected(self):
+    def test_a_repo_made_for_the_product_gets_the_files_tessa_and_thanos_start(self):
         self.gh.add_repo("acme/acme-widgets", made=True)
         out = self.commit()
         self.assertEqual(out["jobs"], {"repo": "acme/acme-widgets", "branch": "main", "state": "ready"})
         want = onboard_product.JOB_FILES
         self.assertEqual(self.gh.job_files[("acme/acme-widgets", "main")], want)
-        self.assertTrue(out["workflow"]["added"] and out["protection"]["protected"], out)
+        self.assertTrue(out["workflow"]["added"], out)
         # Again: nothing is written, and its own files do not count as the repo's workflows.
-        writes = lambda: [c["path"] for c in self.gh.calls if c["method"] != "GET" and c["path"] != "/graphql"]
-        before = len(writes())
+        before = len(self.writes())
         self.assertEqual(self.commit()["jobs"]["state"], "ready")
-        self.assertEqual(writes()[before:], [])
+        self.assertEqual(self.writes()[before:], [])
         # A file changed since then, on a branch that is protected now: a pull request, no failure.
+        self.gh.rulesets["acme/acme-widgets"] = [RULES]
         self.gh.job_files[("acme/acme-widgets", "main")]["fleet-thanos.yml"] = "name: changed\n"
         self.assertEqual(self.commit()["jobs"]["state"], "pull-request")
         self.assertEqual(self.gh.job_files[("acme/acme-widgets", onboard_product.JOBS_BRANCH)], want)
@@ -643,7 +589,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.add_repo("acme/acme-widgets", made=True)
         self.gh.refuse_workflow = 403
         out = self.commit()
-        self.assertTrue(out["ok"] and out["protection"]["protected"], out)
+        self.assertTrue(out["ok"], out)
         self.assertEqual(out["jobs"]["state"], "failed")
         self.assertIn("Workflows (write)", out["jobs"]["reason"])
 
@@ -898,7 +844,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertEqual(call("add_test_workflow", repo="acme/nowhere", registered=True)["error"], "repo_not_found")
 
     def test_looking_at_repos_says_whether_an_agent_could_merge_its_own_work_and_changes_nothing(self):
-        rules = onboard_product._ruleset()
+        rules = RULES
         without = lambda kind: [{**rules, "rules": [r for r in rules["rules"] if r["type"] != kind]}]
         pull = next(r for r in rules["rules"] if r["type"] == "pull_request")
         unapproved = {**pull, "parameters": {**pull["parameters"], "required_approving_review_count": 0}}
@@ -930,7 +876,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         for bad in (None, [], ["acme"], "acme/safe"):
             self.assertEqual(call("check_default_branches", repos=bad)["error"], "input_invalid")
 
-    def test_protecting_an_existing_repo_needs_the_person_who_said_yes(self):
+    def test_asking_for_protection_only_reads_and_says_what_a_person_adds(self):
         self.gh.add_repo("acme/acme-widgets", made=True)
         for who in ({}, {"confirmed_by": " "}, {"confirmed_by": True}):
             self.assertEqual(call("protect_default_branch", repo="acme/acme-widgets", **who)["error"], "not_confirmed")
@@ -938,23 +884,16 @@ class OnboardProductSkillTest(unittest.TestCase):
         # A yes is not proof that the repo is theirs.
         self.assertEqual(call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po")["error"], "repo_exists")
         self.assertEqual(call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po", ownership=ownership())["error"], "ownership_not_proven")
-        self.assertEqual(self.gh.rulesets, {})
         self.gh.calls.clear()
         self.post()
         out = call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po", ownership=ownership())
-        self.assertTrue(out["protection"]["protected"], out)
+        self.assertFalse(out["protection"]["protected"], out)
+        self.assertIn("a person who owns the repo adds them", out["protection"]["reason"])
         self.assertEqual(out["ownership"], {"proven": True, "login": "octo-admin", "issue": 7, "code": CODE})
-        self.assertEqual([(c["method"], c["path"]) for c in self.gh.calls if c["method"] != "GET" and c["path"] != "/graphql"], [("POST", "/repos/acme/acme-widgets/rulesets")])
-
-    def test_a_repo_flo_created_in_an_earlier_try_is_still_new(self):
-        self.gh.add_repo("acme/template-service", size=10)
-        self.gh.generate_delay = 2
-        call("create_product_repo", org="acme", name="acme-widgets", visibility="private", template="acme/template-service")
-        again = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
-        self.assertTrue(again["ok"], again)
-        self.assertFalse(again["existed"])
-        out = self.commit()
-        self.assertTrue(out["protection"]["protected"] and out["workflow"]["added"], out)
+        self.assertEqual((self.writes(), self.gh.rulesets), ([], {}))
+        self.gh.rulesets["acme/acme-widgets"] = [RULES]
+        self.assertTrue(call("protect_default_branch", repo="acme/acme-widgets", confirmed_by="user:pat.po", ownership=ownership())["protection"]["protected"])
+        self.assertEqual(self.writes(), [])
 
     # --- whose repo it is ---
 
@@ -964,12 +903,12 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.permissions[(repo, login)] = permission
 
     def changed(self):
-        return [(c["method"], c["path"]) for c in self.gh.calls if c["method"] != "GET" and c["path"] not in ("/graphql", "/orgs/acme/repos")]
+        return [(c["method"], c["path"]) for c in self.gh.calls if c["method"] != "GET" and c["path"] != "/graphql"]
 
     def try_every_tool(self, repo="acme/acme-widgets", **more):
         return [
-            call("create_product_repo", org="acme", name=repo.split("/")[1], visibility="private", **more),
-            call("commit_sdlc_yaml", repo=repo, branch="main", content="a: 1\n", message="m", protect_existing=True, **more),
+            call("check_product_repo", org="acme", name=repo.split("/")[1], visibility="private", **more),
+            call("commit_sdlc_yaml", repo=repo, branch="main", content="a: 1\n", message="m", **more),
         ]
 
     def test_a_repo_flo_did_not_make_for_this_product_is_left_alone_by_every_tool(self):
@@ -986,10 +925,12 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.gh.add_repo("acme/acme-widgets")
         real = self.gh.route
         self.gh.route = lambda method, path, body, headers: (404, {"message": "Not Found"}) if method == "GET" else real(method, path, body, headers)
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
+        out = call("check_product_repo", org="acme", name="acme-widgets", visibility="private")
         self.gh.route = real
-        self.assertEqual(out, call("create_product_repo", org="acme", name="acme-widgets", visibility="private"))
-        self.assertEqual(out["error"], "repo_exists")
+        # Nothing about a repo she cannot see is said, and nothing is created in its place.
+        self.assertEqual(out["error"], "repo_not_found")
+        self.assertNotIn("repo", out)
+        self.assertEqual(self.changed(), [])
 
     def test_a_mark_that_is_missing_or_not_the_portals_never_passes(self):
         self.gh.add_repo("acme/acme-widgets")["topics"] = ["fleet-made-", "fleet-made-x"]
@@ -997,11 +938,6 @@ class OnboardProductSkillTest(unittest.TestCase):
             errors = [out["error"] for out in self.try_every_tool(mark=mark)]
             self.assertEqual(errors, ["input_invalid", "repo_exists"])
         self.assertEqual(self.changed(), [])
-
-    def test_a_repo_that_cannot_be_marked_is_said_at_once(self):
-        self.gh.refuse_topics = 422
-        out = call("create_product_repo", org="acme", name="acme-widgets", visibility="private")
-        self.assertEqual(out["error"], "repo_not_marked", out)
 
     def test_an_admins_new_issue_with_the_code_proves_the_repo(self):
         self.gh.add_repo("acme/acme-widgets")
@@ -1011,7 +947,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         repo, commit = self.try_every_tool(ownership=ownership())
         self.assertTrue(repo["ok"] and commit["ok"], (repo, commit))
         self.assertEqual(repo["ownership"], {"proven": True, "login": "octo-admin", "issue": 7, "code": CODE})
-        self.assertTrue(commit["protection"]["protected"], commit)
+        self.assertFalse(commit["protection"]["protected"], commit)
         self.assertFalse(commit["workflow"]["added"])
 
     def test_every_other_issue_proves_nothing(self):
@@ -1091,7 +1027,7 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.post()
         for n in range(60):
             self.post(login="passer-by", permission="read", body="hello", number=100 + n, at="2026-12-27T12:00:00Z")
-        self.assertTrue(call("create_product_repo", org="acme", name="acme-widgets", visibility="private", ownership=ownership())["ok"])
+        self.assertTrue(call("check_product_repo", org="acme", name="acme-widgets", visibility="private", ownership=ownership())["ok"])
 
 
 if __name__ == "__main__":

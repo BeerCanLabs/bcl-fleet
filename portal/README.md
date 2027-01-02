@@ -20,7 +20,7 @@ FLEET_MODULES=cost node src/server.ts       # same, with the optional cost modul
 # The session shows the submitted PRD as readable formatted text. Archie then publishes draft epics and an epic map.
 # Open /ui/products/<id>/drafts to read them.
 # Admin settings: http://localhost:8787/ui/admin/settings
-# Save stores the product and starts a Flo run. For a brand-new product that run creates the repo.
+# Save stores the product. A brand-new product's repo is created with one GitHub sign-in, and then Flo onboards it.
 # GET /api/products/:id shows the repo, sdlc.yaml commit, Cody/Rev visibility, and Flo's progress.
 # After Save, sign in as a team member and open /ui/products/<id>/maps to review maps and leave comments.
 # Send those comments to Archie. A new epic map revision appears with a summary of what changed.

@@ -18,13 +18,6 @@ export interface ScopedToken {
 }
 
 /** Org-wide installation token used to create a repo that does not exist yet. Same hold-in-memory rule. */
-export interface OrgScopedToken {
-  token: string;
-  expiresAt: string;
-  org: string;
-  permissions: GitHubPermissions;
-}
-
 export type AccessError =
   | { code: 'repo_not_registered'; repo: string }
   | { code: 'identity_unknown'; identity: string }
@@ -34,11 +27,6 @@ export type AccessError =
 
 export interface TokenBroker {
   tokenFor(identity: FleetIdentity, repos: string[], permissions: GitHubPermissions): Promise<ScopedToken>;
-  /**
-   * Installation token for org-level actions (creating a repo). The repo is not registered yet, so this
-   * does not go through `tokenFor`. The token is installation-wide for that org and never a pasted key.
-   */
-  tokenForOrg(identity: FleetIdentity, org: string, permissions: GitHubPermissions): Promise<OrgScopedToken>;
 }
 
 export type RepoVisibility = 'private' | 'internal' | 'public';

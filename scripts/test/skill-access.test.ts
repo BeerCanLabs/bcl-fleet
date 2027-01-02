@@ -131,7 +131,7 @@ test('every call of a tool and every call an agent makes on its own is an action
     ['skills/agent-calls.txt', 'flow | GET /repos/{}/commits/{}/check-runs |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
     ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/commits"))', stale('board-ops')],
     // A tool that writes, in a skill two agents have: both could make that write.
-    ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*PUT \/repos\/\{\}\/topics\) and flow and rev adopt it/],
+    ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*PUT \/repos\/\{\}\/contents\/sdlc\.yaml[\s\S]*\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
     ['skills/agent-calls.txt', 'thanos | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
   ];
@@ -150,7 +150,8 @@ test('only Flo has the REST call that merges and only Rev the one that approves,
   const who = (action: string) => [...skills].filter(([, ids]) => ids.some((id) => readFileSync(join(root, 'skills', id, 'skill.yaml'), 'utf8').includes(action))).map(([role]) => role);
   assert.deepEqual(who('    method: PUT\n    path: /repos/{owner}/{repo}/pulls/{id}/merge\n'), ['flow']);
   assert.deepEqual(who('    method: POST\n    path: /repos/{owner}/{repo}/pulls/{id}/reviews\n'), ['rev']);
-  assert.deepEqual(who('path: /repos/{owner}/{repo}/rulesets'), ['flow'], 'the ruleset of a new repo');
+  // A new repo's ruleset, its topics and the repo itself are made with a person's sign-in, by no agent.
+  for (const never of ['path: /repos/{owner}/{repo}/rulesets', 'path: /repos/{owner}/{repo}/topics', 'path: /orgs/{org}/repos']) assert.deepEqual(who(never), [], never);
   for (const never of ['    method: DELETE\n    path: /repos/{owner}/{repo}\n', '/hooks', '/actions/secrets', '/protection', '/{repo}/**']) assert.deepEqual(who(never), [], never);
 });
 

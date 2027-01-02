@@ -169,8 +169,10 @@ test('the minimum permissions used are the portal\'s minimum permissions for all
   }
 });
 
-test('Administration (write) is one of Flo\'s normal permissions: reported when missing, and nothing is said when she has it', async () => {
-  assert.equal(REQUIRED_PERMISSIONS.flow.administration, 'write');
+test('no agent app needs Administration or an organization permission', async () => {
+  for (const r of ROLES) {
+    assert.deepEqual(Object.keys(REQUIRED_PERMISSIONS[r]).filter((k) => k === 'administration' || /^(organization_|members)/.test(k)), [], r);
+  }
   await withFactory({ realKeymasterShapes: true }, async (f) => {
     const e = env();
     await installed(f, e);
@@ -178,10 +180,6 @@ test('Administration (write) is one of Flo\'s normal permissions: reported when 
     const held = await run(['status', '--url', f.url], e);
     assert.match(held.out, /acme-flow: GitHub App has its minimum permissions/);
     assert.doesNotMatch(held.out, /Administration/i);
-    const { administration: _a, ...without } = REQUIRED_PERMISSIONS.flow;
-    setPerms(f, 'flow', without);
-    const gone = await run(['status', '--url', f.url], e);
-    assert.match(gone.out, /acme-flow: GitHub App is missing minimum permissions administration:write/);
   });
 });
 

@@ -18,7 +18,7 @@ const SYSTEM = {
 };
 
 async function world(t: { after(f: () => void): void }, o: { offers?: boolean; addonName?: string } = {}) {
-  const fake = { offers: true, missing: ['client_secret', 'permission'] as string[], versions: [] as any[], mayDecide: true, admin: true, posts: [] as Array<{ path: string; body: any }>, ...o };
+  const fake = { offers: true, missing: ['registration_app'] as string[], versions: [] as any[], mayDecide: true, admin: true, posts: [] as Array<{ path: string; body: any }>, ...o };
   const factory = createServer(async (req, res) => {
     const u = new URL(req.url!, 'http://f.test');
     let raw = ''; for await (const c of req) raw += c;
@@ -65,7 +65,6 @@ test('a fleet admin allows the sign-in with one press, sees each exact value tha
   const first = (await w.item())!;
   assert.deepEqual([first.state, first.canAllow], ['not-ready', true], first.detail);
   assert.ok(first.steps![0]!.text.includes(JSON.stringify(SYSTEM)));
-  assert.deepEqual([first.permissions, /permission/.test(first.detail)], [undefined, false], 'the factory did not say yet what the app lacks');
   const done = await w.allow();
   assert.equal(done.status, 200, done.text);
   assert.deepEqual(w.fake.posts.map((p) => p.path), ['/api/v1/systems', '/api/v1/systems/github-sign-in/approve']);
@@ -73,10 +72,14 @@ test('a fleet admin allows the sign-in with one press, sees each exact value tha
 
   const next = (await w.item())!;
   assert.deepEqual([next.state, next.canAllow, next.steps!.length], ['not-ready', undefined, 1]);
-  assert.match(next.steps![0]!.text, /https:\/\/factory\.example\/fleet\/ui\/setup\/github-repo\/callback\n/);
-  assert.deepEqual(next.steps![0]!.links!.map((l) => l.url), ['https://github.com/organizations/acme/settings/apps/acme-flo', 'https://factory.example/?view=systems']);
-  assert.deepEqual(next.permissions!.map((p) => p.permissions), [['Administration: Read and write', 'GitHub App installation repository access (organization permission): Read and write']]);
-  assert.deepEqual(next.permissions![0]!.links.map((l) => l.url), ['https://github.com/organizations/acme/settings/apps/acme-flo/permissions', 'https://github.com/organizations/acme/settings/installations/7']);
+  assert.match(next.detail, /the factory has no registration app/);
+  assert.match(next.steps![0]!.text, /Create the registration app.*choose "All repositories"/s);
+  assert.deepEqual(next.steps![0]!.links!.map((l) => l.url), ['https://factory.example/fleet/ui/setup?apps=1']);
+  assert.equal(next.permissions, undefined);
+
+  w.fake.missing = ['org'];
+  assert.match((await w.item())!.detail, /belongs to another organization than acme/);
+  w.fake.missing = ['registration_app'];
 
   // A second press adds nothing.
   await w.allow();
@@ -93,8 +96,8 @@ test('what is left names the sign-in: the call first, then what a person does on
   assert.deepEqual([first.who, first.ai, first.call.method, first.call.path], ['fleet admin', 'when told', 'POST', '/portal-api/github-sign-in']);
   assert.equal((await w.call(first.call.method, first.call.path)).status, 200);
   const next = (await step())!;
-  assert.deepEqual([next.who, next.ai, next.call, next.link], ['fleet admin', 'person only', undefined, 'https://github.com/organizations/acme/settings/apps/acme-flo']);
-  assert.match(next.click, /generate a client secret[\s\S]*Open Systems in the factory: https:\/\/factory\.example\/\?view=systems/);
+  assert.deepEqual([next.who, next.ai, next.call, next.link], ['GitHub owner', 'person only', undefined, 'https://factory.example/fleet/ui/setup?apps=1']);
+  assert.match(next.click, /press "Create the registration app"[\s\S]*All repositories/);
   w.fake.missing = [];
   assert.equal((await step())!.state, 'done');
   const old = await world(t, { offers: false });

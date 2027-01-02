@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { StandaloneTokenBroker } from '../../access/standalone-broker.ts';
-import { FactoryRepoCreator, StandaloneRepoCreator } from '../../access/create-repo.ts';
+import { FactoryRepoCreator } from '../../access/create-repo.ts';
+import { AccessLayerError } from '../../access/errors.ts';
 import { FactoryFirstCommitWriter, StandaloneFirstCommitWriter } from '../../access/first-commit.ts';
 import { StandaloneRepoVisibility } from '../../access/visibility.ts';
 import type { GitHubFetch } from '../../access/http.ts';
@@ -66,27 +67,6 @@ function fakeGitHub(opts: { revCanSee?: boolean } = {}) {
       if (iss === '22' || iss === '33' || iss === '11') return jsonRes(200, { id: 1 });
       return jsonRes(404, { message: 'Not Found' });
     }
-    const repoGet = path.match(/^\/repos\/([^/]+\/[^/]+)$/);
-    if (method === 'GET' && repoGet) {
-      if (auth !== 'Bearer ghs_installation_token_for_create_only') return jsonRes(401, { message: 'installation token required' });
-      const hit = repos.get(repoGet[1]!.toLowerCase());
-      return hit ? jsonRes(200, hit) : jsonRes(404, { message: 'Not Found' });
-    }
-    if (method === 'POST' && path === '/orgs/example-org/repos') {
-      if (auth !== 'Bearer ghs_installation_token_for_create_only') return jsonRes(401, { message: 'installation token required' });
-      const name = (body as { name: string }).name;
-      const full = `example-org/${name}`;
-      if (repos.has(full.toLowerCase())) return jsonRes(422, { message: 'name already exists' });
-      const created = {
-        full_name: full,
-        html_url: `https://github.com/${full}`,
-        default_branch: 'main',
-        private: true,
-        node_id: `R_${name}`,
-      };
-      repos.set(full.toLowerCase(), created);
-      return jsonRes(201, created);
-    }
     const contents = path.match(/^\/repos\/([^/]+\/[^/]+)\/contents\/([^/]+)$/);
     if (method === 'PUT' && contents) {
       if (auth !== 'Bearer ghs_installation_token_for_create_only') return jsonRes(401, { message: 'installation token required' });
@@ -126,7 +106,16 @@ function adapters(gh: ReturnType<typeof fakeGitHub>, registry: InMemoryProductRe
     'https://api.github.test',
   );
   return {
-    repoCreator: new StandaloneRepoCreator(broker, gh.fetchFn, 'https://api.github.test'),
+    // A stand-in for the instance's gatekeeper: no fleet token can create a repo.
+    repoCreator: {
+      async createOrgRepo(_identity: string, spec: { org: string; name: string }) {
+        const full = `${spec.org}/${spec.name}`;
+        if (gh.repos.has(full.toLowerCase())) throw new AccessLayerError('repo_exists', `A repo named ${full} already exists`, 409);
+        const made = { full_name: full, html_url: `https://github.com/${full}`, default_branch: 'main', private: true, node_id: `R_${spec.name}` };
+        gh.repos.set(full.toLowerCase(), made);
+        return { fullName: full, htmlUrl: made.html_url, defaultBranch: 'main', private: true, nodeId: made.node_id };
+      },
+    },
     firstCommit: new StandaloneFirstCommitWriter(broker, gh.fetchFn, 'https://api.github.test'),
     visibility: new StandaloneRepoVisibility(
       {
@@ -188,10 +177,6 @@ test('confirm writes sdlc.yaml in the new repo and records Cody and Rev visibili
   const mint = gh.calls.find((c) => c.url.endsWith('/access_tokens'));
   assert.ok(mint);
   assert.match(mint!.auth, /^Bearer eyJ/);
-  const create = gh.calls.find((c) => c.method === 'POST' && c.url.endsWith('/orgs/example-org/repos'));
-  assert.ok(create);
-  assert.equal(create!.auth, 'Bearer ghs_installation_token_for_create_only');
-  assert.equal((create!.body as { auto_init: boolean }).auto_init, false);
   const put = gh.calls.find((c) => c.method === 'PUT' && c.url.includes('/contents/sdlc.yaml'));
   assert.ok(put);
   assert.match(put!.url, /\/repos\/example-org\/widget-shop\/contents\/sdlc.yaml/);

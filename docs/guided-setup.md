@@ -218,7 +218,7 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
 ([#266](https://github.com/BeerCanLabs/bcl-fleet/issues/266)).
 
 1. **A missing GitHub permission names the app and links to it.** When an agent's GitHub App lacks a permission, the
-   screen names that app and the permission in GitHub's own words (for example "Administration: Read and write") and
+   screen names that app and the permission in GitHub's own words (for example "Workflows: Read and write") and
    gives two links: the app's **Permissions & events** page on GitHub, and the installation on the fleet's organization
    where an owner accepts the change. Both are built by the portal on GitHub's own web origin (`https://github.com`, or
    `PORTAL_GITHUB_WEB_URL`) from checked names, and the chat shows no other address as one of them.
@@ -229,18 +229,10 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
      says to open the agent's app there, then **Permissions & events**. When the change only needs to be accepted, the
      first link opens the installation, and the next one opens that list. Without an installation id, the accept link
      opens the organization's list of installed GitHub Apps.
-   - **Checking the permission once.** The fleet's test product step reads Flo's permission to create repos at most once in one
-     request and uses that answer again. When the factory does not answer, the step keeps the permission and links saved
-     with Flo's run.
-   - **Flo's permission to create repos is checked before she starts.** Before a brand-new product's run starts, the portal reads
-     Flo's GitHub App on the fleet's organization from the factory. When the factory shows that the app lacks
-     Administration (write), Flo is not woken and the screen says so with the links. When the factory cannot say, Flo
-     starts as before. The fleet's test product step shows this before the admin presses the button.
-   - **Flo keeps Administration (write).** It is part of her minimum, so an app without it is reported in the GitHub Apps
-     item like any other missing permission.
+   - **No agent app needs Administration or an organization permission.** A product's repo and its branch rules are made
+     with a person's GitHub sign-in ([github-repo-setup.md](github-repo-setup.md)), so Flo is started without looking at her app.
    - The factory reports the app's own permissions. A permission that was added but not yet accepted on the
-     installation therefore looks present. When Flo's run then stops with `app_cannot_create_repos`, the screen says to
-     accept the change and links to the installation.
+     installation therefore looks present.
 2. **The Fleet setup checklist is navigation.** Each item in the left checklist is a button that works with a mouse and
    with the keyboard. Opening one shows that item's status, why it is not done, and what to do about it. An item with
    no action of its own says so and offers the next step of setup.
@@ -251,8 +243,7 @@ A fleet admin who follows fleet setup should always see what to do next, and no 
 4. **Flo's run is followed on the screen.** After Flo is started, the screen asks the portal again every few seconds and
    shows how far she is. When she ends, it says plainly whether she succeeded or failed, why, and what to do next.
    - **A run that ends with no answer says so.** The factory does not keep the final answer of an ordinary run. When a
-     finished onboarding run holds no onboarding answer, the portal looks at Flo's GitHub App again. If Administration
-     (write) is missing, that is the reason it gives. Otherwise it says plainly that Flo's run ended without an answer
+     finished onboarding run holds no onboarding answer, the portal says plainly that Flo's run ended without an answer
      the portal can read, so the portal cannot tell what she did, and gives the run id for a factory admin. When the
      factory kept a reply from Flo in words, the screen shows that reply.
    - The note that Thanos still needs the test product's cloud account and credential reference is shown only while no
@@ -335,8 +326,9 @@ The portal wakes her when nothing has happened for an hour. On the factory it ca
 
 ### Setup shows whether Tessa and Thanos may start their CI jobs
 
-The readiness list has "Product teams set up repos with one GitHub sign-in" on a factory that offers it ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)): what is missing, each exact value, and
-the button that allows it on the factory as the signed-in admin (`POST /portal-api/github-sign-in`).
+The readiness list has "Product teams set up repos with one GitHub sign-in" on a factory that offers it ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)): the button that allows it on the factory as the
+signed-in admin (`POST /portal-api/github-sign-in`), and then whether the registration app is there for the fleet's organization. The
+GitHub Apps step creates that app, as its seventh.
 
 The readiness list has "Tessa and Thanos may start their CI jobs" as soon as a product has a repo ([agent-ci-jobs.md](agent-ci-jobs.md)). It is ready when
 both agents' policies on the factory list the job of every product, and Flo last found the two workflow files in each repository.
@@ -411,8 +403,9 @@ before any product team registers a product (#197).
    purpose saying it is the fleet's test product, the fleet admin as product owner, tech lead and owner, and the mark
    `fleetTest: true` (kept in the registered products file across restarts). It goes through exactly the same path as
    a product team's brand-new product (`POST /portal-api/products` with `kind: "new"`): the saved guidelines check, the
-   team identity check, registration, then Flo's run with the same defaults, so Flo creates the repo and
-   the first commit of `sdlc.yaml` as for any product. The answer is 201 with the product and Flo's run.
+   team identity check and registration, as for any product. Where the factory offers the GitHub sign-in, the answer is 201 with
+   the product and `githubStepUrl`: the admin signs in once there, which creates the repo, and Flo is started after it. Otherwise
+   Flo is started at once, and the repo has to be there already.
 3. **Once only.** When the test product already exists, the same POST answers 200 with it (and its Flo run, refreshed
    from the harness while it is still going), and makes no second one. Two POSTs at the same time get the same answer:
    the second waits for the first. `GET /portal-api/fleet-test-product` shows it (or `product: null` with the plan
@@ -452,14 +445,12 @@ Not part of this step: running Tessa's Playwright setup, and the Keymaster secre
 Code: `portal/src/setup/thanos-env.ts` (`fleetTestProductReadiness`), the route in `portal/src/server.ts`, and the
 step in `portal/src/ui/flow-client.js`. Tests: `portal/test/fleet-test-product.test.ts`.
 
-### A brand-new product on a factory: Flo creates its repo and sdlc.yaml (decision, December 24, 2026)
+### A brand-new product on a factory: the sign-in creates its repo, Flo onboards it (decision, December 24, 2026, changed January 2, 2027)
 
-On a factory, Flo onboards a brand-new product, including the fleet's test product, with the `onboard-product` skill
-([skills/onboard-product](../skills/onboard-product/README.md), #202). The portal does not create repos and
-never calls GitHub for it.
-
-Where the factory offers it, the person who saves the product creates the repo with their own GitHub authorization, and Flo is
-started after that ([github-repo-setup.md](github-repo-setup.md)). She finds her mark on the repo and goes on with it as hers.
+The person who saves the product creates its repo with one GitHub sign-in, with its first files and branch rules
+([github-repo-setup.md](github-repo-setup.md)). Flo is started after that, with the `onboard-product` skill
+([skills/onboard-product](../skills/onboard-product/README.md), #202). She creates no repo and changes no branch rules, and the
+portal never calls GitHub for either.
 
 1. **What Flo is given.** When a brand-new product is saved (or the test product is created, or **Start Flo again**
    is sent), the portal wakes Flo with `product-saved`, the fleet configuration, and an `onboarding` object computed
@@ -468,25 +459,21 @@ started after that ([github-repo-setup.md](github-repo-setup.md)). She finds her
    `commitMessage`, `mark` and `sdlcYaml`, the exact file text. Flo invents nothing.
    When the guidelines are not complete, Flo is not woken and the run is failed with "Flo was not started, because
    fleet configuration is missing <settings>. Fill it in, then start Flo again."
-2. **What Flo does.** It calls `create_product_repo`, then `commit_sdlc_yaml`, and ends
+2. **What Flo does.** It calls `check_product_repo`, then `commit_sdlc_yaml`, and ends
    its final answer with one json block: `{"onboarding": {"repo", "sdlcCommit", "branchProtected", "ownership"}}`, holding only
-   values the tools returned, or with `stopped` when a tool refused. Each tool is safe to repeat: a repo Flo made for this product in an earlier try,
-   or an identical `sdlc.yaml` is returned as it is. A different `sdlc.yaml` is never overwritten, and nothing is
+   values the tools returned, or with `stopped` when a tool refused. Each tool is safe to repeat: a repo made for this product is
+   known by its mark, and an identical `sdlc.yaml` is returned as it is. A different `sdlc.yaml` is never overwritten, and nothing is
    committed to a branch that does not exist. A repo that more people can see than the configuration asks for, such as
-   a public one when private is asked, is refused.
+   a public one when private is asked, is refused. A repo that is not there is `repo_not_found`.
 
-   In a repo Flo created, the skill then adds a starter workflow that reports a check named `test`, so pull requests
-   can merge from the start, and protects the default branch with a ruleset (pull request with one approval, approvals
-   dismissed on new commits, status check `test`, no force push or deletion) and reads it back. When the GitHub plan
-   or permission does not allow a ruleset or the workflow, Flo's answer says so and why. A repo that already existed
-   is not touched until it is proven to be the team's (below). Then it gets no workflow, and its branch is protected only if a person says yes to that. The portal records `branchProtected` on the
-   product. For existing repos nobody asked to protect, the wake holds `branchCheck` and Flo only looks
-   (`check_default_branches`). She looks again at every go on an approved map, since rules change. The product page and the run's progress always say whether the default branch is protected
+   The skill reads the default branch's rules and the portal records `branchProtected` on the product. For existing repos the
+   wake holds `branchCheck` and Flo only looks (`check_default_branches`). She looks again at every go on an approved map, since
+   rules change. The product page and the run's progress always say whether the default branch is protected
    and when Flo looked. When it is not, or nobody has confirmed it, they, and the setup chat if the run ends while it is
    open, warn that an agent could merge its own work, and work carries on.
-3. **Flo's GitHub App permissions.** Flo's minimum permissions include Administration (write), with which Flo creates a repo and protects its default branch, and which her app keeps ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). They ask for Workflows (write) too, for
-   the starter workflow; an app that already exists needs it added and accepted on GitHub ([it/install-path.md](it/install-path.md)). Without Administration (write), the skill answers "Flo's
-   GitHub App cannot create repos in <org>: it needs Administration (write) there."
+3. **Flo's GitHub App permissions.** They include Workflows (write), for the workflow files a repo is missing, and no
+   Administration ([it/install-path.md](it/install-path.md#github-app-for-each-fleet-agent)). An app that already exists needs
+   Workflows added and accepted on GitHub.
 4. **Success only when it happened (#203).** When the factory reports Flo's run DONE, the portal reads Flo's
    answer, read from the whole result (the shown result is cut at 2000 characters) and kept on the run record. The
    planned organization and repo are kept on the run record when it starts. Only when Flo's answer
@@ -510,19 +497,14 @@ started after that ([github-repo-setup.md](github-repo-setup.md)). She finds her
 Code: `onboardingInput`, `onboardingReport` and `finishOnboarding` in `portal/src/setup/factory-flow.ts`; the skill in
 `skills/onboard-product`. Tests: `portal/test/factory-onboarding.test.ts`, `skills/onboard-product/tests`.
 
-### Branch protection on an existing repo (decision, December 27, 2026)
+### Branch protection on an existing repo (decision, December 27, 2026, changed January 2, 2027)
 
-Flo never adds branch protection to a repo that already existed without an explicit yes.
+A repo that already existed keeps its own branch rules. Flo cannot change them: her app has no Administration.
 
-- When someone enables an existing product, the chat names the repo, says which rules would apply and what could stop
-  merging, and offers **Yes, protect it** and **No, leave it as it is**. No answer counts as no, and the recap shows it.
-- The answer is saved with the product by `POST /portal-api/products` (`protectBranch: true`), which only a signed-in
-  person can use, with the same rights as saving the product. An agent's credential is refused. The portal records who
-  said yes, for which repo and when, from the sign-in and not from the request.
-- Only then does Flo's wake hold `branchProtection`, and she calls `protect_default_branch` of the `onboard-product`
-  skill for that repo. The product page and the run's progress show what she reports.
-- Who may say yes follows the company's answer to who may create product repos, and the yes takes effect only after the
-  repo is proven to be the team's. Both are described below, and both hold for a fleet admin's own product team too:
+- The answer `protectBranch: true` of `POST /portal-api/products` is still taken, only from a signed-in person, and recorded with who
+  said it. Flo's wake then holds `branchProtection`, and `protect_default_branch` of the `onboard-product` skill reads the branch and
+  reports. A person who owns the repo adds the rules on GitHub.
+- The report is taken only after the repo is proven to be the team's, and for a fleet admin's own product team too:
   being a fleet admin does not show who owns a repo.
 
 ### The sdlc.yaml of an existing product (January 1, 2027)
@@ -601,7 +583,7 @@ product may still show that the repo is theirs.
 
 When the check does not show it, the repo is not registered, and the person can check again, get a new code or choose
 **Use another repo** (`action: "other-repo"`), also while a check is stuck. A product that has another repo already can go on
-without this one (`action: "drop-repo"`). A brand-new product cannot be saved with a repo: Flo creates it.
+without this one (`action: "drop-repo"`). A brand-new product cannot be saved with a repo: the sign-in creates it.
  A fleet admin's own product is asked the same. A proof by someone who may only
 write does not count for branch protection, which still takes an admin's. The company's answer to who may create repos does
 not matter here, because nothing is created or changed, unless the repo is to be protected as well.
@@ -644,7 +626,7 @@ page (`/ui/setup/product?repo=<id>`), then offer two ways on:
      protected only if the person also said yes to that.
 2. **Use another name.** Only the repo's name changes (`repoName` on the product). The product's name and id stay, as they are. The new name follows GitHub's rule for repo names, must not
    belong to another product in the fleet, and is used from then on for the repo, `sdlc.yaml`, what Flo is
-   given and every retry. Whether it is free on GitHub is known when Flo creates the repo; if it is taken, she stops again.
+   given and every retry. Whether it is free on GitHub is known when the repo is created; if it is taken, the team is told.
 
 A repo that another product in the fleet has claimed is refused before Flo is woken, whatever could be proven about it;
 only another name is offered, and the other product is not named.
@@ -686,8 +668,8 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    factory's manifest, unchanged except for the addresses GitHub returns people to, to the factory's `action` on GitHub. The signed state stays
    in that URL only. `redirect_url` is `<portal public URL>/ui/setup/github-app/callback`, with the base path
    (for example `https://<factory>/fleet/ui/setup/github-app/callback`). `setup_url` is fleet setup (`/ui/setup?apps=1`), where
-   GitHub sends the admin after the app is installed. Flo's app also gets `callback_urls` with
-   `/ui/setup/github-repo/callback`, for the one GitHub sign-in of product teams ([github-repo-setup.md](github-repo-setup.md)).
+   GitHub sends the admin after the app is installed. No agent app signs anyone in; the
+   seventh app, the registration app, is created next to them ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)).
 3. **Already there.** When the factory answers that the agent already has an app (`github_app_exists`), the
    Portal records the organization for that app (`POST .../github-app/installations` with `{ orgs: [org] }`) and
    sends the admin to the app's install page, where they choose "Only select repositories" and pick the repos.

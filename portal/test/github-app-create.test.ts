@@ -18,7 +18,7 @@ const ROLES = ['flow', 'archie', 'cody', 'rev', 'tessa', 'thanos'];
 const GITHUB = 'https://github.com';
 const FAKE_PEM = '-----BEGIN RSA PRIVATE KEY-----\nfake-key-for-tests\n-----END RSA PRIVATE KEY-----';
 const MANIFEST_PERMS: Record<string, Record<string, string>> = {
-  flow: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', organization_projects: 'write', administration: 'write', checks: 'read', statuses: 'read', workflows: 'write' },
+  flow: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read', organization_projects: 'write', checks: 'read', statuses: 'read', workflows: 'write' },
   cody: { contents: 'write', pull_requests: 'write', issues: 'write', metadata: 'read' },
 };
 
@@ -33,6 +33,10 @@ interface Opts {
   /** Where the factory says GitHub is, for the action and install pages; default https://github.com. */
   actionBase?: string;
   installBase?: string;
+  /** What the factory leaves out of the registration app, as its conversion says it. */
+  missingPermissions?: string[];
+  /** The factory refuses the registration app's start, or its conversion, with this code. */
+  registrationRefusal?: { at: 'start' | 'conversions'; error: string };
 }
 
 async function fakeFactory(opts: Opts = {}) {
@@ -77,6 +81,22 @@ async function fakeFactory(opts: Opts = {}) {
     if (url.pathname.startsWith('/api/')) calls.push({ method: req.method ?? '', path: url.pathname, auth: bearer, body });
     if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
     if (url.pathname === '/api/v1/registry/agents' && req.method === 'GET') return json(200, ROLES.map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
+    if (url.pathname.startsWith('/api/v1/keymaster/github-registration-app')) {
+      const step = url.pathname.split('/').pop()!;
+      if (opts.registrationRefusal?.at === step) return json(409, { error: opts.registrationRefusal.error });
+      const made = { configured: true, slug: 'acme-registration', org: 'acme', installUrl: `${GITHUB}/apps/acme-registration/installations/new` };
+      if (req.method === 'GET') return json(200, [...states.values()].includes('made') ? made : { configured: false });
+      if (step === 'start') {
+        const signed = `signed.registration.${Math.random().toString(36).slice(2)}`;
+        states.set(signed, 'registration');
+        const b = body as { org: string; redirectUri: string };
+        return json(200, { action: `${GITHUB}/organizations/${b.org}/settings/apps/new?state=${encodeURIComponent(signed)}`, manifest: { name: 'registration', redirect_url: b.redirectUri }, state: signed });
+      }
+      const b = body as { state: string };
+      if (states.get(b.state) !== 'registration') return json(400, { error: 'setup_failed' });
+      states.set(b.state, 'made');
+      return json(200, { ...made, missingPermissions: opts.missingPermissions ?? [] });
+    }
     const start = /^\/api\/v1\/keymaster\/agents\/([a-z0-9-]+)\/github-app\/start$/.exec(url.pathname);
     if (start && req.method === 'POST') {
       const id = start[1]!;
@@ -186,11 +206,11 @@ test('Create GitHub App: the factory starts it with the fleet org as the admin, 
     assert.deepEqual(Object.keys(form.fields), ['manifest'], 'the only form field is the manifest');
     const manifest = JSON.parse(form.fields.manifest!) as Record<string, unknown>;
     assert.equal(manifest.redirect_url, `${base}/ui/setup/github-app/callback`);
-    // After installing the app GitHub sends the person back to fleet setup, and the one sign-in of product teams needs no callback typed by hand.
+    // After installing the app GitHub sends the person back to fleet setup. People sign in through the registration app, not through an agent's.
     assert.equal(manifest.setup_url, `${base}/ui/setup?apps=1`);
-    assert.deepEqual(manifest.callback_urls, [`${base}/ui/setup/github-repo/callback`]);
+    assert.equal('callback_urls' in manifest, false);
     const cody = JSON.parse(formOf(await (await create(base, cookie, 'cody')).text()).fields.manifest!) as Record<string, unknown>;
-    assert.deepEqual([cody.setup_url, 'callback_urls' in cody], [`${base}/ui/setup?apps=1`, false], 'people sign in through Flo\'s app only');
+    assert.deepEqual([cody.setup_url, 'callback_urls' in cody], [`${base}/ui/setup?apps=1`, false], 'no agent app signs anyone in');
     assert.deepEqual(manifest.default_permissions, MANIFEST_PERMS.flow, 'the factory\'s minimum permissions are passed through unchanged');
     assert.deepEqual(manifest.default_events, ['pull_request', 'issue_comment']);
     assert.deepEqual(manifest.hook_attributes, { url: `${ff.url}/api/v1/hooks/acme-flow`, active: true });
@@ -461,5 +481,78 @@ test('a public URL on plain http away from this machine is refused', async () =>
     const res = await create(base, cookie, 'flow', { origin: 'http://portal.example' });
     assert.equal(res.status, 409);
     assert.equal(ff.calls.filter((c) => c.path.endsWith('/github-app/start')).length, 0);
+  } finally { await close(app, ff.server); }
+});
+
+// The seventh app (docs/github-repo-setup.md): it belongs to no agent.
+const register = (base: string, cookie: string, origin = new URL(base).origin) => fetch(`${base}/ui/setup/registration-app/start`, {
+  method: 'POST', redirect: 'manual', headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' }, body: '',
+});
+const registrationRow = async (base: string, cookie: string) => (await (await fetch(`${base}/portal-api/github-apps`, { headers: { cookie } })).json() as { registration?: Record<string, any> }).registration;
+
+test('the registration app: created with the factory\'s manifest unchanged, installed on all repositories, and what GitHub left out is said', async () => {
+  const ff = await fakeFactory({ missingPermissions: ['installation_repositories'] });
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    assert.equal((await registrationRow(base, cookie))!.state, 'no-app');
+    assert.equal((await register(base, cookie, 'https://evil.example')).status, 403, 'only from the portal\'s own page');
+    const res = await register(base, cookie);
+    assert.equal(res.status, 200);
+    const form = formOf(await res.text());
+    assert.equal(new URL(form.action).pathname, '/organizations/acme/settings/apps/new');
+    assert.deepEqual(JSON.parse(form.fields.manifest!), { name: 'registration', redirect_url: `${base}/ui/setup/registration-app/callback` });
+    const state = new URL(form.action).searchParams.get('state')!;
+    const back = await fetch(`${base}/ui/setup/registration-app/callback?code=one-time&state=${encodeURIComponent(state)}`, { redirect: 'manual', headers: { cookie } });
+    const text = await back.text();
+    assert.equal(back.status, 200, text);
+    assert.match(text, /choose <strong>All repositories<\/strong>/);
+    assert.match(text, /href="https:\/\/github\.com\/apps\/acme-registration\/installations\/new"/);
+    assert.match(text, /created the registration app without GitHub App installation repository access[^<]*Read and write/);
+    assert.match(text, /href="https:\/\/github\.com\/organizations\/acme\/settings\/apps\/acme-registration\/permissions"/);
+    const row = (await registrationRow(base, cookie))!;
+    assert.deepEqual([row.state, row.installUrl, row.missing.url], ['created', 'https://github.com/apps/acme-registration/installations/new', 'https://github.com/organizations/acme/settings/apps/acme-registration/permissions']);
+    // The state and the code are for once.
+    const again = await fetch(`${base}/ui/setup/registration-app/callback?code=one-time&state=${encodeURIComponent(state)}`, { redirect: 'manual', headers: { cookie } });
+    assert.equal(again.status, 400);
+  } finally { await close(app, ff.server); }
+});
+
+test('the registration app: the factory\'s refusals are said in plain words, and only a fleet admin creates it', async () => {
+  for (const [at, error, said] of [
+    ['start', 'sign_in_system_missing', /does not allow the GitHub sign-in yet/], ['start', 'registration_app_exists', /already has a registration app/],
+    ['conversions', 'owner_mismatch', /did not create the app under the fleet(?:&#39;|')s organization/], ['conversions', 'too_many_permissions', /may do more than the registration app may/],
+  ] as const) {
+    const ff = await fakeFactory({ registrationRefusal: { at, error } });
+    const { app, base, origin } = await startPortal(ff.url);
+    try {
+      const cookie = await signIn(base, origin);
+      let res = await register(base, cookie);
+      if (at === 'conversions') {
+        const state = new URL(formOf(await res.text()).action).searchParams.get('state')!;
+        res = await fetch(`${base}/ui/setup/registration-app/callback?code=c&state=${encodeURIComponent(state)}`, { redirect: 'manual', headers: { cookie } });
+      }
+      assert.equal(res.status, 409, error);
+      assert.match(await res.text(), said);
+    } finally { await close(app, ff.server); }
+  }
+  const ff = await fakeFactory();
+  const { app, base, origin } = await startPortal(ff.url, { admin: false });
+  try {
+    const cookie = await signIn(base, origin);
+    assert.equal((await register(base, cookie)).status, 403);
+    assert.ok(!ff.calls.some((c) => c.path.includes('registration-app')));
+  } finally { await close(app, ff.server); }
+});
+
+test('an app that was deleted on GitHub reads as no app, so it is created again', async () => {
+  const ff = await fakeFactory({ installs: { 'acme-cody': { configured: true, owners: [{ org: 'acme', installed: false, deleted: true, error: 'app_deleted' }] } } });
+  const { app, base, origin } = await startPortal(ff.url);
+  try {
+    const cookie = await signIn(base, origin);
+    const rows = (await (await fetch(`${base}/portal-api/github-apps`, { headers: { cookie } })).json() as { agents: Array<{ role: string; state: string; detail: string }> }).agents;
+    const cody = rows.find((r) => r.role === 'cody')!;
+    assert.deepEqual([cody.state, cody.detail], ['no-app', 'Its GitHub App was deleted on GitHub. Create it again; the new one takes its place.']);
+    assert.equal((await create(base, cookie, 'cody')).status, 200, 'the factory starts a new one');
   } finally { await close(app, ff.server); }
 });

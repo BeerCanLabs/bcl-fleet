@@ -1077,6 +1077,20 @@
   // fleet agent's GitHub App"). Creating or installing an app leaves the portal for GitHub, so it is a form post to the
   // portal, which asks the factory for the agent's manifest and sends it on to GitHub. No key is ever shown here.
   var GITHUB_APP_START = '/ui/setup/github-app/start';
+  var REGISTRATION_APP_START = '/ui/setup/registration-app/start';
+  var REGISTRATION_STATE_TEXT = { 'no-app': 'No app yet', 'other-org': 'Another organization\'s', created: 'Created', unknown: 'Not checked yet' };
+  // The seventh app, which belongs to no agent: its chips.
+  function registrationChips(app, origin, canCreate) {
+    if (!app) return [];
+    var create = function (label, fields) { return { label: label, go: function () { postTo(REGISTRATION_APP_START, fields); } }; };
+    if (app.state === 'created') {
+      var list = isInstallPage(app.installUrl, origin) ? [{ label: 'Install the registration app on GitHub', go: function () { goTo(app.installUrl); } }] : [];
+      return canCreate ? list.concat([create('Create the registration app again', { replace: '1' })]) : list;
+    }
+    if (!canCreate || app.state === 'unknown') return [];
+    if (hasSignInAction()) return [{ label: ALLOW_SIGN_IN, go: allowSignIn }];
+    return [create('Create the registration app', app.state === 'other-org' ? { replace: '1' } : {})];
+  }
   var APP_STATE_TEXT = {
     'no-app': 'No app yet', 'not-installed': 'Not installed', installed: 'Installed',
     'missing-permissions': 'Missing permissions', unknown: 'Not checked yet',
@@ -1140,6 +1154,15 @@
       li.appendChild(el('small', '', row.detail));
       ul.appendChild(li);
     });
+    var registration = r.body.registration;
+    if (registration) {
+      var seventh = el('li');
+      seventh.setAttribute('data-app', 'registration');
+      seventh.appendChild(el('span', 'st' + (registration.state === 'created' ? ' ok' : ''), REGISTRATION_STATE_TEXT[registration.state] || registration.state));
+      seventh.appendChild(el('strong', '', 'Registration app'));
+      seventh.appendChild(el('small', '', 'Belongs to no agent: creates a product\'s repo and adds the agents, only as the person who signs in. ' + registration.detail));
+      ul.appendChild(seventh);
+    }
     card.appendChild(ul);
     log.appendChild(card);
     var canCreate = r.body.canCreate !== false;
@@ -1156,10 +1179,15 @@
         } });
       }
     });
-    if (list.length) list[0].cls = 'primary';
-    if (!list.length && rows.every(function (x) { return x.state === 'installed'; })) {
+    var agentWork = list.length;
+    list = list.concat(registrationChips(registration, r.body.githubOrigin, canCreate));
+    if (list.length && (agentWork || !registration || registration.state !== 'created')) list[0].cls = 'primary';
+    if (registration && registration.missing) say(registration.missing.text, { cls: 'warn', links: permissionLinks({ links: [{ label: 'Open the registration app\'s permissions', url: registration.missing.url }] }, r.body.githubOrigin) });
+    if (registration && (registration.state === 'no-app' || registration.state === 'other-org') && hasSignInAction()) say('Before the registration app is created, the factory has to allow the GitHub sign-in.');
+    else if (registration && registration.state === 'created') say('The registration app is installed on GitHub by an owner of ' + org + ', who chooses "All repositories".');
+    if (!agentWork && rows.every(function (x) { return x.state === 'installed'; })) {
       say('All six fleet agents\' GitHub Apps are installed on ' + org + ' with their minimum permissions.');
-    } else if (list.length) {
+    } else if (agentWork) {
       say('Pick an agent to create or install its app. On GitHub, approve the app. Choose "Only select repositories" and pick the repos the fleet works on, never "All repositories".');
     }
     rows.forEach(function (row) { sayPermission(row.permission, r.body.githubOrigin); });
@@ -1169,9 +1197,11 @@
     var again = { label: 'Check again', go: function () { return showGitHubApps(); } };
     if (finished) {
       list.push(nextSetupStep() !== 'github-apps' ? onwardChip() : { label: 'Next: fleet readiness', cls: 'primary', go: async function () { await refreshContext(); showReadiness(); } });
+      // The registration app is still to be created: that comes first.
+      if (registration && (registration.state === 'no-app' || registration.state === 'other-org') && list.length > 1) list[list.length - 1].cls = '';
       list.push(again);
     } else {
-      if (!list.length) {
+      if (!agentWork) {
         say(rows.some(function (x) { return x.permission && x.permission.kind === 'add'; }) ? 'Change the permission on GitHub with the links above, accept it, then check again.' : 'Check again in a moment. If this stays, a factory admin looks at the agents named above.');
         again.cls = 'primary';
       }
@@ -1351,7 +1381,6 @@
     }
     return run.failure;
   }
-  function runHelp(run) { return run && run.onboarding && run.onboarding.permission; }
   function sayFlowRun(run) {
     if (!run || !run.state) return;
     if (run.state === 'succeeded') {
@@ -1366,18 +1395,6 @@
     var env = r && r.environment;
     if (env && env.recorded) return null;
     return { label: 'Answer Thanos\'s questions for the fleet\'s test product', cls: 'primary', go: function () { goTo(TEST_PRODUCT_ENV_PAGE); } };
-  }
-  // What Flo's GitHub App needs now. A portal on a factory says it as it stands; otherwise the run's own note.
-  function setupHelp(b) {
-    var run = b.flowRun || {};
-    var noted = run.onboarding && run.onboarding.permission;
-    if ('setupPermission' in b) {
-      if (b.setupPermission) return b.setupPermission;
-      // The factory did not say how it stands now: keep what the run saved, with its links.
-      if (b.mayCreateRepos === undefined) return noted || null;
-      return noted && noted.kind === 'accept' ? noted : null;
-    }
-    return noted || null;
   }
   function showTestProductState(b) {
     var run = b.flowRun || {};
@@ -1399,28 +1416,16 @@
       }, 'the fleet\'s test product');
       return markAsk();
     }
-    var help = setupHelp(b);
-    var shownRun = run.onboarding ? Object.assign({}, run, { onboarding: Object.assign({}, run.onboarding, { permission: help }) }) : run;
-    sayFlowRun(shownRun);
+    sayFlowRun(run);
+    if (b.githubStepUrl) {
+      say('Its repo is not created yet. You create it with one GitHub sign-in on its page, and Flo starts after that.');
+      chips([{ label: 'Create the repo on GitHub', cls: 'primary', go: function () { goTo(b.githubStepUrl); } }, again].concat(envChip ? [envChip] : [], [backToReadiness()]));
+      return markAsk();
+    }
     var list = [];
     if (b.repoQuestion) list.push({ label: 'Decide about the repo', cls: 'primary', go: function () { goTo(PRODUCT_PAGE + '?repo=' + TEST_PRODUCT_ID); } });
     if (mayStartFlowAgain(run)) {
-      if (help) {
-        sayPermission(help, b.githubOrigin);
-        if (help.kind === 'add') {
-          say('Once you have added the permission and accepted it on GitHub, check again.');
-          again.cls = 'primary';
-          list.push(again);
-          var retry = startFlowAgainChip();
-          retry.cls = '';
-          list.push(retry);
-        } else list.push(startFlowAgainChip(), again);
-      } else {
-        if (run.onboarding && run.onboarding.report && run.onboarding.report.stopped === 'app_cannot_create_repos' && b.mayCreateRepos === true) {
-          say('Flo\'s GitHub App has Administration now. If you accepted the change on GitHub, start Flo again.');
-        }
-        list.push(startFlowAgainChip(), again);
-      }
+      list.push(startFlowAgainChip(), again);
       if (envChip) { envChip.cls = ''; list.push(envChip); }
     } else {
       if (envChip) {
@@ -1471,14 +1476,7 @@
     });
     card.appendChild(dl);
     log.appendChild(card);
-    if (b.setupPermission && b.setupPermission.kind === 'add') {
-      say('Flo can\'t create ' + plan.repo + ' yet.');
-      sayPermission(b.setupPermission, b.githubOrigin);
-      say('Once you have added the permission and accepted it on GitHub, check again.');
-      chips([{ label: 'Check again', cls: 'primary', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
-      return markAsk();
-    }
-    say('Create it? Flo then creates the repo ' + plan.repo + ' and the first commit of sdlc.yaml, as for any brand-new product.');
+    say('Create it? Its repo ' + plan.repo + ' is then created with one GitHub sign-in of yours, and Flo sets up the rest, as for any brand-new product.');
     chips([
       { label: 'Create the fleet\'s test product', cls: 'primary', go: function () { return createFleetTestProduct(); } },
       backToReadiness(),
@@ -1632,10 +1630,6 @@
   // A product is made on its own page (new-product.js).
   function startProduct() { return goTo(PRODUCT_PAGE); }
 
-  // An existing repo is changed only after a clear yes (docs/guided-setup.md, "Branch protection on an existing repo").
-  function protectRules(repo) {
-    return 'Should Flo protect the default branch of ' + repo + '? If you say yes, these rules apply to everyone, admins included:\n- Changes go in only through a pull request with one approval, and new commits need a new approval.\n- A check named test must pass. If nothing in the repo reports a check with that name, no pull request can merge.\n- No force push, and the branch cannot be deleted.\nIf you say no, Flo changes no rules on this repo.';
-  }
   // ------------------------------------------- a repo that already exists (docs/guided-setup.md)
 
   // p: { id, name, then }. The server keeps what was decided, so this can be left and opened again from the product page.
@@ -1676,7 +1670,7 @@
         var r = await repoApi(p, { action: 'leave' });
         if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return askRepo(p, q); }
         p.protectYes = false;
-        say('Okay. Flo will not protect the default branch of ' + q.repo + '.');
+        say('Okay. The default branch of ' + q.repo + ' is not asked about.');
         return r.body.repoQuestion ? askRepo(p, r.body.repoQuestion) : repoDone(p);
       } }] : []));
       return markAsk();
@@ -1686,7 +1680,7 @@
       return askRepoName(p, q);
     }
     if (q.kind === 'protect' || (q.kind === 'not-proven' && p.kind === 'existing')) {
-      say('Before Flo protects the default branch of ' + q.repo + ', show that the repo is yours. I give you a one-time code, and someone with admin permission on the repo posts it there.');
+      say('Before Flo looks at the default branch of ' + q.repo + ', show that the repo is yours. I give you a one-time code, and someone with admin permission on the repo posts it there.');
       chips([
         { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Leave the repo as it is', go: async function () {
@@ -1738,25 +1732,17 @@
     return repoCodeChips(p, q);
   }
   function repoCodeChips(p, q) {
-    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return p.kind === 'existing' || p.hasRepo ? checkRepoCode(p, q, true) : askProtectProven(p, q); } },
+    var list = [{ label: 'It\'s posted, check it', cls: 'primary', go: function () { return checkRepoCode(p, q); } },
       { label: 'Get a new code', go: function () { return getRepoCode(p, q); } }];
     if (p.kind !== 'existing' && !p.hasRepo) list.push(renameChip(p, q));
     if (q.kind === 'prove') list.push({ label: 'Use another repo', go: function () { return askOtherRepo(p, q); } });
     chips(list);
     markAsk();
   }
-  function askProtectProven(p, q) {
-    say('One more question, for when the check shows the repo is yours. ' + protectRules(q.repo));
-    chips([
-      { label: 'Yes, protect it', value: 'yes', go: function () { return checkRepoCode(p, q, true); } },
-      { label: 'No, leave it as it is', value: 'no', go: function () { return checkRepoCode(p, q, false); } },
-    ]);
-    markAsk();
-  }
-  async function checkRepoCode(p, q, protect) {
+  async function checkRepoCode(p, q) {
     busy = true;
     clearAnswers();
-    var r = await repoApi(p, { action: 'check', protectBranch: protect });
+    var r = await repoApi(p, { action: 'check' });
     busy = false;
     if (r.status !== 200) { say(repoAnswerProblem(r), { cls: 'warn' }); return repoCodeChips(p, q); }
     return showRepoRun(p, r.body);
@@ -1777,13 +1763,10 @@
       followRun(run, function () { return api('GET', '/portal-api/products/' + encodeURIComponent(p.id)); }, function (now) { return showRepoRun(p, now); }, p.name || p.id);
       return markAsk();
     }
-    var help = runHelp(run);
     // Where Flo never ran, there is only her question.
     if (!alreadySaid && (run.state || !b.repoQuestion)) {
       if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
       else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
-      if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
-      else sayPermission(help);
     }
     if (b.repoQuestion) return askRepo(p, b.repoQuestion);
     // All that is missing is her open pull request: nobody starts her again, and "Look now" only makes her look at once.

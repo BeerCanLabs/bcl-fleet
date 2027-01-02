@@ -533,7 +533,7 @@ export class FactoryFlowRunner implements FlowRunner {
       // docs/guided-setup.md: a brand-new product is onboarded with the fleet configuration saved in the chat, and
       // the exact repo, board and sdlc.yaml Flo creates with the onboard-product skill (#202).
       ...(onboarding ? { fleetConfiguration: { ...input.defaults }, onboarding: {
-        ...onboarding, mark: this.ownership.mark(p.productId), ...(ownership ? { ownership, protectExisting: Boolean(saidYes) } : {}),
+        ...onboarding, mark: this.ownership.mark(p.productId), ...(ownership ? { ownership } : {}),
       } } : {}),
       ...(yes ? { branchProtection: { ...yes, ownership } } : {}),
       ...(asked ? { repoAccess: { repo: asked, ownership } } : {}),

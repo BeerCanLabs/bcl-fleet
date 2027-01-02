@@ -116,13 +116,9 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 | `have-a-cloud` | The product has a place to deploy to, or Thanos creates it himself while the first story is built. Nothing here is the team's to do. `blocked` when no cloud is connected, which a fleet admin does once for all products, when Thanos could not create it, with his reason, or when somebody had it removed. It holds up no other step. Left out when deploys are off for the product. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. That is done once for a map and stays done: work that stops afterwards goes on by itself ([flow-handoff.md](flow-handoff.md#lost-wakes)). A map that is approved later has its own first go. It waits for `connect-github` and `add-agents`. On a product that Flo was told to go on before, a later start of her that came to nothing does not reopen `add-agents` or refuse a go; only while she is setting it up, a go waits. |
 
-While Flo is not on a repo, `connect-github` has her install page as its `link` and says in `click` what to choose there. After a
-sign-in that found her missing, `click` begins with "Flo is not on <repo> yet, so nothing was done."
-([github-repo-setup.md](github-repo-setup.md#whether-flo-is-on-the-repo)).
-
-For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds
-the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
-([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
+The person signs in to GitHub once, for a new repo and for one that is there. The portal adds the agents from that sign-in, so
+`connect-github` and `add-agents` are usually done together ([github-repo-setup.md](github-repo-setup.md)). When an agent is missing
+later, that takes the person's sign-in again. That
 is why an open `add-agents` is for a person only. So is merging a pull request where the repo's rules ask for a person: an AI may only send the call to look now.
 
 If Flo's run ended before she reported the repo that the sign-in created, `connect-github` has that same call instead.

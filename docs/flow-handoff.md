@@ -366,8 +366,8 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
   `savedBy`, the same `product` block plus the team's tech lead and product manager, and a plain message
   asking Flo to onboard the product. For an existing product Flo is not woken by Save but once there is a code to check, and
   the context then holds `repoAccess`: she onboards it after the repo is shown to be the team's
-  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). For a brand-new product, Flo creates the repo; the portal
-  does not. For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
+  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). A brand-new product's repo is made with the person's GitHub sign-in before Flo is woken
+  ([github-repo-setup.md](github-repo-setup.md)). For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
   configuration saved in guided setup (GitHub organization, repo naming rule, visibility, template, base
   branch, required checks and backlog tool), the same settings
   the local stand-in uses, so the saved configuration drives Flo's onboarding in the factory too.

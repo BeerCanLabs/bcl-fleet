@@ -98,7 +98,7 @@ test('the wake input carries the onboarding Flo needs, computed from fleet confi
   assert.match(input.message, /onboard-product skill/);
   assert.equal(input.message, 'user:pat.po saved the brand-new product Brand New Notes in the Product Portal. Please onboard it for the fleet with the onboard-product skill.');
   const { order } = parse(ONBOARD_SKILL) as { order: string[] };
-  assert.match(order.join('\n'), /^create_product_repo with .*base_branch onboarding\.baseBranch, and onboarding\.mark and onboarding\.ownership.*\ncommit_sdlc_yaml with .*\nend the final answer with one fenced json block \{"onboarding": \{"repo"/);
+  assert.match(order.join('\n'), /^check_product_repo with .*base_branch onboarding\.baseBranch, and onboarding\.mark and onboarding\.ownership.*\ncommit_sdlc_yaml with .*\nend the final answer with one fenced json block \{"onboarding": \{"repo"/);
   assert.equal(input.fleetConfiguration.github_org, 'example-org');
 });
 
@@ -320,7 +320,7 @@ test('an existing product: only a yes sends Flo the protection request, and what
     await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS });
     const input = s.fake.wakes[0]!.input;
     assert.deepEqual(input.branchProtection, { ...yes, ownership: { code_sha256: 'a'.repeat(64), issued_at: '2026-12-27T00:00:00.000Z', expires_at: '2026-12-28T00:00:00.000Z' } });
-    assert.match(ONBOARD_SKILL, /wake holds branchProtection only when a person said yes in the Product Portal; then call protect_default_branch with its repo, confirmedBy[^\n]*change no other repo\. Without it, never call that tool/);
+    assert.match(ONBOARD_SKILL, /wake can hold branchProtection; then call protect_default_branch with its repo, confirmedBy[^\n]*change no other repo\. Without it, never call that tool/);
     assert.equal(input.onboarding, undefined);
     s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: report }) };
     const saved = (await s.registry.get(product.productId))!;

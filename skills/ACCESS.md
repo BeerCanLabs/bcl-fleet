@@ -51,9 +51,9 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 ## onboard-product
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/contents/`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `POST /orgs/{}/repos`, `POST /repos/{}/generate`, `POST /repos/{}/git/refs`, `POST /repos/{}/pulls`, `POST /repos/{}/rulesets`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/.github/workflows/{}`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/pulls/{}/merge`, `PUT /repos/{}/topics`
+- GitHub writes: `POST /repos/{}/git/refs`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/.github/workflows/{}`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/pulls/{}/merge`
 - GraphQL queries: `repository.issues`, `viewer.login`
-- GitHub permissions the tools need: `administration: write`, `checks: read`, `contents: write`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`, `workflows: write`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`, `workflows: write`
 
 ## plan-ops
 

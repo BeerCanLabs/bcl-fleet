@@ -150,11 +150,11 @@ def answer():
         r = call["protect_default_branch"](repo=b["repo"], confirmed_by=b["confirmedBy"], ownership=b.get("ownership"))
         return {"repo": b["repo"], "branchProtected": r["protection"]["protected"], "ownership": r["ownership"]} if r["ok"] else {"repo": b["repo"], "stopped": r["error"]}
     own = {k: o[k] for k in ("mark", "ownership") if k in o}
-    r = call["create_product_repo"](org=o["org"], name=o["repoName"], visibility=o["visibility"], description=o["description"], base_branch=o["baseBranch"], **own)
+    r = call["check_product_repo"](org=o["org"], name=o["repoName"], visibility=o["visibility"], base_branch=o["baseBranch"], **own)
     if not r["ok"]:
         return {"repo": o["repo"], "stopped": r["error"]}
     repo = r["repo"]["fullName"]
-    c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], protect_existing=o.get("protectExisting", False), **own)
+    c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], **own)
     if not c["ok"]:
         return {"repo": repo, "stopped": c["error"], "ownership": r["ownership"]}
     return {"repo": repo, "repoExisted": r["existed"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "jobs": c.get("jobs"), "ownership": r["ownership"]}
@@ -237,6 +237,8 @@ async function world(who?: string, registry = new InMemoryProductRegistry(), { h
   const look = async (id = 'widget-shop') => (await call('pat', 'GET', `/portal-api/products/${id}`)).body as { product: Product; flowRun: any; repoQuestion: any };
   /** The repo is there before the fleet comes to it. */
   const theirs = (full = 'acme/widget-shop', admin = 'octo-admin') => { hub.repos[full] = { full_name: full, default_branch: 'main', visibility: 'private', topics: ['web'] }; hub.admins[full] = admin; if (full !== 'acme/widget-shop') hub.sdlc[full] = 'backlog:\n  project: acme/projects/3\n'; };
+  /** The person's GitHub sign-in made the repo: the factory marks it for the product. Flo cannot create one. */
+  const made = (name = 'widget-shop', id = 'widget-shop') => { hub.repos[`acme/${name}`] = { full_name: `acme/${name}`, default_branch: 'main', visibility: 'private', topics: [`fleet-made-${ownership.mark(id)}`] }; };
   const post = (code: string, login = 'octo-admin', full = 'acme/widget-shop') => {
     (hub.issues[full] ??= []).unshift({ number: 5, body: `Ours. ${code}`, createdAt: new Date(now + 1000).toISOString(), lastEditedAt: null, author: { __typename: 'User', login } });
   };
@@ -244,7 +246,7 @@ async function world(who?: string, registry = new InMemoryProductRegistry(), { h
   const changes = () => hub.calls.filter(([m, p]) => m !== 'GET' && p !== '/graphql' && p !== '/orgs/acme/repos');
   /** The portal's next regular round, to its end. */
   const round = async () => { const job = check!; check = undefined; job(); while (!check) await new Promise((r) => setTimeout(r, 5)); };
-  return { hooked, round, hub, wakes, flo, runs, registry, settings, ownership, call, save, say, look, theirs, post, changes, later: (ms: number) => { now += ms; }, close: () => server.close() };
+  return { hooked, round, made, hub, wakes, flo, runs, registry, settings, ownership, call, save, say, look, theirs, post, changes, later: (ms: number) => { now += ms; }, close: () => server.close() };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const cases = (name: string, who: string | undefined, body: (w: World) => Promise<void>) =>
@@ -351,15 +353,15 @@ cases('the code an admin of the repo posts there proves it once; protection stil
     assert.equal((await w.say('pat', { action: 'check', protectBranch: protect }, id)).status, 200);
     const wake = w.wakes.at(-1)!;
     assert.doesNotMatch(JSON.stringify(wake), new RegExp(code), 'Flo is given the hash, never the code');
-    assert.equal(wake.onboarding.protectExisting, protect);
+    assert.equal(wake.onboarding.protectExisting, undefined, 'there is nothing for Flo to protect with');
     const { product, flowRun, repoQuestion } = await w.look(id);
     assert.equal(flowRun.state, 'succeeded', flowRun.failure);
     assert.equal(repoQuestion, null);
     assert.deepEqual([product.repos, Boolean(product.sdlcCommit)], [[repo], true]);
     assert.deepEqual([product.repoOwnership!.repo, product.repoOwnership!.provenBy, product.repoOwnership!.githubLogin, product.repoOwnership!.issue], [repo, 'user:pat', 'octo-admin', 5]);
     assert.ok(Date.parse(product.repoOwnership!.provenAt));
-    assert.equal(product.branchProtected, protect);
-    assert.equal(Boolean(w.hub.repos[repo]!.rules), protect);
+    assert.equal(product.branchProtected, false, 'a yes changes no branch rules');
+    assert.equal(w.hub.repos[repo]!.rules, undefined);
     assert.deepEqual(w.hub.repos[repo]!.topics, ['web'], 'the repo is not marked as one Flo made');
     assert.ok(!Object.keys(w.hub.files).some((f) => f.startsWith(repo) && f.includes('workflows')));
     assert.doesNotMatch(JSON.stringify(product), new RegExp(code), 'the used code is not kept');
@@ -453,6 +455,7 @@ cases('another repo name changes the repo everywhere and the product nowhere', A
   await w.say('pat', { action: 'rename', repoName: 'widget-app' });
   assert.deepEqual((await w.look()).repoQuestion, { kind: 'exists', repo: 'acme/widget-app' });
   assert.deepEqual(w.changes(), []);
+  w.made('Widget.App_2');
   assert.equal((await w.say('pat', { action: 'rename', repoName: 'Widget.App_2' })).status, 200);
   const wake = w.wakes.at(-1)!;
   assert.deepEqual([wake.onboarding.repoName, wake.onboarding.repo, wake.onboarding.ownership], ['Widget.App_2', 'acme/Widget.App_2', undefined]);
@@ -466,20 +469,19 @@ cases('another repo name changes the repo everywhere and the product nowhere', A
   assert.equal((await w.say('pat', { action: 'rename', repoName: 'third' })).status, 409, 'a product that has its repo keeps it');
 });
 
-cases('a repo Flo made for this product in an attempt that did not finish is still hers on the next', ANY, async (w) => {
+cases('a repo the sign-in made for this product is taken on by its mark, also after an attempt that did not finish', ANY, async (w) => {
   w.hub.noSdlc = true;
+  w.made();
   await w.save('pat');
   let seen = await w.look();
   assert.deepEqual([seen.flowRun.state, seen.repoQuestion], ['failed', null]);
-  assert.ok(w.hub.repos['acme/widget-shop'], 'the repo was made');
   w.hub.noSdlc = false;
   assert.equal((await w.say('pat', { action: 'retry' })).status, 200);
   seen = await w.look();
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.product.repoOwnership], [['acme/widget-shop'], true, undefined]);
-  // The mark is not given away: with it someone could pass a repo off as one Flo made.
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.product.repoOwnership], [['acme/widget-shop'], false, undefined]);
+  // The mark is not given away: with it someone could pass a repo off as the product's.
   const mark = w.ownership.mark('widget-shop');
-  assert.ok((w.hub.repos['acme/widget-shop']!.topics as string[]).includes(`fleet-made-${mark}`));
   assert.doesNotMatch(JSON.stringify(seen), new RegExp(mark));
   assert.notEqual(w.ownership.mark('second-shop'), mark);
 });
@@ -498,6 +500,7 @@ cases('a repo another product has stays refused, whatever is proven', ANY, async
   }
   assert.equal(w.wakes.length, 0);
   // Another product claims the repo while the team is still proving it.
+  w.made('free-shop');
   await w.say('pat', { action: 'rename', repoName: 'free-shop' });
   assert.equal((await w.look()).flowRun.state, 'succeeded');
 });
@@ -528,7 +531,7 @@ cases('a look that finds approval rules does not drop a yes to the full protecti
   await w.say('pat', { action: 'check' }, 'half-shop');
   const done = await w.look('half-shop');
   assert.deepEqual([done.repoQuestion, done.product.branchProtected], [null, true]);
-  assert.equal((w.hub.repos['acme/half-shop']!.rules as unknown[]).length, 4, 'the whole ruleset was added');
+  assert.equal((w.hub.repos['acme/half-shop']!.rules as unknown[]).length, 1, 'no branch rule is changed');
 });
 
 cases('an existing repo that is shown to be the team\'s is looked at in the same run: an unprotected one is recorded and warned about, nothing is changed', ANY, async (w) => {
@@ -706,6 +709,7 @@ test('the looks: 5, 15, 30 and 60 minutes, then hourly for a day, then daily for
 });
 
 cases('a repo added to a brand-new product gets the one-time code like one of an existing product', ANY, async (w) => {
+  w.made();
   await w.save('pat');
   const made = (await w.look('widget-shop')).product;
   assert.deepEqual([made.repos, made.flowRun!.state], [['acme/widget-shop'], 'succeeded'], made.flowRun!.failure);
@@ -764,8 +768,8 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   await w.say('pat', { action: 'check' }, 'old-shop');
   seen = await w.look('old-shop');
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
-  assert.deepEqual([seen.repoQuestion, seen.product.branchProtected, seen.product.repoOwnership!.provenBy], [null, true, 'user:pat']);
-  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+  assert.deepEqual([seen.repoQuestion, seen.product.branchProtected, seen.product.repoOwnership!.provenBy], [null, false, 'user:pat']);
+  assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
 });
 
 cases('someone who said yes can still leave the repo as it is', ANY, async (w) => {
@@ -893,15 +897,15 @@ cases('a brand-new product cannot bring a repo with it', ANY, async (w) => {
   assert.deepEqual([await w.registry.list(), await w.registry.productForRepo('acme/old-shop')], [[], null]);
 });
 
-cases('an admin\'s code registers the repo and protects it in one go, when someone said yes', ANY, async (w) => {
+cases('an admin\'s code registers the repo and looks at its branch in one go, changing no rule', ANY, async (w) => {
   w.theirs('acme/old-shop');
   await w.save('pat', { ...OLD, protectBranch: true });
   w.post(await codeFor(w, 'pat', 'old-shop'), 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   const seen = await w.look('old-shop');
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion], [['acme/old-shop'], true, null]);
-  assert.match(seen.flowRun.progress, /is registered for Old Shop\. The default branch is protected\./);
-  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion], [['acme/old-shop'], false, null]);
+  assert.match(seen.flowRun.progress, /is registered for Old Shop\./);
+  assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
 });
 
 cases('choosing another repo ends an unfinished check: its late answer registers nothing and its code is never shown', ANY, async (w) => {
@@ -964,7 +968,7 @@ cases('a stop between registering the repo and storing its protection loses neit
   assert.equal((await w.call('pat', 'GET', '/portal-api/products/old-shop')).status, 500);
   w.registry.recordBranchProtection = real;
   const seen = await w.look('old-shop');
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.flowRun.state], [['acme/old-shop'], true, 'succeeded']);
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.flowRun.state], [['acme/old-shop'], false, 'succeeded']);
 });
 
 test('of several repos one that cannot be shown can be left out, and the rest is used meanwhile', async () => {

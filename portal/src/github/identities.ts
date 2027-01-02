@@ -5,9 +5,9 @@ import type { FleetIdentity, GitHubPermissions } from '../../../access/interface
 
 /** Process minimum per identity (process/roles.md). An instance may add permissions, never remove these. */
 export const REQUIRED_PERMISSIONS: Record<'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 'tessa' | 'thanos', GitHubPermissions> = {
-  // Administration (write): she creates its repo, protects the default branch and sets the topics.
-  // Workflows (write): she adds the starter workflow to a repo she creates, so its pull requests can merge.
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', workflows: 'write', administration: 'write' },
+  // No Administration: a product's repo and its branch rules are made with a person's GitHub sign-in (docs/github-repo-setup.md).
+  // Workflows (write): she adds the workflow files a repo is missing, so its pull requests can merge.
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', workflows: 'write' },
   // Issues (write): the rethink note on the story.
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write' },
   // Issues (write): the round report on an epic. Contents stays read: Rev cannot push.

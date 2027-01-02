@@ -6,39 +6,27 @@ Flo's skill for onboarding a brand-new product on a factory ([docs/guided-setup.
 
 Flo calls the tools in this order:
 
-1. `create_product_repo` `{org, name, visibility, description, template?, base_branch?, mark, ownership?}`: `POST /orgs/{org}/repos`
-   (with `auto_init: true`, so the default branch exists), or `POST /repos/{template}/generate` when a template repo
-   is set. A repo of that name that Flo did not make for this product stops onboarding (`repo_exists`) unless `ownership`
-   proves that it is the team's (`existed: true`). A repo more people can see than were asked for, such as a public one when private was asked,
-   is refused (`repo_visibility_mismatch`). When the repo's default branch is not `base_branch`, it answers `base_branch_mismatch` plainly.
-2. `commit_sdlc_yaml` `{repo, branch, content, message, mark, ownership?, protect_existing?}`: writes `sdlc.yaml` with
-   `PUT /repos/{repo}/contents/sdlc.yaml`. An identical file
-   is left alone and the commit that wrote it is returned. A different `sdlc.yaml` already in the repo is never
-   overwritten (`sdlc_yaml_exists`). A branch that does not exist is not committed to (`branch_not_found`). A repo
-   GitHub is still generating from a template is waited for briefly (about 7 seconds).
-3. After the commit, in a repo Flo created, `commit_sdlc_yaml` adds the starter workflow `.github/workflows/test.yml`,
-   which reports a check named `test`, so pull requests can merge from the start. It runs `npm test` when there is a
-   `package.json` and otherwise passes with a warning; the product team replaces that step. The tests have an empty PostgreSQL, the one installed
-   on GitHub's runner, in `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. A repo that has an earlier starter workflow
-   keeps it. Tests that need a database are skipped there, and Cody says so in the pull request, until somebody who may write to the
-   repo gives the workflow the `env` and the step that starts the database. A repo whose template
-   already has workflows keeps those and gets none. The tool answers `workflow: {added, path, reason}`.
-   It also adds the two files Tessa and Thanos start their jobs with ([docs/agent-ci-jobs.md](../../docs/agent-ci-jobs.md)) and answers
-   `jobs: {repo, branch, state, url?, reason?}`. `failed` is said and does not stop onboarding.
-4. It then protects the default branch with the ruleset `fleet-default-branch`: a pull request with one approval,
-   approvals dismissed on new commits, the status check `test`, no force push and no deletion. In a repo Flo or the
-   portal created only the repo's admins can get around it; on a repo that was there before, nobody can. It comes last
-   so that it does not block the commits. The tool reads back the rules in force and answers `protection: {protected,
-   branch, ruleset, reason}`. When the GitHub plan or the app's permission does not allow a ruleset, `protected` is
-   false and `reason` says so. Pull requests cannot merge until a workflow reports a check named `test`.
+1. `check_product_repo` `{org, name, visibility, base_branch?, mark, ownership?}`: reads the repo the person's GitHub sign-in in the
+   portal created. It creates nothing. A missing repo is `repo_not_found`: a person creates it on the product's page, which needs the
+   factory's registration app (fleet setup). A repo that was not made for this product stops onboarding (`repo_exists`) unless `ownership`
+   proves that it is the team's (`existed: true`). A repo more people can see than were asked for is refused
+   (`repo_visibility_mismatch`), and one whose default branch is not `base_branch` is `base_branch_mismatch`.
+2. `commit_sdlc_yaml` `{repo, branch, content, message, mark, ownership?}`: the portal has the factory write `sdlc.yaml` into a new
+   repo, so it is usually there already. An identical file is left alone and the commit that wrote it is returned. A different one is
+   never overwritten (`sdlc_yaml_exists`). A missing one is written, unless the branch rules ask for a pull request (`commit_refused`).
+3. In a repo made for the product it then adds what is missing of `.github/workflows/test.yml` (reports the check `test`; only when
+   the repo has no workflow) and the two files Tessa and Thanos start their jobs with
+   ([docs/agent-ci-jobs.md](../../docs/agent-ci-jobs.md)). It answers `workflow: {added, path, reason}` and `jobs: {repo, branch,
+   state, url?, reason?}`. `failed` is said and does not stop onboarding.
+4. It reads the rules in force on the default branch and answers `protection: {protected, branch, ruleset, reason}`. The factory sets
+   the ruleset `fleet-default-branch` on a repo it creates. Flo never writes a rule: where one is missing, a person adds it.
 
 ## Whose repo it is
 
 Every tool that changes a repo first finds out whose it is, and changes nothing otherwise.
 
-- **Made by Flo for this product.** She sets the topics `fleet-created` and `fleet-made-<mark>` on a repo when she creates
-  it. `mark` is the product's own random value from the portal, so a second try after a failure still knows the repo, and
-  another product's repo is not taken for this one's.
+- **Made for this product.** The portal has the factory set the topics `fleet-created` and `fleet-made-<mark>` on a repo it creates.
+  `mark` is the product's own random value, so another product's repo is not taken for this one's.
 - **Proven to be the team's.** The wake holds `ownership: {code_sha256, issued_at, expires_at}` when a person asked the
   portal to check a one-time code. The tool reads the repo's issues, newest first, for one that holds the code with that
   hash, opened between those times and never edited, and asks GitHub whether its author, a person, has admin permission on
@@ -47,8 +35,8 @@ Every tool that changes a repo first finds out whose it is, and changes nothing 
 - **Anyone else's.** `repo_exists`, or `ownership_not_proven` when the check found no such issue or GitHub could not be
   asked. The answer says nothing else about the repo.
 
-A proven repo gets no workflow. `protection.protected` then only says whether merging needs someone else's approval (as `check_default_branches` does), unless
-the portal set `protectExisting`: a person also said yes to protecting it, and Flo passes `protect_existing: true`.
+A proven repo gets no workflow and keeps its branch rules. `protection.protected` says whether merging needs someone else's approval
+(as `check_default_branches` does).
 
 Flo then ends its final answer with one fenced json block:
 
@@ -63,12 +51,10 @@ product's Flo run is failed with a plain reason, such as "Flo's run r1 in the fa
 created for Acme Widgets.", and the fleet admin can start Flo again. Every tool is safe to repeat, so starting again
 picks up where the last run stopped.
 
-**An existing product.** When someone enables an existing product in the portal, the chat asks whether to protect the repo's
-default branch. Only after a yes, and with the repo's ownership to check as above, does the wake hold
-`branchProtection: {repo, confirmedBy, confirmedAt, ownership}`, and Flo calls `protect_default_branch` `{repo, confirmed_by,
-ownership}`, which adds the ruleset above and changes nothing else.
+**An existing product.** Its branch rules are its own. A wake can still hold `branchProtection: {repo, confirmedBy, confirmedAt,
+ownership}`; Flo calls `protect_default_branch`, which changes nothing and answers what is protected and what a person has to add.
 
-Without a yes, the wake holds `branchCheck: {repos}` instead, and so does the wake for the go on an approved map, so the answer
+Otherwise the wake holds `branchCheck: {repos}` instead, and so does the wake for the go on an approved map, so the answer
 is renewed. Flo calls `check_default_branches` `{repos}`. It only reads, so it needs no proof of ownership, and answers
 `branches: [{repo, protected, reason}]`. `protected` is true when merging needs a pull request, one approval, and a new
 approval after new commits; a missing status check is named but does not count. It is null when GitHub does not say, as
@@ -129,10 +115,8 @@ or prints a GitHub token. Calls time out after 20 seconds.
 
 ## Permissions
 
-Flo's GitHub App needs, on the organization:
+Flo's GitHub App has no Administration and no organization permission. It needs, on its repos:
 
-- **Administration (write)**, to create a repo, set its topics and the default branch ruleset. Without it: "Flo's GitHub App cannot create repos in {org}: it needs
-  Administration (write) there."
 - **Contents (write)**, to commit `sdlc.yaml`.
 - **Issues (read)** and Metadata (read), to check who posted a one-time code.
 - **Pull requests (write)**, to offer the two job files or the test workflow to a repo that existed already.

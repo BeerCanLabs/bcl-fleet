@@ -2,9 +2,9 @@
 # is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; onboard_product.py serves it to the agent.
 spec: 1
 id: onboard-product
-version: 0.6.11
+version: 0.7.0
 name: Onboard Product
-description: "Flo onboards a brand-new product on a factory: creates its repo, commits the sdlc.yaml the Product Portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat."
+description: "Flo onboards a brand-new product on a factory: checks the repo made with a person's GitHub sign-in, makes sure sdlc.yaml and the workflow files are there, and says whether the default branch is protected. Each step is safe to repeat."
 language: python
 entry: onboard_product
 requires:
@@ -71,16 +71,6 @@ actions:
     method: POST
     path: /graphql
     hold: false
-  - id: github-post-orgs-repos
-    route: github
-    method: POST
-    path: /orgs/{org}/repos
-    hold: false
-  - id: github-post-generate
-    route: github
-    method: POST
-    path: /repos/{owner}/{repo}/generate
-    hold: false
   - id: github-post-git-refs
     route: github
     method: POST
@@ -90,11 +80,6 @@ actions:
     route: github
     method: POST
     path: /repos/{owner}/{repo}/pulls
-    hold: false
-  - id: github-post-rulesets
-    route: github
-    method: POST
-    path: /repos/{owner}/{repo}/rulesets
     hold: false
   - id: github-put-contents-github-workflows-test-yml
     route: github
@@ -115,11 +100,6 @@ actions:
     route: github
     method: PUT
     path: /repos/{owner}/{repo}/pulls/{id}/merge
-    hold: false
-  - id: github-put-topics
-    route: github
-    method: PUT
-    path: /repos/{owner}/{repo}/topics
     hold: false
   # End of what scripts/skill-access.py writes.
 smoke:

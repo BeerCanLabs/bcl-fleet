@@ -11,7 +11,6 @@ import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubInstallUrl, githubWebOrigin, isGitHubManifestAction } from './github-urls.ts';
 import { REQUIRED_IDENTITIES, requiredPermissions } from '../github/identities.ts';
-import { GITHUB_REPO_CALLBACK_PATH } from './github-repo-setup.ts';
 
 export const GITHUB_APP_START_PATH = '/ui/setup/github-app/start';
 export const GITHUB_APP_CALLBACK_PATH = '/ui/setup/github-app/callback';
@@ -90,9 +89,9 @@ export class GitHubAppSetup {
         return { kind: 'problem', status: 409, message: `The factory's answer for ${name}'s GitHub App was not understood, so nothing was sent to GitHub.` };
       }
       this.remember(state, { sessionId: session.id, agentId: id, name, org, at: this.now() });
-      // The factory's manifest, unchanged, except for the addresses GitHub returns people to: the fleet admin to the portal,
-      // after creating and after installing the app, and for Flo's app whoever signs in to set up a product's repos.
-      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl, setup_url: this.publicBase + GITHUB_APPS_PAGE, ...(role === 'flow' ? { callback_urls: [this.publicBase + GITHUB_REPO_CALLBACK_PATH] } : {}) }, name };
+      // The factory's manifest, unchanged, except for the addresses GitHub returns the fleet admin to: the portal,
+      // after creating and after installing the app.
+      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl, setup_url: this.publicBase + GITHUB_APPS_PAGE }, name };
     }
     const reasons: Record<number, string> = {
       401: 'Your factory sign-in has expired. Sign in again, then try again.',

@@ -1,5 +1,4 @@
 import type { RunWatch } from '../fleet/run-watch.ts';
-import type { PermissionHelp } from '../setup/app-permissions.ts';
 import { mkdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -58,10 +57,10 @@ export interface AppVisibilityRecord {
  */
 export type FlowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'stuck' | 'lost';
 
-/** Runs saved before 2026-12-31 may tell people to take Administration away from Flo's app. She keeps it, so that advice is left out. */
+/** Earlier runs may hold advice about Administration for Flo's app. Her app has none now, so that advice is left out. */
 function withoutRemovalAdvice(run: FlowRunRecord): void {
   if (typeof run.progress === 'string') run.progress = run.progress.replace(/Flo's GitHub App also holds Administration \(write\), which she needs only while [^]*? accept the request\. ?/, '').trimEnd();
-  if ((run.onboarding?.permission?.kind as string | undefined) === 'remove') delete run.onboarding!.permission;
+  delete (run.onboarding as { permission?: unknown } | undefined)?.permission;
 }
 
 export interface FlowRunRecord {
@@ -170,7 +169,6 @@ export interface FlowOnboardingRecord {
   planned?: { org: string; repo: string };
   report?: FlowOnboardingReport;
   /** What to change on Flo's GitHub App, with links to GitHub. */
-  permission?: PermissionHelp;
 }
 
 /** `repos` are those looked at. `open` are those of them that are not protected, `unknown` those GitHub said nothing about. An older look has neither. */

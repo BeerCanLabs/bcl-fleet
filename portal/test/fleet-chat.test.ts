@@ -667,7 +667,7 @@ test('the fleet\'s test product step shows the plan, confirms, creates it, and l
     const card = c.p.log.querySelectorAll('div.recap').pop()!;
     assert.match(card.textContent, /Repoacme\/fleet-test-product \(private\)/);
     assert.doesNotMatch(card.textContent, /Board/);
-    assert.match(c.lastSaid(), /^Create it\? Flo then creates the repo acme\/fleet-test-product/);
+    assert.match(c.lastSaid(), /^Create it\? Its repo acme\/fleet-test-product is then created with one GitHub sign-in of yours/);
     assert.ok(!c.calls.includes('POST /portal-api/fleet-test-product'), 'nothing is made before the admin confirms');
     await c.click("Create the fleet's test product");
     assert.ok(c.calls.includes('POST /portal-api/fleet-test-product'));
@@ -729,15 +729,6 @@ for (const state of ['unknown', 'lost'] as const) {
 
 // docs/guided-setup.md, "Every setup screen shows the next step" (#266).
 const planned = { org: 'acme', repo: 'acme/fleet-test-product' };
-const help = {
-  kind: 'add', agent: 'Flo', app: 'flow-acme', org: 'acme', permissions: ['Administration: Read and write'], text: "Flo's GitHub App flow-acme needs Administration: Read and write.",
-  links: [
-    { label: "Open flow-acme's Permissions & events", url: 'https://github.com/organizations/acme/settings/apps/flow-acme/permissions' },
-    { label: 'Accept the change on acme', url: 'https://github.com/organizations/acme/settings/installations' },
-    { label: 'Elsewhere', url: 'https://evil.example/organizations/acme/settings/apps' },
-  ],
-};
-const hrefs = (c: Awaited<ReturnType<typeof startChat>>) => c.p.log.querySelectorAll('a').map((a) => (a as unknown as { href: string }).href);
 
 test('each item of the Fleet setup checklist opens its step with its state and a way on', async () => {
   const c = await startChat({ saved: complete });
@@ -759,18 +750,6 @@ test('each item of the Fleet setup checklist opens its step with its state and a
     card.querySelector('li[data-fleet="github-apps"]')!.querySelector('button')!.click();
     await c.settle();
     assert.equal(c.chipLabels()[0], 'Open the GitHub Apps step');
-  } finally { c.close(); }
-});
-
-test('the test product step asks for Flo\'s missing Administration before she is started, with links only to GitHub', async () => {
-  let missing = true;
-  const c = await startChat({ saved: complete, search: '?testproduct=1', testProduct: (b) => ({ ...b, setupPermission: missing ? help : null }) });
-  try {
-    assert.deepEqual(c.chipLabels(), ['Check again', 'Back to fleet readiness']);
-    assert.deepEqual(hrefs(c), help.links.slice(0, 2).map((l) => l.url));
-    missing = false;
-    await c.click('Check again');
-    assert.equal(c.chipLabels()[0], "Create the fleet's test product");
   } finally { c.close(); }
 });
 
@@ -988,15 +967,12 @@ async function atExistingRepo() {
   return { c, starts: flow.starts };
 }
 
-test('"It\'s ours": the chat gives a code, says who posts it where, and asks about protection before the check', async () => {
+test('"It\'s ours": the chat gives a code, says who posts it where, and checks without asking for branch rules, which Flo cannot change', async () => {
   const { c, starts } = await atExistingRepo();
   try {
     await c.click("It's ours");
     assert.match(c.lastSaid(), /fleet-owner-pantry-[0-9a-f]{32}.*admin permission on acme\/pantry opens a new issue there.*works once, only for this product, this repo and you/s);
     await c.click("It's posted, check it");
-    assert.match(c.lastSaid(), /Should Flo protect the default branch of acme\/pantry\?/);
-    assert.equal(starts.length, 1, 'nothing is checked before the answer');
-    await c.click('No, leave it as it is');
     assert.deepEqual(starts[1], { prove: true, repoName: 'pantry', protect: false });
     assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry.'), c.messages().join('\n'));
   } finally { c.close(); }
@@ -1047,29 +1023,6 @@ test('the product page\'s link asks the same question again, and tells someone o
       else assert.equal(c.lastSaid(), "I can't open that product. Only the people on its team can.");
     } finally { c.close(); }
   }
-});
-
-// Review fixes for #266.
-test('when Flo\'s permission cannot be read now, the test product keeps the links saved on her run', async () => {
-  const was = await startChat({
-    saved: complete, search: '?testproduct=1',
-    flowRun: () => ({ runId: 'run-1', state: 'failed', progress: 'x', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
-    testProduct: (b) => ({ ...b, setupPermission: null }),
-  });
-  try {
-    await was.click("Create the fleet's test product");
-    assert.deepEqual(hrefs(was), help.links.slice(0, 2).map((l) => l.url), was.messages().join('\n'));
-  } finally { was.close(); }
-  // A current answer that Flo holds the permission replaces an old request to add it.
-  const c = await startChat({
-    saved: complete, search: '?testproduct=1',
-    flowRun: () => ({ runId: 'run-1', state: 'failed', progress: 'x', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
-    testProduct: (b) => ({ ...b, setupPermission: null, mayCreateRepos: true }),
-  });
-  try {
-    await c.click("Create the fleet's test product");
-    assert.deepEqual(hrefs(c), []);
-  } finally { c.close(); }
 });
 
 test('the test product step shows Fleet readiness, and a followed failure removes the earlier Thanos note', async () => {
