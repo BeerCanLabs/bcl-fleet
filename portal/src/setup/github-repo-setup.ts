@@ -163,6 +163,24 @@ export class GitHubRepoSetup {
     return res?.status === 200 && rec(res.body).ready === true;
   }
 
+  /**
+   * Which of the apps are on the repo, as the factory tells it to the person who may connect it, by the agent's name. A name
+   * is left out when GitHub did not answer for it. Empty when the factory has no such call or did not answer it.
+   */
+  async appsOn(session: PortalSession, repo: string): Promise<Record<string, boolean>> {
+    const fleet = await this.factory.fleetIds(session);
+    const flo = 'agents' in fleet ? fleet.agents.find((a) => a.role === 'flow') : undefined;
+    if (!('agents' in fleet) || !flo) return {};
+    const res = await this.factory.readNow(session, `/api/v1/keymaster/agents/${encodeURIComponent(flo.id)}/github-app/repo-setup/apps?repo=${encodeURIComponent(repo)}`);
+    const b = rec(res?.body);
+    if (res?.status !== 200 || !sameRepo(typeof b.repo === 'string' ? b.repo : '', repo)) return {};
+    const rows = (Array.isArray(b.apps) ? b.apps : []).map(rec);
+    return Object.fromEntries(fleet.agents.flatMap(({ id, name }) => {
+      const installed = rows.find((r) => r.agentId === id)?.installed;
+      return typeof installed === 'boolean' ? [[name, installed] as const] : [];
+    }));
+  }
+
   async start(session: PortalSession, ask: { productId: string; repos: string[]; create?: RepoToCreate; before?: RepoResult[] }): Promise<RepoSetupStart> {
     const fleet = await this.factory.fleetIds(session);
     if ('problem' in fleet) return { kind: 'problem', status: 409, message: fleet.problem };
@@ -392,11 +410,13 @@ export interface KnownApps {
   results?: ReadonlyArray<{ name: string; result: string }>;
   /** The last sign-in for this repo was refused because Flo is not on it. */
   floRefused?: boolean;
+  /** What the factory says now about this repo, by name (`appsOn`). It comes before every other source. */
+  now?: Record<string, boolean>;
 }
 
 /**
- * Each fleet app on the repo as the factory reads it from GitHub now, with the page where a missing one is added. A product's
- * team may not read that: then `own`, the portal's own read identity, is asked, where it is allowed to. It is asked about
+ * Each fleet app on the repo as the factory reads it from GitHub now, with the page where a missing one is added. `known.now`
+ * is what the factory told the person about this repo, and it decides. A product's team may not read the apps: then `own`, the portal's own read identity, is asked, where it is allowed to. It is asked about
  * this one repo, and its answer names no other. Without an answer, what the last sign-in did counts.
  */
 export async function appsOnRepo(inspector: InstallationInspector, repo: string, known: KnownApps = {}, github = githubWebOrigin(), own?: InstallationInspector, roles: readonly string[] = FLEET_ROLES): Promise<AppOnRepo[]> {
@@ -408,9 +428,18 @@ export async function appsOnRepo(inspector: InstallationInspector, repo: string,
   };
   return Promise.all(roles.map(async (role): Promise<AppOnRepo> => {
     const name = appName(role);
+    const now = known.now?.[name];
+    if (now === true) return { name, state: 'on' };
+    const link = githubInstallUrl(known.links?.[role], github);
     for (const by of own ? [inspector, own] : [inspector]) {
-      try { return await read(by, role as FleetIdentity, name); } catch { /* the next one, or what is known */ }
+      try {
+        const seen = await read(by, role as FleetIdentity, name);
+        // Not on the repo: for Flo, adding her is the step, whether or not her app is on the organization yet.
+        if (now === false && (role === 'flow' || seen.state === 'on')) return { name, state: 'missing', ...(seen.url ?? link ? { url: seen.url ?? link } : {}) };
+        return seen;
+      } catch { /* the next one, or what is known */ }
     }
+    if (now === false) return { name, state: 'missing', ...(link ? { url: link } : {}) };
     const last = known.results?.find((x) => x.name === name)?.result;
     const url = githubInstallUrl(known.links?.[role], github);
     if (role === 'flow' && known.floRefused) return { name, state: 'missing', fromSignIn: true, ...(url ? { url } : {}) };

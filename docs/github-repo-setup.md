@@ -94,8 +94,14 @@ repo: it goes by what the last sign-in did.
 
 ## Whether Flo is on the repo
 
-The portal reads each app's repos from the factory with the person's own authorization. The factory asks for
-`credentials.agent.read` there, which a plain member of a product's team does not have. Then the portal asks with its own read
+The portal first asks the factory with the person's own authorization which apps are on that one repo
+(`GET /api/v1/keymaster/agents/<Flo's id>/github-app/repo-setup/apps?repo=<owner>/<name>`). The factory answers it for a person who
+may start the step, a plain member of a product's team included. Only a clear `true` or `false` counts: an empty answer, a
+refusal, a failure or `installed: null` says nothing, and never that Flo is there.
+
+A factory that is older has no such call (404). Then, and whenever it says nothing, the portal reads each app's repos with the
+person's own authorization. The factory asks for `credentials.agent.read` there, which a plain member of a product's team does
+not have. Then the portal asks with its own read
 identity (`PORTAL_FACTORY_SERVICE_TOKEN_FILE`), if it has one and the factory lets that token read this. It does so only for a
 member of the product and only about the product's own repos; no other repo's name leaves that answer. No permission is added
 for this. The token that [install-path.md](it/install-path.md) describes may do `runs.read` and `ledger.read` only, and a portal on

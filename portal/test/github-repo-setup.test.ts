@@ -56,6 +56,8 @@ interface Opts {
   busy?: number;
   /** The portal's own read identity. */
   serviceToken?: string;
+  /** The factory says which apps are on one repo. An older factory has no such call. */
+  appsCall?: true | { status: number; body: unknown };
 }
 
 async function world(o: Opts = {}) {
@@ -78,6 +80,11 @@ async function world(o: Opts = {}) {
     if (u.pathname === '/api/v1/registry/agents') return reply(200, ROLES.map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
     if (u.pathname.endsWith('/wake')) { wakes.push(wokenWith(body.input)); return reply(202, { runId: `run-${wakes.length}`, state: 'STARTING' }); }
     if (u.pathname.startsWith('/api/v1/runs/')) return reply(200, { state: 'WORKING' });
+    if (o.appsCall && u.pathname === '/api/v1/keymaster/agents/acme-flow/github-app/repo-setup/apps') {
+      if (o.appsCall !== true) return reply(o.appsCall.status, o.appsCall.body);
+      const repo = u.searchParams.get('repo')!;
+      return reply(200, { repo, apps: ROLES.map((r) => ({ agentId: `acme-${r}`, app: `acme-${r}-app`, installed: installed[r]!.includes(repo) })) });
+    }
     const inst = /agents\/acme-([a-z]+)\/github-app\/installations$/.exec(u.pathname);
     if (inst) {
       const app = `acme-${inst[1]}-app`;
@@ -1654,6 +1661,38 @@ for (const allowed of [true, false]) {
       assert.ok(!r.text.includes('old-shop') || r.json === null);
     }
     assert.ok(!w.calls.slice(reads).some((c) => c.path.endsWith('/installations')));
+  });
+}
+
+withWorld('the factory tells a member which apps are on the repo: no button to press, the page moves on', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const first = (await w.page()).text;
+  assert.match(first, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Add Flo to acme\/old-shop on GitHub<\/a>.*data-flo-watch=/s);
+  assert.doesNotMatch(first, /I have added Flo|Sign in with GitHub<\/button>/);
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'missing' }]);
+  w.installed.flow!.push('acme/old-shop');
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'on' }]);
+  assert.match((await w.page()).text, /Sign in with GitHub<\/button>/);
+  const reads = w.calls.length;
+  assert.equal((await look(w, 'outsider')).status, 404);
+  assert.ok(!w.calls.slice(reads).some((c) => c.path.endsWith('/repo-setup/apps')));
+});
+
+const ON = { agentId: 'acme-flow', app: 'acme-flow-app', installed: true };
+for (const [what, appsCall] of Object.entries({
+  'an empty list': { status: 200, body: { repo: 'acme/old-shop', apps: [] } },
+  'an empty answer': { status: 200, body: {} },
+  'no answer from GitHub': { status: 200, body: { repo: 'acme/old-shop', apps: [{ ...ON, installed: null }] } },
+  'an answer about another repo': { status: 200, body: { repo: 'acme/other', apps: [ON] } },
+  'a refusal': { status: 429, body: { error: 'rate_limited' } },
+  'a failure': { status: 500, body: { apps: [ON] } },
+})) {
+  withWorld(`${what} about the apps never counts as Flo being there`, { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall }, async (w) => {
+    await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+    assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'unknown' }]);
+    const page = (await w.page()).text;
+    assert.match(page, /I have added Flo/);
+    assert.doesNotMatch(page, /Sign in with GitHub<\/button>/);
   });
 }
 

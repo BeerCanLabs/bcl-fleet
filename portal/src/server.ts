@@ -2540,6 +2540,9 @@ export function createPortal(deps: PortalDeps) {
           ? factoryGitHubApps.inspectorFor({ id: '', principal: '', factoryGrant: { accessToken: token, clientId: '', tokenEndpoint: '', resource: '' } } as PortalSession, setupDeadline)
           : undefined;
       };
+      /** What the factory tells this person about the apps on one of the product's repos. Empty when it does not. */
+      const appsNow = (by: PortalSession, repo: string): Promise<Record<string, boolean>> =>
+        githubRepoSetup ? onPage(githubRepoSetup.appsOn(by, repo), {}) : Promise.resolve({});
       /**
        * How a product's repos stand on GitHub for this person, and what can be done now. The product's GitHub page, its JSON
        * and the list of what is left are all made from it.
@@ -2562,7 +2565,7 @@ export function createPortal(deps: PortalDeps) {
           return Promise.all([...(create && !createdBy(plan.repos[0]!) && outcome?.finish.kind !== 'done' ? plan.taken : plan.all)].map(async (repo) => {
             const by = createdBy(repo)?.githubLogin;
             const refused = floRefused(saved, repo);
-            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(refused ? { floRefused: true as const } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo, { links: links[repo.split('/')[0]!.toLowerCase()], results: saved.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, repo))?.apps, floRefused: refused }, undefined, own) }) };
+            return { repo, registered: saved.repos.some((r) => sameRepo(r, repo)), ...(by ? { createdBy: by } : {}), ...(refused ? { floRefused: true as const } : {}), ...(plan.taken.includes(repo) ? { problem: repoClaimedText(repo), agents: [] } : { agents: await appsOnRepo(inspector, repo, { links: links[repo.split('/')[0]!.toLowerCase()], results: saved.repoSetups?.findLast((x) => x.apps.length && sameRepo(x.repo, repo))?.apps, floRefused: refused, now: await appsNow(signedIn, repo) }, undefined, own) }) };
           }));
         };
         const maxRepos = resolveConfig((await deps.configs.latest(productId))?.overrides ?? {}).repos.max_per_product;
@@ -3790,7 +3793,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const inspector = inspectorFor(req, setupDeadline);
           const own = ownInspector(session, found);
           const repos = await Promise.all(('repos' in plan ? plan.all.filter((r) => !plan.taken.includes(r)) : []).map(async (repo) =>
-            ({ repo, flo: (await appsOnRepo(inspector, repo, { floRefused: floRefused(found, repo) }, undefined, own, ['flow']))[0]!.state })));
+            ({ repo, flo: (await appsOnRepo(inspector, repo, { floRefused: floRefused(found, repo), now: await appsNow(session, repo) }, undefined, own, ['flow']))[0]!.state })));
           return send(res, 200, { repos }, noStore);
         }
         const saved = await onPage(withFreshFlowRun(found, session), found);
