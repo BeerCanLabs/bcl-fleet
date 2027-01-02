@@ -458,6 +458,28 @@ test('a fault that is found after a stop reaches Cody with what was found', asyn
   assert.deepEqual((await board(w)).stories.filter((s: any) => s.state !== 'done'), []);
 });
 
+test('a deploy that a person has to settle stopped after its fifth try: the text says what starts it again, and the job that is run again does', async (t) => {
+  const w = await building(t);
+  let denied = true, ran = '';
+  const only = new Set<number>();
+  w.deploy = (d) => { only.add(d.story); return denied ? { outcome: 'person', needs: 'Permission denied on the registry.' } : { outcome: 'deployed', sha: d.commit }; };
+  w.github.statuses = () => (ran ? [{ context: 'thanos/deploy/test', state: 'success', updated_at: ran, creator: { login: 'acme-thanos[bot]', type: 'Bot' } }] : []);
+  await w.go();
+  await w.settle();
+  const tries = () => w.wakesOf('thanos').filter((x) => x.type === 'story-merged');
+  for (let n = 0; n < 6 * 24; n++) if (await w.minutes(60)) await w.settle();
+  const all = tries().length, pr = tries()[0]!.pr as number;
+  assert.equal(tries().filter((x) => x.pr === pr).length, 5);
+  const last = w.github.comments.get(pr)!.filter((c) => /could not be deployed/.test(String(c.body))).at(-1)!;
+  assert.match(String(last.body), /does not have it tried again by herself any more\. When it is settled, run the product's CI\/CD job again: Flo goes on when GitHub shows that it deployed\..* say so in a comment here\./);
+  // Somebody grants the permission and runs the job again. Nobody writes anything.
+  denied = false;
+  ran = new Date(Date.now() + w.github.ahead * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+  for (let n = 0; n < 26; n++) if (await w.minutes(60)) await w.settle();
+  assert.ok(tries().filter((x) => x.pr === pr).length === 6 && tries().length > all);
+  assert.ok((await board(w)).stories.some((s: any) => s.state === 'done'));
+});
+
 test('a product that the fleet does not deploy: its stories are done with the merge, and a claim of that for another product is not believed', async (t) => {
   for (const deploys of [false, true]) {
     const w = await building(t, { deploys });

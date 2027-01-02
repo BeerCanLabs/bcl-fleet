@@ -12,6 +12,7 @@ import time
 
 import epic_jurors
 import portal_record
+import settle
 import tally
 from fleet_epic import _bodies, sections
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_file, read_settings, rec, reviewer_login, same_login, segment, text
@@ -155,10 +156,12 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     # A failed round found a blocker in a section that did not change, and no juror would look there again.
     everything = before.get("everything") is True
     hints = [f for f in map(rec, before.get("late_seen") or []) if text(f.get("finding")).strip()] if isinstance(before.get("late_seen"), list) else []
+    settled = [s for s in map(rec, before.get("settled") or []) if s.get("id")] if isinstance(before.get("settled"), list) else []
+    began = time.monotonic()
     down: set[str] = set()  # a model whose run fails in pass 1 is not asked first in pass 2
-    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None, map_approved=approved, map_stays=stays, down=down)
+    first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=hints if everything else None, map_approved=approved, map_stays=stays, down=down, settled=settled)
     if everything and hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[], map_approved=approved, map_stays=stays, down=down)
+        first = epic_jurors.run(repo, epic, map_text=map_text, previous_kept=kept, changed=changed, config=config, look_again=[], map_approved=approved, map_stays=stays, down=down, settled=settled)
     if "reviews" not in first:
         return {**first, "posted": False}
     counted = {"epic": epic, "text_sha256": sha, "sections": first["sections"], "round": first["round"], "config_version": int(config_version), "prior_send_backs": first["prior_send_backs"],
@@ -169,7 +172,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=voters, text_sha256=sha, config=config, map_approved=approved, map_stays=stays, down=down)
+                second = epic_jurors.run(repo, epic, stage="vote", map_text=map_text, voter_list=settle.with_instructions(voters, kept), text_sha256=sha, config=config, map_approved=approved, map_stays=stays, down=down, settled=settled)
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "text_changed":
@@ -179,6 +182,14 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
                     raise
                 # Pass 1 was paid for, so a vote that cannot be held is a failed round and not a free one.
         result = tally._epic_votes({**counted, "ballots": ballots})
+        # What the team approved in the map is for the team to answer, so no vote settles it.
+        back = settle.run(result, kept, settled, first.get("unchanged_settled", []), bool(last) and (before.get("text_sha256") or last.get("text_sha256")) != sha, first["round"], config,
+                          lambda f: not (approved and epic_jurors.locked(f.get("section"))), settle.ask_epic(repo, epic, said, map_text, reviewer, epic_jurors._about_map({"map_approved": approved, "map_stays": stays}), first["sections"], down, began),
+                          lambda: epic_jurors.ground(said, map_text))
+        started += back["started"]
+        if back["dropped"]:
+            result = tally._epic_votes({**counted, "ballots": ballots}, back["dropped"])
+        result = {**result, "kept": settle.instruct(result["kept"], back["kept"]), "report": settle.into_report(result["report"], back["lines"])}
     except (tally.InputError, tally.FindingError, tally.MergeInvalid) as err:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
@@ -186,7 +197,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     named = [f for r in first["reviews"] for f in r["late_blockers"]]
     late = late_hints([*(first.get("late_seen") or []), *named]) or hints
     carry = {**before, "kept": kept, **({"everything": True, "late_seen": late} if named or "late_seen" in first or everything else {})} if result["outcome"] == "review_error" else {
-        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha, "map_approved": approved, **({"map_numbers": "hidden"} if approved else {}), **({"map_stays": True} if stays else {})}
+        "kept": result["kept"], "open_questions": [{k: v for k, v in q.items() if k != "line"} for q in result["open_questions"]], "text_sha256": sha, "sections": now, "map_sha256": map_sha, "map_approved": approved, **({"map_numbers": "hidden"} if approved else {}), **({"map_stays": True} if stays else {}), **({"settled": back["settled"]} if back["settled"] else {})}
     void = _still(repo, epic, sha)
     if void:
         return {**none, "outcome": void, "started": started, "reason": "The epic changed while the jurors ran, so their verdict is void."}
@@ -201,7 +212,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
     made = comment(repo, epic, with_carry(result["report"], carry, "fleet-epic-verdict", parse_epic_verdict))
     return {"outcome": result["outcome"], "kind": result["kind"], "text_sha256": sha, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "posted": True, "map": bool(map_text),
             "open_questions": [{k: q[k] for k in ("file", "finding", "safe_placeholder") if k in q} for q in result["open_questions"]],
-            "kept": [{k: i[k] for k in ("id", "severity", "section", "finding") if k in i} for i in result["kept"]], **({"reason": result["reason"]} if result.get("reason") else {}), **made, **_record(product_id, repo, epic, result["outcome"], sha)}
+            "kept": [{k: i[k] for k in ("id", "severity", "section", "finding", "instruction") if k in i} for i in result["kept"]], **({"settled": back["settled"]} if back["settled"] else {}), **({"reason": result["reason"]} if result.get("reason") else {}), **made, **_record(product_id, repo, epic, result["outcome"], sha)}
 
 
 def _record(product_id, repo: str, epic: int, outcome: str, sha: str) -> dict:

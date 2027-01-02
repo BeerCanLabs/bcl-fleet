@@ -6,6 +6,14 @@ import { normalizeMap } from '../../../packages/map-design-system/src/model.ts';
 import { storyName } from '../stories/plan.ts';
 import type { StoryRecord } from '../stories/board.ts';
 
+/** What an earlier version of Flo's tool said comes next: it names a button that is gone. The last sentence can be cut off. */
+const OLD_WAY = /\s*(?:[^.]*press Tell[^.]*|Then, on the map's page in the Product Portal[^.]*|Nothing has to be pressed after that[^.]*)(?:\.|$)/gi;
+/** What Flo said, with what is done now in place of that. */
+export function withoutOldWay(said: string): string {
+  const rest = said.replace(OLD_WAY, '').trim();
+  return rest === said.trim() ? said : `${rest} When it is settled, write to Flo on the map's page.`.trim();
+}
+
 /** A story's place on an approved map. */
 export interface StoryLink {
   story: string; map: string; demo: string;
@@ -132,7 +140,7 @@ function demoProgress(mapId: string, demo: MapDemo, needs: DemoProgress[], stori
   if (waits.length) {
     const w = waits[0]!;
     const more = waits.length > 1 ? ` (${waits.length} stories wait)` : '';
-    return { ...base, state: 'waiting', waiting_on: w.on, reason: `${storyName(w.story)}: ${w.reason}${more}`, since: w.since };
+    return { ...base, state: 'waiting', waiting_on: w.on, reason: `${storyName(w.story)}: ${withoutOldWay(w.reason)}${more}`, since: w.since };
   }
 
   if (open.length) {

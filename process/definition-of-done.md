@@ -61,3 +61,19 @@ others: they need it. Which part of the deploy uses each one is in [thanos-envir
 Cody never removes any of the above, and never moves it to another story, also when a review finding asks for it. He
 answers that finding with this rule, in the pull request, and keeps what the deploy needs. How each one is made can be
 changed like any other code.
+
+### Tests that need the database
+<!-- rule-for: cody, rev -->
+
+The check `test` of a repo that the fleet made has an empty PostgreSQL, and sets `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`
+and `DB_PASSWORD` for it. A test for a criterion with `verify: integration` that touches the database uses that database, and never
+mocks it or the code that talks to it.
+
+- **It makes what it needs and cleans up after itself**: it creates the tables the way the product does, and removes its
+  rows or its own schema at the end, also when it failed. Tests can run at the same time and more than once.
+- **Where `DB_HOST` is not set**, as in Cody's workspace, which has no database of its own, these tests are skipped with a message that
+  says so: "skipped: DB_HOST is not set, the check `test` runs this". Every other test still runs there.
+- **Where the repo's own test workflow gives no database**, as in a repo with an earlier starter workflow, they are skipped in CI too.
+  Cody does not change workflow files. He says it once in the pull request, and that somebody who may can add one. For Rev this is no
+  blocker and sends nothing back. A workflow that gives one under other names gives one: the tests use that.
+- **Where the workflow gives one and it does not answer, they fail**: a test that only looks whether `DB_HOST` is set does that by itself.

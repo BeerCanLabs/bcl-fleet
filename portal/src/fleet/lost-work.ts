@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { YOUR_TEAM, type DemoProgress } from '../maps/progress.ts';
+import { withoutOldWay, YOUR_TEAM, type DemoProgress } from '../maps/progress.ts';
 import { parseDataFile } from '../kept-file.ts';
 import { fileLock } from '../file-lock.ts';
 import { writeDataFileSync } from '../data-folder-write.ts';
@@ -36,6 +36,8 @@ export const OLD_MS = 7 * DAY_MS;
 /** Whatever happens, the portal starts Flo no more often than this in an hour for one map. */
 export const MOST_AN_HOUR = 6;
 const HOUR_MS = 60 * 60_000;
+/** What held up the work from outside puts off the rest of a map only until Flo was started this often without progress, so that it cannot cost without end. */
+const MOST_HELD = 30;
 /** A read of a run this old says nothing about now. The run checks store one at least every five minutes. */
 const FRESH_MS = 10 * 60_000;
 /** A wake without an answer this young is still being sent, maybe by another portal. The call itself ends sooner. */
@@ -111,6 +113,10 @@ export interface MapWatch {
   sent?: string[];
   /** The factory took no wake. It does not count as one, and is over when something happens. */
   refused?: { at: string; why: string; times: number };
+  /** When nothing could go on last because of something outside the map: the factory took no wake or held a run, or GitHub did not answer. The week after which a map rests begins then. */
+  heldAt?: string;
+  /** A person stopped a run of Flo's that an agent had woken. */
+  stopped?: { at: string; by?: string };
 }
 
 export interface Standing {
@@ -205,7 +211,7 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   const atWork = waits.some((x) => now - time(x.seen) < FRESH_MS);
   const acted = actedAt(f, w);
   const closed = w.step !== undefined && CLOSED.has(w.step.step) && acted <= stepAt;
-  const said = w.step && (closed || stepAt >= progressAt) ? w.step : undefined;
+  const said = w.step && (closed || stepAt >= progressAt) ? { ...w.step, why: withoutOldWay(w.step.why) } : undefined;
   const refused = w.refused && time(w.refused.at) > event ? w.refused : undefined;
   const asked = wakes.at(-1)?.open ? { at: wakes.at(-1)!.at } : undefined;
   const atWorkNow = f.looking || isLive(f.flow, now) || isLive(f.productRun, now) || atWork || Boolean(asked)
@@ -231,10 +237,12 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   if (w.wrote) return as('moving', at(again || time(w.wrote.at)));
   // A person stopped a run in the factory. Nothing starts it again but a person, or an agent who wakes Flo.
   const own = f.flow.watch?.factoryState === 'CANCELLED' ? { who: 'flow', at: f.flow.watch.since, ...(f.flow.watch.stoppedBy ? { by: f.flow.watch.stoppedBy } : {}) } : undefined;
-  const stopped = [own, f.cancelled].filter((x) => x && time(x.at) > Math.max(stepAt, acted)).sort((a, b) => time(a!.at) - time(b!.at)).at(-1);
+  const hers = w.stopped && { who: 'flow', ...w.stopped };
+  const stopped = [own, hers, f.cancelled].filter((x) => x && time(x.at) > Math.max(stepAt, acted)).sort((a, b) => time(a!.at) - time(b!.at)).at(-1);
   if (stopped && !atWork) return as('stopped', undefined, { stopped });
   if (closed && !atWork) return as('person');
-  if (now - progressAt >= OLD_MS && !atWork) return as('resting', undefined, { restsSince: iso(progressAt + OLD_MS) });
+  const quietSince = Math.max(progressAt, n < MOST_HELD ? Math.max(time(w.heldAt), time(w.refused?.at)) : 0);
+  if (now - quietSince >= OLD_MS && !atWork) return as('resting', undefined, { restsSince: iso(quietSince + OLD_MS) });
   const person = (said?.do === 'tell_team' && !triesAgain(said.step) && !building && !atWork) || (f.demos.length > 0 && !canMove(f));
   const missed = person ? undefined : f.missed && time(f.missed.at) > since ? f.missed : ownMissed(f, w, Math.max(time(f.flow.goAt), time(w.wakes.at(-1)?.at)));
   const silent = missed?.kind === 'silent' ? time(missed.at) + SILENT_MS : 0;
@@ -256,6 +264,10 @@ export function standing(f: MapFacts, w: MapWatch, now: number): Standing {
   if (said?.step === 'story_lost') return as('moving', at(from + pause(RETRY_MS)), more);
   return as('moving', at(from + pause(building ? Math.max(QUIET_MS, f.checkAfterMinutes * 60_000) : QUIET_MS)), more);
 }
+
+/** The factory holds her run, or that of the agent she waits for, for its budget, a person or because the agent is paused. */
+const isHeld = (f: MapFacts, now: number): boolean => [f.flow, f.productRun].some((r) => isLive(r, now) && r!.watch?.factoryState?.startsWith('BLOCKED'))
+  || (f.waits ?? []).some((x) => !x.ended && !x.cancelled && now - time(x.seen) < FRESH_MS && (x.state?.startsWith('BLOCKED') || now - time(x.at) >= DAY_MS));
 
 const isDue = (s: Standing, now: number): boolean => s.next !== undefined && time(s.next) <= now;
 
@@ -315,6 +327,19 @@ export class LostWork {
     });
   }
 
+  /** Nothing can go on now, for a reason outside the map. Said again within the hour, it changes nothing. */
+  held(place: MapPlace): void {
+    if (this.now() - time(this.watchOf(place).heldAt) >= HOUR_MS) this.change(place, (w) => { w.heldAt = iso(this.now()); });
+  }
+
+  /** A person stopped a run of Flo's for this map. */
+  stop(place: MapPlace, at: string, by?: string): void {
+    if (time(at) > time(this.watchOf(place).stopped?.at)) this.change(place, (w) => { w.stopped = { at, ...(by ? { by } : {}) }; });
+  }
+
+  /** When a person last did something on it. */
+  actedAt(f: MapFacts): string { return iso(actedAt(f, this.watchOf(f))); }
+
   /** Somebody of the team wrote to Flo on the map's page: she is started with it at the next check, unless a run of hers works. */
   write(place: MapPlace, by: string, text: string): void {
     this.change(place, (w) => { w.wrote = { by, text, at: iso(this.now()) }; delete w.refused; });
@@ -340,6 +365,7 @@ export class LostWork {
     if (!this.o.ready()) return;
     const due: Array<{ map: MapFacts; at: number }> = [];
     for (const map of await this.o.maps()) {
+      this.attempt(map, () => { if (isHeld(map, this.now())) this.held(map); });
       this.attempt(map, () => { if (isDue(this.standing(map), this.now())) due.push({ map, at: progressOf(map, this.watchOf(map)) }); });
     }
     for (const { map } of due.sort((a, b) => a.at - b.at)) {
@@ -398,12 +424,16 @@ export class LostWork {
       if (answer.kind === 'started') {
         delete mine.open;
         delete w.refused;
+        if (this.now() - time(at) >= HOUR_MS) w.heldAt = iso(this.now()); // the factory gave no answer until now
         if (wrote && w.wrote?.at === wrote.at) { w.actedAt = wrote.at; delete w.wrote; }
         w.sent = [...(w.sent ?? []).filter((x) => this.now() - time(x) < HOUR_MS), iso(this.now())];
         return;
       }
       w.wakes = w.wakes.filter((x) => x !== mine);
-      if (answer.kind === 'refused') w.refused = { at: iso(this.now()), why: answer.why, times: (w.refused?.times ?? 0) + 1 };
+      if (answer.kind === 'refused') {
+        w.refused = { at: iso(this.now()), why: answer.why, times: (w.refused?.times ?? 0) + 1 };
+        w.heldAt = w.refused.at;
+      }
     });
     if (answer.kind === 'started') this.o.log?.(`Lost work: the work on ${about} does not go on by itself, so Flo was woken${answer.runId ? ` (run ${answer.runId})` : ''}`);
     if (answer.kind === 'refused') this.o.log?.(`Lost work: Flo could not be woken for ${about}: ${answer.why}`);

@@ -17,7 +17,7 @@ in the review scope. On an epic it names one section that exists on the epic.
 
 On a later round, jurors check that the previous round's kept findings are fixed and review only the lines changed
 since the previously reviewed head. A new finding on an unchanged line is refused unless it is one of those kept
-findings still not fixed, or a **blocker**.
+findings still not fixed, one that was dropped earlier and is right now ([review-loop.md](review-loop.md)), or a **blocker**.
 
 ## A blocker found late
 <!-- rule-for: flow, cody, rev -->
@@ -37,9 +37,9 @@ opposite of the last round's change, it becomes an open question instead ([revie
 **A shortcut, never needed.** A person can accept the blocker as it is, with a comment on the pull request whose first line
 is `late blocker: accept`. Say why below that line. It covers every late blocker reported before it, and counts only from a
 person who may write to the repo and is neither the author nor the reviewer. A comment from an agent never counts. The
-merge gate reads all of this from GitHub. The fleet then goes on by itself: the comment wakes Flo (`pr-comment`), the gate
-answers `late_blocker_accepted`, Flo asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix
-by then, Rev reviews that head as usual.
+merge gate reads all of this from GitHub. The fleet then goes on by itself: Flo finds the comment when she looks next, a day later
+at most, or at once after a message on the map's page in the Product Portal. The gate answers `late_blocker_accepted`, Flo
+asks Rev again, and Rev counts the same round without it. If Cody has pushed a fix by then, Rev reviews that head as usual.
 
 ## A blocker found late in an epic
 <!-- rule-for: rev, archie -->

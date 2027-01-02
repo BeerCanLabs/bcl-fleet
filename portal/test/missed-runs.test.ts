@@ -26,7 +26,7 @@ const look = (rows: Row[], o: Partial<MissedOptions> = {}, status = 200) => look
   map: 'shop::epic-1', flowRun: 'f1', stepAt: at(1), looked: { 'shop::epic-1': ['f1'] }, agentId: (role) => `acme-${role}`,
   read: async (path) => {
     const q = new URL(path, 'https://factory.example').searchParams;
-    return { status, body: rows.filter((r) => (q.get('active') ? r.state === 'WORKING' : r.agentId === q.get('agent'))) };
+    return { status, body: rows.filter((r) => (q.get('active') ? !['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(String(r.state)) : r.agentId === q.get('agent'))) };
   }, ...o,
 });
 const EMPTY = { kind: 'empty', at: at(30.2) };
@@ -93,7 +93,6 @@ test('nothing was missed, somebody is at it, or the portal cannot tell', async (
     ['Cody was woken again for his helper', [...two, run('c3', 'cody', 31, null, { trigger: 'helper-run-ended' })]],
     ['Cody went on in a later run after his helper, and that one woke her', [...two, run('c3', 'cody', 31, 33, { trigger: 'helper-run-ended' })]],
     ['Flo is at work, and only her own list says so', [...LIVE, { ...run('f3', 'flow', 31, null), state: 'QUEUED' }]],
-    ['a person stopped her run', [...two, { ...LIVE[2]!, state: 'CANCELLED' }]],
     ['a person stopped Cody', [LIVE[0]!, { ...LIVE[1]!, state: 'CANCELLED' }]],
     ['Rev ended and woke nobody, which is looked at elsewhere', [LIVE[0]!, run('r1', 'rev', 2, 30, by('flow', 'f1'))]],
     ['the run that woke Cody looked at two maps', LIVE, { looked: { 'shop::epic-1': ['f1'], 'shop::epic-2': ['f1'] } }],
@@ -105,6 +104,29 @@ test('nothing was missed, somebody is at it, or the portal cannot tell', async (
   const other = [...LIVE, run('f3', 'flow', 31, null, { teamId: 'b' })];
   assert.deepEqual(await look(other, { teamId: 'a' }), EMPTY);
   assert.equal(await look(other, { teamId: 'b' }), null);
+});
+
+test('a person stopped a run of Flo\'s that an agent had woken: that comes before whatever else was missed, and nobody starts her until a person acts', async () => {
+  const cut = { ...LIVE[2]!, state: 'CANCELLED', cancelledBy: 'user:sam.ops' }, two = LIVE.slice(0, 2), stopped = { kind: 'stopped', at: at(30.2), by: 'user:sam.ops' };
+  assert.deepEqual(await look([...two, cut]), stopped);
+  assert.deepEqual(await look([...two, cut], { looked: { 'shop::epic-1': ['f1', 'f2'] }, stepAt: at(30.1) }), stopped, 'her tool had found a step before');
+  assert.deepEqual(await look([...two, cut, run('c2', 'cody', 2, 40, by('flow', 'f1'))]), stopped, 'another agent ended since');
+  assert.deepEqual(await look([...two, cut, run('c2', 'cody', 2, null, by('flow', 'f1'))]), stopped, 'another agent works');
+  assert.equal(await look([...two, cut], { stepAt: at(31) }), null, 'she found a step since');
+  assert.equal((await look([...two, cut], { actedAt: at(31) }))?.kind, undefined, 'a person acted since');
+  assert.equal((await look([...two, cut], { looked: { 'shop::epic-1': ['f1'], 'shop::epic-2': ['f2'] } }))?.kind, undefined, 'it was for another map');
+
+  // The portal keeps it, and what ends after it starts nobody.
+  const { w, lost, pass } = world(facts({ ended: at(31) }));
+  lost.stop(w.facts, at(30), 'user:sam.ops');
+  await pass(14 * 24 * 60);
+  assert.deepEqual(w.woken, []);
+  const page = panel(w.facts, lost);
+  assert.match(page, /user:sam\.ops stopped Flo's run in the factory<\/strong>/);
+  lost.write(w.facts, 'user:pat.po', 'Go on.');
+  await pass(4);
+  assert.equal(w.woken.length, 1);
+  assert.notEqual(lost.standing(w.facts).state, 'stopped');
 });
 
 test('which of Flo\'s runs found a step is kept, and a run that only took the turn did not', () => {
@@ -205,7 +227,7 @@ async function awaited(rows: Row[], o: { refs?: string[]; now?: number; teamId?:
   turns.found('m', 'f1', { step: 'map_review', do: 'wake', waits: refs.map((ref) => ({ agent: 'rev', ref, woken: true })) }, START + 60_000);
   await lookAtAwaited({ turns, map: 'm', now, teamId: o.teamId, agentId: (role) => `acme-${role}`, read: async (path) => {
     const q = new URL(path, 'https://factory.example').searchParams;
-    return { status: 200, body: rows.filter((r) => (q.get('active') ? r.state === 'WORKING' : r.agentId === q.get('agent'))) };
+    return { status: 200, body: rows.filter((r) => (q.get('active') ? !['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(String(r.state)) : r.agentId === q.get('agent'))) };
   } });
   return { turns, ended: turns.awaited('m', now).map((w) => w.ended) };
 }
@@ -232,6 +254,7 @@ test('a wake that may have been sent, or may still be sent, is left alone', asyn
     ['her run is not in the list', []],
     ['a person stopped her run', [{ ...hers, state: 'CANCELLED' }]],
     ['Rev is at work, and the wake may have gone to that run', [hers, run('r9', 'rev', 0, null)]],
+    ['the wake went into a run that waits for its budget', [hers, { ...run('r9', 'rev', -5, null), state: 'BLOCKED_BUDGET_EXCEEDED' }]],
     ['one of two wakes was sent, and that run goes on', [hers, run('r1', 'rev', 2, null, by('flow', 'f1'))], { refs: ['a', 'b'] }],
   ];
   for (const [name, rows, o] of cases) assert.ok((await awaited(rows, o)).ended.every((e) => e === undefined), name);
@@ -266,4 +289,45 @@ test('thousands of runs are gone through without going through all of them again
   const began = Date.now();
   assert.deepEqual(await look(chain, { flowRun: 'f0', looked: {}, stepAt: undefined }), { kind: 'empty', at: at(3) });
   assert.ok(Date.now() - began < 5_000, `${Date.now() - began}ms`);
+});
+
+test('a run that waits for its budget is there for as long as it waits, and only its own end is its end', async () => {
+  const DAY = 24 * 60, turns = new FlowTurns(), ms = (m: number) => START + m * 60_000;
+  const rows: Row[] = [run('f1', 'flow', 0, 2), { ...run('c1', 'cody', 2, null, by('flow', 'f1')), state: 'BLOCKED_BUDGET_EXCEEDED' }];
+  const check = (m: number, list = rows) => lookAtAwaited({ turns, map: 'm', now: ms(m), agentId: (role) => `acme-${role}`, read: async (path) => {
+    const q = new URL(path, 'https://factory.example').searchParams;
+    return { status: 200, body: list.filter((r) => (q.get('active') ? !['DONE', 'CANCELLED'].includes(String(r.state)) : r.agentId === q.get('agent'))) };
+  } });
+  const live = (m: number) => { const { live: l, ended, stopped } = turns.take('m', `f-${m}`, ms(m)); turns.end('m', `f-${m}`, ms(m)); return { live: l, ended, stopped }; };
+  turns.found('m', 'f1', { step: 'stories_start', do: 'wake', waits: [{ agent: 'cody', ref: 'cody_story:5', woken: true }] }, ms(1));
+  for (let m = 5; m < 9 * DAY; m += 60) await check(m);
+  // Flo found something else meanwhile.
+  turns.found('m', 'f2', { step: 'map_review', do: 'wake', waits: [] }, ms(9 * DAY));
+  await check(9 * DAY + 5);
+  assert.deepEqual(live(9 * DAY + 6), { live: { 'cody_story:5': 'BLOCKED_BUDGET_EXCEEDED' }, ended: undefined, stopped: undefined });
+  await check(10 * DAY, []);
+  assert.deepEqual(Object.keys(live(10 * DAY).ended ?? {}), ['cody_story:5'], 'a run the factory does not name any more is over');
+
+  const again = { agent: 'cody', ref: 'cody_story:5', woken: true };
+  turns.found('m', 'f3', { step: 'story_retry', do: 'wake', waits: [again] }, ms(11 * DAY));
+  const next = [run('f3', 'flow', 11 * DAY - 1, 11 * DAY + 1), { ...run('c2', 'cody', 11 * DAY + 1, 11 * DAY + 20, by('flow', 'f3')), state: 'CANCELLED', cancelledBy: 'user:sam.ops' }, run('c3', 'cody', 11 * DAY + 1, 11 * DAY + 30, by('flow', 'f3'))];
+  await check(11 * DAY + 40, next);
+  assert.deepEqual([live(11 * DAY + 41).stopped, live(20 * DAY).stopped], [{ 'cody_story:5': at(11 * DAY + 20) }, { 'cody_story:5': at(11 * DAY + 20) }], 'a person stopped it, also when another one ended later, and that is kept');
+});
+
+test('when the factory cannot be read for two hours, a run that was seen no longer counts as there, until it is seen again', () => {
+  const turns = new FlowTurns(), HOUR = 60 * 60_000, [w] = [{ agent: 'cody', ref: 'cody_story:5', woken: true }];
+  const live = (ms: number) => { const { live: l } = turns.take('m', 'f-x', START + ms); turns.end('m', 'f-x', START + ms); return l; };
+  turns.found('m', 'f1', { step: 'story_building', do: 'wake', waits: [w!] }, START);
+  turns.seen('m', turns.awaited('m', START)[0]!, 'WORKING', START);
+  assert.deepEqual([live(HOUR), live(2 * HOUR + 1), live(30 * HOUR)], [{ 'cody_story:5': 'WORKING' }, undefined, undefined]);
+  turns.seen('m', turns.awaited('m', START + 30 * HOUR)[0]!, 'BLOCKED_BUDGET_EXCEEDED', START + 30 * HOUR);
+  assert.deepEqual(live(31 * HOUR), { 'cody_story:5': 'BLOCKED_BUDGET_EXCEEDED' }, 'the factory can be read again');
+  assert.deepEqual(turns.awaited('m', START + 30 * 24 * HOUR), [], 'and it is not kept for ever');
+});
+
+test('a wake that went into a run which a person then stopped is stopped, and not over', async () => {
+  const { turns } = await awaited([run('f1', 'flow', 0, 2), { ...run('r0', 'rev', -5, 20, { actor: 'user:pat.po' }), state: 'CANCELLED' }], { now: 30 });
+  const [w] = turns.awaited('m', START + 30 * 60_000);
+  assert.deepEqual([w!.ended, w!.cancelled?.at], [undefined, at(20)]);
 });

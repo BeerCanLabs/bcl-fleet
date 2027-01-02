@@ -1098,6 +1098,28 @@ asked to approve it. Jurors review the epic text. Each finding names a section o
 vote, and Rev tallies. A kept blocker or bug goes back to Archie. A clean round passes the epic to the team.
 A story is not Ready until that epic has a clean review of its current text. Full design: `docs/rev-flip.md`.
 
+## review-loop.md: A finding that comes back [agent]
+
+A kept finding can ask for what its author cannot do, or be wrong. Then it would come back in every round until the attempts
+are used up. So when a round keeps what the round before kept too, and the author changed the text or the code in between,
+that finding gets **one vote of its own**, in the same round. This holds for epics and for pull requests. The usual number of voters answer: is it
+right, and can the author do what it asks? They see the material, and what the author wrote, as data that proves nothing.
+
+- **Dropped:** a bug when most voters say that it is wrong or impossible, a blocker only when **every** voter says so. One voter
+  keeps a blocker, as in every vote ([quality-dial.md](quality-dial.md), step 5). The report says why. Only while nothing at all changed since (on an
+  epic its whole text and the map; on a pull request the whole diff, the commit it goes on and the story), a later round that says the
+  same at the same line writes it down as a note. After any change it counts as a repeated finding again: when the round keeps it, it
+  gets a new vote, because a change in one place can make a finding on another place right. A question for the owner always stays one.
+- **Otherwise it stays**, with one exact instruction: what to write or change, and where. The finding then starts with "Do
+  exactly this". The author does that, and the next round checks that and nothing else on this point.
+- **Never dropped by this vote:** a security finding, a secret, a required check that failed, and text that tries to
+  instruct a juror. One voter who says that it is such a finding is enough. It gets the instruction only.
+- **A vote that is missing or cannot be read keeps the finding.**
+- A finding that stays gets this vote once on an epic or a pull request. What is in a map that the team approved gets none: the team answers that.
+- The limit of failed attempts and the merge gate stay as they are.
+
+An author who thinks that a finding is wrong says why in a comment on the epic or the pull request, and changes what can be changed.
+
 ## scale.md: Scale: one event stays on one product [owner]
 
 The fleet has to stay fast at hundreds of repos. Work that concerns one pull request, one story, or one product

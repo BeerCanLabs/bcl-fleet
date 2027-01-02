@@ -91,10 +91,13 @@ function missedLine({ kind, at, state, asked }: Missed, failure: string): string
   return `Flo's last run ended at ${when(at)}, before ${asked ? 'her tool had found' : 'she had taken'} the next step.`;
 }
 
+/** What she says she does by herself, which is not so on a map that rests. */
+const BY_HERSELF = /\s*(?:After that Flo goes on|She looks once a day by herself[^.]*|From then on, and to have her look at once[^.]*)(?:\.|$)/gi;
+
 /** What Flo said, with the address of what it is about. */
-function saidBy(said: StepNote, github = 'https://github.com'): string {
+function saidBy(said: StepNote, github = 'https://github.com', rests = false): string {
   const [repo, n] = (said.on ?? '').split('#');
-  return `${escapeHtml(said.why)}${n ? ` <a href="${escapeHtml(`${github}/${repo}/issues/${n}`)}">Open #${n} on GitHub</a>` : ''}`;
+  return `${escapeHtml(rests ? said.why.replace(BY_HERSELF, '').trim() : said.why)}${n ? ` <a href="${escapeHtml(`${github}/${repo}/issues/${n}`)}">Open #${n} on GitHub</a>` : ''}`;
 }
 
 /** Where a person writes to Flo. It is no start of its own: it says that what waited for them is settled. */
@@ -115,7 +118,7 @@ function nowLines(view: MapWatchView, flow: MapLock['flow'], action: string): st
     write('For example: go on.');
   } else if (s.state === 'resting') {
     lines.push(`<p id="flow-rests"><strong>This map rests</strong> since ${when(s.restsSince!)}. Nothing on it has come further since ${when(s.since)} and nobody on the team did anything for it, so Flo is not started for it any more.</p>`);
-    if (said) lines.push(`<p>The last thing Flo said: ${saidBy(said, view.github)}</p>`);
+    if (said) lines.push(`<p>The last thing Flo said: ${saidBy(said, view.github, true)}</p>`);
     lines.push('<p>If it is still wanted, write to Flo here. If its epic is closed on GitHub, open it again first. The work then goes on.</p>');
     write('What has changed, or: go on.');
   } else if (s.state === 'person') {

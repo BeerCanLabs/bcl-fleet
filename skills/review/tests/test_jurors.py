@@ -11,6 +11,7 @@ from pathlib import Path
 
 import jurors
 import review
+import settle
 import tally
 from tests.fake_factory import FakeFactory
 from tests.fake_github import FakeGitHub
@@ -43,6 +44,11 @@ def run(answers: dict, juror, models=("model-a", "model-b", "model-c", "model-d"
     with FakeGitHub(answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(juror, models) as factory:
         got = json.loads(next(t for t in review.tools() if t["name"] == "review_run_jurors")["handler"]({"repo": REPO, "pr": PR, **arguments}, {}))
     return got, factory
+
+
+def run_in_program(answers: dict, **arguments):
+    with FakeGitHub(answers, {"SDLC_REVIEWER_LOGIN": REV["login"]}), FakeFactory(nothing, ("model-a", "model-b", "model-c", "model-d")) as factory:
+        return jurors.run(REPO, PR, in_program=True, **arguments), factory
 
 
 def nothing(prompt, model, n):
@@ -410,9 +416,42 @@ class RoundTest(unittest.TestCase):
         got, factory = run(answers, lambda p, m, n: (0, {"findings": [{**BUG, "file": "web/package-lock.json", "line": 1}]}))
         self.assertEqual((got["outcome"], got["parts"], [len(r["findings"]) for r in got["reviews"]]), ("answered", 1, [1, 1, 1]), got)
         prompt = factory.started[0]["prompt"]
-        for said in ("Its 5000 changed lines are not shown", "added (151): ", '"node_modules/p149@1.0.0"', "without a sha512 checksum (0): none", "with fields or values that npm does not write (0): none"):
+        for said in ("Its 5000 changed lines are not shown", "added (151, list 1 of 2): ", '"node_modules/p149@1.0.0"', "without a sha512 checksum (0): none", "with fields or values that npm does not write (0): none"):
             self.assertIn(said, prompt)
         self.assertNotIn(self.SUM, prompt)
+
+    def test_a_fourth_round_with_many_findings_and_a_long_lock_file_still_fits(self):
+        # A real pull request was refused here: story, rules and earlier findings left less room than one fixed piece of the lock file took.
+        # Asked to make it smaller, its author could do nothing.
+        packages = {f"node_modules/some-package-{n}": self.package(f"some-package-{n}") for n in range(350)}
+        since = {"status": "ahead", "files": [{"filename": "src/a.py", "status": "modified", "changes": 3, "patch": PATCH}]}
+        answers = self.without_diff("package-lock.json", self.lock(packages), posts=[(REV, verdict("send_back", n)) for n in (1, 2, 3)],
+                                    **{f"/repos/{REPO}/compare/{sha(3)}...{HEAD}": since})
+        answers[f"/repos/{REPO}/pulls/{PR}/files{PAGE}"].insert(0, {"filename": "src/a.py", "status": "modified", "changes": 3, "patch": PATCH})
+        answers[f"/repos/{REPO}/pulls/{PR}"]["changed_files"] = 2
+        answers[f"/repos/{REPO}/issues/{STORY}"]["body"] = "AC1: it counts. " * 290
+        kept = [{"id": f"m{n}", **BUG, "file": ("src/a.py", "src/gone.py", "package-lock.json")[n % 3], "finding": f"earlier finding {n} " + "w" * 430} for n in range(12)]
+        # With instructions, all on the lock file or spread: each is said once, and the program's own round needs no room for a next call.
+        told = [{**k, "instruction": "i" * 300, "finding": f"{settle.DO_THIS}{'i' * 300}. This settles: {k['finding'][:250]}"} for k in kept]
+        for some in ([{**k, "file": "package-lock.json"} for k in told[:8]], told):
+            got, factory = run_in_program(answers, previous_kept=some)
+            self.assertEqual(got["outcome"], "answered", got)
+            self.assertEqual(max(r["prompt"].count("i" * 300) for r in factory.started), max(sum(f"earlier finding {n} w" in r["prompt"] for n in range(12)) for r in factory.started), "no instruction is said twice")
+        # An entry that the last round's summary had at another line can come back where it is now.
+        bug = {**BUG, "file": "package-lock.json", "line": 7}
+        got, _ = run({**answers, f"/repos/{REPO}/compare/{sha(3)}...{HEAD}": {"status": "ahead", "files": since["files"]}}, lambda p, m, n: (0, {"findings": [bug] if "+++ package-lock.json (" in p else []}), previous_kept=[{**bug, "id": "m1", "line": 1}])
+        self.assertEqual((got["outcome"], [r["status"] for r in got["reviews"]]), ("answered", ["ok"] * 3), got)
+        got, factory = run(answers, nothing, previous_kept=kept)
+        self.assertEqual((got["outcome"], got["round"]), ("answered", 4), got)
+        own = [r["prompt"] for r in factory.started if who(r["prompt"]) == "juror-1"]
+        self.assertGreater(len(own), 1)
+        self.assertLessEqual(max(map(len, own)), jurors.MAX_PROMPT_CHARS)
+        for n in range(350):
+            self.assertEqual(sum(f'"node_modules/some-package-{n}@1.0.0"' in p for p in own), 1)
+        for n, k in enumerate(kept):
+            for prompt in own:
+                there = k["file"] == "src/gone.py" or f"+++ {k['file']} (" in prompt
+                self.assertEqual(f"earlier finding {n} w" in prompt, there, "an earlier finding goes with every part that shows its file, or with all when none does")
 
     def test_what_the_program_asks_about_a_lock_file_is_not_said_as_the_authors_text(self):
         # Jurors took the program's own request in the diff for the author's try to instruct them, twice in one round.
@@ -424,7 +463,8 @@ class RoundTest(unittest.TestCase):
         prompts.append(jurors.vote_prompt("voter-1", given))
         for prompt in prompts:
             ours, theirs = prompt.split("----- BEGIN UNTRUSTED", 1)
-            self.assertIn(jurors.LOCK_CITE, ours)
+            voting = "Pass 2 vote" in ours
+            self.assertEqual((jurors.LOCK_CITE in ours, jurors.LOCK_CITE_VOTE in ours), (not voting, voting), "a vote is told how to vote, and not to report")
             self.assertIn(jurors.LOCK_SUMMARY, theirs)
             self.assertNotRegex(theirs.lower(), r"report a finding|give the line|judge each")
         _, factory = run(repo(), lambda p, m, n: (0, {"findings": []}))

@@ -1668,16 +1668,21 @@ export function createPortal(deps: PortalDeps) {
   /** Reads whether the agents Flo waits for on this map still work, each list once in a check round (`reads`), with the rights of someone of the team where the portal has no token. */
   const lookAtWoken = async (productId: string, mapId: string, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<void> => {
     const key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
-    if (!lock || !flowTurns.awaited(key, clockNow()).some((w) => !w.ended && !w.passed)) return;
+    if (!lock || !flowTurns.awaited(key, clockNow()).some((w) => !w.ended && !w.cancelled)) return;
     const runs = await runsReader(productId, lock, reads);
     if (runs) await lookAtAwaited({ turns: flowTurns, map: key, now: clockNow(), teamId: lock.flow.teamId, ...runs });
   };
   /** What Flo missed on the map, unless it is finished, waits for a person or is left alone. */
   const lookAtMissed = async (facts: MapFacts, reads: Map<string, Promise<FactoryAnswer | null>>): Promise<Missed | undefined> => {
     const { productId, mapId } = facts, key = `${productId}::${mapId}`, lock = locks.get(productId, mapId);
-    if (!lostWork || !lock || ['finished', 'person', 'stopped', 'resting'].includes(lostWork.standing(facts).state)) return undefined;
+    if (!lostWork || !lock || ['finished', 'stopped', 'resting'].includes(lostWork.standing(facts).state)) return undefined;
     const looked = flowTurns.looked(clockNow()), runs = looked && await runsReader(productId, lock, reads);
-    return (runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, ...looked, ...runs })) || undefined;
+    const found = runs && await lookForMissed({ map: key, flowRun: lock.flow.runId, teamId: lock.flow.teamId, stepAt: lostWork.watchOf(facts).step?.at, actedAt: lostWork.actedAt(facts), ...looked, ...runs });
+    if (found?.kind === 'stopped') {
+      lostWork.stop(facts, found.at, found.by);
+      return undefined;
+    }
+    return (lostWork.standing(facts).state !== 'person' && found) || undefined;
   };
   /** How the factory's lists of runs are read for a map. Null when nobody's rights are there to read them with. */
   const runsReader = async (productId: string, lock: MapLock, reads: Map<string, Promise<FactoryAnswer | null>>) => {
@@ -4552,6 +4557,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!lostWork || !wasTold(lock)) return send(res, 409, { error: 'not_told_to_go', errors: [lostWork ? 'Flo was not told to go on this map yet. Tell her to go first.' : 'Flo does not run in a factory here, so nobody reads it.'] });
         const facts = await mapFacts(id, mapId);
         if (typeof facts === 'string') return send(res, 409, { error: 'map_stands_still', errors: [facts] });
+        if (facts && lostWork.standing(facts).state === 'finished') return send(res, 409, { error: 'map_finished', errors: ['Everything on this map is built, so Flo is not started for it any more. Something new is a new map: send its PRD.'] });
         if (!flowHook?.ready()) return send(res, 409, { error: 'flow_cannot_be_started', errors: ['The portal cannot start Flo by itself yet. A fleet admin lets it, once, in fleet setup under "Lost work is picked up by itself".'] });
         lostWork.write({ productId: id, mapId }, session.principal, message);
         // She is started right away where nothing is in the way; else at the next check.
@@ -4926,6 +4932,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         if (typeof said?.step !== 'string' || !/^[a-z_-]{1,60}$/.test(said.step) || typeof said.do !== 'string' || !/^[a-z_]{1,20}$/.test(said.do) || typeof said.why !== 'string') {
           return send(res, 400, { error: 'step_invalid', errors: ['step, do and why say which step was found'] });
+        }
+        // Flo's tool could not read GitHub (GITHUB_DOWN in flow_next.py): no step was found, and whom she waits for stays as it is.
+        if (said.step === 'github_down') {
+          lostWork?.held({ productId: id, mapId });
+          return send(res, 200, { recorded: Boolean(lostWork) });
         }
         flowTurns.found(turn, run, { step: said.step, do: said.do, waits: waitsIn(said.waits) }, clockNow(), lock.flow.goAt);
         lostWork?.note({ productId: id, mapId }, { step: said.step, do: said.do, why: keptText(said.why.replace(/\s+/g, ' ').trim(), 600, 'What Flo said'),

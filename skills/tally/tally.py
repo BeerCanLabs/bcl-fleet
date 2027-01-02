@@ -169,15 +169,16 @@ def _late(arguments: dict, round_no: int) -> tuple[list[dict], list[str]]:
     return prior, accepted
 
 
-def _votes(arguments: dict) -> dict:
+def _votes(arguments: dict, dropped=()) -> dict:
+    """`dropped` comes from review_round.py alone, never from the arguments of a tool."""
     if not is_sha(arguments.get("head_sha")):
         raise InputError("head_sha must be the 40-character head commit")
     head = {"pr": _int(arguments.get("pr"), "pr", 1), "head_sha": arguments["head_sha"], "round": _int(arguments.get("round"), "round", 1)}
     earlier = _earlier(arguments, head["round"])
-    return _count(arguments, head, _reviews(arguments, head["head_sha"]), report, head["head_sha"], earlier, _late(arguments, head["round"]))
+    return _count(arguments, head, _reviews(arguments, head["head_sha"]), report, head["head_sha"], earlier, _late(arguments, head["round"]), dropped)
 
 
-def _epic_votes(arguments: dict) -> dict:
+def _epic_votes(arguments: dict, dropped=()) -> dict:
     text, sha, names = (arguments.get(k) for k in ("epic_text", "text_sha256", "sections"))
     if text is None and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha) and isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names):
         pass  # A long epic does not fit in this call with the answers, so review_run_epic_jurors names what it read.
@@ -190,7 +191,7 @@ def _epic_votes(arguments: dict) -> dict:
             raise InputError("epic_text is not valid text") from None
     head = {"epic": _int(arguments.get("epic"), "epic", 1), "text_sha256": sha, "round": _int(arguments.get("round"), "round", 1)}
     # The contradiction rule is for pull requests (process/review-loop.md), so an epic round has no earlier findings to give.
-    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=names), epic_report)
+    out = _count(arguments, head, _reviews({**arguments, "changed_files": None}, names=names), epic_report, dropped=dropped)
     return {**out, "outcome": EPIC_OUTCOMES[out["outcome"]], "text_sha256": sha}
 
 
@@ -198,7 +199,7 @@ def _cut(said: str, most: int) -> str:
     return said if len(said) <= most or said.endswith(SHORTENED) and len(said) <= most + len(SHORTENED) else said[:most].rstrip() + SHORTENED
 
 
-def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: str | None = None, earlier=((), ()), late=None) -> dict:
+def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: str | None = None, earlier=((), ()), late=None, dropped=()) -> dict:
     """Checks that both panels are full, counts, and writes the report with `write`."""
     config = _config(arguments.get("config"))
     prior = _int(arguments.get("prior_send_backs", 0), "prior_send_backs", 0)
@@ -227,7 +228,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
         return result
 
     def written(outcome: str, kind: str, send_backs: int, merged=(), ballots=(), kept=(), questions=(), reason=None, short=False) -> dict:
-        brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
+        brief = lambda items: [{k: m[k] for k in ("id", "severity", "file", "line", "section", "rule", "change", "safe_placeholder", "open_question", "raised_by", "kept_by", "repeats") if k in m} | ({"suggested_fix": m["suggested_fix"]} if "rule" in m and "change" not in m and "suggested_fix" in m else {}) for m in items]
         done = {**head, "outcome": outcome, "kind": kind, "send_backs": send_backs, "max_retry_loops": config["max_retry_loops"], **({"short": True} if short else {})}
         why = {"reason": reason} if reason else {}
         # The next round's jurors check these, so they need the words too.
@@ -275,7 +276,7 @@ def _count(arguments: dict, head: dict, reviews: list[dict], write, head_sha: st
     if sum(b["status"] in ("ok", "replaced") for b in ballots) != count or len(ballots) != count:
         return answer("review_error", "error", prior + 1, merged, ballots, reason=f"the round needs {count} usable ballots{_silent(ballots, 'voter')}")
     merged = [*merged, *sent_back]
-    result = tally(merged, ballots, config, prior, *earlier, arguments.get("changed_files"))
+    result = tally(merged, ballots, config, prior, *earlier, arguments.get("changed_files"), dropped)
     return answer(result["outcome"], "tally", result["send_backs"], merged, ballots, result["kept"], result["open_questions"])
 
 

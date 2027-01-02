@@ -1,5 +1,5 @@
 id: review
-version: 0.9.23
+version: 0.9.24
 summary: Two-pass review round for a story pull request or an epic ticket. Pass 1 jurors review independently; Rev merges without adding or dropping a finding; pass 2 new jurors vote; Rev tallies. Design in docs/rev-flip.md.
 needs:
   access:
@@ -8,9 +8,9 @@ needs:
   config: [review.juror_count, review.juror_model_tier, review.rev_model_tier, review.diff_split_limit_bytes, review.juror_timeout_seconds, review.keep_threshold, review.max_retry_loops]
 tools:
   # What an agent calls. The pure steps of a round are plain code; Rev merges and counts with the tally skill.
-  review_run_round:      { inputs: { required: [repo, pr], optional: [config, config_version, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [posted, approved, kind, round, failed_attempts, kept, merged_before, comment_url, already_reviewed, reason, why, not_green, wake_flow, next] } }
+  review_run_round:      { inputs: { required: [repo, pr], optional: [config, config_version, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [posted, approved, kind, round, failed_attempts, kept, settled, merged_before, comment_url, already_reviewed, reason, why, not_green, wake_flow, next] } }
   review_run_jurors:     { inputs: { required: [repo, pr], optional: [stage, previous_kept, voter_list, head_sha, config, dryRun] }, outputs: { required: [ok, outcome, head_sha, started], optional: [round, parts, prior_send_backs, merged_before, changed_files, previous_head_sha, changed_lines, seconds, reviews, ballots, not_green, why, comment, reason] } }
-  review_run_epic_round: { inputs: { required: [repo, epic], optional: [product_id, config, config_version, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started, posted], optional: [kind, round, failed_attempts, kept, open_questions, map, already_reviewed, recorded, record_reason, reason, why, comment_url, wake_flow, next] } }
+  review_run_epic_round: { inputs: { required: [repo, epic], optional: [product_id, config, config_version, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started, posted], optional: [kind, round, failed_attempts, kept, settled, open_questions, map, already_reviewed, recorded, record_reason, reason, why, comment_url, wake_flow, next] } }
   review_run_epic_jurors: { inputs: { required: [repo, epic], optional: [stage, map_text, previous_text, previous_map_text, previous_kept, voter_list, text_sha256, config, dryRun] }, outputs: { required: [ok, outcome, text_sha256, started], optional: [round, parts, sections, prior_send_backs, changed_sections, seconds, reviews, ballots, why, reason] } }
   review_check_findings: { inputs: { required: [juror, round, reply], optional: [changed_files, changed_lines, previous_kept, epic_text, previous_text] }, outputs: { required: [ok, juror, findings, late_blockers] } }
   review_pin_check:      { inputs: { required: [repo, pr], optional: [dryRun] }, outputs: { required: [ok, outcome, jurors, head_sha], optional: [reason, record, comment] } }
@@ -123,13 +123,14 @@ rules:
   - review_run_round runs the pin check first on a pull request of the deploy repo, and approves a pin-only one without jurors (process/pin-pull-requests.md). review_pin_check only shows its result
   - a blocker found on an unchanged line in a later round is not voted on. It sends the pull request back to Cody like a kept blocker (process/severity-rubric.md)
   - review_run_round carries the last round's kept findings, open questions and late blockers into the next one from its own record on GitHub. review_run_epic_round does the same for an epic, except that a question about a section that changed is left to the jurors. map false in its answer means that no map is on the default branch yet, so the map was not reviewed
+  - a finding that a round keeps again after the author changed something gets one vote of its own, once, and one that such a vote dropped gets a new one when it is kept again after any change (process/review-loop.md, "A finding that comes back"). review_run_round and review_run_epic_round hold it themselves and name the result in settled. A bug is dropped by most of the panel, a blocker only by every voter. It costs juror_count more runs, and nothing when no finding comes back. Never drop or settle a finding yourself
   - when Flo hands a pull request back because a person accepted its late blockers, call review_run_round as always. It asks the merge gate itself and counts the same round again without them; no juror runs. Never accept one yourself
   - when review_run_epic_round answers recorded false, call review_record_epic later. Until the portal has the round, no story of the epic can be Ready
   - review_record_epic reaches the Product Portal through the factory (docs/portal-sign-in.md, "Agents on a factory"). It needs a factory that supports agent calls to add-ons; when it answers ok false, nothing was recorded
 settings: deploy.repo, deploy.pin_path, deploy.source_repo and optionally deploy.source_branch, from sdlc.yaml on the deploy repo's default branch
 errors:
   - incomplete_diff: the diff could not be loaded in full
-  - needs_split: the diff exceeds the review size limit, or a juror would need more than 6 parts to read all of it
+  - needs_split: the diff exceeds the review size limit, or a juror would need more than 8 parts to read all of it
   - head_moved: the PR head changed during review
   - model_reply_invalid: reply still invalid after retry and replacement
   - helpers_not_configured, helpers_unavailable, juror_models_missing: the factory does not let Rev start the jurors the round needs; nobody was started

@@ -80,7 +80,7 @@ def parse_findings(reply, juror: str, changed_files: list[str] | None = None, se
             found["section"] = section
         if isinstance(raw.get("suggested_fix"), str):
             found["suggested_fix"] = raw["suggested_fix"]
-        for key in ("rule", "change", "safe_placeholder"):
+        for key in ("rule", "change", "safe_placeholder", "repeats"):
             if _text(raw.get(key)):
                 found[key] = raw[key].strip()
         if changed_files is not None and not section and found["file"] not in changed_files and found["file"] not in gone:

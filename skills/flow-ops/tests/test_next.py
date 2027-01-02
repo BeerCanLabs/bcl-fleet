@@ -82,6 +82,68 @@ class NextTest(unittest.TestCase):
         self.assertEqual(flow_next.anew(now, flow_story.SETTLED), now)
         self.assertEqual(flow_next.anew("Look. Nothing has to be pressed after that: Flo looks again by herself and goes on."), f"Look. {flow_next.GOES_ON}")
 
+    def test_a_text_says_what_it_takes_after_a_week_without_progress(self):
+        self.assertIn("no longer after a week without progress. From then on, and to have her look at once, write to her on the map's page", flow_next.GOES_ON)
+        before = "Look. After that Flo goes on. She looks once a day by herself; to have her look at once, write to her on the map's page in the Product Portal."
+        self.assertEqual(flow_next.anew(before), f"Look. {flow_next.GOES_ON}")
+        self.assertEqual(flow_next.anew(f"Look. {flow_next.GOES_ON}"), f"Look. {flow_next.GOES_ON}")
+
+    def test_a_successful_deploy_starts_a_stopped_one_again_once_for_each_and_three_times_at_most(self):
+        now, commit = flow_next._now(), "a" * 40
+        mark = lambda step, ago, **more: {"step": step, "key": "k", "at": now - ago, **more}  # noqa: E731
+        five = [mark("story_not_deployed", 9000 - n) for n in range(5)]
+        gone = [mark(flow_next.GONE_ON, 9900, by="deploy"), mark(flow_next.GONE_ON, 9800, by="deploy"), mark(flow_next.GONE_ON, 9700, by="deploy")]
+
+        def look(written, ago=None, state="success", context="thanos/deploy/test", by=("acme-thanos[bot]", "Bot"), newer=()):
+            e, wrote = flow_next._Epic(REPO, IDS, False, None), []
+            e.number = EPIC
+            said = [*newer, *([{"context": context, "state": state, "updated_at": flow_next._iso(now - ago), "creator": {"login": by[0], "type": by[1]}}] if ago else [])]
+            with mock.patch.object(e, "written", return_value=written), mock.patch.object(e, "_write", lambda on, step, key, text, **more: wrote.append((step, more))), mock.patch.object(flow_story.epic_maps, "default_branch", return_value="main"), \
+                    mock.patch.object(flow_story, "told", return_value=["It could not be deployed. X."]), mock.patch.object(flow_story, "read", lambda path, *_: said if "/statuses" in path else self.fail(path)):
+                step = self._step(lambda: flow_story._still_waits(e, {"number": 5}, 9, "story_not_deployed", commit=commit))
+            return wrote, step.get("why", ""), e.acted
+        self.assertEqual(look(five, 60), ([(flow_next.GONE_ON, {"by": "deploy"})], "", 0.0), "no person did it")
+        failed = {"context": "thanos/deploy/test", "state": "failure", "updated_at": flow_next._iso(now - 30), "creator": {"login": "acme-thanos[bot]", "type": "Bot"}}
+        for found in (look(five), look(five, 20000), look(five, 60, "failure"), look(five, 60, context="ci/build"), look(five, 60, context="thanos/deploy/pr-7"), look(five, 60, by=("pat", "User")),
+                      look(five, 60, by=("github-actions[bot]", "Bot")), look(five, 60, newer=[failed])):
+            self.assertEqual(found[0], [])
+            self.assertIn(flow_story.RUN_AGAIN, found[1])
+        wrote, why, _ = look([*gone, *five], 60)
+        self.assertEqual(wrote, [], "no end of runs by it")
+        self.assertIn(flow_story.SAY_SO, why)
+        self.assertEqual(len(look([*gone, mark(flow_next.GONE_ON, 9600), *five], 60)[0]), 1, "a person answered since")
+
+    def test_a_finding_with_an_instruction_gives_cody_no_other_fix(self):
+        f = {"severity": "bug", "file": "a.py", "line": 1, "finding": "Do exactly this: y.", "suggested_fix": "add"}
+        self.assertEqual([k.get("suggested_fix") for k in flow_story._to_repair({"carry": {"kept": [{**f, "instruction": "y"}, f]}})], [None, "add"])
+
+    def test_while_his_run_is_there_nobody_is_woken_a_second_time_whatever_the_time(self):
+        now, day = flow_next._now(), flow_next.DAY
+        for state in ("BLOCKED_BUDGET_EXCEEDED", "WORKING"):
+            e = flow_next._Epic(REPO, IDS, True, None)
+            e.number, key = EPIC, flow_next.digest("t")[:32]
+            e.live = {f"epic_review:9:{key}": state, "epic_missing:0:": state, "cody_story:5": state}
+            e.last = {"step": "epic_missing", "at": flow_next._iso(now - 3 * day), "times": 5}
+            with mock.patch.object(e, "marks", return_value=[("epic_review", key, now - 3 * day)]), mock.patch.object(e, "written", return_value=[]), mock.patch.object(e, "_write"):
+                self.assertEqual(e.ask("epic_review", "rev", 9, "t", "x.")["do"], "wait")
+                self.assertEqual(e._lately("epic_missing", "archie", "x.")["do"], "wait")
+                self.assertIsNone(e.ask("epic_review", "rev", 9, "t", "x.", since=float("inf")), "he has just answered")
+            s = {"number": 5, "phase": 61, "since": flow_next._iso(now - 3 * day), "state": "running", "held": False}
+            with mock.patch.object(e, "marks", return_value=[]), mock.patch.object(flow_story, "pulls_of", return_value=[]):
+                self.assertEqual(self._step(lambda: flow_story._building(e, s, None, {}, now - 3 * day, "x"))["do"], "wait")
+                self.assertEqual(bool(self._step(lambda: flow_story._still_builds(e, s, {"agent": "rev"}))), state.startswith("BLOCKED"), "who answers after his run had the work from him")
+                self.assertEqual(self._step(lambda: flow_story._still_builds(e, s, {"agent": "cody"})), {})
+            self.assertIn("cody_story:5", e.waits, "the portal goes on looking for its end")
+
+    def test_when_github_does_not_answer_the_portal_is_told(self):
+        said = []
+        for error, want in (("github_unreachable", ["github_down"]), ("github_failed", ["github_down"]), ("head_moved", [])):
+            said.clear()
+            with mock.patch.object(flow_next, "_ids", return_value=(IDS, EPIC, 0)), mock.patch.object(flow_next, "_take_turn"), mock.patch.object(flow_next, "_walk", side_effect=GateReadError(error, "x")), \
+                    mock.patch.object(flow_next, "_say", lambda ids, step, *a, **k: said.append(step)), self.assertRaises(GateReadError):
+                flow_next.next_step(None, REPO, product=IDS["product"], map_id=IDS["map"], epic=EPIC)
+            self.assertEqual(said, want)
+
     def test_a_story_whose_runs_come_to_nothing_stops_after_five_in_all_and_a_comment_starts_it(self):
         day, c1, c2 = flow_next.DAY, "a" * 40, "b" * 40
         t = lambda d: 1_000_000.0 + d * day  # noqa: E731

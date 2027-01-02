@@ -615,6 +615,7 @@ def _refused_ruleset(status: int, body: object) -> str:
 def _starter_workflow_text(branch: str) -> str:
     return f"""# Starter workflow, added when the fleet created this repo. It reports the check `{REQUIRED_CHECK}`, which a pull request must
 # pass before it can merge. Replace the last step with the product's own tests and keep the job name.
+# The tests get an empty PostgreSQL in DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD. It is there only during this job.
 name: {REQUIRED_CHECK}
 on:
   pull_request:
@@ -627,10 +628,24 @@ jobs:
     name: {REQUIRED_CHECK}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: app_test
+      DB_USER: app_test
+      DB_PASSWORD: only-for-this-job
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - name: Start the database for the tests
+        run: |
+          # GitHub's runner has PostgreSQL installed and stopped. Without it, only tests that need a database fail.
+          if ! {{ sudo systemctl start postgresql.service &&
+            timeout 60 sh -c "until pg_isready -q -h $DB_HOST -p $DB_PORT; do sleep 1; done" &&
+            sudo -u postgres psql -q -v ON_ERROR_STOP=1 -c "CREATE ROLE $DB_USER LOGIN CREATEDB PASSWORD '$DB_PASSWORD'" -c "CREATE DATABASE $DB_NAME OWNER $DB_USER"; }}; then
+            echo "::warning::This runner started no PostgreSQL, so tests that need a database cannot pass here."
+          fi
       - name: Run the tests
         run: |
           if [ -f package.json ]; then
