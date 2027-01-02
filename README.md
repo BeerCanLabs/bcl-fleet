@@ -31,12 +31,12 @@ from reaching a runtime environment.
 | Thing | What it is | Where it lives |
 |---|---|---|
 | **The fleet product** | Roles, process, skill contracts, access interface, harness contract | **this repo** |
-| **The BCL fleet instance** | BCL's running deployment: board, agent ids, model picks, GitHub Apps, repo list | `BeerCanLabs/submind-aws` `config/sdlc-fleet/` |
+| **The BCL fleet instance** | BCL's running deployment: agent ids, model picks, GitHub Apps, repo list | `BeerCanLabs/submind-aws` `config/sdlc-fleet/` |
 | **The Agent Factory** | One harness that runs the fleet (the reference implementation) | `BeerCanLabs/agent-factory` |
-| **Other adopters** (another company) | Their own instance on their own harness, secrets and board | **their** repos, never BeerCanLabs |
+| **Other adopters** (another company) | Their own instance on their own harness and secrets | **their** repos, never BeerCanLabs |
 
 Same pattern as `agent-factory` (platform) vs `submind-aws` (BCL's deployment of it). Nothing in this repo may name
-`dalesackrider.com`, `factory-prod`, a BCL AWS account, a BCL board number, or any adopter's systems.
+`dalesackrider.com`, `factory-prod`, a BCL AWS account, or any adopter's systems.
 Instance facts go in the instance repo.
 
 ## The four layers
@@ -81,7 +81,7 @@ Each layer depends only on the layer below through a written contract. A skill n
 5. **No story is Ready without a clean epic review and an approved epic map.** See [`process/epic-map.md`](process/epic-map.md) and [`process/quality-dial.md`](process/quality-dial.md).
 6. **No adopter blur.** BCL instance details stay in `submind-aws`; other adopters' details never enter BeerCanLabs repos.
 7. **Work happens online.** Committed means pushed, with a draft pull request on the first push. Issues are the
-   backlog. Every item moves on the project board as the work moves. If there is no remote or no permission to
+   backlog. If there is no remote or no permission to
    push, stop and ask. See [`process/work-online.md`](process/work-online.md).
 
 ## Minimum Lovable Product

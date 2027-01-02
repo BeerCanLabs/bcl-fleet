@@ -104,9 +104,7 @@ flowchart TD
    On a factory that runs one Cody at a time, the second run is queued and the stories run one
    after the other. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
    for both layers; several runs of Cody are the same role and identity, each with its own story and branch. A front-end story that consumes an API contract waits until that contract story is done or stubbed
-   ([frontend.md](frontend.md)). Flo moves the
-   story's board card to In Progress once Cody owns it and the branch is pushed
-   ([work-online.md](work-online.md)).
+   ([frontend.md](frontend.md)).
 8. **Implement.** Cody works on a branch, pushes after the first commit, and opens a draft PR on that first push
    that says `Closes #<story>`. Cody pushes after every later commit and every fix round. The PR body links the
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
@@ -169,7 +167,7 @@ flowchart TD
     judged from the merge onward.
 15. **Done.** Flo checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flo reopens it and files a fix-forward or revert story. When the story is Done, Flo
-    moves its board card to Done and writes the handoff note on the issue.
+    writes the handoff note on the issue.
 16. **Demo.** Each slice is shown in a live demo. A later slice may start once the demos it needs are
     [green](phases.md#when-a-demo-is-green): checked, and signed off where a person is needed. It does not wait for unrelated slices. With no
     time box, the phase runs until its demos are green.
@@ -229,7 +227,7 @@ GitHub calls only for that repo. Recovery after an un-pause is per product, or b
 ## Work outside the loop
 <!-- rule-for: flow, cody, archie -->
 
-Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
+Hotfixes and fixes to the fleet itself still get an issue linked to the PR, and still pass the
 quality gate. They follow the same work-online rules: push as you go, keep the handoff note current, and stop
 and ask if there is nowhere to push ([work-online.md](work-online.md)).
 

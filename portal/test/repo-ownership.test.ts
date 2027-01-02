@@ -20,7 +20,7 @@ import { runLimits } from '../src/fleet/run-watch.ts';
 import { parse } from 'yaml';
 import { MemorySessionStore } from '../src/session.ts';
 import { buildSdlcYaml } from '../src/setup/sdlc-yaml.ts';
-import { LOOKS, boardConsent, dueLook, nextLook } from '../src/setup/board-looks.ts';
+import { LOOKS, sdlcConsent, dueLook, nextLook } from '../src/setup/sdlc-looks.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { LocalFlowRunner } from '../src/setup/flow-run.ts';
 import { CODE_LIFETIME_MS, RepoOwnership, repoQuestion } from '../src/setup/repo-ownership.ts';
@@ -49,22 +49,8 @@ def request(method, path, body=None, org=None):
         q, v = body["query"], body["variables"]
         if "issues(first" in q:
             return 200, {"data": {"repository": {"issues": {"nodes": hub["issues"].get(v["o"] + "/" + v["n"], []), "pageInfo": {}}}}}
-        if q.startswith("query($o:String!,$n:String!){repository"):
-            return 200, {"data": {"repository": {"id": "R", "projectsV2": {"nodes": [{"id": "P", "number": 7, "title": t, "url": "https://github.com/orgs/acme/projects/7", "items": {"totalCount": 0}} for t in hub["boards"]]}}}}
         if q == skill.WHOAMI:
             return 200, {"data": {"viewer": {"login": "acme-flow[bot]"}}}
-        if "organization(login:$l){id}" in q:
-            return 200, {"data": {"organization": {"id": "O"}}}
-        if "createProjectV2" in q:
-            if hub.get("noBoards"):
-                return 403, {}
-            hub["boards"].append(v["t"])
-            return 200, {"data": {"createProjectV2": {"projectV2": {"id": "P", "number": 7, "url": "https://github.com/orgs/acme/projects/7", "title": v["t"]}}}}
-        if "projectV2(number:" in q:
-            return 200, {"data": {"organization": {"projectV2": {"id": "P", "url": f"https://github.com/orgs/{v['l']}/projects/{v['n']}"}}}}
-        if "field(name" in q:
-            return 200, {"data": {"node": {"field": {"id": "F", "options": []}}}}
-        return 200, {"data": {"updateProjectV2Field": {"projectV2Field": {"id": "F"}}}}
     if method == "POST" and path == "/orgs/acme/repos":
         full = "acme/" + body["name"]
         if full in hub["repos"]:
@@ -124,6 +110,8 @@ def request(method, path, body=None, org=None):
         return 200, [{"sha": "f" * 40}]
     if "/workflows/fleet-" in rest and method == "PUT" and body["branch"] != repo["default_branch"]:
         return 201, {}
+    if hub.get("noSdlc") and rest == "contents/sdlc.yaml" and method == "PUT":
+        return 403, {}
     if rest.startswith("contents/") and method == "PUT":
         hub["files"][full + "/" + rest[9:]] = skill.base64.b64decode(body["content"]).decode()
         return 201, {"commit": {"sha": "0123456789abcdef0123456789abcdef01234567"}, "content": {"sha": "b"}}
@@ -137,8 +125,8 @@ def onboard():
     said = answer()
     if wake.get("fleetWorkflows") and "stopped" not in said:
         said["jobs"] = call["add_fleet_workflows"](**wake["fleetWorkflows"])["jobs"]
-    if wake.get("boardSetup") and "stopped" not in said:
-        said["boardSetup"] = call["find_or_make_board"](**wake["boardSetup"])["boardSetup"]
+    if wake.get("sdlcSetup") and "stopped" not in said:
+        said["sdlcSetup"] = call["find_or_add_sdlc_yaml"](**wake["sdlcSetup"])["sdlcSetup"]
     return said
 def answer():
     o = wake.get("onboarding")
@@ -162,28 +150,27 @@ def answer():
         r = call["protect_default_branch"](repo=b["repo"], confirmed_by=b["confirmedBy"], ownership=b.get("ownership"))
         return {"repo": b["repo"], "branchProtected": r["protection"]["protected"], "ownership": r["ownership"]} if r["ok"] else {"repo": b["repo"], "stopped": r["error"]}
     own = {k: o[k] for k in ("mark", "ownership") if k in o}
-    r = call["create_product_repo"](org=o["org"], name=o["repoName"], visibility=o["visibility"], description=o["description"], base_branch=o["baseBranch"], **own)
+    r = call["check_product_repo"](org=o["org"], name=o["repoName"], visibility=o["visibility"], base_branch=o["baseBranch"], **own)
     if not r["ok"]:
         return {"repo": o["repo"], "stopped": r["error"]}
     repo = r["repo"]["fullName"]
-    b = call["create_linked_board"](org=o["org"], repo=repo, title=o["boardTitle"], columns=o["boardColumns"], **own)
-    if not b["ok"]:
-        return {"repo": repo, "stopped": b["error"], "ownership": r["ownership"]}
-    c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], board=b["board"]["board"], protect_existing=o.get("protectExisting", False), **own)
-    return {"repo": repo, "repoExisted": r["existed"], "board": b["board"]["board"], "boardUrl": b["board"]["url"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "jobs": c.get("jobs"), "ownership": r["ownership"]}
+    c = call["commit_sdlc_yaml"](repo=repo, branch=o["baseBranch"], content=o["sdlcYaml"], message=o["commitMessage"], **own)
+    if not c["ok"]:
+        return {"repo": repo, "stopped": c["error"], "ownership": r["ownership"]}
+    return {"repo": repo, "repoExisted": r["existed"], "sdlcCommit": c["commit"], "branchProtected": c["protection"]["protected"], "jobs": c.get("jobs"), "ownership": r["ownership"]}
 print(json.dumps({"hub": hub, "onboarding": onboard()}))
 `;
 
 type Who = 'pat' | 'lee' | 'boss' | 'outsider' | 'agent';
 interface Hub {
   repos: Record<string, Record<string, unknown>>; issues: Record<string, unknown[]>; admins: Record<string, string>;
-  files: Record<string, string>; boards: string[]; calls: string[][]; offered: string[]; pulls: Record<string, unknown[]>; /** sdlc.yaml on the default branch of a repo that was there before. */ sdlc: Record<string, string>; offeredSdlc?: string; down?: boolean; noBoards?: boolean; /** The branch asks for a person's approval. */ protected?: boolean;
+  files: Record<string, string>; calls: string[][]; offered: string[]; pulls: Record<string, unknown[]>; /** sdlc.yaml on the default branch of a repo that was there before. */ sdlc: Record<string, string>; offeredSdlc?: string; down?: boolean; noSdlc?: boolean; /** The branch asks for a person's approval. */ protected?: boolean;
 }
 
 /** `hook`: the portal checks runs and may wake Flo by her webhook, `hook: false`: it checks them and may not. */
 async function world(who?: string, registry = new InMemoryProductRegistry(), { hook, token = true }: { hook?: boolean; /** The portal can read runs when nobody is signed in. */ token?: boolean } = {}) {
   let now = Date.now();
-  const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, boards: [], calls: [], offered: [], pulls: {}, sdlc: {} };
+  const hub: Hub = { repos: {}, issues: {}, admins: {}, files: {}, calls: [], offered: [], pulls: {}, sdlc: {} };
   const wakes: Array<Record<string, any>> = [];
   const runs = new Map<string, Record<string, unknown>>();
   /** What Flo answers; a test may play a Flo who makes something up. */
@@ -224,7 +211,7 @@ async function world(who?: string, registry = new InMemoryProductRegistry(), { h
     [p, sessions.create(`user:${p}`, { accessToken: `tok-${p}`, clientId: 'c', tokenEndpoint: 'http://factory.test/token', resource: 'http://factory.test/api' }).id]));
   const TOKEN = 'cody-test-credential-0123456789abcdef';
   let check: (() => void) | undefined;
-  const dataDir = mkdtempSync(join(tmpdir(), 'boards-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'ownership-'));
   if (hook) writeFileSync(join(dataDir, 'flow-hook.json'), JSON.stringify({ agent: 'acme-flow', secret: 's'.repeat(64), stored: true }));
   const watch = hook === undefined ? {} : { factoryUrl: 'http://factory.test', fetch: factory, lostWorkDir: dataDir, runChecks: {
     intervalMs: 90_000, limits: runLimits(undefined), serviceToken: () => (token ? 'service' : undefined), clock: { now: () => now, after: (_ms: number, job: () => void) => { check = job; return () => {}; } } } };
@@ -250,6 +237,8 @@ async function world(who?: string, registry = new InMemoryProductRegistry(), { h
   const look = async (id = 'widget-shop') => (await call('pat', 'GET', `/portal-api/products/${id}`)).body as { product: Product; flowRun: any; repoQuestion: any };
   /** The repo is there before the fleet comes to it. */
   const theirs = (full = 'acme/widget-shop', admin = 'octo-admin') => { hub.repos[full] = { full_name: full, default_branch: 'main', visibility: 'private', topics: ['web'] }; hub.admins[full] = admin; if (full !== 'acme/widget-shop') hub.sdlc[full] = 'backlog:\n  project: acme/projects/3\n'; };
+  /** The person's GitHub sign-in made the repo: the factory marks it for the product. Flo cannot create one. */
+  const made = (name = 'widget-shop', id = 'widget-shop') => { hub.repos[`acme/${name}`] = { full_name: `acme/${name}`, default_branch: 'main', visibility: 'private', topics: [`fleet-made-${ownership.mark(id)}`] }; };
   const post = (code: string, login = 'octo-admin', full = 'acme/widget-shop') => {
     (hub.issues[full] ??= []).unshift({ number: 5, body: `Ours. ${code}`, createdAt: new Date(now + 1000).toISOString(), lastEditedAt: null, author: { __typename: 'User', login } });
   };
@@ -257,7 +246,7 @@ async function world(who?: string, registry = new InMemoryProductRegistry(), { h
   const changes = () => hub.calls.filter(([m, p]) => m !== 'GET' && p !== '/graphql' && p !== '/orgs/acme/repos');
   /** The portal's next regular round, to its end. */
   const round = async () => { const job = check!; check = undefined; job(); while (!check) await new Promise((r) => setTimeout(r, 5)); };
-  return { hooked, round, hub, wakes, flo, runs, registry, settings, ownership, call, save, say, look, theirs, post, changes, later: (ms: number) => { now += ms; }, close: () => server.close() };
+  return { hooked, round, made, hub, wakes, flo, runs, registry, settings, ownership, call, save, say, look, theirs, post, changes, later: (ms: number) => { now += ms; }, close: () => server.close() };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const cases = (name: string, who: string | undefined, body: (w: World) => Promise<void>) =>
@@ -342,7 +331,7 @@ cases('only a fleet admin changes the answer', ANY, async (w) => {
 
 cases('Flo stops before changing anything in a repo that is already there, and nothing about it is told', ANY, async (w) => {
   const seen = await blocked(w);
-  assert.deepEqual([w.changes(), w.hub.boards, seen.product.repos], [[], [], []]);
+  assert.deepEqual([w.changes(), seen.product.repos], [[], []]);
   assert.equal(seen.flowRun.state, 'failed');
   assert.match(seen.flowRun.failure, /^A repo named acme\/widget-shop already exists, and Flo did not make it for Widget Shop, so nothing in it was changed\./);
   assert.doesNotMatch(JSON.stringify(seen), /octo-admin|"web"|visibility/);
@@ -364,15 +353,15 @@ cases('the code an admin of the repo posts there proves it once; protection stil
     assert.equal((await w.say('pat', { action: 'check', protectBranch: protect }, id)).status, 200);
     const wake = w.wakes.at(-1)!;
     assert.doesNotMatch(JSON.stringify(wake), new RegExp(code), 'Flo is given the hash, never the code');
-    assert.equal(wake.onboarding.protectExisting, protect);
+    assert.equal(wake.onboarding.protectExisting, undefined, 'there is nothing for Flo to protect with');
     const { product, flowRun, repoQuestion } = await w.look(id);
     assert.equal(flowRun.state, 'succeeded', flowRun.failure);
     assert.equal(repoQuestion, null);
-    assert.deepEqual([product.repos, product.board], [[repo], 'acme/projects/7']);
+    assert.deepEqual([product.repos, Boolean(product.sdlcCommit)], [[repo], true]);
     assert.deepEqual([product.repoOwnership!.repo, product.repoOwnership!.provenBy, product.repoOwnership!.githubLogin, product.repoOwnership!.issue], [repo, 'user:pat', 'octo-admin', 5]);
     assert.ok(Date.parse(product.repoOwnership!.provenAt));
-    assert.equal(product.branchProtected, protect);
-    assert.equal(Boolean(w.hub.repos[repo]!.rules), protect);
+    assert.equal(product.branchProtected, false, 'a yes changes no branch rules');
+    assert.equal(w.hub.repos[repo]!.rules, undefined);
     assert.deepEqual(w.hub.repos[repo]!.topics, ['web'], 'the repo is not marked as one Flo made');
     assert.ok(!Object.keys(w.hub.files).some((f) => f.startsWith(repo) && f.includes('workflows')));
     assert.doesNotMatch(JSON.stringify(product), new RegExp(code), 'the used code is not kept');
@@ -440,12 +429,12 @@ cases('a code counts only for its own product, repo and person, and only in time
 cases('a Flo who only says that it is proven, or that she used the repo, is not believed', ANY, async (w) => {
   await blocked(w);
   await codeFor(w);
-  const done = { repo: 'acme/widget-shop', repoExisted: true, board: 'acme/projects/7', sdlcCommit: '0123456789abcdef', branchProtected: true };
+  const done = { repo: 'acme/widget-shop', repoExisted: true, sdlcCommit: '0123456789abcdef', branchProtected: true };
   for (const ownership of [undefined, { proven: true, login: 'octo-admin', issue: 5, code: 'fleet-owner-widget-shop-' + '0'.repeat(32) }, { proven: true }]) {
     w.flo.answer = () => ({ ...done, ownership });
     await w.say('pat', { action: 'check' });
     const { product, repoQuestion } = await w.look();
-    assert.deepEqual([product.repos, product.board, product.repoOwnership, repoQuestion.kind], [[], undefined, undefined, 'not-proven']);
+    assert.deepEqual([product.repos, product.sdlcCommit, product.repoOwnership, repoQuestion.kind], [[], undefined, undefined, 'not-proven']);
   }
   // Once the repo is the product's, no code can be asked for any more, so none is spoken of.
   await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
@@ -466,9 +455,10 @@ cases('another repo name changes the repo everywhere and the product nowhere', A
   await w.say('pat', { action: 'rename', repoName: 'widget-app' });
   assert.deepEqual((await w.look()).repoQuestion, { kind: 'exists', repo: 'acme/widget-app' });
   assert.deepEqual(w.changes(), []);
+  w.made('Widget.App_2');
   assert.equal((await w.say('pat', { action: 'rename', repoName: 'Widget.App_2' })).status, 200);
   const wake = w.wakes.at(-1)!;
-  assert.deepEqual([wake.onboarding.repoName, wake.onboarding.repo, wake.onboarding.boardTitle, wake.onboarding.ownership], ['Widget.App_2', 'acme/Widget.App_2', 'Widget Shop', undefined]);
+  assert.deepEqual([wake.onboarding.repoName, wake.onboarding.repo, wake.onboarding.ownership], ['Widget.App_2', 'acme/Widget.App_2', undefined]);
   assert.match(wake.onboarding.sdlcYaml, /repo: "?acme\/Widget\.App_2/);
   assert.match(wake.onboarding.sdlcYaml, /scope_id: "?widget-shop/);
   const { product, flowRun } = await w.look();
@@ -479,20 +469,19 @@ cases('another repo name changes the repo everywhere and the product nowhere', A
   assert.equal((await w.say('pat', { action: 'rename', repoName: 'third' })).status, 409, 'a product that has its repo keeps it');
 });
 
-cases('a repo Flo made for this product in an attempt that did not finish is still hers on the next', ANY, async (w) => {
-  w.hub.noBoards = true;
+cases('a repo the sign-in made for this product is taken on by its mark, also after an attempt that did not finish', ANY, async (w) => {
+  w.hub.noSdlc = true;
+  w.made();
   await w.save('pat');
   let seen = await w.look();
   assert.deepEqual([seen.flowRun.state, seen.repoQuestion], ['failed', null]);
-  assert.ok(w.hub.repos['acme/widget-shop'], 'the repo was made');
-  w.hub.noBoards = false;
+  w.hub.noSdlc = false;
   assert.equal((await w.say('pat', { action: 'retry' })).status, 200);
   seen = await w.look();
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.product.repoOwnership], [['acme/widget-shop'], true, undefined]);
-  // The mark is not given away: with it someone could pass a repo off as one Flo made.
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.product.repoOwnership], [['acme/widget-shop'], false, undefined]);
+  // The mark is not given away: with it someone could pass a repo off as the product's.
   const mark = w.ownership.mark('widget-shop');
-  assert.ok((w.hub.repos['acme/widget-shop']!.topics as string[]).includes(`fleet-made-${mark}`));
   assert.doesNotMatch(JSON.stringify(seen), new RegExp(mark));
   assert.notEqual(w.ownership.mark('second-shop'), mark);
 });
@@ -511,6 +500,7 @@ cases('a repo another product has stays refused, whatever is proven', ANY, async
   }
   assert.equal(w.wakes.length, 0);
   // Another product claims the repo while the team is still proving it.
+  w.made('free-shop');
   await w.say('pat', { action: 'rename', repoName: 'free-shop' });
   assert.equal((await w.look()).flowRun.state, 'succeeded');
 });
@@ -541,7 +531,7 @@ cases('a look that finds approval rules does not drop a yes to the full protecti
   await w.say('pat', { action: 'check' }, 'half-shop');
   const done = await w.look('half-shop');
   assert.deepEqual([done.repoQuestion, done.product.branchProtected], [null, true]);
-  assert.equal((w.hub.repos['acme/half-shop']!.rules as unknown[]).length, 4, 'the whole ruleset was added');
+  assert.equal((w.hub.repos['acme/half-shop']!.rules as unknown[]).length, 1, 'no branch rule is changed');
 });
 
 cases('an existing repo that is shown to be the team\'s is looked at in the same run: an unprotected one is recorded and warned about, nothing is changed', ANY, async (w) => {
@@ -570,26 +560,26 @@ cases('an existing repo that is shown to be the team\'s is looked at in the same
   }
 });
 
-cases('an existing product gets a board and sdlc.yaml: Flo merges her own pull request where an admin of the repo connected it, also where only admins have repos created', ADMINS, async (w) => {
+cases('an existing product gets sdlc.yaml: Flo merges her own pull request where an admin of the repo connected it, also where only admins have repos created', ADMINS, async (w) => {
   w.theirs('acme/old-shop');
   delete w.hub.sdlc['acme/old-shop'];
   await w.save('pat', OLD);
-  assert.match((await w.look('old-shop')).repoQuestion.board, /^If acme\/old-shop has no sdlc\.yaml, Flo creates a board .* and merges it when the repo's own rules let her/, 'said before the product is connected');
+  assert.match((await w.look('old-shop')).repoQuestion.sdlc, /^If acme\/old-shop has no sdlc\.yaml, Flo .*and merges it when the repo's own rules let her/, 'said before the product is connected');
   w.post(await codeFor(w, 'pat', 'old-shop'), 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
-  const { ownership, ...asked } = w.wakes.at(-1)!.boardSetup;
-  assert.deepEqual([asked.repo, asked.title, asked.columns.length > 2, asked.registered, Boolean(ownership.code_sha256)], ['acme/old-shop', 'Old Shop', true, undefined, true]);
+  const { ownership, ...asked } = w.wakes.at(-1)!.sdlcSetup;
+  assert.deepEqual([asked.repo, asked.product.name, asked.registered, Boolean(ownership.code_sha256)], ['acme/old-shop', 'Old Shop', undefined, true]);
   const seen = await w.look('old-shop');
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
-  assert.deepEqual([seen.product.repos, seen.product.board, seen.product.boardUrl, seen.product.sdlcCommit, seen.product.boardPull, w.hub.boards], [['acme/old-shop'], 'acme/projects/7', 'https://github.com/orgs/acme/projects/7', 'e'.repeat(40), undefined, ['Old Shop']]);
-  assert.match(w.hub.sdlc['acme/old-shop']!, /^# SDLC config for acme\/old-shop, written by Flo\. [\s\S]*\nbase_branch: "main"\nrequired_checks: \[\]\n[\s\S]*\n {2}project: acme\/projects\/7\n/);
+  assert.deepEqual([seen.product.repos, seen.product.sdlcCommit, seen.product.sdlcPull], [['acme/old-shop'], 'e'.repeat(40), undefined]);
+  assert.match(w.hub.sdlc['acme/old-shop']!, /^# SDLC config for acme\/old-shop, written by Flo\. [\s\S]*\nbase_branch: "main"\nrequired_checks: \[\]\n/);
   assert.deepEqual([w.hub.files, w.hub.pulls['acme/old-shop']!.filter((p: any) => p.state === 'closed').length], [{}, 1], 'by a pull request, not straight on the default branch');
 });
 
 test('the sdlc.yaml her tool writes for a repo that was there is the one of a new repo, without required checks', () => {
-  const at = { repo: 'acme/old-shop', branch: 'yes', board: 'acme/projects/7', product: { scope_id: 'old-shop', name: 'Old: "Shop" #1', pm: 'user:pat', tech_lead: 'user:lee' } };
-  const text = execFileSync('python3', ['-Bc', 'import json, sys\nsys.path.insert(0, sys.argv[1])\nimport onboard_product as s\ng = json.load(sys.stdin)\nprint(s._sdlc_text(g["repo"], g["branch"], g["board"], g["product"], "npm test"), end="")', SKILL], { input: JSON.stringify(at), encoding: 'utf8' });
-  const ours = parse(buildSdlcYaml({ repo: at.repo, baseBranch: at.branch, board: at.board, scopeId: 'old-shop', name: at.product.name, pm: 'user:pat', techLead: 'user:lee' }));
+  const at = { repo: 'acme/old-shop', branch: 'yes', product: { scope_id: 'old-shop', name: 'Old: "Shop" #1', pm: 'user:pat', tech_lead: 'user:lee' } };
+  const text = execFileSync('python3', ['-Bc', 'import json, sys\nsys.path.insert(0, sys.argv[1])\nimport onboard_product as s\ng = json.load(sys.stdin)\nprint(s._sdlc_text(g["repo"], g["branch"], g["product"], "npm test"), end="")', SKILL], { input: JSON.stringify(at), encoding: 'utf8' });
+  const ours = parse(buildSdlcYaml({ repo: at.repo, baseBranch: at.branch, scopeId: 'old-shop', name: at.product.name, pm: 'user:pat', techLead: 'user:lee' }));
   assert.deepEqual(parse(text), { ...ours, test_command: 'npm test' });
   assert.deepEqual(parse(text, { version: '1.1' }).base_branch, 'yes', 'a name, also for what reads older YAML');
 });
@@ -607,7 +597,7 @@ test('a repo whose rules ask for a person: once that person merged, the portal n
     await w.say('pat', { action: 'check' }, 'old-shop');
     let seen = await w.look('old-shop') as any;
     const pull = 'https://github.com/acme/old-shop/pull/10';
-    assert.deepEqual([seen.flowRun.state, seen.product.board, seen.product.boardPull.url, seen.product.boardPull.waits, seen.lookNow], ['succeeded', undefined, pull, 'person', pull]);
+    assert.deepEqual([seen.flowRun.state, seen.product.sdlcCommit, seen.product.sdlcPull.url, seen.product.sdlcPull.waits, seen.lookNow], ['succeeded', undefined, pull, 'person', pull]);
     assert.match(seen.startAgain, /A person merges it, because the rules of the branch ask .* Flo looks again on \d{4}-\d\d-\d\d at \d\d:\d\d UTC/);
     assert.doesNotMatch(JSON.stringify(w.hub.calls), /rulesets|protection/);
     // No look is due, and asking how it goes starts none, however late it is.
@@ -619,8 +609,8 @@ test('a repo whose rules ask for a person: once that person merged, the portal n
     assert.deepEqual([w.wakes.length, w.hooked.length], [before, 0]);
     await w.round();
     assert.equal(w.hooked.length, 1);
-    assert.deepEqual(Object.keys(w.wakes.at(-1)!).filter((k) => /Setup|branch|Workflows|Access|onboarding/.test(k)), ['boardSetup'], 'she is asked for nothing else');
-    assert.equal(w.wakes.at(-1)!.boardSetup.admin_connected, true);
+    assert.deepEqual(Object.keys(w.wakes.at(-1)!).filter((k) => /Setup|branch|Workflows|Access|onboarding/.test(k)), ['sdlcSetup'], 'she is asked for nothing else');
+    assert.equal(w.wakes.at(-1)!.sdlcSetup.admin_connected, true);
     await w.round();
     assert.equal(w.hooked.length, 1, 'the next one is due ten minutes later');
     // The pull request is merged. Nobody opens the portal.
@@ -629,7 +619,7 @@ test('a repo whose rules ask for a person: once that person merged, the portal n
     await w.round();
     await w.round();
     const now = (await w.registry.get('old-shop'))!;
-    assert.deepEqual([now.board, now.sdlcCommit, now.boardPull, now.flowRun!.state, w.hub.boards.length], ['acme/projects/7', 'f'.repeat(40), undefined, 'succeeded', 1]);
+    assert.deepEqual([now.sdlcCommit, now.sdlcPull, now.flowRun!.state], ['f'.repeat(40), undefined, 'succeeded']);
     w.later(60 * 60_000);
     await w.round();
     assert.equal(w.hooked.length, 2, 'nothing is left to look at');
@@ -657,7 +647,7 @@ for (const [name, hook, close] of [['where the portal cannot wake Flo, a person 
       await w.round();
       seen = await w.look('old-shop');
       if (close) {
-        assert.deepEqual([w.hooked.length, seen.product.boardPull.closed, seen.lookNow], [1, true, seen.product.boardPull.url]);
+        assert.deepEqual([w.hooked.length, seen.product.sdlcPull.closed, seen.lookNow], [1, true, seen.product.sdlcPull.url]);
         assert.match(seen.startAgain, /was closed.*A person reopens and merges it.*goes on by herself when it is merged/);
         w.later(23 * 60 * 60_000);
         await w.round();
@@ -672,16 +662,16 @@ for (const [name, hook, close] of [['where the portal cannot wake Flo, a person 
         await w.round();
         await w.round();
         seen = await w.look('old-shop');
-        assert.equal(seen.product.boardPull.removed, true);
-        assert.match(seen.startAgain, /was removed later, so Flo adds it no second time\. A person adds sdlc\.yaml with backlog:.*goes on by herself when the file is there/);
+        assert.equal(seen.product.sdlcPull.removed, true);
+        assert.match(seen.startAgain, /was removed later, so Flo adds it no second time\. A person adds sdlc\.yaml.*goes on by herself when the file is there/);
         assert.doesNotMatch(seen.startAgain, /reopen/);
       } else {
         assert.equal(w.hooked.length, 0);
         assert.match(seen.startAgain, /the portal cannot wake Flo by itself/);
         w.hub.sdlc['acme/old-shop'] = w.hub.offeredSdlc!;
         assert.equal((await w.say('pat', { action: 'retry' }, 'old-shop')).status, 200);
-        assert.equal(w.wakes.at(-1)!.boardSetup.admin_connected, undefined);
-        assert.equal((await w.look('old-shop')).product.board, 'acme/projects/7');
+        assert.equal(w.wakes.at(-1)!.sdlcSetup.admin_connected, undefined);
+        assert.equal((await w.look('old-shop')).product.sdlcCommit, 'f'.repeat(40));
       }
     } finally { w.close(); }
   });
@@ -703,8 +693,8 @@ test('without a service credential the looks go on too, and whoever opens the pr
     w.hub.protected = false;
     w.later(10 * 60_000);
     await w.round();
-    assert.deepEqual([w.hooked.length, (await w.registry.get('old-shop'))!.board], [2, undefined]);
-    assert.equal((await w.look('old-shop')).product.board, 'acme/projects/7');
+    assert.deepEqual([w.hooked.length, (await w.registry.get('old-shop'))!.sdlcCommit], [2, undefined]);
+    assert.match((await w.look('old-shop')).product.sdlcCommit!, /^[ef]{40}$/);
   } finally { w.close(); }
 });
 
@@ -719,6 +709,7 @@ test('the looks: 5, 15, 30 and 60 minutes, then hourly for a day, then daily for
 });
 
 cases('a repo added to a brand-new product gets the one-time code like one of an existing product', ANY, async (w) => {
+  w.made();
   await w.save('pat');
   const made = (await w.look('widget-shop')).product;
   assert.deepEqual([made.repos, made.flowRun!.state], [['acme/widget-shop'], 'succeeded'], made.flowRun!.failure);
@@ -731,7 +722,7 @@ cases('a repo added to a brand-new product gets the one-time code like one of an
   assert.deepEqual([wake.onboarding, wake.repoAccess.repo, wake.product.repos], [undefined, 'acme/club-api', ['acme/widget-shop']]);
   const { product, repoQuestion: left } = await w.look('widget-shop');
   assert.deepEqual([product.repos, product.reposToProve, left, product.flowRun!.state], [['acme/widget-shop', 'acme/club-api'], undefined, null, 'succeeded'], product.flowRun!.failure);
-  assert.deepEqual([product.board, product.sdlcCommit], [made.board, made.sdlcCommit]);
+  assert.deepEqual(product.sdlcCommit, made.sdlcCommit);
 });
 
 cases('a second repo of a product is looked at together with the first, and a check that fails changes nothing that was known', ANY, async (w) => {
@@ -777,8 +768,8 @@ cases('a yes to protecting an existing repo waits until the repo is proven, for 
   await w.say('pat', { action: 'check' }, 'old-shop');
   seen = await w.look('old-shop');
   assert.equal(seen.flowRun.state, 'succeeded', seen.flowRun.failure);
-  assert.deepEqual([seen.repoQuestion, seen.product.branchProtected, seen.product.repoOwnership!.provenBy], [null, true, 'user:pat']);
-  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+  assert.deepEqual([seen.repoQuestion, seen.product.branchProtected, seen.product.repoOwnership!.provenBy], [null, false, 'user:pat']);
+  assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
 });
 
 cases('someone who said yes can still leave the repo as it is', ANY, async (w) => {
@@ -800,10 +791,10 @@ cases('two people who look at the finished run at once both see it proven', ANY,
 cases('a proof that no longer holds on GitHub can be given again', ANY, async (w) => {
   await blocked(w);
   w.post(await codeFor(w));
-  w.hub.noBoards = true;
+  w.hub.noSdlc = true;
   await w.say('pat', { action: 'check' });
   assert.equal((await w.look()).product.repoOwnership?.githubLogin, 'octo-admin', 'proven, though onboarding stopped later');
-  w.hub.noBoards = false;
+  w.hub.noSdlc = false;
   // The issue is gone, so the earlier proof is not enough.
   w.hub.issues = {};
   await w.say('pat', { action: 'retry' });
@@ -818,7 +809,7 @@ cases('a proof that no longer holds on GitHub can be given again', ANY, async (w
 // ---- an existing repo is registered only by someone who can write to it
 
 /** An existing product says what connecting its repo is a yes for. */
-const prove = (repo: string, more: object = {}) => ({ kind: 'prove', repo, ...more, board: boardConsent(repo) });
+const prove = (repo: string, more: object = {}) => ({ kind: 'prove', repo, ...more, sdlc: sdlcConsent(repo) });
 const OLD = { name: 'Old Shop', kind: 'existing', repos: ['acme/old-shop'], pm: 'user:pat', techLead: 'user:lee' };
 
 cases('someone without write access cannot register a repo, and someone with it can; Flo offers the job files there and changes nothing else', undefined, async (w) => {
@@ -850,7 +841,7 @@ cases('someone without write access cannot register a repo, and someone with it 
   // One pull request with the two files Tessa and Thanos start (docs/agent-ci-jobs.md), from a branch of its own.
   const at = '/repos/acme/old-shop';
   assert.deepEqual(w.changes(), [['POST', `${at}/git/refs`], ['PUT', `${at}/contents/.github/workflows/fleet-tessa.yml`], ['PUT', `${at}/contents/.github/workflows/fleet-thanos.yml`], ['POST', `${at}/pulls`]]);
-  assert.deepEqual([w.hub.files, w.hub.boards], [{}, []], 'nothing on the default branch');
+  assert.deepEqual(w.hub.files, {}, 'nothing on the default branch');
   assert.deepEqual(seen.product.agentJobs, { repo: 'acme/old-shop', branch: 'main', state: 'pull-request', url: 'https://github.com/acme/old-shop/pull/9' });
   // From now on it is taken.
   assert.equal((await w.say('outsider', { action: 'code' }, 'not-mine')).body.error, 'repo_claimed');
@@ -906,15 +897,15 @@ cases('a brand-new product cannot bring a repo with it', ANY, async (w) => {
   assert.deepEqual([await w.registry.list(), await w.registry.productForRepo('acme/old-shop')], [[], null]);
 });
 
-cases('an admin\'s code registers the repo and protects it in one go, when someone said yes', ANY, async (w) => {
+cases('an admin\'s code registers the repo and looks at its branch in one go, changing no rule', ANY, async (w) => {
   w.theirs('acme/old-shop');
   await w.save('pat', { ...OLD, protectBranch: true });
   w.post(await codeFor(w, 'pat', 'old-shop'), 'octo-admin', 'acme/old-shop');
   await w.say('pat', { action: 'check' }, 'old-shop');
   const seen = await w.look('old-shop');
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion], [['acme/old-shop'], true, null]);
-  assert.match(seen.flowRun.progress, /is registered for Old Shop\. The default branch is protected\./);
-  assert.ok(w.hub.repos['acme/old-shop']!.rules);
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.repoQuestion], [['acme/old-shop'], false, null]);
+  assert.match(seen.flowRun.progress, /is registered for Old Shop\./);
+  assert.equal(w.hub.repos['acme/old-shop']!.rules, undefined);
 });
 
 cases('choosing another repo ends an unfinished check: its late answer registers nothing and its code is never shown', ANY, async (w) => {
@@ -977,7 +968,7 @@ cases('a stop between registering the repo and storing its protection loses neit
   assert.equal((await w.call('pat', 'GET', '/portal-api/products/old-shop')).status, 500);
   w.registry.recordBranchProtection = real;
   const seen = await w.look('old-shop');
-  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.flowRun.state], [['acme/old-shop'], true, 'succeeded']);
+  assert.deepEqual([seen.product.repos, seen.product.branchProtected, seen.flowRun.state], [['acme/old-shop'], false, 'succeeded']);
 });
 
 test('of several repos one that cannot be shown can be left out, and the rest is used meanwhile', async () => {
@@ -1030,11 +1021,10 @@ test('with no factory the stand-in stops at an existing repo as well, and can pr
       if (taken.has(`${org}/${name}`)) throw new AccessLayerError('repo_exists', 'exists', 409);
       return { fullName: `${org}/${name}`, htmlUrl: '', defaultBranch: 'main', private: true, nodeId: 'R' };
     } },
-    boardCreator: { createLinkedBoard: async () => ({ board: 'acme/projects/7', url: 'https://github.com/orgs/acme/projects/7' }) } as never,
     firstCommit: { writeFirstCommit: async () => ({ sha: 'abc1234' }) } as never,
     visibility: { canSeeRepo: async () => ({ canSee: true }) } as never,
   });
-  const defaults = { github_org: 'acme', repo_name_rule: '{scope_id}', board_title_rule: '{name}' };
+  const defaults = { github_org: 'acme', repo_name_rule: '{scope_id}' };
   const authorization = { principal: 'user:pat', sessionId: 's' };
   const start = async (more: object = {}) => runner.start({ product: (await registry.get('widget-shop'))!, authorization, defaults, ...more });
   await registry.register({ name: 'Widget Shop', kind: 'new', repos: [], techLead: 'user:pat', pm: 'user:pat' });

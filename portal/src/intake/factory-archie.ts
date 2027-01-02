@@ -240,7 +240,6 @@ export class FactoryArchieRunner {
       ...(product.kind ? { kind: product.kind } : {}),
       ...(product.purpose ? { purpose: product.purpose } : {}),
       repos: product.repos ?? [],
-      ...(product.board ? { board: product.board } : {}),
     };
   }
 

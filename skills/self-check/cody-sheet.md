@@ -77,8 +77,7 @@ is changed by a reviewed PR first).
 ## hard-rules.md: 7. Work happens online [owner]
 
 Committed means pushed. A coder pushes after the first commit and after every fix round, and opens a draft pull
-request on the first push. Issues are the backlog. Every item moves on the product's project board as the work
-moves. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
+request on the first push. Issues are the backlog. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
 or no permission to push, the agent stops and asks. It never falls back to local-only. Full rule:
 [work-online.md](work-online.md).
 
@@ -88,7 +87,7 @@ or no permission to push, the agent stops and asks. It never falls back to local
 
 - A secret is any credential or key material: tokens, API keys, private keys, passwords, session cookies, connection
   strings with credentials, signed URLs, OAuth codes, installation tokens.
-- Forbidden destinations: repo files and commits, issues, PR bodies and comments, board fields, config files,
+- Forbidden destinations: repo files and commits, issues, PR bodies and comments, config files,
   environment files, logs, run transcripts, agent memory, knowledge bases, chat messages.
 - Allowed: the adopter's secret store, read at runtime by the access layer and passed only in memory or as a
   request header the agent never sees. On the Agent Factory that store is **Keymaster** (write-only credentials API
@@ -156,9 +155,7 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
    On a factory that runs one Cody at a time, the second run is queued and the stories run one
    after the other. Cody never picks up work on its own. When the optional cost module is listed, Flo starts the work only if the product is active and billing is approved on that cost center ([cost.md](cost.md)). Cody is one coder
    for both layers; several runs of Cody are the same role and identity, each with its own story and branch. A front-end story that consumes an API contract waits until that contract story is done or stubbed
-   ([frontend.md](frontend.md)). Flo moves the
-   story's board card to In Progress once Cody owns it and the branch is pushed
-   ([work-online.md](work-online.md)).
+   ([frontend.md](frontend.md)).
 8. **Implement.** Cody works on a branch, pushes after the first commit, and opens a draft PR on that first push
    that says `Closes #<story>`. Cody pushes after every later commit and every fix round. The PR body links the
    evidence for each acceptance criterion and keeps the handoff note current: what is done, what is next, and
@@ -218,7 +215,7 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
     judged from the merge onward.
 15. **Done.** Flo checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flo reopens it and files a fix-forward or revert story. When the story is Done, Flo
-    moves its board card to Done and writes the handoff note on the issue.
+    writes the handoff note on the issue.
 16. **Demo.** Each slice is shown in a live demo. A later slice may start once the demos it needs are
     [green](phases.md#when-a-demo-is-green): checked, and signed off where a person is needed. It does not wait for unrelated slices. With no
     time box, the phase runs until its demos are green.
@@ -276,7 +273,7 @@ GitHub calls only for that repo. Recovery after an un-pause is per product, or b
 
 ## workflow.md: Work outside the loop [agent]
 
-Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
+Hotfixes and fixes to the fleet itself still get an issue linked to the PR, and still pass the
 quality gate. They follow the same work-online rules: push as you go, keep the handoff note current, and stop
 and ask if there is nowhere to push ([work-online.md](work-online.md)).
 
@@ -319,7 +316,7 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
-9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
+9. **Tracked online.** The issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it. When the product
    deploys, Tessa's browser check of the deployed page passed. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
@@ -760,41 +757,16 @@ See also [hard-rules.md](hard-rules.md).
    and opens a draft pull request on the first push.
 2. **Issues are the backlog.** Every epic and story is a GitHub issue in the target repo. A local folder is only
    a working cache. Decisions, blocked items and handoff notes go on the issue or pull request they concern.
-3. **A project board shows the work.** Every epic and story is an item on the product's project board, and every
-   item moves on it as the work moves.
-4. **Readable by the product team.** Boards, issues and pull requests are readable by the product team and
+3. **Readable by the product team.** Issues and pull requests are readable by the product team and
    written in plain words.
-5. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
+4. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
    branch is, so a fresh session with no local files can continue from GitHub alone.
-6. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
+5. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
    back to local-only.
 
-## work-online.md: Board columns [owner]
+## work-online.md: Blocked items [owner]
 
-A backlog item is in exactly one of five states. The board's status option names belong to the adopter's board;
-the fleet maps them and never renames them ([phases.md](phases.md), [skills/board-ops](../skills/board-ops/skill.yaml)).
-
-| State | Means |
-|---|---|
-| Not Ready | Does not meet the Definition of Ready. Not built. |
-| Ready | Meets the Definition of Ready; dependencies satisfied or stubbed. |
-| In Progress | A coder owns it; a branch exists and is pushed. |
-| In Review | A pull request is open and in the reviewer and jury loop, or is clean and waiting to merge. |
-| Done | Meets the Definition of Done. |
-
-Only Flo (or the harness when it dispatches) moves items. During a run, every item's board column matches its
-real state. A send-back keeps the item In Review. A reworked story that fails readiness goes back to Not Ready.
-A blocked item stays where it is, gets a `blocked` label, and posts a plain-words decision brief on the issue.
-
-Default mapping when the adopter has not named other columns:
-
-| State | Typical board column |
-|---|---|
-| Not Ready | Backlog |
-| Ready | Ready |
-| In Progress | In progress |
-| In Review | In review |
-| Done | Done |
+A blocked item gets a `blocked` label and a plain-words decision brief on the issue.
 
 ## work-online.md: Handoff note [owner]
 
@@ -810,7 +782,7 @@ session. Cody keeps the same three lines current on the pull request.
 ## work-online.md: Resume [owner]
 
 A new session with no local files resumes a run from GitHub alone: the issue, the pull request, the pushed
-branch, the board column, and the handoff note. If those records disagree, the session stops and asks. It does
+branch, and the handoff note. If those records disagree, the session stops and asks. It does
 not invent state from a missing local cache.
 
 ## work-online.md: Nowhere to push [owner]

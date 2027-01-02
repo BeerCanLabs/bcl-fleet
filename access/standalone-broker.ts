@@ -4,7 +4,7 @@
 import { AccessLayerError } from './errors.ts';
 import { defaultGitHubFetch, githubJson, type GitHubFetch } from './http.ts';
 import type {
-  FleetIdentity, GitHubPermissions, OrgScopedToken, ProductRegistry, ScopedToken, SecretStore, TokenBroker,
+  FleetIdentity, GitHubPermissions, ProductRegistry, ScopedToken, SecretStore, TokenBroker,
 } from './interface.ts';
 import { signAppJwt } from './jwt.ts';
 
@@ -18,17 +18,14 @@ export interface AppIdentityConfig {
 
 /** The most each role's token may be asked for: what process/roles.md and the fleet definition give that role. */
 export const ROLE_CEILINGS: Readonly<Record<string, GitHubPermissions>> = {
-  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write', workflows: 'write' },
+  flow: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read', workflows: 'write' },
   cody: { metadata: 'read', contents: 'write', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
   rev: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'write', checks: 'read', statuses: 'read' },
-  archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read', organization_projects: 'write' },
+  archie: { metadata: 'read', contents: 'read', issues: 'write', checks: 'read', statuses: 'read' },
   tessa: { metadata: 'read', contents: 'read', pull_requests: 'write', issues: 'read', checks: 'read', statuses: 'read', actions: 'write' },
   thanos: { metadata: 'read', contents: 'read', pull_requests: 'read', issues: 'write', checks: 'read', statuses: 'write', actions: 'write' },
   uxDesigner: { metadata: 'read', contents: 'read', issues: 'write', pull_requests: 'write' },
 };
-
-/** What a role may ask for only in an organization token, to set up a repo that does not exist yet. Its app keeps the permission. */
-export const SETUP_CEILINGS: Readonly<Record<string, GitHubPermissions>> = { flow: { administration: 'write' } };
 
 const LEVEL: Record<string, number> = { read: 1, write: 2 };
 
@@ -66,28 +63,19 @@ export class StandaloneTokenBroker implements TokenBroker {
     return { token: minted.token, expiresAt: minted.expiresAt, repos: [...repos], permissions };
   }
 
-  async tokenForOrg(identity: FleetIdentity, org: string, permissions: GitHubPermissions): Promise<OrgScopedToken> {
-    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(org))
-      throw new AccessLayerError('installation_not_found', `org ${org} is not a GitHub organization name`, 400);
-    const minted = await this.mint(identity, org, permissions);
-    return { token: minted.token, expiresAt: minted.expiresAt, org, permissions };
-  }
-
   private async mint(
     identity: FleetIdentity,
     org: string,
     permissions: GitHubPermissions,
-    repositories?: string[],
+    repositories: string[],
   ): Promise<{ token: string; expiresAt: string }> {
     const app = this.apps[identity];
     if (!app) throw new AccessLayerError('identity_unknown', `identity ${identity} is unknown`, 400);
-    const own = (of: Readonly<Record<string, GitHubPermissions>>) => (Object.hasOwn(of, identity) ? of[identity]! : {});
-    const { administration, ...rest } = app.maxPermissions ?? { ...own(ROLE_CEILINGS), ...own(SETUP_CEILINGS) };
-    // Administration could change the rules that stop an agent from merging its own work, so no token for a product's
-    // repo has it, whatever the instance allows: only the organization token that creates a repo.
-    if (permissions.administration && Object.keys(permissions).length > 1)
-      throw new AccessLayerError('permission_exceeds_grant', 'a token with administration may have nothing else', 403);
-    const ceiling: GitHubPermissions = repositories || !administration ? rest : { ...rest, administration };
+    // Administration could change the rules that stop an agent from merging its own work, and could make repos, so no
+    // token has it, whatever the instance allows. A person makes a repo with their own GitHub sign-in.
+    if (permissions.administration)
+      throw new AccessLayerError('permission_exceeds_grant', 'no token may have administration', 403);
+    const ceiling: GitHubPermissions = app.maxPermissions ?? (Object.hasOwn(ROLE_CEILINGS, identity) ? ROLE_CEILINGS[identity]! : {});
     for (const [name, level] of Object.entries(permissions)) {
       const most = Object.hasOwn(ceiling, name) ? ceiling[name as keyof GitHubPermissions]! : undefined;
       if (!most || !(LEVEL[level as string]! <= LEVEL[most]!))
@@ -109,8 +97,7 @@ export class StandaloneTokenBroker implements TokenBroker {
     const installationId = (inst.body as { id?: number } | null)?.id;
     if (!installationId)
       throw new AccessLayerError('installation_not_found', `the ${identity} app is not installed on ${org}`, 404);
-    const body: Record<string, unknown> = { permissions };
-    if (repositories) body.repositories = repositories;
+    const body = { permissions, repositories };
     const tok = await githubJson(this.fetchFn, `${this.apiBase}/app/installations/${installationId}/access_tokens`, {
       method: 'POST', token: jwt, body,
     });

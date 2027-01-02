@@ -30,11 +30,11 @@ test('a brand-new product keeps its claimed repo across a restart', async () => 
   const a = new FileProductRegistry(d);
   await a.register({ ...ok, name: 'New Site', repos: [], kind: 'new' });
   await a.claimRepo('new-site', 'example-org/new-site');
-  await a.recordNewProductSetup('new-site', { board: 'example-org/projects/1', boardUrl: 'https://github.com/orgs/example-org/projects/1', sdlcCommit: 'abc123', appVisibility: { cody: true, rev: true } });
+  await a.recordNewProductSetup('new-site', { sdlcCommit: 'abc123', appVisibility: { cody: true, rev: true } });
   const b = new FileProductRegistry(d);
   const p = await b.get('new-site');
   assert.deepEqual(p?.repos, ['example-org/new-site']);
-  assert.equal(p?.board, 'example-org/projects/1');
+  assert.equal(p?.sdlcCommit, 'abc123');
   assert.deepEqual(await b.productForRepo('example-org/new-site'), { productId: 'new-site' });
 });
 

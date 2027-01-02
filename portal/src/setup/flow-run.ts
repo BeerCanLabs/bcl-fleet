@@ -1,11 +1,11 @@
 // Start a Flo run for a saved product. The portal asks a harness to start the run with the
-// signed-in person's authorization. It never creates repos or boards itself, and it stores no secret.
+// signed-in person's authorization. It never creates repos itself, and it stores no secret.
 
 import { randomUUID } from 'node:crypto';
 import { heldUpText, isHeldUp, isUnfinished } from '../fleet/run-watch.ts';
 import { START_WAIT_MS } from './start-attempts.ts';
-import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../../access/interface.ts';
-import { mainRepoWaited, type BoardPull, type FlowRunRecord, type InMemoryProductRegistry, type Product } from '../registry/product.ts';
+import type { FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../../access/interface.ts';
+import { mainRepoWaited, type SdlcPull, type FlowRunRecord, type InMemoryProductRegistry, type Product } from '../registry/product.ts';
 import type { NewProductDefaults } from './new-product.ts';
 import { onboardSavedNewProduct, planNewProduct } from './new-product.ts';
 import { AccessLayerError } from '../../../access/errors.ts';
@@ -28,13 +28,13 @@ export interface StartFlowRunInput {
   defaults: NewProductDefaults;
   /** Check the one-time code the signed-in person holds for the product's repo (setup/repo-ownership.ts). */
   proveOwnership?: true;
-  /** The product has its own repos and no board is known: Flo finds the one sdlc.yaml names, or makes one. */
-  askBoard?: true;
+  /** The product has its own repos and no sdlc.yaml is known: Flo looks for it, or offers one. */
+  askSdlc?: true;
 }
 
-/** A brand-new product is onboarded when its repo is claimed, its board recorded and sdlc.yaml committed. */
+/** A brand-new product is onboarded when its repo is claimed and sdlc.yaml committed. */
 export function isOnboarded(p: Product): boolean {
-  return Boolean(p.repos?.length && p.board && p.sdlcCommit);
+  return Boolean(p.repos?.length && p.sdlcCommit);
 }
 
 /** Whether a start sets up a brand-new product. Once it is set up, or when it is about a repo that was added, it is started like an existing one. */
@@ -52,35 +52,35 @@ export interface Onboarding {
   why: string;
   unsure?: true;
   /** All it waits for is this pull request of hers. Nobody has to start her again. */
-  pull?: BoardPull;
-  /** Starting her again is the yes to a board and sdlc.yaml in the product's main repo. */
-  board?: string;
+  pull?: SdlcPull;
+  /** Starting her again is the yes to sdlc.yaml in the product's main repo. */
+  sdlc?: string;
 }
 
 /**
  * How Flo's setup of a product goes that is not set up yet, or null when nothing is known against it. `held`: nothing comes
- * of it by itself. A brand-new one is set up when its repo, board and sdlc.yaml are recorded, whatever her last run was
- * about: a run on a map says nothing about that. One with its own repos is set up when her run on them ended well, and `boardWanted`
- * when its board is recorded too.
+ * of it by itself. A brand-new one is set up when its repo and sdlc.yaml are recorded, whatever her last run was
+ * about: a run on a map says nothing about that. One with its own repos is set up when her run on them ended well, and `sdlcWanted`
+ * when its sdlc.yaml is recorded too.
  * `begun`: the work on it goes on already, so neither what is missing in the record nor a later start of her that came to
  * nothing holds the product up. That she is at it now is still said.
  */
-export function onboardingOf(p: Product, begun = false, boardWanted = false): Onboarding | null {
+export function onboardingOf(p: Product, begun = false, sdlcWanted = false): Onboarding | null {
   const r = p.flowRun;
   // She was never started on it. When a start is still due, that is what is offered.
-  if (!r) return boardWanted && p.repos.length && !p.floToTell?.length && !mainRepoWaited(p) ? { state: 'failed', why: `The portal knows of no board for it.`, unsure: true, board: p.repos[0]! } : null;
+  if (!r) return sdlcWanted && p.repos.length && !p.floToTell?.length && !mainRepoWaited(p) ? { state: 'failed', why: `The portal knows of no sdlc.yaml for it.`, unsure: true, sdlc: p.repos[0]! } : null;
   const isNew = p.kind === 'new';
-  if (isNew ? !toOnboard(p) : boardWanted ? !p.repos.length || mainRepoWaited(p) : !p.repos.length || p.reposToProve?.length || r.onboarding?.checksRepo || r.purpose === 'map-handoff') return null;
+  if (isNew ? !toOnboard(p) : sdlcWanted ? !p.repos.length || mainRepoWaited(p) : !p.repos.length || p.reposToProve?.length || r.onboarding?.checksRepo || r.purpose === 'map-handoff') return null;
   const going = isHeldUp(r) || isUnfinished(r.state) || (r.state === 'unknown' && !neverConfirmed(r));
   // Whatever came of her last look, the pull request is still there as far as anybody knows.
-  if (boardWanted && p.boardPull && !going) return { state: 'failed', why: p.boardPull.why, unsure: true, pull: p.boardPull };
+  if (sdlcWanted && p.sdlcPull && !going) return { state: 'failed', why: p.sdlcPull.why, unsure: true, pull: p.sdlcPull };
   if (r.purpose === 'map-handoff' || r.state === 'succeeded') {
-    if ((!isNew && !boardWanted) || going || begun) return null;
-    const missing = [...(p.repos.length ? [] : ['repo']), ...(p.board ? [] : ['board']), ...(p.sdlcCommit ? [] : ['sdlc.yaml'])];
-    return { state: 'failed', why: `The portal knows of no ${missing.join(' and no ')} for it.`, unsure: true, ...(boardWanted ? { board: p.repos[0]! } : {}) };
+    if ((!isNew && !sdlcWanted) || going || begun) return null;
+    const missing = [...(p.repos.length ? [] : ['repo']), ...(p.sdlcCommit ? [] : ['sdlc.yaml'])];
+    return { state: 'failed', why: `The portal knows of no ${missing.join(' and no ')} for it.`, unsure: true, ...(sdlcWanted ? { sdlc: p.repos[0]! } : {}) };
   }
   if (isNew && begun && p.repos.length && (!going || isHeldUp(r))) return null;
-  const unsure = isNew ? {} : { unsure: true as const, ...(boardWanted ? { board: p.repos[0]! } : {}) };
+  const unsure = isNew ? {} : { unsure: true as const, ...(sdlcWanted ? { sdlc: p.repos[0]! } : {}) };
   if (isHeldUp(r)) return { state: 'held', why: heldUpText(r, 'Flo'), ...unsure };
   if (going) return { state: 'working', why: `Flo is setting up ${p.name} now.`, ...unsure };
   if (!isNew && begun) return null;
@@ -129,12 +129,11 @@ export function repoExistsText(repo: string, name: string): string {
   return `A repo named ${repo} already exists, and Flo did not make it for ${name}, so nothing in it was changed. If it is yours, prove it. Otherwise use another repo name.`;
 }
 
-/** Test double and local harness: records the start and, for a brand-new product, lets Flo create the repo and board. */
+/** Test double and local harness: records the start and, for a brand-new product, lets Flo create the repo. */
 export class LocalFlowRunner implements FlowRunner {
   readonly starts: StartFlowRunInput[] = [];
   private readonly registry: InMemoryProductRegistry;
   private readonly repoCreator: RepoCreator;
-  private readonly boardCreator: BoardCreator;
   private readonly firstCommit: FirstCommitWriter;
   private readonly visibility: RepoVisibilityChecker;
   private readonly failWith?: string;
@@ -142,14 +141,12 @@ export class LocalFlowRunner implements FlowRunner {
   constructor(opts: {
     registry: InMemoryProductRegistry;
     repoCreator: RepoCreator;
-    boardCreator: BoardCreator;
     firstCommit: FirstCommitWriter;
     visibility: RepoVisibilityChecker;
     failWith?: string;
   }) {
     this.registry = opts.registry;
     this.repoCreator = opts.repoCreator;
-    this.boardCreator = opts.boardCreator;
     this.firstCommit = opts.firstCommit;
     this.visibility = opts.visibility;
     this.failWith = opts.failWith;
@@ -176,7 +173,7 @@ export class LocalFlowRunner implements FlowRunner {
     // The stand-in cannot read GitHub, so nothing is proven and nothing is changed.
     const plan = toOnboard(input.product, input.proveOwnership)
       ? planNewProduct(input.defaults, { name: input.product.name, scope_id: input.product.productId, repo_name: input.product.repoName }) : null;
-    const planned = plan?.configured ? { planned: { org: plan.org!, repo: plan.repo!, boardTitle: plan.boardTitle! } } : {};
+    const planned = plan?.configured ? { planned: { org: plan.org!, repo: plan.repo! } } : {};
     const stop = async (stopped: string, failure: string): Promise<FlowRunRecord> => {
       const failed: FlowRunRecord = {
         runId, state: 'failed', progress: 'Flo could not finish onboarding.', failure, startedBy, purpose: 'onboarding', onboarding: { ...planned, report: { stopped } },
@@ -193,7 +190,6 @@ export class LocalFlowRunner implements FlowRunner {
         const out = await onboardSavedNewProduct({
           registry: this.registry,
           repoCreator: this.repoCreator,
-          boardCreator: this.boardCreator,
           firstCommit: this.firstCommit,
           visibility: this.visibility,
           defaults: input.defaults,
@@ -203,7 +199,7 @@ export class LocalFlowRunner implements FlowRunner {
           runId,
           state: 'succeeded',
           progress: 'Local stand-in: Flo finished onboarding.',
-          result: `Created ${out.repo} and board ${out.board}. sdlc.yaml is commit ${out.sdlcCommit}.`,
+          result: `Created ${out.repo}. sdlc.yaml is commit ${out.sdlcCommit}.`,
           startedBy,
         };
         await this.registry.recordFlowRun(input.product.productId, done);

@@ -1,9 +1,9 @@
 id: work-online
-version: 0.1.0
+version: 0.1.1
 summary: Push as you go, keep GitHub as the system of record, resume a run from GitHub alone, and stop if there is nowhere to push.
 needs:
   access:
-    github: { permissions: { contents: write, pull_requests: write, issues: write, organization_projects: write } }
+    github: { permissions: { contents: write, pull_requests: write, issues: write } }
   models: none
 actions:
   require-push:
@@ -54,13 +54,13 @@ actions:
       required: [target]
     rules:
       - write Done, Next and Branch in plain words on the issue or pull request
-      - boards, issues and pull requests stay readable by the product team
+      - issues and pull requests stay readable by the product team
   resume:
     inputs:
       type: object
       required: [snapshot]
       properties:
-        snapshot: { type: object, description: "GitHub-only run snapshot: issues, pull requests, branches, board columns, handoff notes. No local files." }
+        snapshot: { type: object, description: "GitHub-only run snapshot: issues, pull requests, branches, handoff notes. No local files." }
     outputs:
       type: object
       required: [ok, items]
@@ -72,7 +72,6 @@ errors:
   - push_unavailable: no remote or no permission to push; stop and ask
   - handoff_missing: the issue or pull request does not say what is done, what is next and where the branch is
   - resume_conflict: GitHub records disagree; stop and ask
-  - column_mismatch: a board column does not match the item's real state
-side_effects: [pushes branches; opens or updates a draft pull request; writes handoff notes on issues and pull requests; moves board cards through board-ops]
+side_effects: [pushes branches; opens or updates a draft pull request; writes handoff notes on issues and pull requests]
 idempotency: keyed by (repo, branch, head sha) for push-progress; keyed by (target, done, next, branch) for write-handoff
 reference_implementation: portal/src/workonline (node portal/src/workonline/cli.ts)

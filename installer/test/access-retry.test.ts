@@ -4,9 +4,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { StandaloneRepoCreator } from '../../access/create-repo.ts';
 import { defaultGitHubFetch, githubGraphql, githubJson } from '../../access/http.ts';
-import type { TokenBroker } from '../../access/interface.ts';
 
 /** A stand-in GitHub: `answer` gets each request with how many came before it. */
 async function standIn(t: TestContext, answer: (n: number, ...args: Parameters<RequestListener>) => void) {
@@ -83,14 +81,13 @@ test('all the tries together stay inside the time limit', async (t) => {
   assert.equal(gh.seen.length, 1, 'and sent nothing afterwards');
 });
 
-test('creating a repo carries on after one temporary error, and creates it once', async (t) => {
+test('a look-up carries on after one temporary error, and the create that follows is sent once', async (t) => {
   const gh = await standIn(t, (n, req, res) => {
     if (n === 0) json(res, 502, {});
     else if (req.method === 'GET') json(res, 404, {});
-    else json(res, 201, { full_name: 'acme/widgets', default_branch: 'main' });
+    else json(res, 201, { full_name: 'acme/widgets' });
   });
-  const broker = { tokenForOrg: async () => ({ token: 't' }) } as unknown as TokenBroker;
-  const made = await new StandaloneRepoCreator(broker, defaultGitHubFetch, gh.url).createOrgRepo('flow', { org: 'acme', name: 'widgets', visibility: 'private' });
-  assert.equal(made.fullName, 'acme/widgets');
-  assert.deepEqual(gh.seen, ['GET /repos/acme/widgets', 'GET /repos/acme/widgets', 'POST /orgs/acme/repos', 'DELETE /installation/token'], 'the last call gives the token back');
+  assert.equal((await githubJson(defaultGitHubFetch, `${gh.url}/repos/acme/widgets`, { token: 't' })).status, 404);
+  assert.equal((await githubJson(defaultGitHubFetch, `${gh.url}/orgs/acme/repos`, { method: 'POST', token: 't', body: { name: 'widgets' } })).status, 201);
+  assert.deepEqual(gh.seen, ['GET /repos/acme/widgets', 'GET /repos/acme/widgets', 'POST /orgs/acme/repos']);
 });

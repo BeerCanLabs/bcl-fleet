@@ -1,4 +1,4 @@
-"""Flo's writes around the plan: the epic map, the phase issue, the board, and the Ready check of the Product Portal."""
+"""Flo's writes around the plan: the epic map, the phase issue, and the Ready check of the Product Portal."""
 from __future__ import annotations
 
 import base64
@@ -14,13 +14,6 @@ from fleet_markers import escape_comments, format_marker, is_int, with_marker
 from fleet_write import WriteLost, comment, send
 
 PROPOSED = "epic-map:proposed"
-#: The five states (process/work-online.md) and the column each has when the adopter named no other.
-COLUMNS = {"not_ready": "Backlog", "ready": "Ready", "in_progress": "In progress", "in_review": "In review", "done": "Done"}
-BOARD = "query($o:String!,$n:Int!){organization(login:$o){projectV2(number:$n){id field(name:\"Status\"){... on ProjectV2SingleSelectField{id options{id name}}}}}}"
-CARD = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){id projectItems(first:50){nodes{id project{id} "
-        "fieldValueByName(name:\"Status\"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}")
-ADD = "mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}"
-MOVE = "mutation($p:ID!,$i:ID!,$f:ID!,$v:String!){updateProjectV2ItemFieldValue(input:{projectId:$p,itemId:$i,fieldId:$f,value:{singleSelectOptionId:$v}}){projectV2Item{id}}}"
 PRODUCT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
@@ -169,52 +162,6 @@ def save_phase(repo, epic, phase, title, said, replaces=None, close=None) -> dic
     if not is_int(phase) or phase < 1:
         raise GateReadError("input_invalid", "phase is the number of a phase on the epic's map")
     return save(repo, "phase", "fleet-phase", {"epic": epic, "phase": int(phase)}, title, said, replaces, close is True)
-
-
-# --- the board ----------------------------------------------------------------------------------------------------
-
-def _graphql(org: str, query: str, variables: dict) -> dict:
-    try:
-        status, body = send("POST", "/graphql", {"query": query, "variables": variables}, org)
-    except WriteLost as err:
-        raise GateReadError("board_failed", f"{err}. Call this again.") from None
-    if status != 200 or body.get("errors"):
-        raise GateReadError("board_failed", f"GitHub did not take the board request (status {status}). Flo's GitHub App needs organization projects: write in {org}.")
-    return rec(body.get("data"))
-
-
-def _board(repo: str) -> tuple[str, int]:
-    """The product's board: backlog.project in sdlc.yaml on the default branch."""
-    said = read_file(f"/repos/{repo}/contents/sdlc.yaml?ref={segment(epic_maps.default_branch(repo))}") or ""
-    said = "\n".join(line for line in said.splitlines() if not line.startswith("#"))
-    block = re.search(r"(?m)^backlog:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*\n)+)", said)
-    named = re.search(r"(?m)^[ \t]+project:[ \t]*['\"]?([A-Za-z0-9-]+)/projects/(\d+)['\"]?[ \t]*(?:#.*)?$", block.group(1)) if block else None
-    if named is None:
-        raise GateReadError("board_not_found", f"sdlc.yaml of {repo} names no board (backlog.project: org/projects/number)")
-    return named.group(1), int(named.group(2))
-
-
-def set_card(repo, number, state, column=None) -> dict:
-    repo, number = checked(repo, number)
-    if state not in COLUMNS or not (column is None or isinstance(column, str)):
-        raise GateReadError("status_unknown", f"state is one of {', '.join(COLUMNS)}")
-    read_issue(repo, number)
-    org, project = _board(repo)
-    board = rec(rec(_graphql(org, BOARD, {"o": org, "n": project}).get("organization")).get("projectV2"))
-    field, wanted = rec(board.get("field")), (column or COLUMNS[state]).strip().lower()
-    option = next((o for o in records(field.get("options")) if text(o.get("name")).strip().lower() == wanted), None)
-    if not board.get("id") or not option:
-        names = ", ".join(text(o.get("name")) for o in records(field.get("options")))
-        raise GateReadError("status_unknown", f"the board {org}/projects/{project} has no column {column or COLUMNS[state]}. It has: {names or 'none that can be read'}. Give the adopter's name as column.")
-    owner, name = repo.split("/", 1)
-    issue = rec(rec(_graphql(owner, CARD, {"o": owner, "r": name, "n": number}).get("repository")).get("issue"))
-    card = next((c for c in records(rec(issue.get("projectItems")).get("nodes")) if rec(c.get("project")).get("id") == board["id"]), None)
-    was = text(rec(rec(card).get("fieldValueByName")).get("name")) or None
-    if card and was == option.get("name"):
-        return {"number": number, "column": was, "moved": False}
-    item = card["id"] if card else rec(rec(_graphql(org, ADD, {"p": board["id"], "c": issue.get("id")}).get("addProjectV2ItemById")).get("item")).get("id")
-    _graphql(org, MOVE, {"p": board["id"], "i": item, "f": field.get("id"), "v": option.get("id")})
-    return {"number": number, "column": option.get("name"), "was": was, "moved": True}
 
 
 # --- the Ready check ----------------------------------------------------------------------------------------------

@@ -27,7 +27,7 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
 - GitHub permissions the tools need: `checks: read`, `contents: read`, `issues: read`, `metadata: read`, `pull_requests: read`, `statuses: read`
-- Declared beyond the tools: `issues: write`, `organization_projects: write`
+- Declared beyond the tools: `issues: write`
 
 ## cloud-deploy
 
@@ -45,18 +45,15 @@ allow. Branch protection is what stops that. Flo and Cody have it.
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/commits/{}/statuses`, `GET /repos/{}/compare/{}...{}`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/Dockerfile`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/git/ref/heads/{}`, `GET /repos/{}/issues`, `GET /repos/{}/issues/{}`, `GET /repos/{}/issues/{}/comments`, `GET /repos/{}/issues/{}/timeline`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/pulls/{}/files`, `GET /repos/{}/pulls/{}/reviews`, `GET /repos/{}/rules/branches/{}`
 - GitHub writes: `DELETE /repos/{}/issues/{}/labels/{}`, `PATCH /repos/{}/git/refs/heads/fleet/epic-map-{}-{}`, `PATCH /repos/{}/issues/{}`, `PATCH /repos/{}/pulls/{}`, `POST /repos/{}/git/commits`, `POST /repos/{}/git/refs`, `POST /repos/{}/git/trees`, `POST /repos/{}/issues`, `POST /repos/{}/issues/{}/comments`, `POST /repos/{}/issues/{}/labels`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.json`, `PUT /repos/{}/contents/docs/epic-maps/epic-{}.yaml`, `PUT /repos/{}/pulls/{}/merge`
-- GraphQL queries: `organization.projectV2`, `repository.issue`
-- GraphQL mutations: `addProjectV2ItemById`, `updateProjectV2ItemFieldValue`
 - Product Portal, tools: `GET /api/agent/products/{}/environment`, `GET /api/products/{}/epic-reviews/{}`, `GET /api/products/{}/map-approvals/{}`, `GET /api/products/{}/stories`, `POST /api/products/{}/map-steps/{}`, `POST /api/products/{}/ready`, `POST /api/products/{}/stories/close-phase`, `POST /api/products/{}/stories/demo-check`, `POST /api/products/{}/stories/finish`, `POST /api/products/{}/stories/next`, `POST /api/products/{}/stories/next-round`, `POST /api/products/{}/stories/waiting`, `POST /api/runs/finish`
-- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: write`, `metadata: read`, `pull_requests: write`, `statuses: read`
 
 ## onboard-product
 
 - GitHub reads: `GET /repos/{}`, `GET /repos/{}/branches/{}`, `GET /repos/{}/collaborators/{}/permission`, `GET /repos/{}/commits`, `GET /repos/{}/commits/{}`, `GET /repos/{}/commits/{}/check-runs`, `GET /repos/{}/commits/{}/status`, `GET /repos/{}/contents/`, `GET /repos/{}/contents/.github/workflows`, `GET /repos/{}/contents/.github/workflows/{}`, `GET /repos/{}/contents/sdlc.yaml`, `GET /repos/{}/contents/{}`, `GET /repos/{}/pulls`, `GET /repos/{}/pulls/{}`, `GET /repos/{}/rules/branches/{}`
-- GitHub writes: `POST /orgs/{}/repos`, `POST /repos/{}/generate`, `POST /repos/{}/git/refs`, `POST /repos/{}/pulls`, `POST /repos/{}/rulesets`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/.github/workflows/{}`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/pulls/{}/merge`, `PUT /repos/{}/topics`
-- GraphQL queries: `node.ProjectV2`, `organization.id`, `organization.projectV2`, `organization.projectsV2`, `repository.issues`, `repository.projectsV2`, `viewer.login`
-- GraphQL mutations: `copyProjectV2`, `createProjectV2`, `linkProjectV2ToRepository`, `updateProjectV2Field`
-- GitHub permissions the tools need: `administration: write`, `checks: read`, `contents: write`, `issues: read`, `metadata: read`, `organization_projects: write`, `pull_requests: write`, `statuses: read`, `workflows: write`
+- GitHub writes: `POST /repos/{}/git/refs`, `POST /repos/{}/pulls`, `PUT /repos/{}/contents/.github/workflows/test.yml`, `PUT /repos/{}/contents/.github/workflows/{}`, `PUT /repos/{}/contents/sdlc.yaml`, `PUT /repos/{}/pulls/{}/merge`
+- GraphQL queries: `repository.issues`, `viewer.login`
+- GitHub permissions the tools need: `checks: read`, `contents: write`, `issues: read`, `metadata: read`, `pull_requests: write`, `statuses: read`, `workflows: write`
 
 ## plan-ops
 
@@ -128,7 +125,6 @@ In the actions of `stories`, with what every agent reads in `rules`.
 
 - `GET /repos/{}/commits/{}/check-runs` (checks: read): whether the checks of a head are green ([workflow.md](../process/workflow.md))
 - `GET /repos/{}/commits/{}/status` (statuses: read): the same, for commit statuses ([workflow.md](../process/workflow.md))
-- `GraphQL board queries` (organization_projects: read): the items and columns of the board ([work-online.md](../process/work-online.md))
 
 ### cody
 

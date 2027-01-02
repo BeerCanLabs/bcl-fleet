@@ -91,10 +91,7 @@ const SETTINGS_FIELDS: Field[] = [
   { key: 'new_product.repo_template', label: 'Template repo (optional)', hint: 'owner/name of a template repository to copy. Empty: an empty repo.' },
   { key: 'new_product.base_branch', label: 'Base branch', hint: 'Written into sdlc.yaml. Empty: the new repo\'s default branch.' },
   { key: 'new_product.required_checks', label: 'Required checks', hint: 'Comma-separated CI check names written into a new sdlc.yaml.' },
-  { key: 'new_product.backlog_tool', label: 'Board tool', options: ['', 'github', 'jira'] },
-  { key: 'new_product.board_title_rule', label: 'Board naming rule', hint: 'Use {scope_id} and {name}. Example: {name} board.' },
-  { key: 'new_product.board_columns', label: 'Board columns', hint: 'Comma-separated Status columns, in order. Example: Backlog, Ready, In progress, In review, Done.' },
-  { key: 'new_product.board_template_project', label: 'Board to copy (optional, GitHub)', hint: 'org/projects/number of a GitHub Projects board to copy instead of building columns.' },
+  { key: 'new_product.backlog_tool', label: 'Backlog tool', options: ['', 'github', 'jira'] },
   { key: 'new_product.jira_project_key_rule', label: 'Jira project key rule (Jira only)', hint: 'Use {SCOPE} for the ID in capitals without dashes.' },
 ];
 
@@ -117,14 +114,14 @@ export function adminSettingsPage(opts: {
   const company = s.company_name;
   const body = `
   <h1>Fleet admin settings</h1>
-  <p>Company name, cloud defaults, and the GitHub and board rules used when someone sets up a brand-new product. Names and rules only; never secrets.</p>
+  <p>Company name, cloud defaults, and the GitHub rules used when someone sets up a brand-new product. Names and rules only; never secrets.</p>
   ${opts.notice ? `<div class="notice">${escapeHtml(opts.notice)}</div>` : ''}
   ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
   <form method="post" action="/ui/admin/settings">
     ${renderField(s, SETTINGS_FIELDS[0]!)}
     <fieldset><legend>Cloud</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('cloud.')).map((f) => renderField(s, f)).join('')}</fieldset>
     <fieldset><legend>New product repo</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('new_product.') && ['github_org', 'repo_name_rule', 'repo_visibility', 'repo_template', 'base_branch', 'required_checks'].includes(f.key.split('.')[1]!)).map((f) => renderField(s, f)).join('')}</fieldset>
-    <fieldset><legend>New product board</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('new_product.') && ['backlog_tool', 'board_title_rule', 'board_columns', 'board_template_project', 'jira_project_key_rule'].includes(f.key.split('.')[1]!)).map((f) => renderField(s, f)).join('')}</fieldset>
+    <fieldset><legend>New product backlog</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('new_product.') && ['backlog_tool', 'jira_project_key_rule'].includes(f.key.split('.')[1]!)).map((f) => renderField(s, f)).join('')}</fieldset>
     <p><button type="submit">Save settings</button></p>
     ${updated ? `<p class="hint">Last changed by ${escapeHtml(updated.by)} at ${escapeHtml(updated.at)}</p>` : ''}
   </form>`;
@@ -144,14 +141,13 @@ export function setupPage(opts: {
     ? `<div class="notice">New-product plan from the saved admin settings</div>
        <div class="plan">Company: ${escapeHtml(opts.plan.company_name)}
 Cloud: ${escapeHtml(opts.plan.cloud.target)} / ${escapeHtml(opts.plan.cloud.region)} / ${escapeHtml(opts.plan.cloud.environment)}
-Repo: ${escapeHtml(opts.plan.repo)} (${escapeHtml(opts.plan.visibility)})
-Board: ${escapeHtml(opts.plan.boardDescription)}</div>`
+Repo: ${escapeHtml(opts.plan.repo)} (${escapeHtml(opts.plan.visibility)})${opts.plan.backlogNote ? `\n${escapeHtml(opts.plan.backlogNote)}` : ''}</div>`
     : '';
   const body = `
   <h1>Set up a brand-new product</h1>
-  <p>The portal uses the fleet admin settings to plan the repo, board and cloud defaults. If a setting is missing, it is named here.</p>
+  <p>The portal uses the fleet admin settings to plan the repo and cloud defaults. If a setting is missing, it is named here.</p>
   <form method="get" action="/ui/setup/product">
-    <label for="name">Product name<span class="hint">Used with the saved repo and board naming rules.</span></label>
+    <label for="name">Product name<span class="hint">Used with the saved repo naming rule.</span></label>
     <input id="name" name="name" value="${escapeHtml(opts.name)}" required minlength="2">
     <p><button type="submit">Show new-product plan</button></p>
   </form>

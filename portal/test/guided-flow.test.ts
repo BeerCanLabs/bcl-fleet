@@ -7,13 +7,13 @@ import { join } from 'node:path';
 import { agentWorkDetail } from '../../access/factory-limits.ts';
 import { FileProductRegistry, InMemoryProductRegistry, type FlowRunRecord } from '../src/registry/product.ts';
 import { MemorySessionStore } from '../src/session.ts';
-import { appPages, flowAppOn, permissionHelp } from '../src/setup/app-permissions.ts';
-import { GuidedFlowRunner, permissionReads } from '../src/setup/guided-flow.ts';
+import { appPages, permissionHelp } from '../src/setup/app-permissions.ts';
+import { GuidedFlowRunner } from '../src/setup/guided-flow.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
 const DEFAULTS: NewProductDefaults = {
-  github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name} board',
-  board_columns: ['Backlog', 'Done'], base_branch: 'main', required_checks: ['test'], backlog_tool: 'github',
+  github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', 
+  base_branch: 'main', required_checks: ['test'], backlog_tool: 'github',
 };
 const NO_ANSWER = { summary: 'handled 1 turn(s)', archetype: 'purpose-built' };
 const block = (o: Record<string, unknown>) => 'Done.\n\n```json\n' + JSON.stringify({ onboarding: o }) + '\n```\n';
@@ -47,52 +47,37 @@ async function setup(permissions: Record<string, string> | null) {
   };
   return { fake, start, later, registry, product, runner, auth, sessions };
 }
-const WITH = { metadata: 'read', administration: 'write' };
-const WITHOUT = { metadata: 'read', contents: 'write' };
+const WITH = { metadata: 'read', contents: 'write' };
 
-test('Flo is not woken while her GitHub App lacks Administration (write)', async () => {
-  const s = await setup(WITHOUT);
-  const run = await s.start();
-  assert.equal(s.fake.wakes, 0);
-  assert.equal(run.state, 'failed');
-  assert.match(run.failure!, /Flo was not started, because her GitHub App does not have Administration \(write\)/);
-  assert.equal(run.onboarding?.permission?.kind, 'add');
-  assert.equal((await s.registry.get(s.product.productId))!.flowRun!.failure, run.failure);
-  s.fake.permissions = WITH;
+test('Flo is started without Administration, and nobody is asked to give her app a permission', async () => {
+  const s = await setup(WITH);
   assert.equal((await s.start()).state, 'running');
   assert.equal(s.fake.wakes, 1);
-});
-
-test('Flo starts as before when the factory cannot say what her app holds', async () => {
-  const s = await setup(null);
-  assert.equal((await s.start()).state, 'running');
+  const run = await s.later({ state: 'DONE', result: block({ stopped: 'repo_not_found' }) });
+  assert.equal('permission' in (run.onboarding ?? {}), false);
+  assert.doesNotMatch(`${run.progress} ${run.failure}`, /Administration/);
+  assert.equal(s.fake.reads, 0, 'her app is not looked up for it');
 });
 
 test('a run that ends without an answer says so plainly', async () => {
   const s = await setup(WITH);
   await s.start();
   const going = await s.later({ state: 'WORKING', stages: { workerStarted: 'x', firstModelCall: 'y' } });
-  assert.equal(going.progress, 'Flo is working on the repo, the board and sdlc.yaml. (run run-1)');
+  assert.equal(going.progress, 'Flo is working on the repo and sdlc.yaml. (run run-1)');
   const run = await s.later({ state: 'DONE', result: NO_ANSWER });
   assert.equal(run.state, 'failed');
   assert.equal(run.onboarding?.report?.noAnswer, true);
-  assert.match(run.failure!, /^Flo's run run-1 ended without an answer, so the portal cannot tell whether she created example-org\/notes/);
+  assert.match(run.failure!, /^Flo's run run-1 ended without an answer, so the portal cannot tell whether she set up example-org\/notes/);
   assert.match(run.failure!, /give this run id to a factory admin/);
 });
 
-test('a run that used all its steps says so, also in the factory\'s older words, and still names a missing permission', async () => {
+test('a run that used all its steps says so, also in the factory\'s older words', async () => {
   for (const result of [{ output: { stopped: 'step_limit' } }, { stopped: 'step_limit' }, { reply: 'I could not finish that within the steps I am allowed.' }]) {
     const s = await setup(WITH);
     await s.start();
     const run = await s.later({ state: 'DONE', result });
     assert.equal(run.state, 'failed');
-    assert.match(run.failure!, /^Flo ran out of steps before she finished, so the portal cannot tell whether she created example-org\/notes.*Start Flo again/);
-    const t = await setup(WITH);
-    await t.start();
-    t.fake.permissions = WITHOUT;
-    const no = await t.later({ state: 'DONE', result });
-    assert.match(no.failure!, /^Flo ran out of steps before she finished, and her GitHub App does not have Administration/);
-    assert.equal(no.onboarding?.permission?.kind, 'add');
+    assert.match(run.failure!, /^Flo ran out of steps before she finished, so the portal cannot tell whether she set up example-org\/notes.*Start Flo again/);
   }
 });
 
@@ -101,33 +86,6 @@ test('a reply in words without an onboarding answer is shown', async () => {
   await s.start();
   const run = await s.later({ state: 'DONE', result: { ...NO_ANSWER, reply: 'GitHub refused to create the board.' } });
   assert.match(run.failure!, /She said: "GitHub refused to create the board\."/);
-});
-
-test('a run without an answer while Administration is missing names that permission', async () => {
-  const s = await setup(WITH);
-  await s.start();
-  s.fake.permissions = WITHOUT;
-  const run = await s.later({ state: 'DONE', result: NO_ANSWER });
-  assert.match(run.failure!, /ended without an answer, and her GitHub App does not have Administration/);
-  assert.equal(run.onboarding?.permission?.kind, 'add');
-});
-
-test('a refusal while the app holds Administration asks to accept it on the installation', async () => {
-  const s = await setup(WITH);
-  await s.start();
-  const run = await s.later({ state: 'DONE', result: block({ stopped: 'app_cannot_create_repos' }) });
-  assert.equal(run.onboarding?.permission?.kind, 'accept');
-  assert.equal(run.onboarding?.permission?.links[0]!.url, 'https://github.com/organizations/example-org/settings/installations');
-});
-
-test('after onboarding, nobody is asked to change Flo\'s app', async () => {
-  const s = await setup(WITH);
-  s.fake.live = { currentApp: 'flow-new' };
-  await s.start();
-  const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
-  assert.equal(run.state, 'succeeded', run.failure);
-  assert.equal(run.onboarding?.permission, undefined);
-  assert.doesNotMatch(run.progress, /Administration/);
 });
 
 test('a failed factory run shows the error it stored', async () => {
@@ -143,7 +101,6 @@ test('permission links stay on GitHub and use the current app name when the fact
   const odd = appPages({ org: 'evil.example/x', app: '../x' }, 'acme', 'https://github.com')!;
   assert.equal(odd.permissions, 'https://github.com/organizations/acme/settings/apps');
   assert.equal(appPages({}, 'not an org', 'https://github.com'), null);
-  assert.equal(flowAppOn({ status: 200, body: { owners: [{ org: 'other', permissions: WITH }] } }, 'acme'), null);
 });
 
 test('Cody is said to be unable to build only when the factory has no workspaces', () => {
@@ -181,27 +138,6 @@ test('a failed factory run whose error looks like a secret is recorded as failed
   assert.equal(JSON.stringify(saved).includes(token), false);
 });
 
-test('one request reads Flo\'s permission once, and the next request reads it again', async () => {
-  const s = await setup(WITH);
-  await s.start();
-  const request = permissionReads();
-  s.fake.run = { runId: 'run-1', state: 'DONE', result: block({ stopped: 'app_cannot_create_repos' }) };
-  s.fake.reads = 0;
-  await request(async () => {
-    const saved = (await s.registry.get(s.product.productId))!;
-    const run = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
-    assert.equal(run.onboarding?.permission?.kind, 'accept');
-    assert.equal(await s.runner.setupPermission(s.auth, 'example-org'), 'held');
-    assert.equal(s.fake.reads, 1);
-  });
-  s.fake.permissions = WITHOUT;
-  await permissionReads()(async () => {
-    const lacks = await s.runner.setupPermission(s.auth, 'example-org');
-    assert.equal(lacks !== 'held' && lacks?.kind, 'add');
-  });
-  assert.equal(s.fake.reads, 2);
-});
-
 test('an answer in words that holds something like a secret is not shown, and she is not quoted as saying so', async () => {
   const s = await setup(WITH);
   await s.start();
@@ -218,7 +154,7 @@ test('a run saved when people were told to take Administration away is read with
   const old = new FileProductRegistry(dir);
   await old.register({ name: 'Notes', repos: ['acme/notes'], techLead: 'user:a', pm: 'user:a' });
   const progress = 'Flo onboarded Notes. ' + "Flo's GitHub App also holds Administration (write), which she needs only while she sets up a repo. When no repo is being set up, the person who manages the app removes it on GitHub under Permissions & events. Before the next brand-new product, add it again and accept the request. " + 'The default branch is protected.';
-  await old.recordFlowRun('notes', { runId: 'r', state: 'succeeded', progress, startedBy: 'user:a', purpose: 'onboarding', onboarding: { permission: { kind: 'remove', text: 'x', links: [] } as never } });
+  await old.recordFlowRun('notes', { runId: 'r', state: 'succeeded', progress, startedBy: 'user:a', purpose: 'onboarding', onboarding: { permission: { kind: 'remove', text: 'x', links: [] } } as never });
   const run = (await new FileProductRegistry(dir).get('notes'))!.flowRun!;
   assert.equal(run.progress, 'Flo onboarded Notes. The default branch is protected.');
   assert.deepEqual(run.onboarding, {});

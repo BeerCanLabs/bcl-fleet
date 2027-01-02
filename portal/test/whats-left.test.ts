@@ -144,7 +144,7 @@ test('the defaults: the call shows the values that count, and sending it just as
   const stored = await w.adminSettings.get();
   const { call, state } = step(await w.call(w.ada, 'GET', '/api/setup/status'), 'choose-defaults');
   assert.notEqual(state, 'done');
-  assert.deepEqual([call.body.new_product.repo_name_rule, call.body.new_product.board_title_rule, call.body.new_product.board_columns, call.body.cloud.environment], ['app-{scope_id}', '{name}', ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], 'dev']);
+  assert.deepEqual([call.body.new_product.repo_name_rule, call.body.cloud.environment], ['app-{scope_id}', 'dev']);
   // Only the one value that is missing is filled in.
   assert.match(call.body.repo_creation.who, /^<.*>$/);
   const { toldByPerson: _, ...body } = { ...call.body, repo_creation: { ...call.body.repo_creation, who: 'any-product-team' } };
@@ -329,7 +329,7 @@ test('the fleet\'s test product that Flo did not finish: start her again, even w
   s = await now();
   assert.deepEqual([s.call.method, s.call.path], ['POST', '/portal-api/fleet-test-product']);
   assert.match(s.click, /did not confirm that Flo started/);
-  await w.registry.recordNewProductSetup(T, { board: 'acme/projects/1', boardUrl: 'https://github.com/orgs/acme/projects/1', sdlcCommit: 'a'.repeat(40) });
+  await w.registry.recordNewProductSetup(T, { sdlcCommit: 'a'.repeat(40) });
   await w.registry.recordFlowRun(T, { ...run, state: 'failed', failure: 'A later run about something else.' });
   assert.equal((await now()).state, 'done', 'once it is set up, a later run does not count');
 });

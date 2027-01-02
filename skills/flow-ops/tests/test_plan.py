@@ -296,25 +296,6 @@ class PhaseTest(unittest.TestCase):
         self.assertEqual(call(hub, "flow_ops_reopen_story", repo=REPO, number=51)["error"], "input_invalid")
 
 
-class CardTest(unittest.TestCase):
-    def test_a_card_is_added_and_moved_once(self):
-        hub = Hub()
-        got = call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="in_progress")
-        self.assertEqual((got["moved"], got["was"], hub.cards), (True, None, {EPIC: "In progress"}))
-        self.assertEqual((call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="in_progress")["moved"], len(hub.writes)), (False, 2))
-        self.assertEqual(call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="done")["was"], "In progress")
-
-    def test_the_adopters_columns_are_used_and_never_made(self):
-        hub = Hub()
-        hub.columns = ["Later", "Ready"]
-        got = call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="not_ready")
-        self.assertEqual((got["error"], "Later, Ready" in got["reason"], hub.writes), ("status_unknown", True, []))
-        self.assertEqual(call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="not_ready", column="later")["column"], "Later")
-        self.assertEqual(call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="shipped")["error"], "status_unknown")
-        hub.files["sdlc.yaml"] = "product:\n  backlog:\n    project: acme/projects/3\n"
-        self.assertEqual(call(hub, "flow_ops_set_card", repo=REPO, number=EPIC, state="ready")["error"], "board_not_found")
-
-
 class ReadyTest(unittest.TestCase):
     def ask(self, hub, answer, stories=(51,)):
         sent = []

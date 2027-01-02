@@ -152,21 +152,22 @@ test('the cloud account: a credential only Thanos\'s own runs get is judged by w
   assert.deepEqual([at2('working').state, at2('working').why, at2('working').waitSeconds], ['working', 'As he reports.', 120]);
 });
 
-test('the GitHub sign-in of product teams: last, left out where the factory has none, a call first and then a person', () => {
+test('the GitHub sign-in of product teams: right after the apps, left out where the factory has none, a call first and then a person', () => {
   const sign = (more: object, f: Partial<FleetFacts> = {}) => fleet({ readiness: [...READY, { id: 'github-sign-in', label: '', state: 'not-ready', detail: 'Not ready.', ...more }], ...f });
   assert.equal(fleet().some((s) => s.id === 'github-sign-in'), false);
   const allow = sign({ canAllow: true, steps: [{ text: 'Allow it.' }, { text: 'Then the secret.', links: [{ label: 'x', url: 'https://github.com/x' }] }] });
-  assert.equal(allow.at(-1)!.id, 'github-sign-in');
-  assert.deepEqual([allow.at(-1)!.state, allow.at(-1)!.who, allow.at(-1)!.ai, allow.at(-1)!.call], ['next', 'fleet admin', 'when told', { method: 'POST', path: '/portal-api/github-sign-in', body: { toldByPerson: '<what the person told you to approve, in their words>' } }]);
-  const secret = sign({ steps: [{ text: 'Generate a client secret.', links: [{ label: 'Open the app', url: 'https://github.com/x' }, { label: 'Open Systems', url: 'https://f.example/?view=systems' }] }] }).at(-1)!;
-  assert.deepEqual([secret.state, secret.who, secret.ai, secret.call, secret.link, secret.click], ['next', 'fleet admin', 'person only', undefined, 'https://github.com/x', 'Generate a client secret.\nYou have to be an owner of acme on GitHub for the secret, and a factory admin for "Set client".\nOpen Systems: https://f.example/?view=systems']);
-  const permission = sign({ steps: [], permissions: [{ text: 'Add two permissions.', links: [{ label: 'x', url: 'https://github.com/p' }] }] }).at(-1)!;
-  assert.deepEqual([permission.who, permission.link, permission.click], ['GitHub owner', 'https://github.com/p', 'Add two permissions.']);
-  assert.deepEqual([sign({ state: 'not-checked' }).at(-1)!.state, sign({ state: 'not-checked' }).at(-1)!.why, sign({ state: 'ready' }).at(-1)!.state], ['blocked', 'Not ready.', 'done']);
-  // It waits for the apps, and hides no other open step.
+  assert.equal(allow[allow.findIndex((s) => s.id === 'github-sign-in') - 1]!.id, 'install-github-apps');
+  const its = (steps: ReturnType<typeof sign>) => at(steps, 'github-sign-in');
+  assert.deepEqual([its(allow).state, its(allow).who, its(allow).ai, its(allow).call], ['next', 'fleet admin', 'when told', { method: 'POST', path: '/portal-api/github-sign-in', body: { toldByPerson: '<what the person told you to approve, in their words>' } }]);
+  const secret = its(sign({ steps: [{ text: 'Generate a client secret.', links: [{ label: 'Open the app', url: 'https://github.com/x' }, { label: 'Open Systems', url: 'https://f.example/?view=systems' }] }] }));
+  assert.deepEqual([secret.state, secret.who, secret.ai, secret.call, secret.link, secret.click], ['next', 'GitHub owner', 'person only', undefined, 'https://github.com/x', 'Generate a client secret.']);
+  const bare = its(sign({ steps: [] }));
+  assert.deepEqual([bare.who, bare.click], ['GitHub owner', 'Not ready.']);
+  assert.deepEqual([its(sign({ state: 'not-checked' })).state, its(sign({ state: 'not-checked' })).why, its(sign({ state: 'ready' })).state], ['blocked', 'Not ready.', 'done']);
+  // It waits for the apps; what comes after it is later until it is done.
   const early = sign({ canAllow: true }, { apps: rows('installed', { rev: { state: 'not-installed' } }) });
-  assert.deepEqual([at(early, 'install-github-apps').state, early.at(-1)!.state], ['next', 'later']);
-  assert.equal(at(sign({ canAllow: true }, { approval: approval({ state: 'none' }) }), 'approve-setup').state, 'next');
+  assert.deepEqual([at(early, 'install-github-apps').state, its(early).state], ['next', 'later']);
+  assert.equal(at(sign({ canAllow: true }, { approval: approval({ state: 'none' }) }), 'approve-setup').state, 'later');
 });
 
 test('apps that may use every repo: an open step for a GitHub owner, the last one, that holds up no other', () => {
@@ -252,8 +253,9 @@ test('a new product that Flo did not finish setting up: start her again with her
   }
   assert.equal(at(product({ product: made, setup: { state: 'failed', why: 'No board.' }, mayNotStart: 'Only a fleet admin may.' }), 'add-agents').call, undefined);
   // Before there is a repo: her reason is said where the repo is created, and a name that is taken is a question.
-  const none = { product: { ...made, repos: [] }, github: { ...shop.github, repos: [], create: { repo: 'acme/shop', visibility: 'private' } }, setup: { state: 'failed' as const, why: 'GitHub refused.' } };
-  assert.match(at(product(none as Partial<ProductFacts>), 'connect-github').click!, /^Flo did not create it: GitHub refused\. Press "Let Flo create it"/);
+  const none = { product: { ...made, repos: [] }, github: { ...shop.github, repos: [], create: { repo: 'acme/shop', visibility: 'private' }, noSignIn: 'The factory has no registration app yet.' }, setup: { state: 'failed' as const, why: 'GitHub refused.' } };
+  const blocked = at(product(none as Partial<ProductFacts>), 'connect-github');
+  assert.deepEqual([blocked.state, blocked.call, blocked.why], ['blocked', undefined, 'Flo stopped: GitHub refused. The factory has no registration app yet.']);
   assert.equal(at(product({ ...none, question: { kind: 'exists', repo: 'acme/shop' } } as Partial<ProductFacts>), 'connect-github').call!.body.action, 'rename');
 });
 
@@ -346,9 +348,9 @@ test('Flo\'s open pull request with the board: a person merges it, or her checks
   const made = { ...shop.product, kind: 'existing' as const, repos: ['acme/web'], reposToProve: undefined } as ProductFacts['product'];
   const since = '2027-01-01T10:00:00.000Z', at0 = Date.parse(since);
   const github = { ...shop.github, repos: [{ repo: 'acme/web', registered: true, agents: [{ name: 'Flo', state: 'on' as const }] }] } as unknown as ProductFacts['github'];
-  const step = (waits: 'checks' | 'person', boardLook: ProductFacts['boardLook'], more: object = {}) => {
+  const step = (waits: 'checks' | 'person', sdlcLook: ProductFacts['sdlcLook'], more: object = {}) => {
     const pull = { url: 'https://github.com/acme/web/pull/3', waits, why: 'Flo opened it.', since, looks: 0, ...more };
-    return product({ product: made, github, setup: { state: 'failed', why: pull.why, unsure: true, pull }, boardLook }).find((s) => s.id === 'add-agents')!;
+    return product({ product: made, github, setup: { state: 'failed', why: pull.why, unsure: true, pull }, sdlcLook }).find((s) => s.id === 'add-agents')!;
   };
   const soon = { at: at0 + 15 * 60_000, now: at0 };
   const look = { method: 'POST', path: `/portal-api/products/${made.productId}/repo`, body: { action: 'retry' } };
