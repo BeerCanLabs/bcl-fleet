@@ -22,6 +22,8 @@ const STYLE = `<style>
   [hidden]{display:none!important}
 </style>`;
 
+const SCRIPT = '<script src="/ui/new-product.js"></script>';
+
 export function newProductPage(opts: {
   company: string;
   principal: string;
@@ -75,6 +77,6 @@ ${opts.notice ?? ''}
   <button type="submit" id="create">Create product</button>
   <p class="err" id="form-err" role="alert"></p>
 </form>
-<script src="/ui/new-product.js"></script>`,
+${SCRIPT}`,
   });
 }

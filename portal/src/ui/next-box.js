@@ -9,7 +9,7 @@
       var res = await fetch(location.pathname, { credentials: 'same-origin' });
       if (!res.ok) return;
       var now = new DOMParser().parseFromString(await res.text(), 'text/html').getElementById('next-box');
-      if (now && now.innerHTML !== box.innerHTML) box.innerHTML = now.innerHTML;
+      if (now && !now.isEqualNode(box)) box.replaceChildren(...now.childNodes);
     } catch (e) { /* the next look tries again */ }
   }
   setInterval(look, 20000);
