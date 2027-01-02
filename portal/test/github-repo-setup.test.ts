@@ -22,6 +22,7 @@ import { MapLockStore } from '../src/maps/lock.ts';
 import { KnownFleetStore } from '../src/setup/known-fleet.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
 import { PENDING_TTL_MS } from '../src/setup/github-app-create.ts';
+import { FLO_WATCH_SCRIPT } from '../src/ui/intake.ts';
 import { BUSY_TRIES, connectable, GitHubRepoSetup, HOLD_MS, RESULT_TTL_MS } from '../src/setup/github-repo-setup.ts';
 import { draftsWithOwnMaps } from './fixtures/own-maps.ts';
 import { wokenWith } from './helpers/woken-with.ts';
@@ -53,6 +54,12 @@ interface Opts {
   addon?: true;
   /** How often a finish is answered busy first. */
   busy?: number;
+  /** The portal's own read identity. */
+  serviceToken?: string;
+  /** The factory says which apps are on one repo. An older factory has no such call. */
+  appsCall?: true | { status: number; body: unknown };
+  /** With `appsCall: true`, the name Flo's app has on GitHub now. */
+  renamed?: string;
 }
 
 async function world(o: Opts = {}) {
@@ -75,6 +82,11 @@ async function world(o: Opts = {}) {
     if (u.pathname === '/api/v1/registry/agents') return reply(200, ROLES.map((r) => ({ id: `acme-${r}`, state: 'SLEEPING' })));
     if (u.pathname.endsWith('/wake')) { wakes.push(wokenWith(body.input)); return reply(202, { runId: `run-${wakes.length}`, state: 'STARTING' }); }
     if (u.pathname.startsWith('/api/v1/runs/')) return reply(200, { state: 'WORKING' });
+    if (o.appsCall && u.pathname === '/api/v1/keymaster/agents/acme-flow/github-app/repo-setup/apps') {
+      if (o.appsCall !== true) return reply(o.appsCall.status, o.appsCall.body);
+      const repo = u.searchParams.get('repo')!;
+      return reply(200, { repo, apps: ROLES.map((r) => ({ agentId: `acme-${r}`, app: `acme-${r}-app`, installed: installed[r]!.includes(repo), ...(o.renamed && r === 'flow' ? { installUrl: `https://github.com/apps/${o.renamed}/installations/new` } : {}) })) });
+    }
     const inst = /agents\/acme-([a-z]+)\/github-app\/installations$/.exec(u.pathname);
     if (inst) {
       const app = `acme-${inst[1]}-app`;
@@ -121,7 +133,7 @@ async function world(o: Opts = {}) {
     factoryUrl, publicUrl: 'https://portal.test', isAdmin: () => o.isAdmin === true, drafts,
     // The repo check looks at GitHub's public page of the repo. Here GitHub shows none.
     fetch: (async (input: string | URL | Request, init?: RequestInit) => (String(input).startsWith('https://api.github.com/') ? new Response('{}', { status: 404 }) : fetch(input, init))) as typeof fetch,
-    busyPauseMs: 1, ...(o.addon ? { addonName: 'fleet' } : {}), ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
+    busyPauseMs: 1, ...(o.serviceToken ? { runChecks: { intervalMs: 0, limits: {}, serviceToken: () => o.serviceToken } } : {}), ...(o.addon ? { addonName: 'fleet' } : {}), ...(o.knownFleet ? { knownFleet: o.knownFleet } : {}), ...(o.fairUse ? { fairUse: o.fairUse } : {}), ...(o.setupLimitMs ? { setupLimitMs: o.setupLimitMs } : {}),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -133,7 +145,7 @@ async function world(o: Opts = {}) {
     const text = await res.text();
     let json: any = null;
     try { json = JSON.parse(text); } catch { /* a page */ }
-    return { status: res.status, text, json, to: res.headers.get('location') ?? '', cache: res.headers.get('cache-control'), referrer: res.headers.get('referrer-policy') };
+    return { status: res.status, text, json, to: res.headers.get('location') ?? '', cache: res.headers.get('cache-control'), referrer: res.headers.get('referrer-policy'), csp: res.headers.get('content-security-policy') ?? '' };
   };
   const save = (more: object = {}) => send('pat', 'POST', '/portal-api/products', JSON.stringify({ name: 'Widget Shop', kind: 'new', repos: [], techLead: 'user:pat', pm: 'user:pat', ...more }));
   const page = (as: Who = 'pat') => send(as, 'GET', '/ui/products/widget-shop/github');
@@ -204,7 +216,8 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   assert.match((await w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'retry' }))).json.errors[0], /An admin of the repo signs in with GitHub once: https:/);
   assert.equal(saved.json.connectUrl, '/ui/products/widget-shop/github');
   const first = (await w.page()).text;
-  assert.match(first, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Open Flo's page on GitHub<\/a>\. Choose &quot;Only select repositories&quot;, pick acme\/old-shop, and press Save\./);
+  assert.match(first, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Add Flo to acme\/old-shop on GitHub<\/a>/);
+  assert.doesNotMatch(first, /Sign in with GitHub<\/button>/, 'one step at a time');
   assert.doesNotMatch(first, /acme-cody-app/, 'only Flo is added by hand');
   const early = await w.press('github');
   assert.deepEqual([early.status, /Flo is not on acme\/old-shop yet/.test(early.text)], [409, true], early.text);
@@ -229,7 +242,7 @@ const withFlo = (w: World) => w.installed.flow!.push(...TWO.repos);
 withWorld('two existing repos: one sign-in connects both, and each is shown with its six agents, on the page and as JSON', { offers: true }, async (w) => {
   const saved = await w.save(TWO);
   assert.equal(saved.status, 201, saved.text);
-  assert.deepEqual((await w.state()).addFlo, [{ repos: TWO.repos, link: 'https://github.com/apps/acme-flow-app/installations/new', click: 'Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save.' }]);
+  assert.deepEqual((await w.state()).addFlo, [{ repos: TWO.repos, link: 'https://github.com/apps/acme-flow-app/installations/new', click: 'Choose the organization if GitHub asks. Choose "Only select repositories", add acme/club-web and acme/club-api, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it.' }]);
   withFlo(w);
   const before = await w.state();
   assert.deepEqual([before.signIn, before.addFlo, before.repos.map((r: any) => r.registered)], [{ repos: TWO.repos }, undefined, [false, false]]);
@@ -415,8 +428,8 @@ test('repos in two organizations: Flo is added with one link and one sentence fo
   const agents = (org: string) => NAMES.map((name) => ({ name, state: 'missing' as const, url: `https://github.com/apps/${org}-${name}/installations/new` }));
   const { addFlo } = connectable(['acme/one', 'other/two', 'acme/three'].map((repo) => ({ repo, registered: false, agents: agents(repo.split('/')[0]!) })), true);
   assert.deepEqual(addFlo, [
-    { repos: ['acme/one', 'acme/three'], link: 'https://github.com/apps/acme-Flo/installations/new', click: 'Choose "Only select repositories", pick acme/one and acme/three, and press Save.' },
-    { repos: ['other/two'], link: 'https://github.com/apps/other-Flo/installations/new', click: 'Choose "Only select repositories", pick other/two, and press Save.' },
+    { repos: ['acme/one', 'acme/three'], link: 'https://github.com/apps/acme-Flo/installations/new', click: 'Choose the organization if GitHub asks. Choose "Only select repositories", add acme/one and acme/three, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it.' },
+    { repos: ['other/two'], link: 'https://github.com/apps/other-Flo/installations/new', click: 'Choose the organization if GitHub asks. Choose "Only select repositories", add other/two, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it.' },
   ]);
 });
 
@@ -1047,7 +1060,7 @@ withWorld('the test product is not started again while its repo is being set up'
 
 for (const [code, said] of [
   ['not_repo_admin', /not an admin/], ['may_not_create', /does not let you create/], ['repo_exists', /already exists/], ['repo_not_marked', /could not be marked/],
-  ['repo_missing', /Flo&#39;s GitHub App is not on acme\/widget-shop yet, or there is no such repo/], ['template_failed', /template repo/], ['github_unavailable', /GitHub is not answering or asks to wait/],
+  ['repo_missing', /Flo is not on acme\/widget-shop yet, so nothing was done\./], ['template_failed', /template repo/], ['github_unavailable', /GitHub is not answering or asks to wait/],
 ] as const) {
   // As the contract says it, and with the code in `error` under another status.
   for (const finish of [refusal(code), { status: 409, body: { error: code, login: 'pat-example' } }]) {
@@ -1221,7 +1234,8 @@ withWorld('without kept names the usual ones are tried, and the factory says whe
 withWorld('someone who may not see the apps connects an existing repo: Flo\'s link first, then the sign-in', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
   const { text } = await w.page();
-  assert.match(text, /Add Flo to your repo\..*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new".*You can skip this if Flo is on it already\..*Sign in with GitHub once\./s);
+  assert.match(text, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Add Flo to acme\/old-shop on GitHub<\/a>.*\?added=1">I have added Flo/s);
+  assert.doesNotMatch(text, /Sign in with GitHub<\/button>/);
   const done = await w.back(await w.go());
   assert.match(done.text, /All six agents were added\. This is from the last sign-in; it could not be checked/);
   assert.deepEqual((await w.registry.get('widget-shop'))!.repos, ['acme/old-shop']);
@@ -1231,7 +1245,15 @@ withWorld('someone who may not see the apps connects an existing repo: Flo\'s li
 withWorld('an existing repo without Flo\'s app: her link is shown first, and the sign-in can be done again', { offers: true, plain: 'pat', knownFleet: knownFleet(), finish: refusal('repo_missing') }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/widget-shop'] });
   const { text } = await w.back(await w.go());
-  assert.match(text, /Flo&#39;s GitHub App is not on acme\/widget-shop yet.*Add Flo to it first.*acme-flow-app\/installations\/new.*Sign in with GitHub once/s);
+  assert.match(text, /Flo is not on acme\/widget-shop yet, so nothing was done\..*acme-flow-app\/installations\/new/s);
+  assert.equal(text.split('Flo is not on acme/widget-shop yet').length, 2, 'said once');
+  assert.doesNotMatch(text, /Sign in with GitHub<\/button>/);
+  const added = (await w.send('pat', 'GET', '/ui/products/widget-shop/github?added=1')).text;
+  assert.match(added, /Sign in with GitHub<\/button>/);
+  assert.doesNotMatch(added, /Flo is not on|Add Flo to/);
+  assert.match((await stepsOf(w))['connect-github'].click, /^Flo is not on acme\/widget-shop yet, so nothing was done\. Choose the organization/);
+  assert.deepEqual((await w.state()).addFlo[0].refused, ['acme/widget-shop']);
+  assert.equal((await w.press('github')).status, 303, 'the sign-in can be done again');
   assert.equal(w.wakes.length, 0);
 });
 
@@ -1324,7 +1346,7 @@ withWorld('what is left of an existing product with two repos: Flo by hand, one 
   let s = await stepsOf(w);
   const github = 'https://portal.test/ui/products/widget-shop/github';
   assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].ai, s['connect-github'].who], ['next', 'https://github.com/apps/acme-flow-app/installations/new', 'person only', 'repo admin']);
-  assert.equal(s['connect-github'].click, `Choose "Only select repositories", pick acme/club-web and acme/club-api, and press Save. Then open ${github} and press "Sign in with GitHub". ${boardConsent('acme/club-web')}`);
+  assert.equal(s['connect-github'].click, `Choose the organization if GitHub asks. Choose "Only select repositories", add acme/club-web and acme/club-api, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it. ${github} then shows "Sign in with GitHub" by itself: press it. ${boardConsent('acme/club-web')}`);
   assert.deepEqual(['add-agents', 'tell-flo-to-go'].map((id) => s[id].state), ['later', 'later']);
   withFlo(w);
   s = await stepsOf(w);
@@ -1510,7 +1532,7 @@ withWorld('what is left when an app is not installed, or was taken off a repo ag
 
 withWorld('what is left when the person may not see the apps: it says so, and does not hold up the PRD', { offers: true, plain: 'pat', knownFleet: knownFleet() }, async (w) => {
   await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.match((await stepsOf(w))['connect-github'].click, /You can skip the first part if Flo is on it already\. If acme\/old-shop has no sdlc\.yaml/);
+  assert.match((await stepsOf(w))['connect-github'].click, /You can skip adding her if Flo is on it already\. If acme\/old-shop has no sdlc\.yaml/);
   await w.registry.claimAdminRepo('widget-shop', 'acme/old-shop');
   const s = await stepsOf(w);
   assert.deepEqual([s['connect-github'].state, s['add-agents'].state], ['done', 'blocked']);
@@ -1609,4 +1631,159 @@ withWorld('a map that names a repo of somebody else is not approved, and the lis
   assert.match(no.json.errors[0], /names the repo acme\/elsewhere/);
   const s = (await stepsOf(w))['approve-map'];
   assert.deepEqual([s.call.path, s.ai, /acme\/widget-shop/.test(s.call.body.message)], ['/api/products/widget-shop/maps/epic-40/talk', 'may', true]);
+});
+
+const OTHERS = 'acme/secret-billing';
+const look = (w: World, as: 'pat' | 'outsider' = 'pat') => w.send(as, 'GET', '/portal-api/products/widget-shop/github?check=flo');
+
+for (const allowed of [true, false]) {
+  withWorld(`a member who is no admin, and the portal's own identity ${allowed ? 'may' : 'may not'} read the apps`, { offers: true, plain: 'pat', knownFleet: knownFleet(), ...(allowed ? { serviceToken: 'tok-portal' } : { serviceToken: 'tok-pat' }) }, async (w) => {
+    await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+    w.installed.flow!.push(OTHERS);
+    const first = (await w.page()).text;
+    assert.match(first, /Add Flo to acme\/old-shop on GitHub/);
+    assert.match(first, /If GitHub shows "Request" instead of "Save".*Please add the GitHub App Flo to acme\/old-shop: open https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new /s);
+    assert.doesNotMatch(first, /Sign in with GitHub<\/button>/);
+    assert.deepEqual((await look(w)).json, { repos: [{ repo: 'acme/old-shop', flo: allowed ? 'missing' : 'unknown' }] });
+    assert.equal(first.includes('data-flo-watch='), allowed, 'it waits only where it can see');
+    assert.match(first, /I have added Flo, go on/);
+    w.installed.flow!.push('acme/old-shop');
+    const now = await look(w);
+    assert.equal(now.json.repos[0].flo, allowed ? 'on' : 'unknown');
+    const page = (await w.page()).text;
+    assert.equal(page.includes('Sign in with GitHub</button>'), allowed, 'Flo appears');
+    assert.equal(page.includes('Add Flo to acme/old-shop'), !allowed);
+    // Nothing names another repo, and a look starts and changes nothing.
+    for (const text of [first, page, now.text, JSON.stringify(await w.state())]) assert.ok(!text.includes('secret-billing'));
+    assert.deepEqual([w.asked('/repo-setup/start').length, w.wakes.length], [0, 0]);
+    // Who is not on the team gets nothing, and the portal's identity is not used for them.
+    const reads = w.calls.length;
+    for (const r of [await look(w, 'outsider'), await w.page('outsider')]) {
+      assert.equal(r.status, 404);
+      assert.ok(!r.text.includes('old-shop') || r.json === null);
+    }
+    assert.ok(!w.calls.slice(reads).some((c) => c.path.endsWith('/installations')));
+  });
+}
+
+withWorld('the factory tells a member which apps are on the repo: no button to press, the page moves on', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const first = (await w.page()).text;
+  assert.match(first, /href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Add Flo to acme\/old-shop on GitHub<\/a>.*data-flo-watch=/s);
+  assert.match(first, /I have added Flo, go on/);
+  assert.doesNotMatch(first, /Sign in with GitHub<\/button>/);
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'missing' }]);
+  w.installed.flow!.push('acme/old-shop');
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'on' }]);
+  assert.match((await w.page()).text, /Sign in with GitHub<\/button>/);
+  const reads = w.calls.length;
+  assert.equal((await look(w, 'outsider')).status, 404);
+  assert.ok(!w.calls.slice(reads).some((c) => c.path.endsWith('/repo-setup/apps')));
+});
+
+const ON = { agentId: 'acme-flow', app: 'acme-flow-app', installed: true };
+for (const [what, appsCall] of Object.entries({
+  'an empty list': { status: 200, body: { repo: 'acme/old-shop', apps: [] } },
+  'an empty answer': { status: 200, body: {} },
+  'no answer from GitHub': { status: 200, body: { repo: 'acme/old-shop', apps: [{ ...ON, installed: null }] } },
+  'an answer about another repo': { status: 200, body: { repo: 'acme/other', apps: [ON] } },
+  'a refusal': { status: 429, body: { error: 'rate_limited' } },
+  'a failure': { status: 500, body: { apps: [ON] } },
+})) {
+  withWorld(`${what} about the apps never counts as Flo being there`, { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall }, async (w) => {
+    await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+    assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'unknown' }]);
+    const page = (await w.page()).text;
+    assert.match(page, /I have added Flo/);
+    assert.doesNotMatch(page, /Sign in with GitHub<\/button>/);
+  });
+}
+
+withWorld('the waiting page may run its script, which moves on only when Flo is on every repo it waits for', { offers: true }, async (w) => {
+  await w.save(TWO);
+  const page = await w.page();
+  assert.ok(page.text.includes(`<script>${FLO_WATCH_SCRIPT}</script>`));
+  assert.ok(page.csp.includes(`'sha256-${createHash('sha256').update(FLO_WATCH_SCRIPT).digest('base64')}'`));
+  let answer: unknown = null;
+  const moved: string[] = [], next: Array<() => Promise<void>> = [];
+  const el = { dataset: { floWatch: '/look', repos: JSON.stringify(TWO.repos) } };
+  new Function('document', 'fetch', 'setTimeout', 'location', FLO_WATCH_SCRIPT)({ querySelector: () => el },
+    async () => ({ ok: true, json: async () => answer }), (f: () => Promise<void>, ms: number) => { assert.equal(ms, 5000); next.push(f); }, { pathname: '/here', replace: (to: string) => moved.push(to) });
+  for (const on of [[], TWO.repos.slice(0, 1), TWO.repos]) {
+    assert.deepEqual(moved, []);
+    answer = { repos: TWO.repos.map((repo) => ({ repo, flo: on.includes(repo) ? 'on' : 'missing' })) };
+    await next.shift()!();
+  }
+  assert.deepEqual(moved, ['/here']);
+});
+
+withWorld('a repo that GitHub does not show Flo on: the page asks about the name, and the person may go on to the sign-in', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const first = (await w.page()).text;
+  assert.match(first, /Is the name acme\/old-shop right\?/);
+  assert.match(first, /\?added=1">I have added Flo, go on/);
+  const on = (await w.send('pat', 'GET', '/ui/products/widget-shop/github?added=1')).text;
+  assert.match(on, /name="added" value="1"><button type="submit">Sign in with GitHub<\/button>/);
+  assert.equal((await w.press('github')).status, 409);
+  assert.equal((await w.press('github', 'pat', { added: '1' })).status, 303);
+  assert.equal(w.asked('/repo-setup/start')[0]!.body.repo, 'acme/old-shop');
+});
+
+withWorld('one repo without Flo does not hold up the one that is ready, on the page or in what is left', { offers: true }, async (w) => {
+  await w.save(TWO);
+  w.installed.flow!.push('acme/club-api');
+  const { text } = await w.page();
+  assert.match(text, /admin of acme\/club-api\..*Sign in with GitHub<\/button>.*<h2>Add Flo to acme\/club-web<\/h2>/s);
+  const step = (await stepsOf(w))['connect-github'];
+  assert.match(step.click, /^Press "Sign in with GitHub" for acme\/club-api;.*Then acme\/club-web, which still waits for Flo:/);
+  const done = await w.back(await w.go());
+  assert.deepEqual(w.asked('/repo-setup/start').map((c) => c.body.repo), ['acme/club-api']);
+  assert.match(done.text, /Add Flo to acme\/club-web/);
+});
+
+withWorld('Flo not on the organization at all: an owner installs her first, and the page waits for that', { offers: true, plain: 'nobody', appsCall: true }, async (w) => {
+  w.notOnOrg.add('flow');
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const { text } = await w.page();
+  assert.match(text, /An organization owner installs Flo on acme first.*href="https:\/\/github\.com\/apps\/acme-flow-app\/installations\/new"[^>]*>Install Flo on acme<\/a>/s);
+  assert.match(text, /data-installs="\[&quot;acme\/old-shop&quot;\]"/);
+  assert.doesNotMatch(text, /Add Flo to|Sign in with GitHub<\/button>/);
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'not-installed' }]);
+  w.notOnOrg.delete('flow');
+  assert.deepEqual((await look(w)).json.repos, [{ repo: 'acme/old-shop', flo: 'missing' }]);
+});
+
+withWorld('a repo seen with Flo stays so when the next answer fails, and only the repos awaited are asked about', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true }, async (w) => {
+  await w.save(TWO);
+  w.installed.flow!.push('acme/club-web');
+  const ask = () => w.send('pat', 'GET', '/portal-api/products/widget-shop/github?check=flo&repo=acme%2Fclub-web');
+  assert.deepEqual((await ask()).json.repos, [{ repo: 'acme/club-web', flo: 'on' }]);
+  const reads = w.asked('/repo-setup/apps').length;
+  assert.equal(reads, 1, 'the repo that is not awaited is not asked about');
+  w.opts.appsCall = { status: 429, body: { error: 'rate_limited' } };
+  assert.deepEqual((await ask()).json.repos, [{ repo: 'acme/club-web', flo: 'on' }]);
+  assert.equal(w.asked('/repo-setup/apps').length, reads, 'nor is one where Flo was seen');
+  const { text } = await w.page();
+  assert.doesNotMatch(text, /<h2>Add Flo to acme\/club-web/);
+  assert.match(text, /<h2>Add Flo to acme\/club-api/);
+});
+
+withWorld('a renamed app is linked by the name GitHub gives now, on the page and in what is left', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true, renamed: 'flo-renamed' }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  const { text } = await w.page();
+  assert.match(text, /href="https:\/\/github\.com\/apps\/flo-renamed\/installations\/new"[^>]*>Add Flo to/);
+  assert.doesNotMatch(text, /acme-flow-app/);
+  assert.match(text, /GitHub says 'page not found'\? Then you may not manage this app: ask an organization owner.*https:\/\/github\.com\/organizations\/acme\/settings\/installations/s);
+  assert.equal((await stepsOf(w))['connect-github'].link, 'https://github.com/apps/flo-renamed/installations/new');
+});
+
+test('a page that stops checking says so and offers to check again', async () => {
+  const el = { dataset: { floWatch: '/look', repos: '["acme/a"]', installs: '[]' }, innerHTML: 'This page checks' };
+  const next: Array<() => Promise<void>> = [];
+  new Function('document', 'fetch', 'setTimeout', 'location', FLO_WATCH_SCRIPT)({ querySelector: () => el },
+    async () => ({ ok: false }), (f: () => Promise<void>) => next.push(f), {});
+  let looks = 0;
+  while (next.length) { await next.shift()!(); looks++; }
+  assert.equal(looks, 720);
+  assert.match(el.innerHTML, /stopped checking\. <a href="">Check again<\/a>/);
 });
