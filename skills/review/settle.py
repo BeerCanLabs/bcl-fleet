@@ -323,8 +323,12 @@ def instruct(kept: list[dict], by: dict) -> list[dict]:
 
 
 def as_instructed(kept: list[dict]) -> list[dict]:
-    """What the jurors are shown of them: with an instruction, no other fix."""
-    return [{x: v for x, v in k.items() if x != "suggested_fix"} if k.get("instruction") else k for k in kept]
+    """What the jurors are shown of them: with an instruction, no other fix, and the instruction once. Told twice, a few long ones would
+    leave no room for the change itself."""
+    def once(k: dict) -> str:
+        said, _, settles = text(k.get("finding")).partition(". This settles: ")
+        return settles if settles and said == f"{DO_THIS}{text(k['instruction']).rstrip('.')}" else text(k.get("finding"))
+    return [{**{x: v for x, v in k.items() if x != "suggested_fix"}, "finding": once(k)} if k.get("instruction") else k for k in kept]
 
 
 def into_report(report: str, lines: list[str]) -> str:

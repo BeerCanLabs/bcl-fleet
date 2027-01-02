@@ -16,7 +16,7 @@ from fleet_epic import _HEADING, _bodies, changed_sections, hash_epic_text, sect
 from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict, read_marker
-from jurors import (THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PARTS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
+from jurors import (THIS_IS_A_REVIEW, THIS_IS_A_VOTE, again, HUNK_CHARS, LEAST_ANSWERS_CHARS, MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS, MAX_PROMPT_CHARS, MAX_RESULT_CHARS,
                     ROOM_FOR_BALLOTS, _ask, _config, _fence, _helper, _objects, _TooBig, fill_panel, read_scoped, split, uncounted, LOOK_AGAIN)
 
 RUBRIC = """Epic review questions:
@@ -48,8 +48,10 @@ def is_note(finding: dict, stays: bool) -> bool:
     return locked(finding.get("section") or finding.get("file")) and (stays or finding.get("severity") != "blocker")
 
 
+#: An epic is read in fewer parts than a pull request, so that what was paid for can be voted on.
+MAX_PARTS = 6
 #: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
-MAX_VOTE_PARTS = 12
+MAX_VOTE_PARTS = 2 * MAX_PARTS
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
 FAILED = ("send_back", "needs_human", "review_error")
 

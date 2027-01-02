@@ -358,7 +358,7 @@ mocks it or the code that talks to it.
   says so: "skipped: DB_HOST is not set, the check `test` runs this". Every other test still runs there.
 - **Where the repo's own test workflow gives no database**, as in a repo with an earlier starter workflow, they are skipped in CI too.
   Cody does not change workflow files. He says it once in the pull request, and that somebody who may can add one. For Rev this is no
-  blocker and sends nothing back. A workflow that gives one under other names, such as `DATABASE_URL`, gives one: the tests use that.
+  blocker and sends nothing back. A workflow that gives one under other names gives one: the tests use that.
 - **Where the workflow gives one and it does not answer, they fail**: a test that only looks whether `DB_HOST` is set does that by itself.
 
 ## epic-map.md: Parallel-build naming consistency [agent]

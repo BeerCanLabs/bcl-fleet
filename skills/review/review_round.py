@@ -288,9 +288,9 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     hints = late_hints([*before["late_seen"], *earlier]) if everything else None
     began = time.monotonic()
     down: set[str] = set()  # a model whose run fails in pass 1 is not asked first in pass 2
-    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints, down=down, settled=before["settled"])
+    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints, down=down, settled=before["settled"], in_program=True)
     if hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[], down=down, settled=before["settled"])
+        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[], down=down, settled=before["settled"], in_program=True)
     if first["outcome"] == "no_changes":
         return _nothing_changed(pull, reviewer, first, records, before, config, int(config_version))
     if "reviews" not in first:
@@ -313,7 +313,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = jurors.run(repo, pr, stage="vote", voter_list=settle.with_instructions(voters, before["kept"]), head_sha=head, config=config, down=down, settled=before["settled"])
+                second = jurors.run(repo, pr, stage="vote", voter_list=settle.with_instructions(voters, before["kept"]), head_sha=head, config=config, down=down, settled=before["settled"], in_program=True)
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "head_moved":

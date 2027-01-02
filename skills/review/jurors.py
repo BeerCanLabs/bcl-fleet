@@ -41,7 +41,7 @@ MAX_PROMPT_CHARS = 20_000
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
 #: A longer hunk, such as a new file, is cut between lines into hunks of about this size. Hunks that fit in one prompt go out together, so a
-#: small size costs nothing, and a large one would not fit beside a long story and the findings of a few rounds.
+#: small size costs next to nothing, and a large one would not fit beside a long story and the findings of a few rounds.
 HUNK_CHARS = 3_000
 #: Each part is a paid run for every juror, and long text by a stranger makes the parts smaller, so there is a most.
 MAX_PARTS = 8
@@ -774,11 +774,12 @@ def _head_now(repo: str, pr: int) -> str | None:
     return None
 
 
-def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None, look_again=None, down=None, settled=None) -> dict:
+def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=None, config=None, look_again=None, down=None, settled=None, in_program=False) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round. Nothing is started until every check that can refuse it has passed.
     `look_again`: the jurors review everything and not only what changed, with this list, which may be empty, of what a failed round found.
     `down`: a set of the models whose run failed in this review. It is added to, and a model in it is asked last.
-    `settled`: what settle.py decided about findings in earlier rounds."""
+    `settled`: what settle.py decided about findings in earlier rounds. `in_program`: the round counts the answers itself, so no call of
+    an agent has to carry them together with the last round's findings."""
     if stage not in ("review", "vote"):
         raise GateReadError("input_invalid", "stage must be review or vote")
     config = _config(config)
@@ -870,7 +871,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return {**none, **failed, "outcome": "needs_split", "reason": f"{why} The factory gives a helper {MAX_PROMPT_CHARS} characters, and no juror reviews a cut diff."}
 
     # The tally gets the last round's kept list and the file names with the answers, so they share one call.
-    beside = len(json.dumps([given.get("previous_kept", []), about.get("changed_files", [])], ensure_ascii=False))
+    beside = 0 if in_program else len(json.dumps([given.get("previous_kept", []), about.get("changed_files", [])], ensure_ascii=False))
     most = min(MAX_ANSWERS_CHARS, MAX_NEXT_CALL_CHARS - ROOM_FOR_BALLOTS - beside)
     if most < LEAST_ANSWERS_CHARS:
         return refuse("The file names and the last round's findings leave the tally no room for the jurors' answers.")
@@ -896,6 +897,9 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         raise GateReadError("juror_models_missing", f"{helper} has {len(set(models))} approved model(s) and the round needs {config['juror_count']} different ones (review.require_distinct_juror_models).")
 
     rows = [{"file": f, "line": n} for f, lines in given.get("changed", {}).items() for n in lines]
+    # The line of a summed-up lock file is the number of a piece. It moves when the summary is cut in another way, so an earlier finding on
+    # the file can come back at any of them.
+    rows += [{"file": f, "line": n} for f in {k.get("file") for k in given.get("previous_kept", [])} if files.get(f, {}).get("note") for n in range(1, len(files[f]["note"]) + 1)]
 
     seen: list[dict] = []
     def read_reply(name: str, part: int, reply):
