@@ -140,6 +140,9 @@ export interface FleetAppRow {
   settingsUrl?: string;
 }
 
+/** The factory still holds the key of an app that was deleted on GitHub. Creating it again replaces it. */
+const deletedOnGitHub = (owners: unknown): boolean => Array.isArray(owners) && owners.map(rec).some((o) => o.deleted === true);
+
 function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const base = { role: r.role, name: r.name, id: r.id };
   const unknown = (detail: string): FleetAppRow => ({ ...base, state: 'unknown', detail });
@@ -152,6 +155,7 @@ function appRow(r: AppRead, org: string, github: string): FleetAppRow {
   const b = rec(a.body);
   if (!Array.isArray(b.owners)) return unknown("The factory's answer for its GitHub App was not understood.");
   if (b.configured === false) return { ...base, state: 'no-app', detail: 'No GitHub App yet.' };
+  if (deletedOnGitHub(b.owners)) return { ...base, state: 'no-app', detail: 'Its GitHub App was deleted on GitHub. Create it again; the new one takes its place.' };
   const want = org.toLowerCase();
   const here = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === want);
   const link = here.map((o) => githubInstallUrl(o.installUrl, github)).find(Boolean);
@@ -449,6 +453,7 @@ export class FactoryReadiness {
         // The factory's list_github_app_installations answer (agent-factory, control-plane github-app-install.ts):
         // { configured, owners: [{ org, installed, error?, repositorySelection?: 'all' | 'selected', repositories, truncated? }] }.
         if (b.configured === false) return { ...base, result: 'no-app', reason: 'no GitHub App yet' };
+        if (deletedOnGitHub(b.owners)) return { ...base, result: 'no-app', reason: 'its GitHub App was deleted on GitHub' };
         const all = b.owners.map(rec);
         const here = all.filter((o) => String(o.org ?? '').toLowerCase() === want);
         if (!here.length) {
@@ -533,6 +538,7 @@ export class FactoryReadiness {
       let installs: Array<Record<string, string> | undefined>;
       if (Array.isArray(b.owners)) {
         if (b.configured === false) { results.push({ name, id, result: 'not-configured', reason: 'no GitHub App is configured' }); continue; }
+        if (deletedOnGitHub(b.owners)) { results.push({ name, id, result: 'not-configured', reason: 'its GitHub App was deleted on GitHub' }); continue; }
         // Only the fleet's own organization counts, as on the GitHub Apps step.
         const owners = b.owners.map(rec).filter((o) => String(o.org ?? '').toLowerCase() === org.toLowerCase() && o.installed === true);
         if (!owners.length) { results.push({ name, id, result: 'not-configured', reason: b.configured === true ? `its GitHub App is not installed on ${org}` : 'no GitHub App is configured' }); continue; }

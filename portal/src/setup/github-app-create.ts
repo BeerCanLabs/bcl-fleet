@@ -11,7 +11,7 @@ import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubInstallUrl, githubWebOrigin, isGitHubManifestAction } from './github-urls.ts';
 import { REQUIRED_IDENTITIES, requiredPermissions } from '../github/identities.ts';
-import { GITHUB_REPO_CALLBACK_PATH } from './github-repo-setup.ts';
+import { appName, appNameField } from './app-names.ts';
 
 export const GITHUB_APP_START_PATH = '/ui/setup/github-app/start';
 export const GITHUB_APP_CALLBACK_PATH = '/ui/setup/github-app/callback';
@@ -66,14 +66,14 @@ export class GitHubAppSetup {
   get redirectUrl(): string { return this.publicBase + GITHUB_APP_CALLBACK_PATH; }
 
   /** Start one fleet agent's GitHub App setup on the factory for the fleet's GitHub organization. */
-  async start(session: PortalSession, role: string, org: string): Promise<StartResult> {
+  async start(session: PortalSession, role: string, org: string, prefix = ''): Promise<StartResult> {
     const who = await this.readiness.agentIdFor(session, role);
     if ('problem' in who) return { kind: 'problem', status: 409, message: who.problem };
     const { id, name } = who;
     // Each agent's minimum permissions (the same ones readiness checks) go with the start; a factory that knows the
     // field builds the manifest with exactly these (metadata:read added), an older one ignores it.
     const permissions = (REQUIRED_IDENTITIES as readonly string[]).includes(role) ? requiredPermissions(role as never) : undefined;
-    const res = await this.readiness.post(session, `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/start`, { org, ...(permissions ? { permissions } : {}) });
+    const res = await this.readiness.post(session, `/api/v1/keymaster/agents/${encodeURIComponent(id)}/github-app/start`, { org, ...(permissions ? { permissions } : {}), ...appNameField(prefix, appName(role).toLowerCase()) });
     if (!res) return { kind: 'problem', status: 503, message: `The factory did not answer, so ${name}'s GitHub App was not started. Try again in a moment.` };
     const b = rec(res.body);
     if (res.status === 409 && b.error === 'github_app_exists') {
@@ -90,9 +90,9 @@ export class GitHubAppSetup {
         return { kind: 'problem', status: 409, message: `The factory's answer for ${name}'s GitHub App was not understood, so nothing was sent to GitHub.` };
       }
       this.remember(state, { sessionId: session.id, agentId: id, name, org, at: this.now() });
-      // The factory's manifest, unchanged, except for the addresses GitHub returns people to: the fleet admin to the portal,
-      // after creating and after installing the app, and for Flo's app whoever signs in to set up a product's repos.
-      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl, setup_url: this.publicBase + GITHUB_APPS_PAGE, ...(role === 'flow' ? { callback_urls: [this.publicBase + GITHUB_REPO_CALLBACK_PATH] } : {}) }, name };
+      // The factory's manifest, unchanged, except for the addresses GitHub returns the fleet admin to: the portal,
+      // after creating and after installing the app.
+      return { kind: 'post', action, manifest: { ...manifest, redirect_url: this.redirectUrl, setup_url: this.publicBase + GITHUB_APPS_PAGE }, name };
     }
     const reasons: Record<number, string> = {
       401: 'Your factory sign-in has expired. Sign in again, then try again.',

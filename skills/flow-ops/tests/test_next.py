@@ -715,7 +715,7 @@ class NextTest(unittest.TestCase):
         self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart"}), (False, [c, o, o, o, o]), "a demo waits for a person")
         self.assertEqual(close([story(51, "cart"), story(52, "pay")], {"cart", "pay"}), (True, [c, c, c, o, c]), "also a phase that the map no longer has")
         self.assertIn("**Done:** the cart, says Pat\n", hub.issues[62]["body"])
-        self.assertEqual((asked, hub.cards), ([("close-phase", n) for n in (61, 62, 63)], {61: "Done", 62: "Done", 63: "Done", EPIC: "Done"}))
+        self.assertEqual(asked, [("close-phase", n) for n in (61, 62, 63)])
         with hub:
             self.assertTrue(flow_story.closed_as_done(e, hub.issues[EPIC]))
             self.assertFalse(flow_story.closed_as_done(e, {**hub.issues[EPIC], "closed_by": fake_hub.PO}))

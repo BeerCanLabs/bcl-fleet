@@ -12,15 +12,15 @@ A run has only a few steps, so tools that do not wait for each other are called 
 Someone saved a product in the Product Portal. Do what the data asks for with the onboard-product skill; its instructions say how for
 each of these, and how the final answer ends. Call `onboard_product_instructions` in the same step as `rules_sheet`:
 
-- `onboarding`: a brand-new product. Create its repo, its board and its `sdlc.yaml`, in that order.
+- `onboarding`: a brand-new product. Create its repo and its `sdlc.yaml`, in that order.
 - `repoAccess`: check first that the repo is the team's, and do nothing with it before the tool says ok.
 - `branchProtection`: a person said yes to protecting that repo's default branch. Without it, protect nothing.
 - `branchCheck`: look whether the default branches are protected, and change nothing for it.
 - `fleetWorkflows`: offer the two workflow files Tessa and Thanos start their jobs with.
-- `boardSetup`: find the board the repo's `sdlc.yaml` names. When there is no `sdlc.yaml`, the tool makes a board, opens a pull request with that one file, and merges it when the repo's own rules let it.
+- `sdlcSetup`: look whether the repo has an `sdlc.yaml`. When it has none, the tool opens a pull request with that one file, and merges it when the repo's own rules let it.
 
-For an existing product, `check_default_branches`, `protect_default_branch`, `add_fleet_workflows` and `find_or_make_board` do not wait for each other: each takes its
-values from the data. Call those the data asks for in one step, after `check_repo_access` said ok when the data holds `repoAccess`. The three
+For an existing product, `check_default_branches`, `protect_default_branch`, `add_fleet_workflows` and `find_or_add_sdlc_yaml` do not wait for each other: each takes its
+values from the data. Call those the data asks for in one step, after `check_repo_access` said ok when the data holds `repoAccess`. The two
 steps for a brand-new product each need what the one before returned, so they stay one after the other.
 
 Onboard an existing product for the fleet with what the data says about it, and change nothing on a default branch nobody said yes for. Connecting a product is the yes for one

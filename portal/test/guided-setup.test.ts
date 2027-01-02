@@ -47,8 +47,8 @@ const complete = {
   cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
   new_product: {
     github_org: 'acme', repo_name_rule: 'app-{scope_id}', repo_visibility: 'private', repo_template: '', base_branch: 'main',
-    required_checks: ['test'], backlog_tool: 'github', board_title_rule: '{name} board',
-    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], board_template_project: '', jira_project_key_rule: '',
+    required_checks: ['test'], backlog_tool: 'github', 
+    jira_project_key_rule: '',
   },
   draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
 };
@@ -302,8 +302,8 @@ test('a Jira backlog choice is described honestly in the brand-new product plan'
     const cookie = await signIn(base, 'user:admin');
     const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', jira_project_key_rule: '{SCOPE}' } };
     await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
-    const plan = await (await fetch(base + '/portal-api/new-product/plan?name=Ledger&scope_id=ledger', { headers: { cookie } })).json() as { boardDescription: string };
-    assert.match(plan.boardDescription, /creating a Jira project is not built yet/);
+    const plan = await (await fetch(base + '/portal-api/new-product/plan?name=Ledger&scope_id=ledger', { headers: { cookie } })).json() as { backlogNote: string };
+    assert.match(plan.backlogNote, /creating a Jira project is not built yet/);
   } finally { server.close(); }
 });
 
@@ -311,7 +311,7 @@ test('a brand-new product with Jira saved as the backlog tool fails with a plain
   const { server, base } = await withPortal();
   try {
     const cookie = await signIn(base, 'user:admin');
-    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', board_title_rule: '', jira_project_key_rule: '{SCOPE}' } };
+    const jira = { ...complete, new_product: { ...complete.new_product, backlog_tool: 'jira', jira_project_key_rule: '{SCOPE}' } };
     await fetch(base + '/portal-api/fleet-settings', { method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(jira) });
     const res = await fetch(base + '/portal-api/products', { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ productId: 'jira-one', name: 'Jira One', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' }) });
     const body = await res.json() as { flowRun?: { failure?: string } };

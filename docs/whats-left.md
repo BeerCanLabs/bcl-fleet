@@ -54,7 +54,7 @@ next before `create-github-apps`.
 kept), what that record still misses, by the field of the call (`allowedFrom`, or `domain` and `hostedZone`), and whether Thanos may
 create and deploy. All of them are a fleet admin's calls; whoever runs the cloud account knows the account and the credential.
 
-Flo sets the test product up, with a repo, a board and `sdlc.yaml`. When she did not finish, the step is open with her reason and the
+Flo sets the test product up, with a repo and `sdlc.yaml`. When she did not finish, the step is open with her reason and the
 call that starts her again, also when the cloud account is fine. When the repo's name is taken, the call gives it another name. While she is at it, the environment can be recorded already; then the step is
 `working` until she is done.
 
@@ -110,19 +110,15 @@ one agent, the answer is 207 and names it. Guided setup asks the same questions.
 |---|---|
 | `register-product` | The product is there. |
 | `connect-github` | Each repo is connected to the product. |
-| `add-agents` | All six agents are on each repo, and Flo finished: with a new product, its repo, board and `sdlc.yaml` are recorded, whatever her last run was about; with the product's own repos, her first look at them ended well and its board is known ([guided-setup.md](guided-setup.md), "The board of an existing product"). One she was told to go on before is not opened again for a missing board. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`. When all it waits for is her pull request with `sdlc.yaml`, it has the link to that, says when she looks at it next, and the same call makes her look now; while the checks of it run it is `working`. It is also `working` while she runs, and for 15 minutes when the factory did not confirm that she started. `blocked` with the reason when she is stuck or has no budget left. |
+| `add-agents` | All six agents are on each repo, and Flo finished: with a new product, its repo and `sdlc.yaml` are recorded, whatever her last run was about; with the product's own repos, her first look at them ended well and its `sdlc.yaml` is known ([guided-setup.md](guided-setup.md), "The sdlc.yaml of an existing product"). One she was told to go on before is not opened again for a missing `sdlc.yaml`. It names each repo where an agent is missing. When Flo did not finish, it gives her reason and the call that starts her again, `POST /portal-api/products/<id>/repo` with `{"action":"retry"}`. When all it waits for is her pull request with `sdlc.yaml`, it has the link to that, says when she looks at it next, and the same call makes her look now; while the checks of it run it is `working`. It is also `working` while she runs, and for 15 minutes when the factory did not confirm that she started. `blocked` with the reason when she is stuck or has no budget left. |
 | `send-prd` | A PRD, as text or as a file, or a chat reached Archie, or a map is there. It can be sent before the steps above it are done: Archie only draws, and nothing is built before the go. When the newest PRD did not become a map, the step is open again and says so, also when an older map is there. A map that is approved and waits for the go comes first; else an older map that is not approved can still be approved, and the step says that it is from an earlier PRD. A PRD given with a new product is kept until the repo is ready, and goes to Archie while the person who gave it is signed in: the step is then `working`. When sending it failed, it is open and says why. |
 | `approve-map` | No map waits for approval, and one is approved. While Archie draws, this is `working`, and also while he answers a message about the map or revises it from comments: nothing has to be sent again. When his work fails, the portal has him do it again by itself, up to two more times, and `why` says "second try". What he brings is read here, and the title and the revision are those of the map as it is then. A map that names a repo of somebody else can't be approved (`409 map_repo_not_yours`); the step then has the call that tells Archie. |
 | `have-a-cloud` | The product has a place to deploy to, or Thanos creates it himself while the first story is built. Nothing here is the team's to do. `blocked` when no cloud is connected, which a fleet admin does once for all products, when Thanos could not create it, with his reason, or when somebody had it removed. It holds up no other step. Left out when deploys are off for the product. |
 | `tell-flo-to-go` | Flo was told to go on every approved map. That is done once for a map and stays done: work that stops afterwards goes on by itself ([flow-handoff.md](flow-handoff.md#lost-wakes)). A map that is approved later has its own first go. It waits for `connect-github` and `add-agents`. On a product that Flo was told to go on before, a later start of her that came to nothing does not reopen `add-agents` or refuse a go; only while she is setting it up, a go waits. |
 
-While Flo is not on a repo, `connect-github` has her install page as its `link` and says in `click` what to choose there. After a
-sign-in that found her missing, `click` begins with "Flo is not on <repo> yet, so nothing was done."
-([github-repo-setup.md](github-repo-setup.md#whether-flo-is-on-the-repo)).
-
-For an existing repo, one of its admins first adds Flo by a link, then the person signs in to GitHub once. The portal adds
-the other agents from that sign-in, so `connect-github` and `add-agents` are usually done together
-([github-repo-setup.md](github-repo-setup.md)). When an agent is missing later, that takes the person's sign-in again. That
+The person signs in to GitHub once, for a new repo and for one that is there. The portal adds the agents from that sign-in, so
+`connect-github` and `add-agents` are usually done together ([github-repo-setup.md](github-repo-setup.md)). When an agent is missing
+later, that takes the person's sign-in again. That
 is why an open `add-agents` is for a person only. So is merging a pull request where the repo's rules ask for a person: an AI may only send the call to look now.
 
 If Flo's run ended before she reported the repo that the sign-in created, `connect-github` has that same call instead.

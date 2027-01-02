@@ -15,7 +15,6 @@ all | GET /repos/{}/issues/{} | issues: read | an epic or story with its comment
 all | GET /repos/{}/labels | issues: read | the labels of a repo | process/epic-map.md
 flow | GET /repos/{}/commits/{}/check-runs | checks: read | whether the checks of a head are green | process/workflow.md
 flow | GET /repos/{}/commits/{}/status | statuses: read | the same, for commit statuses | process/workflow.md
-flow | GraphQL board queries | organization_projects: read | the items and columns of the board | process/work-online.md
 cody | git push | contents: write | the branch of a story | process/work-online.md
 cody | POST /repos/{}/pulls | pull_requests: write | a draft pull request on the first push | process/workflow.md
 cody | PATCH /repos/{}/pulls/{} | pull_requests: write | the handoff note and the open questions in its text; closes it for a rethink | process/workflow.md

@@ -1,4 +1,4 @@
-"""A GitHub for tests that keeps what is written to it: issues, labels, comments, files, branches and pull requests of one repo, and a board."""
+"""A GitHub for tests that keeps what is written to it: issues, labels, comments, files, branches and pull requests of one repo."""
 import base64
 import json
 import urllib.parse
@@ -11,7 +11,7 @@ from tests.fake_github import FakeGitHub
 
 try:
     import flow_plan
-except ImportError:  # Archie has no board
+except ImportError:  # Archie has no flow-ops
     flow_plan = None
 
 REPO, EPIC = "example/widget", 40
@@ -27,14 +27,13 @@ def a_map(version=1, **change):
 
 
 class Hub(FakeGitHub):
-    """Issues, labels, comments, files, branches and pull requests of one repo, and one board. `lost` loses the answer to the next
+    """Issues, labels, comments, files, branches and pull requests of one repo. `lost` loses the answer to the next
     write after it happened, `dropped` before."""
 
     def __init__(self, user=FLO):
         super().__init__({})
         self.user, self.issues, self.comments, self.events, self.branches, self.pulls, self.writes = user, {}, {}, {}, {"main": {}}, [], []
         self.lost = self.dropped = self.used = False
-        self.board, self.cards, self.columns = "acme/projects/3", {}, ["Backlog", "Ready", "In progress", "In review", "Done"]
         self.files["sdlc.yaml"] = "repo: example/widget\nbacklog:\n  provider: github\n  project: acme/projects/3\nproduct:\n  backlog:\n    board: other/projects/9\n"
         self.issue(EPIC, "epic text")
         fake = self
@@ -103,8 +102,6 @@ class Hub(FakeGitHub):
         return out
 
     def write(self, method, path, body, org):
-        if path == "/graphql":
-            return self.graphql(body["query"], body["variables"], org)
         self.writes.append((method, path.removeprefix(f"/repos/{REPO}"), body))
         rest = path.removeprefix(f"/repos/{REPO}/").split("/")
         if rest == ["issues"]:
@@ -135,22 +132,6 @@ class Hub(FakeGitHub):
             return 200, {}
         self.pulls.append({"number": 90 + len(self.pulls), "state": "open", "user": self.user, "head": {"ref": body["head"], "repo": {"full_name": REPO}}, **{k: body[k] for k in ("title", "body")}})
         return 201, self.pulls[-1]
-
-    def graphql(self, query, given, org):
-        field = {"id": "F", "options": [{"id": f"o{i}", "name": n} for i, n in enumerate(self.columns)]}
-        if query == flow_plan.BOARD:
-            assert (org, given) == ("acme", {"o": "acme", "n": 3})
-            return 200, {"data": {"organization": {"projectV2": {"id": "P", "field": field}}}}
-        if query == flow_plan.CARD:
-            assert org == "example"
-            card = self.cards.get(given["n"])
-            return 200, {"data": {"repository": {"issue": {"id": f"I{given['n']}", "projectItems": {"nodes": [{"id": "x", "project": {"id": "OTHER"}, "fieldValueByName": {"name": "Done"}}, *([{"id": f"C{given['n']}", "project": {"id": "P"}, "fieldValueByName": {"name": card} if card else None}] if given["n"] in self.cards else [])]}}}}}
-        self.writes.append(("graphql", query.split("{")[1], given))
-        if query == flow_plan.ADD:
-            self.cards[int(given["c"][1:])] = None
-            return 200, {"data": {"addProjectV2ItemById": {"item": {"id": "C" + given["c"][1:]}}}}
-        self.cards[int(given["i"][1:])] = self.columns[int(given["v"][1:])]
-        return 200, {"data": {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": given["i"]}}}}
 
     def __enter__(self):
         if self.used:

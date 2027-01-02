@@ -17,8 +17,8 @@ const complete = {
   cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
   new_product: {
     github_org: 'acme', repo_name_rule: 'app-{scope_id}', repo_visibility: 'private', repo_template: '', base_branch: 'main',
-    required_checks: ['test'], backlog_tool: 'github', board_title_rule: '{name} board',
-    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], board_template_project: '', jira_project_key_rule: '',
+    required_checks: ['test'], backlog_tool: 'github', 
+    jira_project_key_rule: '',
   },
   draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
 };

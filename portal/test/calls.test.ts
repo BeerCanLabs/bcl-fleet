@@ -50,7 +50,8 @@ test('everything a person can do on a page has a call an AI may send, or is for 
   // Each page a form can be sent to is one of these actions, whatever it is.
   const sentTo: Record<string, string> = {
     '* /ui/setup/github-app/start': 'Create GitHub App for an agent', '* /ui/setup/github-app/callback': 'Create GitHub App for an agent',
-    'GET POST /ui/admin/settings': 'Answer the fleet configuration questions and save', 'GET POST /ui/products/:id/github': 'Let Flo create the repo, or start Flo',
+    '* /ui/setup/registration-app/start': 'Create the registration app', '* /ui/setup/registration-app/callback': 'Create the registration app',
+    'GET POST /ui/admin/settings': 'Answer the fleet configuration questions and save', 'GET POST /ui/products/:id/github': 'Start Flo',
     'POST /ui/products/:id/team': 'Add a person to the team, or take one off', 'GET POST /ui/products/:id/**': 'Upload a PRD',
     'GET POST /ui/setup/approvals': 'Approve what the agents may do',
     'GET POST /ui/ai': 'Approve or refuse an AI', 'POST /ui/ai/decide': 'Approve or refuse an AI', 'POST /ui/ai/end': 'End now', 'GET POST /auth/login': 'Sign in', 'POST /auth/logout': 'Sign out',
@@ -62,7 +63,7 @@ test('everything a person can do on a page has a call an AI may send, or is for 
 
 test('every place in the pages that sends something is one of the known actions', () => {
   const sends = /<form[^>]*method="post"|method: '(?:POST|PUT|DELETE)'|\bapi\((?:'(?:POST|PUT|DELETE)'|method)(?=, )(?!, path, body, again)/g;
-  const files = ['server.ts', 'setup/github-app-create.ts', ...['ui', 'maps'].flatMap((d) => (readdirSync(join(SRC, d)) as string[]).map((f) => `${d}/${f}`))];
+  const files = ['server.ts', 'setup/github-app-create.ts', 'setup/registration-app.ts', ...['ui', 'maps'].flatMap((d) => (readdirSync(join(SRC, d)) as string[]).map((f) => `${d}/${f}`))];
   const found: Record<string, number> = {};
   for (const f of files.filter((x) => /\.(ts|js|html)$/.test(x))) {
     const n = (readFileSync(join(SRC, f), 'utf8').match(sends) ?? []).length;
@@ -72,10 +73,11 @@ test('every place in the pages that sends something is one of the known actions'
   const known: Record<string, string[]> = {
     'server.ts': ['Sign out', 'Sign in'],
     'setup/github-app-create.ts': ['Create GitHub App for an agent'],
+    'setup/registration-app.ts': ['Create the registration app'],
     'ui/ai-access.ts': ['End now', 'Approve or refuse an AI', 'End now', 'Approve or refuse an AI'],
     'ui/fleet-approvals.ts': ['Approve what the agents may do'],
     'ui/html.ts': ['Answer the fleet configuration questions and save'],
-    'ui/intake.ts': ['Let Flo create the repo, or start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
+    'ui/intake.ts': ['Start Flo', 'Add a person to the team, or take one off', 'Add a person to the team, or take one off', 'Upload a PRD'],
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
     'ui/registration.html': ['Register a product'],
     'maps/go-panel.ts': ['Tell Flo to go', 'Write to Flo'],
@@ -87,6 +89,7 @@ test('every place in the pages that sends something is one of the known actions'
     'ui/flow-client.js': [
       'Answer the fleet configuration questions and save', 'Let Cody work in the products\' repos', 'Allow the GitHub sign-in', 'Approve setup for later products', 'Choose the agents\' models', 'Set the fleet budget',
       'Create the fleet\'s test product', 'Answer what Flo asks about the repo', 'Set up Thanos\'s environment', 'Chat with Flo, and send her PRD to Archie',
+      'Set the GitHub Apps\' name prefix',
     ],
   };
   assert.deepEqual(found, Object.fromEntries(Object.entries(known).map(([f, actions]) => [f, actions.length])));

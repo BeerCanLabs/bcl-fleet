@@ -26,7 +26,7 @@ interface Challenge {
   codeSha256: string;
   issuedAt: string;
   expiresAt: string;
-  /** With the code it was said what Flo does in the repo for the product's board. */
+  /** With the code it was said what Flo does in the repo about sdlc.yaml. */
   toldBoard?: true;
 }
 
@@ -117,7 +117,7 @@ export class RepoOwnership {
     return c && Date.parse(c.expiresAt) > this.now() ? asCheck(c) : undefined;
   }
 
-  /** Whether the code of this check was given out with what Flo does for the product's board. */
+  /** Whether the code of this check was given out with what Flo does about sdlc.yaml. */
   told(check: OwnershipCheck | undefined): boolean {
     return Boolean(check && this.challenges.some((c) => c.codeSha256 === check.code_sha256 && c.toldBoard));
   }
@@ -153,8 +153,8 @@ export class RepoOwnership {
 export type RepoQuestion = { kind: 'exists' | 'not-proven' | 'claimed' | 'protect' | 'prove'; repo: string; tried?: true;
   /** One GitHub sign-in of a repo admin answers it, on this page. No code is needed then. */
   signIn?: string;
-  /** What Flo then does in the repo for the product's board: answering is the yes for it. */
-  board?: string };
+  /** What Flo then does in the repo about sdlc.yaml: answering is the yes for it. */
+  sdlc?: string };
 
 /**
  * What the product team still has to say about the product's repo, or null. `exists`: the planned repo is there and

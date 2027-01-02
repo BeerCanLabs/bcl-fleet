@@ -1,8 +1,9 @@
-// Fleet admin settings: company name, cloud defaults, and new-product GitHub and board rules.
+// Fleet admin settings: company name, cloud defaults, and new-product GitHub rules.
 // Names and rules only. Secret-shaped values are refused on write (process/secrets-rule.md).
 // Field names match the existing Product Portal admin settings so parallel setup slices share one contract.
 
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { APP_PREFIX } from '../setup/app-names.ts';
 
 // GA is a factory in AWS or GCP, so the cloud target is only aws or gcp.
 export const CLOUD_TARGETS = ['aws', 'gcp'] as const;
@@ -36,9 +37,6 @@ export interface NewProductSettings {
   base_branch: string;
   required_checks: string[];
   backlog_tool: string;
-  board_title_rule: string;
-  board_columns: string[];
-  board_template_project: string;
   jira_project_key_rule: string;
 }
 
@@ -83,6 +81,8 @@ export interface ThanosSettings {
 
 export interface FleetAdminSettings {
   company_name: string;
+  /** Goes before each fleet GitHub App's name (fl-flo). Empty: the factory names the apps. */
+  github_app_prefix: string;
   cloud: CloudSettings;
   new_product: NewProductSettings;
   draft: DraftSettings;
@@ -97,6 +97,7 @@ export interface MissingSetting {
 
 export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
   company_name: '',
+  github_app_prefix: '',
   cloud: { target: '', region: '', environment: '' },
   new_product: {
     github_org: '',
@@ -106,9 +107,6 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
     base_branch: '',
     required_checks: [],
     backlog_tool: '',
-    board_title_rule: '',
-    board_columns: [],
-    board_template_project: '',
     jira_project_key_rule: '',
   },
   draft: { answer: '', drafting_table: '' },
@@ -120,15 +118,13 @@ export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
  * The fleet's opinionated defaults (docs/guided-setup.md, "Fleet defaults and Advanced options"). Guided setup
  * asks only what the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool, drafting table); every
  * other new-product setting starts from these and can be changed under Advanced options. An empty template, base
- * branch, required-checks list and board to copy mean: start empty, use the new repo's default branch, no extra
- * required checks (the fleet's own merge gate still applies), and build the board from the columns.
+ * branch and required-checks list mean: start empty, use the new repo's default branch, no extra
+ * required checks (the fleet's own merge gate still applies).
  */
 export const FLEET_SETTING_DEFAULTS = Object.freeze({
   environment: 'dev',
   repo_name_rule: '{scope_id}',
   repo_visibility: 'private',
-  board_title_rule: '{name}',
-  board_columns: Object.freeze(['Backlog', 'Ready', 'In progress', 'In review', 'Done']) as readonly string[],
   jira_project_key_rule: '{SCOPE}',
 });
 
@@ -144,8 +140,6 @@ export function withFleetDefaults(settings: FleetAdminSettings): FleetAdminSetti
       repo_name_rule: p.repo_name_rule || d.repo_name_rule,
       repo_visibility: p.repo_visibility || d.repo_visibility,
       required_checks: [...p.required_checks],
-      board_title_rule: p.board_title_rule || d.board_title_rule,
-      board_columns: p.board_columns.length ? [...p.board_columns] : [...d.board_columns],
       jira_project_key_rule: p.jira_project_key_rule || d.jira_project_key_rule,
     },
     draft: { ...settings.draft },
@@ -172,10 +166,9 @@ export function withoutFleetDefaults(input: unknown): unknown {
   }
   if (isPlainObject(input.new_product)) {
     const n: Record<string, unknown> = { ...input.new_product };
-    for (const k of ['repo_name_rule', 'repo_visibility', 'board_title_rule', 'jira_project_key_rule'] as const) {
+    for (const k of ['repo_name_rule', 'repo_visibility', 'jira_project_key_rule'] as const) {
       if (str(n[k]) === d[k]) n[k] = '';
     }
-    if (n.board_columns !== undefined && list(n.board_columns).join('|') === d.board_columns.join('|')) n.board_columns = [];
     out.new_product = n;
   }
   return out;
@@ -184,27 +177,24 @@ export function withoutFleetDefaults(input: unknown): unknown {
 /** Human labels used when a brand-new product setup names a missing setting. */
 export const SETTING_LABELS: Record<string, string> = {
   company_name: 'Company name',
+  github_app_prefix: 'GitHub App name prefix',
   'cloud.target': 'Cloud target',
   'cloud.region': 'Cloud region',
   'cloud.environment': 'Cloud environment',
   'new_product.github_org': 'GitHub organization for new repos',
   'new_product.repo_name_rule': 'Repo naming rule',
   'new_product.repo_visibility': 'Repo visibility',
-  'new_product.backlog_tool': 'Board tool',
-  'new_product.board_title_rule': 'Board naming rule',
-  'new_product.board_columns': 'Board columns',
-  'new_product.board_template_project': 'Board to copy',
+  'new_product.backlog_tool': 'Backlog tool',
   'new_product.jira_project_key_rule': 'Jira project key rule',
 };
 
 const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
 const SLUG = /^[a-z][a-z0-9-]{0,62}$/;
 const REGION = /^[a-z][a-z0-9-]{0,62}$/;
 const SECRET_KEY = /(secret|password|token|api[_-]?key|private[_-]?key|credential|access[_-]?key)/i;
 
-const LIST_KEYS = new Set(['new_product.required_checks', 'new_product.board_columns']);
+const LIST_KEYS = new Set(['new_product.required_checks']);
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -249,6 +239,7 @@ export function fillSettings(input: unknown): FleetAdminSettings {
   const th = isPlainObject(src.thanos) ? src.thanos : {};
   const out: FleetAdminSettings = {
     company_name: str(src.company_name).slice(0, 80),
+    github_app_prefix: str(src.github_app_prefix),
     cloud: {
       target: str(cloud.target),
       region: str(cloud.region),
@@ -262,9 +253,6 @@ export function fillSettings(input: unknown): FleetAdminSettings {
       base_branch: str(np.base_branch),
       required_checks: list(np.required_checks),
       backlog_tool: str(np.backlog_tool),
-      board_title_rule: str(np.board_title_rule),
-      board_columns: list(np.board_columns),
-      board_template_project: str(np.board_template_project),
       jira_project_key_rule: str(np.jira_project_key_rule),
     },
     // The answer and the drafting table go together. A retired answer (no-draft, saved before DRAFT was required),
@@ -298,7 +286,7 @@ export function validateSettings(input: unknown): string[] {
     return errors;
   }
   const src = isPlainObject(input) ? input : {};
-  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
+  rejectUnknown(src, ['company_name', 'github_app_prefix', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
   if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
   if (src.new_product !== undefined) {
     rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
@@ -306,6 +294,8 @@ export function validateSettings(input: unknown): string[] {
 
   const s = fillSettings(input);
   if (s.company_name.length > 80) errors.push('Company name must be 80 characters or fewer');
+  if (s.github_app_prefix && !APP_PREFIX.test(s.github_app_prefix))
+    errors.push('The GitHub App name prefix is up to 21 letters, digits and hyphens, and starts with a letter or digit.');
   if (s.cloud.target && !isCloudTarget(s.cloud.target))
     errors.push('Cloud target must be aws or gcp');
   if (s.cloud.region && !REGION.test(s.cloud.region))
@@ -321,13 +311,9 @@ export function validateSettings(input: unknown): string[] {
   if (p.repo_template && p.repo_visibility === 'internal')
     errors.push('GitHub cannot copy a template repo into an internal repo. Choose private or public repos, or start new repos empty.');
   if (p.backlog_tool && !(BACKLOG_TOOLS as readonly string[]).includes(p.backlog_tool))
-    errors.push('The board tool must be github or jira.');
-  if (p.board_template_project && !BOARD.test(p.board_template_project))
-    errors.push('The board to copy must be org/projects/number.');
+    errors.push('The backlog tool must be github or jira.');
   if (p.repo_name_rule && !/\{scope_id\}|\{name\}/.test(p.repo_name_rule))
     errors.push('The repo naming rule must use {scope_id} or {name}, or every product would get the same repo name.');
-  if (p.board_title_rule && !/\{scope_id\}|\{name\}/.test(p.board_title_rule))
-    errors.push('The board naming rule must use {scope_id} or {name}.');
   if (p.jira_project_key_rule && !/\{scope_id\}|\{name\}|\{SCOPE\}/.test(p.jira_project_key_rule))
     errors.push('The Jira project key rule must use {scope_id}, {name} or {SCOPE}.');
   if (src.draft !== undefined) rejectUnknown(src.draft, ['answer', 'drafting_table'], 'draft.', errors);
@@ -383,7 +369,7 @@ function missing(key: string): MissingSetting {
 /**
  * Settings a brand-new product needs. Empty values are named, after the fleet defaults are applied, so only what
  * the fleet cannot decide (company, cloud, region, GitHub organization, backlog tool) can be missing. Optional
- * extras (template, base branch, required checks, board to copy) are never required.
+ * extras (template, base branch, required checks) are never required.
  */
 export function missingNewProductSettings(saved: FleetAdminSettings): MissingSetting[] {
   const settings = withFleetDefaults(saved);
@@ -399,8 +385,6 @@ export function missingNewProductSettings(saved: FleetAdminSettings): MissingSet
   if (!p.backlog_tool) out.push(missing('new_product.backlog_tool'));
   if (p.backlog_tool === 'jira') {
     if (!p.jira_project_key_rule) out.push(missing('new_product.jira_project_key_rule'));
-  } else if (p.backlog_tool === 'github' || !p.backlog_tool) {
-    if (!p.board_title_rule && !p.board_template_project) out.push(missing('new_product.board_title_rule'));
   }
   return out;
 }
@@ -417,7 +401,7 @@ export function settingsFromForm(form: URLSearchParams): FleetAdminSettings {
   const cloud = doc.cloud as Record<string, unknown>;
   const np = doc.new_product as Record<string, unknown>;
   for (const [key, value] of form.entries()) {
-    if (key === 'company_name') doc.company_name = value;
+    if (key === 'company_name' || key === 'github_app_prefix') doc[key] = value;
     else if (key.startsWith('cloud.')) cloud[key.slice('cloud.'.length)] = value;
     else if (key.startsWith('new_product.')) {
       const field = key.slice('new_product.'.length);

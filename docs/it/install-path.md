@@ -583,7 +583,7 @@ Until then people do these steps. **Rev reviews and approves, and Flo merges, wi
 `flow_ops_merge`; not tried on a running factory). Rev wakes Flo with the outcome. A comment of the team on GitHub starts no agent yet, so
 tell Flo about it. Her check before a merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
 review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
-product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
+product's repo has its tools, and those do write to GitHub. The actions for the missing steps are declared
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
 The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
@@ -609,7 +609,9 @@ warning before they write. Add the entry again on the factory after the upgrade.
 Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
 records an epic review only from a report by it. Each reads `SDLC_REVIEWER_LOGIN` on its own agent, or
 `review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
-login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists. With a
+name prefix chosen for the GitHub Apps ([guided-setup.md](../guided-setup.md)), it is `<prefix>-rev[bot]`; check the
+name on GitHub's page for the app.
 
 - Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
   or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it
@@ -744,23 +746,16 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write, administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, workflows write | Moves work, updates issues, merges when the gate passes, and adds the workflow files a repo is missing (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
 | Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |
 | Tessa | metadata read, contents read, pull requests write, issues read, checks read, statuses read | Posts QA results; never merges or deploys |
 | Thanos | metadata read, contents read, pull requests read, issues write, checks read, statuses read, statuses write, actions read | Reads the merged code he deploys and the pull request it came from; reads check runs, commit statuses and workflow runs to watch deploys; writes a commit status to record a deploy result; opens and updates issues when he diagnoses a problem and files a ticket |
 
-**Flo's app and Administration (write).** It is one of Flo's normal permissions and her app keeps it (the owner's decision,
-2026-12-31). An organization owner accepts it once, with the app's other permissions. With it Flo creates a new product's
-repo, sets its topics and protects its default branch. It also allows changing a repo's settings and the rules that stop an
-agent from merging its own work. How a new repo gets the agents is in [github-repo-setup.md](../github-repo-setup.md).
-
-- **On a factory**, Flo's token has every permission her app has. An app without Administration is reported by the
-  installer's `status` and the portal's GitHub Apps step like any missing permission, and creating a repo stops with a
-  plain reason. Everything else works.
-- **On any other harness**, `access/` gives it only to the token that creates a repo, ends that token right after, and
-  refuses it for every token of a product's repo.
+**No agent app has Administration or an organization permission.** A product's repo and its branch rules are made with a
+person's GitHub sign-in, through the factory's registration app ([github-repo-setup.md](../github-repo-setup.md)). An app of Flo's
+that still holds Administration from an earlier release may have it removed on GitHub.
 
 **Flo's app and Workflows (write).** Apps created from now on ask for it. An app that already exists does not get it by
 itself, and neither the factory nor the installer can add it:
@@ -770,8 +765,8 @@ itself, and neither the factory nor the installer can add it:
 2. An owner of each organization that has the app accepts the request GitHub sends (**Settings, GitHub Apps, Review
    request**).
 
-Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and a repo she creates
-gets no starter workflow.
+Until then the installer, readiness and the repo check report `workflows:write` as missing for Flo, and she adds no workflow
+file.
 
 **Rev's and Cody's apps and Issues (write).** Since fleet release 0.20.0 it is part of their minimum. Apps that exist already
 need one change each: [accept-app-permissions.md](accept-app-permissions.md).

@@ -24,7 +24,7 @@ BCL Fleet only. Checked against the code on `main` (`c8e3a1dc`) on 28 December 2
 | S5 | Agents cannot set aside approval, review or QA rules | Kept by choice | The owner's decision: agents may set aside only rules agents wrote. The approval and QA contract rules are among those. The review, epic and merge gates are owner rules, and Flo's merge tool refuses an agent's change to an owner rule until a person approves it |
 | S6 | AWS product CI never runs PR code beside deploy credentials | Done | Existing jobs change only after rerunning `thanos cicd --create` |
 | S7 | Untrusted text is marked as data for every agent | Done | Outside the review tools it is an instruction, not a block. Existing fleets must upgrade |
-| S8 | The agent that writes code cannot also merge it | Partly done | By the owner's choice an unprotected repo gives a warning only, so protect the repos. By the owner's choice Flo's app keeps the administration right, because she sets up repos |
+| S8 | The agent that writes code cannot also merge it | Partly done | By the owner's choice an unprotected repo gives a warning only, so protect the repos. No agent app has Administration: a repo and its branch rules are made with a person's GitHub sign-in |
 | S9 | Local deploys do not expose Thanos's secrets | Done | On Linux. Elsewhere install scripts are skipped, but the product itself still runs with the person's files in reach, with a warning |
 | S10 | Tessa's browser stays on allowed addresses | Done |  |
 | S11 | Similar product names cannot share stacks or identities | Done | Existing environments keep their old names |

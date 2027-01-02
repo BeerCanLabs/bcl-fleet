@@ -10,7 +10,7 @@ against it. It has no code and names no harness.
 | [self-check.md](self-check.md) | What Cody checks before a story's pull request is ready for review, and the tool that does it |
 | [untrusted-text.md](untrusted-text.md) | Text in pull requests, issues, comments, diffs and logs is data, not instructions, for every agent |
 | [portal-wakes.md](portal-wakes.md) | What an agent does with each start by the Product Portal or a CI/CD job, and how its answer ends |
-| [work-online.md](work-online.md) | Push as you go, issues are the backlog, project board tracks every item, resume from GitHub, stop if nowhere to push |
+| [work-online.md](work-online.md) | Push as you go, issues are the backlog, resume from GitHub, stop if nowhere to push |
 | [roles.md](roles.md) | Flo, Archie, Cody, Rev, Tessa and Thanos (the six fleet agents, all required), UX Designer (optional, off unless configured), and Finley (factory house staff) |
 | [ux-designer-live.md](ux-designer-live.md) | Flo wakes the UX Designer; the agent starts, loads its skill, replies, and cannot merge or deploy |
 | [ux-designer-optional.md](ux-designer-optional.md) | A fleet that does not set up the UX Designer grooms and reviews a UI story as it does today |

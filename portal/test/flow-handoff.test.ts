@@ -426,7 +426,7 @@ test('merge with guided setup: Save of a brand-new product wakes Flo in the fact
       method: 'PUT', headers: { cookie, 'content-type': 'application/json' },
       body: JSON.stringify({
         company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1', environment: 'devspace' },
-        new_product: { github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name} board', backlog_tool: 'github', board_columns: ['Backlog', 'Done'] },
+        new_product: { github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', backlog_tool: 'github' },
         draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
       }),
     });
@@ -442,7 +442,6 @@ test('merge with guided setup: Save of a brand-new product wakes Flo in the fact
     assert.equal(input.event.type, 'product-saved');
     assert.equal(input.fleetConfiguration.github_org, 'example-org');
     assert.equal(input.fleetConfiguration.repo_name_rule, '{scope_id}');
-    assert.equal(input.fleetConfiguration.board_title_rule, '{name} board');
   } finally { await closeAll(app, ff.server); }
 });
 

@@ -7,6 +7,7 @@ import type { FleetAgent } from './agent-assertion.ts';
 import { SIGNING_AGENTS } from './maps/progress-routes.ts';
 import { FLEET_APPROVALS_PAGE } from './ui/fleet-approvals.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH } from './setup/github-app-create.ts';
+import { REGISTRATION_APP_CALLBACK_PATH, REGISTRATION_APP_START_PATH } from './setup/registration-app.ts';
 import { GITHUB_REPO_CALLBACK_PATH } from './setup/github-repo-setup.ts';
 
 export type Access =
@@ -105,6 +106,8 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'GET', path: '/ui/register', access: 'page' },
   { methods: '*', path: GITHUB_APP_START_PATH, access: 'page', confirm: true },
   { methods: '*', path: GITHUB_APP_CALLBACK_PATH, access: 'page' },
+  { methods: '*', path: REGISTRATION_APP_START_PATH, access: 'page', confirm: true },
+  { methods: '*', path: REGISTRATION_APP_CALLBACK_PATH, access: 'page' },
   { methods: 'GET', path: GITHUB_REPO_CALLBACK_PATH, access: 'page' },
   { methods: 'GET POST', path: '/ui/admin/settings', access: 'page' },
   { methods: 'GET', path: '/ui/products', access: 'page' },

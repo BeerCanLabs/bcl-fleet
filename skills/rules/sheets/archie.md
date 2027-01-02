@@ -77,8 +77,7 @@ is changed by a reviewed PR first).
 ## hard-rules.md: 7. Work happens online [owner]
 
 Committed means pushed. A coder pushes after the first commit and after every fix round, and opens a draft pull
-request on the first push. Issues are the backlog. Every item moves on the product's project board as the work
-moves. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
+request on the first push. Issues are the backlog. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
 or no permission to push, the agent stops and asks. It never falls back to local-only. Full rule:
 [work-online.md](work-online.md).
 
@@ -88,7 +87,7 @@ or no permission to push, the agent stops and asks. It never falls back to local
 
 - A secret is any credential or key material: tokens, API keys, private keys, passwords, session cookies, connection
   strings with credentials, signed URLs, OAuth codes, installation tokens.
-- Forbidden destinations: repo files and commits, issues, PR bodies and comments, board fields, config files,
+- Forbidden destinations: repo files and commits, issues, PR bodies and comments, config files,
   environment files, logs, run transcripts, agent memory, knowledge bases, chat messages.
 - Allowed: the adopter's secret store, read at runtime by the access layer and passed only in memory or as a
   request header the agent never sees. On the Agent Factory that store is **Keymaster** (write-only credentials API
@@ -227,7 +226,7 @@ GitHub calls only for that repo. Recovery after an un-pause is per product, or b
 
 ## workflow.md: Work outside the loop [agent]
 
-Hotfixes and fixes to the fleet itself still get an issue and a board card linked to the PR, and still pass the
+Hotfixes and fixes to the fleet itself still get an issue linked to the PR, and still pass the
 quality gate. They follow the same work-online rules: push as you go, keep the handoff note current, and stop
 and ask if there is nowhere to push ([work-online.md](work-online.md)).
 
@@ -1015,19 +1014,19 @@ has set a time box and a slice does not fit it, the slice is cut smaller on the 
 
 ## phases.md: One phase, one phase issue [agent]
 
-Each phase gets exactly one tracking issue on the product's board ([templates/phase.md](templates/phase.md)). Flo
+Each phase gets exactly one tracking issue ([templates/phase.md](templates/phase.md)). Flo
 opens it when the owner starts the phase and closes it when the phase's stories are Done and its demos are green. The
 epic's issue closes when all its phases are done. A retro can come later and holds neither. When a demo or story is open
 again, so are they. The time box, if the owner set one, is recorded on this issue at phase start. Unset means the phase
-has no time box. Its board status moves through three stages:
+has no time box. Its status moves through three stages:
 
 | Stage | Phase issue status |
 |---|---|
-| Planning and the work itself | in progress (the board's "current" status) |
+| Planning and the work itself | in progress |
 | Demos | *In Review* |
 | Every story Done, every demo green | *Done* |
 
-The board's status option names belong to the adopter's board; the fleet maps them and never renames them. A
+A
 coordination issue may link several phases but never stands in for a phase issue. The epic map's phase number and
 the epic issue are named on the phase issue.
 
@@ -1052,7 +1051,6 @@ the epic issue are named on the phase issue.
 
 - **Carry-over:** a story not Done when its slice's demo is due returns to the backlog with a note on why. If the
   carry-over moves a slice's demo to a later phase, the epic map changes and needs approval again.
-- **Board views are the owner's.** Agents move cards and set fields; they never create or edit board views.
 
 ## portal-wakes.md: prd-submitted [agent]
 
@@ -1281,13 +1279,11 @@ See also [hard-rules.md](hard-rules.md).
    and opens a draft pull request on the first push.
 2. **Issues are the backlog.** Every epic and story is a GitHub issue in the target repo. A local folder is only
    a working cache. Decisions, blocked items and handoff notes go on the issue or pull request they concern.
-3. **A project board shows the work.** Every epic and story is an item on the product's project board, and every
-   item moves on it as the work moves.
-4. **Readable by the product team.** Boards, issues and pull requests are readable by the product team and
+3. **Readable by the product team.** Issues and pull requests are readable by the product team and
    written in plain words.
-5. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
+4. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
    branch is, so a fresh session with no local files can continue from GitHub alone.
-6. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
+5. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
    back to local-only.
 
 ## work-online.md: Handoff note [owner]
@@ -1304,7 +1300,7 @@ session. Cody keeps the same three lines current on the pull request.
 ## work-online.md: Resume [owner]
 
 A new session with no local files resumes a run from GitHub alone: the issue, the pull request, the pushed
-branch, the board column, and the handoff note. If those records disagree, the session stops and asks. It does
+branch, and the handoff note. If those records disagree, the session stops and asks. It does
 not invent state from a missing local cache.
 
 ## work-online.md: Nowhere to push [owner]

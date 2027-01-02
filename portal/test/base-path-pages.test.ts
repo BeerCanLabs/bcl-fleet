@@ -59,7 +59,7 @@ async function world(t: TestContext) {
   t.after(() => { server.closeAllConnections(); server.close(); factory.server.closeAllConnections(); factory.server.close(); rmSync(dir, { recursive: true, force: true }); });
   await registry.register({ name: 'Library', repos: ['acme/library'], techLead: PAT, pm: PAT, owner: PAT }, 5);
   await registry.register({ name: 'Archive', repos: ['acme/archive'], techLead: PAT, pm: PAT, owner: PAT }, 5);
-  for (const id of ['library', 'archive']) await registry.recordNewProductSetup(id, { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  for (const id of ['library', 'archive']) await registry.recordNewProductSetup(id, { sdlcCommit: 'a'.repeat(40) });
   // Signed in as a browser is, at the factory.
   const start = await fetch(`${origin}${BASE}/auth/factory/start`, { redirect: 'manual' });
   const jar = (res: Response, name: string) => res.headers.getSetCookie().map((c) => c.split(';')[0]!).find((c) => c.startsWith(name + '=')) ?? '';

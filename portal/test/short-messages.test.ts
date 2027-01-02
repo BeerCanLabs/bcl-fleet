@@ -10,7 +10,7 @@ import { InMemoryProductRegistry, type Product } from '../src/registry/product.t
 import { MemorySessionStore } from '../src/session.ts';
 import { FactoryFlowRunner } from '../src/setup/factory-flow.ts';
 import { RepoOwnership } from '../src/setup/repo-ownership.ts';
-import { BOARD_SKILLS, CHAT_SKILLS, NEEDED_SKILLS, olderVersion, skillsUnread } from '../src/setup/skill-versions.ts';
+import { SDLC_SKILLS, CHAT_SKILLS, NEEDED_SKILLS, olderVersion, skillsUnread } from '../src/setup/skill-versions.ts';
 import { wakeCommand, wakeThanos } from '../../thanos/src/wake.ts';
 import { wokenWith } from './helpers/woken-with.ts';
 
@@ -20,8 +20,8 @@ const DEFAULTS = {
   github_org: 'example-org',
   repo_name_rule: '{scope_id}',
   repo_visibility: 'private',
-  board_title_rule: '{name} board',
-  board_columns: ['Backlog', 'In Progress', 'Done'],
+  
+  
   base_branch: 'main',
   required_checks: ['test'],
   backlog_tool: 'github',
@@ -137,7 +137,7 @@ test('a go also looks at Archie, whom Flo wakes first', async () => {
 });
 
 test('the versions the portal asks for are ones this fleet ships', () => {
-  for (const needed of [...Object.values(NEEDED_SKILLS), ...Object.values(CHAT_SKILLS), BOARD_SKILLS]) for (const [id, v] of Object.entries(needed)) {
+  for (const needed of [...Object.values(NEEDED_SKILLS), ...Object.values(CHAT_SKILLS), SDLC_SKILLS]) for (const [id, v] of Object.entries(needed)) {
     const shipped = /^version: (\S+)/m.exec(read(`skills/${id}/skill.yaml`))![1]!;
     assert.equal(olderVersion(shipped, v), false, `${id} ${shipped} is older than ${v}: raise its version`);
   }

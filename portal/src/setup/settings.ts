@@ -7,8 +7,6 @@ export interface NewProductDefaults {
   repoVisibility: string;
   repoTemplate: string;
   backlogTool: string;
-  boardTitleRule: string;
-  boardColumns: string[];
   jiraProjectKeyRule: string;
 }
 
@@ -25,8 +23,6 @@ export const EMPTY_SETTINGS: FleetSettings = {
     repoVisibility: '',
     repoTemplate: '',
     backlogTool: '',
-    boardTitleRule: '',
-    boardColumns: [],
     jiraProjectKeyRule: '',
   },
 };
@@ -67,9 +63,6 @@ export interface NewProductPlan {
   visibility?: string;
   template?: string;
   tool?: string;
-  title?: string;
-  columns?: string[];
-  boardDescription?: string;
 }
 
 /** What Flo would create for a brand-new product. Does not create anything. */
@@ -77,19 +70,11 @@ export function newProductPlan(settings: FleetSettings, input: { name: string; s
   const p = settings.newProduct;
   const configured = Boolean(
     p.githubOrg && p.repoNameRule && p.backlogTool
-    && (p.backlogTool === 'github' ? (p.boardTitleRule || p.boardColumns.length) : p.jiraProjectKeyRule),
+    && (p.backlogTool === 'github' || p.jiraProjectKeyRule),
   );
   if (!configured || !SCOPE.test(input.scope_id || '')) return { configured: false };
   const repoName = expandRule(p.repoNameRule, input).toLowerCase().replace(/[^a-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
-  const title = p.backlogTool === 'github'
-    ? expandRule(p.boardTitleRule || '{name}', input).slice(0, 120)
-    : expandRule(p.jiraProjectKeyRule, input);
   const visibility = p.repoVisibility || 'private';
-  const boardDescription = p.backlogTool === 'github'
-    ? `a GitHub Projects board "${title}" in ${p.githubOrg}`
-      + (p.boardColumns.length ? `, with columns ${p.boardColumns.join(', ')}` : '')
-      + ', linked to the repo'
-    : `a Jira project with key ${title}`;
   return {
     configured: true,
     org: p.githubOrg,
@@ -98,8 +83,5 @@ export function newProductPlan(settings: FleetSettings, input: { name: string; s
     visibility,
     template: p.repoTemplate || '',
     tool: p.backlogTool,
-    title,
-    columns: p.boardColumns,
-    boardDescription,
   };
 }

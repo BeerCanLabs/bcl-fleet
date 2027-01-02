@@ -77,8 +77,7 @@ is changed by a reviewed PR first).
 ## hard-rules.md: 7. Work happens online [owner]
 
 Committed means pushed. A coder pushes after the first commit and after every fix round, and opens a draft pull
-request on the first push. Issues are the backlog. Every item moves on the product's project board as the work
-moves. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
+request on the first push. Issues are the backlog. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
 or no permission to push, the agent stops and asks. It never falls back to local-only. Full rule:
 [work-online.md](work-online.md).
 
@@ -88,7 +87,7 @@ or no permission to push, the agent stops and asks. It never falls back to local
 
 - A secret is any credential or key material: tokens, API keys, private keys, passwords, session cookies, connection
   strings with credentials, signed URLs, OAuth codes, installation tokens.
-- Forbidden destinations: repo files and commits, issues, PR bodies and comments, board fields, config files,
+- Forbidden destinations: repo files and commits, issues, PR bodies and comments, config files,
   environment files, logs, run transcripts, agent memory, knowledge bases, chat messages.
 - Allowed: the adopter's secret store, read at runtime by the access layer and passed only in memory or as a
   request header the agent never sees. On the Agent Factory that store is **Keymaster** (write-only credentials API
@@ -194,7 +193,7 @@ See [roles.md](roles.md). The product owner (PO) and the product's DoR signers a
     judged from the merge onward.
 15. **Done.** Flo checks [definition-of-done.md](definition-of-done.md). A failed deploy or smoke check means the
     story is **not** Done: Flo reopens it and files a fix-forward or revert story. When the story is Done, Flo
-    moves its board card to Done and writes the handoff note on the issue.
+    writes the handoff note on the issue.
 16. **Demo.** Each slice is shown in a live demo. A later slice may start once the demos it needs are
     [green](phases.md#when-a-demo-is-green): checked, and signed off where a person is needed. It does not wait for unrelated slices. With no
     time box, the phase runs until its demos are green.
@@ -283,7 +282,7 @@ protection and CD pipeline; the fleet never pauses a merge or a deploy to wait f
 6. **Docs updated** where behavior changed (user docs, runbook, or API reference).
 7. **No secret** in the diff, PR text, comments, logs or memory (secrets scan green). See [secrets-rule.md](secrets-rule.md).
 8. **Closed and shown.** The story is closed by the merge and shown in its slice's demo ([phases.md](phases.md#when-a-demo-is-green)).
-9. **Tracked online.** The story's board card is in Done, and the issue and pull request say what is done, what
+9. **Tracked online.** The issue and pull request say what is done, what
    is next and where the branch is ([work-online.md](work-online.md)).
 10. **Front-end evidence** (only when the story's `layer` is `frontend`). The page has a test that runs it. When the product
    deploys, Tessa's browser check of the deployed page passed. See [frontend.md](frontend.md#front-end-stories-ready-and-done).
@@ -819,13 +818,11 @@ See also [hard-rules.md](hard-rules.md).
    and opens a draft pull request on the first push.
 2. **Issues are the backlog.** Every epic and story is a GitHub issue in the target repo. A local folder is only
    a working cache. Decisions, blocked items and handoff notes go on the issue or pull request they concern.
-3. **A project board shows the work.** Every epic and story is an item on the product's project board, and every
-   item moves on it as the work moves.
-4. **Readable by the product team.** Boards, issues and pull requests are readable by the product team and
+3. **Readable by the product team.** Issues and pull requests are readable by the product team and
    written in plain words.
-5. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
+4. **Resumable from GitHub alone.** Each issue and pull request says what is done, what is next and where the
    branch is, so a fresh session with no local files can continue from GitHub alone.
-6. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
+5. **No silent local-only fallback.** If there is no remote or no permission to push, stop and ask. Never fall
    back to local-only.
 
 ## work-online.md: Handoff note [owner]
@@ -842,7 +839,7 @@ session. Cody keeps the same three lines current on the pull request.
 ## work-online.md: Resume [owner]
 
 A new session with no local files resumes a run from GitHub alone: the issue, the pull request, the pushed
-branch, the board column, and the handoff note. If those records disagree, the session stops and asks. It does
+branch, and the handoff note. If those records disagree, the session stops and asks. It does
 not invent state from a missing local cache.
 
 ## work-online.md: Nowhere to push [owner]

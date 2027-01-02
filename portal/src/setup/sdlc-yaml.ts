@@ -9,7 +9,6 @@ export interface SdlcYamlInput {
   repo: string;
   baseBranch: string;
   requiredChecks?: string[];
-  board: string;
   scopeId: string;
   name: string;
   pm: string;
@@ -28,10 +27,6 @@ export function buildSdlcYaml(input: SdlcYamlInput): string {
       max_prs_per_story: 3,
       max_sendbacks: 3,
     },
-    backlog: {
-      provider: 'github',
-      project: input.board,
-    },
     product: {
       scope_id: input.scopeId,
       name: input.name,
@@ -39,7 +34,6 @@ export function buildSdlcYaml(input: SdlcYamlInput): string {
       pm: input.pm,
       tech_lead: input.techLead,
       ...(input.purpose ? { purpose: input.purpose } : {}),
-      backlog: { tool: 'github', board: input.board },
     },
     phase: {
       demo_acceptance_required: true,

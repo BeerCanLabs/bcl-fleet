@@ -9,7 +9,7 @@ import { nothingToApprove, waitText } from '../../../installer/src/approvals.ts'
 import type { FleetApprovalsView } from './fleet-approvals.ts';
 import { ONLY_SELECTED } from './app-permissions.ts';
 import type { FleetAppRow } from './factory-readiness.ts';
-import { boardConsent, nextLookText, type BoardLook } from './board-looks.ts';
+import { sdlcConsent, nextLookText, type SdlcLook } from './sdlc-looks.ts';
 import type { Onboarding } from './flow-run.ts';
 import { listOf, repoSetupPath, type RepoSetupState } from './github-repo-setup.ts';
 import type { ReadinessItem } from './guided.ts';
@@ -97,6 +97,8 @@ export interface FleetFacts {
     setup?: Onboarding;
     /** What she asks about its repo, such as a name that is taken. */
     question?: RepoQuestion;
+    /** Where its repo is created with one GitHub sign-in, while it has none. */
+    create?: string;
   } | null;
   prefill: CloudPrefill | null;
   /** The factory's page where a person writes to Thanos. */
@@ -212,6 +214,7 @@ export function fleetSteps(f: FleetFacts): Step[] {
     if (thanos?.state === 'ready') return { ...step, ...record, state: 'done' };
     if (!t) return { ...step, ...make, state: 'open', title: 'Connect the cloud account for Thanos: first the fleet\'s test product, which it is checked with' };
     if (!t.environment) return { ...step, ...record, state: 'open' };
+    if (t.create) return { ...step, ...make, ai: 'person only', link: t.create, state: 'open', title: 'Connect the cloud account for Thanos: first create the test product\'s repo', click: 'Press "Continue to GitHub" there. Flo starts after it.' };
     const again = put(t.environment);
     if (t.needs) return { ...step, ...put({ ...t.environment, ...t.needs.fields }), state: 'open', title: `Connect the cloud account for Thanos: ${Object.keys(t.needs.fields).join(' and ')} is missing`, click: t.needs.text };
     if (t.off) {
@@ -259,7 +262,7 @@ export function fleetSteps(f: FleetFacts): Step[] {
     return [{ id: 'limit-github-apps', title: `Limit the GitHub Apps to the fleet's repos: ${names(wide)} may use all repositories of ${f.org}`, who: 'GitHub owner', ai: 'person only', state: 'open', link: wide[0]!.settingsUrl ?? appsPage,
       click: [`Under "Repository access" of ${wide[0]!.name}'s app: ${ONLY_SELECTED} Keep every repo that a product of this fleet has. Press Save.`, ...(more.length ? [`Then the same for ${more.join('\n')}`] : [])].join('\n') }];
   };
-  // After the others, because a fleet works without it: it holds up no other step.
+  /** The sign-in and the factory's registration app, the seventh: a new product's repo is created with them. */
   const signIn = (): Draft[] => {
     const i = item('github-sign-in');
     if (!i) return [];
@@ -269,13 +272,10 @@ export function fleetSteps(f: FleetFacts): Step[] {
     if (i.canAllow) return [{ ...step, state: 'open', click: 'This allows the sign-in in the factory. What is left after it is for a person, on GitHub and in the factory.' }];
     const { call: _call, ...byPerson } = step;
     const first = i.steps?.find((s) => s.links?.length);
-    const help = i.permissions?.find((p) => p.links.length);
-    const open = first ? { link: first.links![0]!.url, click: [first.text, `You have to be an owner of ${f.org} on GitHub for the secret, and a factory admin for "Set client".`, ...first.links!.slice(1).map((l) => `${l.label}: ${l.url}`)].join('\n') }
-      : help ? { link: help.links[0]!.url, click: help.text }
-      : { link: setupPage, click: i.steps?.map((s) => s.text).join(' ') || i.detail };
-    return [{ ...byPerson, title: `${step.title}: ${first ? 'the client secret of Flo\'s app' : 'what is left on GitHub'}`, who: first ? 'fleet admin' : 'GitHub owner', ai: 'person only', state: 'open', ...open }];
+    const open = first ? { link: first.links![0]!.url, click: first.text } : { link: setupPage, click: i.steps?.map((s) => s.text).join(' ') || i.detail };
+    return [{ ...byPerson, title: `${step.title}: the registration app`, who: 'GitHub owner', ai: 'person only', state: 'open', ...open }];
   };
-  return inTurn([install(), create(), installApps(), models(), cloud(), defaults(), approve(), ...wake(), ...signIn(), ...limit()]);
+  return inTurn([install(), create(), installApps(), ...signIn(), models(), cloud(), defaults(), approve(), ...wake(), ...limit()]);
 }
 
 /** `missing`: what a fleet admin has to do first. `failed`: why Thanos could not create it. `waits`: he creates it with the first story. */
@@ -297,9 +297,9 @@ export interface ProductFacts {
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
   /** When Flo looks next at the pull request the setup waits for. */
-  boardLook?: BoardLook;
-  /** The main repo of a product that was there before and has no known board yet. */
-  boardFor?: string;
+  sdlcLook?: SdlcLook;
+  /** The main repo of a product that was there before and has no known sdlc.yaml yet. */
+  sdlcFor?: string;
   /** Why Flo's run, whatever it is about, gets no further by itself. */
   held?: string;
   /** The sign-in created its repo, which is the product's only once Flo reported it. */
@@ -321,7 +321,7 @@ export function productSteps(f: ProductFacts): Step[] {
   const waiting = p.reposToProve ?? [];
   const connected = p.repos.length > 0 && !waiting.length;
   /** Connecting the product is the yes for it, so it is said where that is done. */
-  const consent = f.boardFor ? ` ${boardConsent(f.boardFor)}` : '';
+  const consent = f.sdlcFor ? ` ${sdlcConsent(f.sdlcFor)}` : '';
 
   /** Flo did not finish setting a brand-new product up: her reason, and the call that starts her again. Null when that is not so. */
   const startAgain = (step: Draft): Draft | null => {
@@ -331,14 +331,14 @@ export function productSteps(f: ProductFacts): Step[] {
     const why = `Flo did not finish setting the product up: ${s.why}`;
     // No call here: it would be refused.
     if (s.state === 'held' || f.mayNotStart) return { ...page, click: HELD_CLICK, ...blocked(`${why}${s.state === 'failed' ? ` To start her again: ${f.mayNotStart}` : ''}`) };
-    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".${s.board ? ` ${boardConsent(s.board)}` : ''}` };
+    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".${s.sdlc ? ` ${sdlcConsent(s.sdlc)}` : ''}` };
   };
 
   /** Flo's pull request with sdlc.yaml is open: she waits for its checks, or a person merges it. */
-  const boardPull = (step: Draft): Draft | null => {
+  const sdlcPull = (step: Draft): Draft | null => {
     const pull = f.setup?.state === 'failed' ? f.setup.pull : undefined;
     if (!pull) return null;
-    const look = f.boardLook ?? { off: true as const };
+    const look = f.sdlcLook ?? { off: true as const };
     const text = `${pull.why} ${nextLookText(pull, look)}`;
     const now = { call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } } };
     if (pull.waits === 'checks' && look.at !== undefined && !pull.trouble) return { ...step, title: `Flo waits for the checks of ${pull.url}`, ...working(text, Math.min(300, Math.max(AGENT_WAIT, Math.ceil((look.at - (look.now ?? 0)) / 1000)))) };
@@ -364,32 +364,20 @@ export function productSteps(f: ProductFacts): Step[] {
     if (again) return again;
     if (g.create) {
       const made = { ...step, title: `Connect GitHub: create the repo ${g.create.repo}`, who: 'product team' as const };
-      const before = f.setup?.state === 'failed' ? `Flo did not create it: ${f.setup.why} ` : '';
+      const before = f.setup?.state === 'failed' ? `Flo stopped: ${f.setup.why} ` : '';
       if (f.question) return { ...made, state: 'open', ai: 'may', call: rename(id), link: url(f.base, `/ui/setup/product?repo=${id}`), click: `${before}Choose another name${f.question.kind === 'claimed' ? '' : ', or show on that page that the repo is yours'}.` };
       return g.signIn ? { ...made, state: 'open', click: 'Press "Continue to GitHub". Your GitHub account must be allowed to create repos there.' }
-        : { ...made, state: 'open', ai: 'may', call: { method: 'POST', path: `/portal-api/products/${id}/github`, body: { action: 'flo' } }, click: `${before}Press "Let Flo create it".` };
+        : { ...made, ...blocked(`${before}${g.noSignIn ?? 'The repo cannot be created from here now.'}`) };
     }
     const taken = g.repos.filter((r) => r.problem && !p.repos.includes(r.repo));
     if (!repos.length) return { ...step, ...blocked(`${g.problem ?? taken.map((r) => r.problem).join(' ')} ${g.problem ? '' : 'The product team chooses another repo.'}`.trim() || 'The portal can\'t see the product\'s repo.') };
     const off = repos.filter((r) => r.agents.some((a) => a.name === 'Flo' && a.state === 'not-installed'));
-    if (off.length && !g.signIn && !g.addFlo) {
+    if (off.length && !g.signIn) {
       const orgs = [...new Set(off.map((r) => r.repo.split('/')[0]!))];
       return { ...step, ...blocked(`Flo's GitHub App is not installed on ${listOf(orgs)}. A GitHub owner of ${listOf(orgs)} installs it. That is part of fleet setup.`) };
     }
-    const add = g.addFlo?.[0];
-    // The repos that the sign-in connects now, without waiting for those that still need Flo.
-    const ready = g.signIn?.repos.filter((r) => !g.addFlo?.some((x) => x.repos.includes(r))) ?? [];
-    if (add && ready.length) {
-      return { ...step, state: 'open', click: `Press "Sign in with GitHub" for ${listOf(ready)}; you have to be an admin of ${ready.length > 1 ? 'them' : 'it'}. Then ${listOf(add.repos)}, which still ${add.repos.length > 1 ? 'wait' : 'waits'} for Flo: ${add.click}${add.link ? ` Her page: ${add.link}` : ''}${consent}` };
-    }
-    if (add) {
-      const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
-      const refused = add.refused ? `Flo is not on ${listOf(add.refused)} yet, so nothing was done. ` : '';
-      const after = add.unsure ? `Then open ${githubPage}, press "I have added Flo, go on" and "Sign in with GitHub". You can skip adding her if Flo is on it already.` : `${githubPage} then shows "Sign in with GitHub" by itself: press it.`;
-      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${refused}${add.click}${more} ${after}${consent}` };
-    }
     if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.${consent}` };
-    // The factory has no GitHub sign-in: Flo asks for a one-time code in an issue.
+    // The factory offers no GitHub sign-in here: Flo asks for a one-time code in an issue.
     return { ...step, state: 'open', link: url(f.base, `/ui/setup/product?repo=${id}`), click: `Show Flo that ${listOf([...waiting])} is your team's: she gives a code, and an admin of the repo opens an issue with it.${consent}` };
   };
 
@@ -408,9 +396,9 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, title, state: 'open', ...(first?.url ? { link: first.url } : {}), click: `Choose "Only select repositories", pick the repo and press Save, for each: ${each('missing')}. ${githubPage} has each link.` };
     }
     if (on('not-installed').length) return { ...step, ...blocked(`Not installed on the organization: ${each('not-installed')}. A GitHub owner installs them. That is part of fleet setup.`) };
-    // The repo is connected and the agents are on it, and yet the product has no board or no sdlc.yaml.
+    // The repo is connected and the agents are on it, and yet the product has no sdlc.yaml.
     if (f.setup?.state === 'working') return { ...step, ...working(f.setup.why, AGENT_WAIT) };
-    const again = boardPull({ ...step, state: 'open' }) ?? startAgain({ ...step, state: 'open' });
+    const again = sdlcPull({ ...step, state: 'open' }) ?? startAgain({ ...step, state: 'open' });
     if (again) return again;
     if (on('unknown').length) return { ...step, ...blocked(`The portal can't see whether these are on the repo: ${each('unknown')}. A fleet admin can look.`) };
     if (g.problem || !repos.length) return { ...step, ...blocked(g.problem ?? 'The portal can\'t see the agents on the repo.') };

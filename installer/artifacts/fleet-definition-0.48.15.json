@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "0.48.15",
-  "bclFleetCommit": "466d2d44cb2718a68b5223ee87087a0a9230eb95",
+  "bclFleetCommit": "9b865f8a3cb951d5cdd896e7d53e6028ac66f105",
   "roles": [
     {
       "role": "flow",
@@ -13,7 +13,7 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.8"
+          "version": "0.7.9"
         },
         {
           "id": "flow-ops",
@@ -26,11 +26,11 @@
         },
         {
           "id": "onboard-product",
-          "version": "0.6.10"
+          "version": "0.6.11"
         },
         {
           "id": "stories",
-          "version": "0.4.8",
+          "version": "0.4.9",
           "addon": "fleet"
         },
         {
@@ -40,7 +40,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         }
       ],
       "routes": [
@@ -67,7 +67,6 @@
           "contents": "write",
           "pull_requests": "write",
           "issues": "write",
-          "organization_projects": "write",
           "workflows": "write",
           "administration": "write"
         },
@@ -191,15 +190,15 @@
       "skills": [
         {
           "id": "board-ops",
-          "version": "0.7.8"
+          "version": "0.7.9"
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         },
         {
           "id": "self-check",
-          "version": "0.3.15"
+          "version": "0.3.16"
         }
       ],
       "routes": [
@@ -257,7 +256,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         }
       ],
       "routes": [
@@ -320,7 +319,7 @@
       "skills": [
         {
           "id": "intent-map",
-          "version": "3.20270102.9092406"
+          "version": "3.20261231.5144804"
         },
         {
           "id": "plan-ops",
@@ -334,7 +333,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         }
       ],
       "routes": [
@@ -358,9 +357,7 @@
           "contents": "read",
           "issues": "write"
         },
-        "optional": {
-          "organization_projects": "write"
-        }
+        "optional": {}
       },
       "secretRefs": [
         {
@@ -417,7 +414,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         }
       ],
       "routes": [
@@ -501,7 +498,7 @@
         },
         {
           "id": "rules",
-          "version": "0.4.21"
+          "version": "0.4.22"
         }
       ],
       "routes": [

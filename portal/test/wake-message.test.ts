@@ -25,18 +25,18 @@ test('a wake over what the runtime or the factory takes does not fit', () => {
   assert.equal(wakeFits({ message: 'x', prd: 'é'.repeat(140_000) }), false, 'counted in bytes for the body');
 });
 
-test('a repo and board copied in whole from the tools\' answers are read too, and the skill asks for their text', () => {
-  const onboarding = { repo: { fullName: 'example-org/shop', htmlUrl: 'https://github.com/example-org/shop' }, repoExisted: false, board: { board: 'example-org/projects/4', url: 'https://github.com/orgs/example-org/projects/4' }, sdlcCommit: 'abc123' };
+test('a repo copied in whole from the tools\' answers are read too, and the skill asks for their text', () => {
+  const onboarding = { repo: { fullName: 'example-org/shop', htmlUrl: 'https://github.com/example-org/shop' }, repoExisted: false, sdlcCommit: 'abc123' };
   assert.deepEqual(onboardingReport({ reply: '```json\n' + JSON.stringify({ onboarding }) + '\n```' }),
-    { repo: 'example-org/shop', board: 'example-org/projects/4', boardUrl: 'https://github.com/orgs/example-org/projects/4', sdlcCommit: 'abc123', repoExisted: false });
+    { repo: 'example-org/shop', sdlcCommit: 'abc123', repoExisted: false });
   const skill = readFileSync(new URL('../../skills/onboard-product/fleet-skill.yaml', import.meta.url), 'utf8');
-  for (const part of ['repo is repo.fullName as text', 'board is board.board as text', 'boardUrl is board.url']) assert.ok(skill.includes(part), part);
+  for (const part of ['repo is repo.fullName as text']) assert.ok(skill.includes(part), part);
 });
 
 test('Flo\'s report is read from the answer the factory keeps in the run\'s result, and the page shows her words', () => {
-  const reply = 'The repo is there.\n\n```json\n{"onboarding": {"repo": "example-org/shop", "board": "example-org/projects/4", "sdlcCommit": "abc123", "branchProtected": true}}\n```';
+  const reply = 'The repo is there.\n\n```json\n{"onboarding": {"repo": "example-org/shop", "sdlcCommit": "abc123", "branchProtected": true}}\n```';
   const result = { summary: 'handled 1 turn(s)', archetype: 'purpose-built', processed_at: '2026-12-30T01:02:06Z', reply };
-  assert.deepEqual(onboardingReport(result), { repo: 'example-org/shop', board: 'example-org/projects/4', sdlcCommit: 'abc123', branchProtected: true });
+  assert.deepEqual(onboardingReport(result), { repo: 'example-org/shop', sdlcCommit: 'abc123', branchProtected: true });
   const run = applyRunState({ runId: 'r', state: 'running', progress: '', purpose: 'onboarding' } as never, { state: 'DONE', result }, 'acme-flow');
   assert.match(run.result!, /^The repo is there\./);
   assert.equal(run.onboarding!.report!.repo, 'example-org/shop');

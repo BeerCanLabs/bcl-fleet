@@ -175,8 +175,6 @@ test('configured new-product plan succeeds with the session', async () => {
       repo_name_rule: 'app-{scope_id}',
       repo_visibility: 'private',
       backlog_tool: 'github',
-      board_title_rule: '{name} board',
-      board_columns: ['Backlog', 'Done'],
     },
   }), 'admin');
   const { server, base } = await withPortal({ settings });
@@ -186,10 +184,9 @@ test('configured new-product plan succeeds with the session', async () => {
       headers: { cookie, accept: 'application/json' },
     });
     assert.equal(plan.status, 200);
-    const body = (await plan.json()) as { configured: boolean; repo: string; title: string };
+    const body = (await plan.json()) as { configured: boolean; repo: string };
     assert.equal(body.configured, true);
     assert.equal(body.repo, 'acme/app-widget-shop');
-    assert.equal(body.title, 'Widget Shop board');
     const ctx = await fetch(base + '/portal-api/setup-context', { headers: { cookie, accept: 'application/json' } });
     assert.equal(((await ctx.json()) as { company: string; newProductConfigured: boolean }).company, 'Acme');
     const branded = await fetch(base + '/ui/setup', { headers: { cookie } });

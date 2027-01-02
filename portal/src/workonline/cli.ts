@@ -65,9 +65,6 @@ if (cmd === 'check') {
   const snapshot = loadSnapshot(argv[1]);
   const r = checkRun(snapshot);
   if (!r.push.ok) console.log(`STOP AND ASK  ${r.push.reason}`);
-  for (const m of r.board.mismatches) {
-    console.log(`ERROR  #${m.number}: board column ${m.actual ?? '(none)'} does not match ${m.expected}`);
-  }
   for (const e of r.resume.errors) console.log(`ERROR  ${e}`);
   console.log(r.ok ? 'RUN OK' : 'RUN NOT OK');
   process.exit(r.ok ? 0 : 1);
