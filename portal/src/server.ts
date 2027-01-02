@@ -3015,12 +3015,12 @@ export function createPortal(deps: PortalDeps) {
           const role = String(form.get('agent') ?? '');
           const org = settings.new_product.github_org;
           if (forRegistration && GITHUB_ORG_RE.test(org)) {
-            const begun = await registrationApp.start(session, org, form.get('replace') === '1');
+            const begun = await registrationApp.start(session, org, form.get('replace') === '1', settings.github_app_prefix);
             if (begun.kind === 'problem') return sendHtml(res, begun.status, setupProblemPage(begun.message), noStore);
             return sendHtml(res, 200, registrationPostPage(begun), noStore);
           }
           if (!GITHUB_ORG_RE.test(org)) return sendHtml(res, 409, setupProblemPage('Save the fleet\'s GitHub organization in fleet configuration first. Each GitHub App is created there.'), noStore);
-          const started = await githubAppSetup.start(session, role, org);
+          const started = await githubAppSetup.start(session, role, org, settings.github_app_prefix);
           if (started.kind === 'post') return sendHtml(res, 200, manifestPostPage(started), noStore);
           if (started.kind === 'install') return redirect(res, started.installUrl, noStore);
           return sendHtml(res, started.status, setupProblemPage(started.message), noStore);

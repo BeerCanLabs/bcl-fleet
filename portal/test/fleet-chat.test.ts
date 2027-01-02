@@ -603,6 +603,21 @@ test('the GitHub Apps step lists each fleet agent and creates or installs its ap
   } finally { c.close(); }
 });
 
+test('the GitHub Apps step takes the apps\' name prefix once, keeps it with the fleet configuration, and can drop it', async () => {
+  const c = await startChat({ saved: savedFleet, search: '?apps=1', githubApps: () => ({ org: 'acme', canCreate: true, agents: appRows }) });
+  try {
+    assert.match(c.lastSaid(), /Without one, the factory names them/);
+    assert.match(await c.fill('-fl'), /starting with a letter or digit/);
+    assert.equal((await c.settings.get()).github_app_prefix, '');
+    assert.equal(await c.fill('fl'), '');
+    const saved = await c.settings.get();
+    assert.deepEqual([saved.github_app_prefix, saved.new_product.github_org], ['fl', 'acme']);
+    assert.match(c.messages().join('\n'), /New apps are named fl-flo, fl-archie and so on, the registration app fl-registration\./);
+    await c.click('Create the apps without a prefix');
+    assert.equal((await c.settings.get()).github_app_prefix, '');
+  } finally { c.close(); }
+});
+
 test('the GitHub Apps step says when every app is installed, and leads on', async () => {
   const done = appRows.map((r) => ({ ...r, state: 'installed', detail: 'Installed on acme with its minimum permissions.' }));
   const c = await startChat({ saved: savedFleet, search: '?apps=1', githubApps: () => ({ org: 'acme', canCreate: true, agents: done }) });

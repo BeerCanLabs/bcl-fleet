@@ -29,6 +29,7 @@ const oneOf = (description: string, ...values: string[]): Schema => ({ type: 'st
 const team = list('Everyone on the team.', group('A person.', { id: text('How the person signs in, such as user:pat.'), role: text('Such as product_owner, tech_lead or member.') }));
 const settings = {
   company_name: text('The company.'),
+  github_app_prefix: text('Goes before each fleet GitHub App\'s name, such as fl for fl-flo. Empty: the factory names them.'),
   cloud: group('Where products are deployed.', { target: oneOf('The cloud.', 'aws', 'gcp'), region: text('The region.'), environment: text('The name of the environment.') }),
   new_product: group('How new products are made.', { github_org: text('The GitHub organization.'), repo_visibility: oneOf('Who can see a new repo.', 'private', 'internal', 'public'), backlog_tool: oneOf('Where the backlog lives.', 'github', 'jira'), base_branch: text('The main branch.') }),
   draft: group('The drafting table.', { answer: oneOf('Whether it is there already.', 'already-adopted', 'want-to-adopt'), drafting_table: text('Its repo, as owner/name.') }),
@@ -204,6 +205,7 @@ export const NOT_OFFERED: Readonly<Record<string, string>> = {
 /** Everything a person can press or send on a page of the portal, and the call that does the same. */
 export const PAGE_ACTIONS: ReadonlyArray<{ page: string; action: string; call: string } | { page: string; action: string; personOnly: string }> = [
   { page: '/ui/setup', action: 'Answer the fleet configuration questions and save', call: 'PUT /portal-api/fleet-settings' },
+  { page: '/ui/setup', action: 'Set the GitHub Apps\' name prefix', call: 'PUT /portal-api/fleet-settings' },
   { page: '/ui/setup', action: 'Check the GitHub organization', call: 'GET /portal-api/github-org-access' },
   { page: '/ui/setup', action: 'Check again', call: 'GET /portal-api/guided-setup' },
   { page: '/ui/setup', action: 'Create GitHub App for an agent', personOnly: 'GitHub asks the owner to confirm' },

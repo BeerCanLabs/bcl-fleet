@@ -609,7 +609,9 @@ warning before they write. Add the entry again on the factory after the upgrade.
 Two agents need to know who the reviewer is: Flo's merge gate accepts an approval only from that login, and Rev
 records an epic review only from a report by it. Each reads `SDLC_REVIEWER_LOGIN` on its own agent, or
 `review.reviewer_login` in a repo's `sdlc.yaml`. With neither, Flo holds every merge and Rev records nothing. The
-login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists.
+login is usually that of Rev's GitHub App, such as `acme-rev[bot]`, which is known once the app exists. With a
+name prefix chosen for the GitHub Apps ([guided-setup.md](../guided-setup.md)), it is `<prefix>-rev[bot]`; check the
+name on GitHub's page for the app.
 
 - Give it with `--reviewer-login` on `factory fleet install` or `upgrade`, as `reviewerLogin` in an `--answers` file,
   or as `reviewerLogin` in the optional `fleet.json` for `node fleet/cli.ts`. The installer asks no question for it

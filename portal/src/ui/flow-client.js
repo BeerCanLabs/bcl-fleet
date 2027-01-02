@@ -1208,8 +1208,38 @@
       list.push(again);
     }
     list.push(backToReadiness());
+    var toCreate = canCreate && ctx.settings && (rows.some(function (x) { return x.state === 'no-app'; })
+      || !!registration && (registration.state === 'no-app' || registration.state === 'other-org'));
+    var prefix = toCreate ? ctx.settings.github_app_prefix || '' : '';
+    if (toCreate) {
+      say(prefix ? 'New apps are named ' + prefix + '-flo, ' + prefix + '-archie and so on, the registration app ' + prefix + '-registration.'
+        : 'To have the apps\' names start with a short prefix of your own, enter it before you create them. Without one, the factory names them.');
+      if (prefix) list.push({ label: 'Create the apps without a prefix', go: function () { return saveAppPrefix(''); } });
+    }
     chips(list);
+    if (toCreate) {
+      nameField({
+        label: 'GitHub App name prefix', max: 21, button: 'Use this prefix',
+        check: function (v) { return APP_PREFIX.test(v) ? '' : 'Use up to 21 letters, digits and hyphens, starting with a letter or digit.'; },
+        go: saveAppPrefix,
+      });
+    }
     markAsk();
+  }
+  // Kept in the fleet configuration, as the GitHub organization is, and used for all seven apps.
+  var APP_PREFIX = /^[A-Za-z0-9][A-Za-z0-9-]{0,20}$/;
+  async function saveAppPrefix(v) {
+    var payload = withoutFleetDefaults(JSON.parse(JSON.stringify(ctx.settings)));
+    delete payload.updated;
+    payload.github_app_prefix = v;
+    var r = await api('PUT', '/portal-api/fleet-settings', payload);
+    if (r.status === 200) {
+      ctx.settings = r.body.settings;
+      ctx.readiness = r.body.readiness;
+    } else {
+      say((r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'Save didn\'t work.', { cls: 'warn' });
+    }
+    return showGitHubApps();
   }
 
   // Guided setup sets the fleet budget (map demo d9; docs/guided-setup.md, "Guided setup sets the fleet budget"). The

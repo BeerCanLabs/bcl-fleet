@@ -89,6 +89,7 @@ test('every place in the pages that sends something is one of the known actions'
     'ui/flow-client.js': [
       'Answer the fleet configuration questions and save', 'Let Cody work in the products\' repos', 'Allow the GitHub sign-in', 'Approve setup for later products', 'Choose the agents\' models', 'Set the fleet budget',
       'Create the fleet\'s test product', 'Answer what Flo asks about the repo', 'Set up Thanos\'s environment', 'Chat with Flo, and send her PRD to Archie',
+      'Set the GitHub Apps\' name prefix',
     ],
   };
   assert.deepEqual(found, Object.fromEntries(Object.entries(known).map(([f, actions]) => [f, actions.length])));
