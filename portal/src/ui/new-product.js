@@ -92,8 +92,9 @@
       document.body.appendChild(post);
       return post.submit();
     }
-    location.href = body.githubStepUrl || body.connectUrl
-      || (body.repoQuestion ? '/ui/setup/product?repo=' + encodeURIComponent(product.productId) : '/ui/products/' + encodeURIComponent(product.productId));
+    // A question about the repo that no sign-in answers is answered in the chat.
+    location.href = body.repoQuestion && !body.connectUrl ? '/ui/setup/product?repo=' + encodeURIComponent(product.productId)
+      : body.githubStepUrl || body.connectUrl || '/ui/products/' + encodeURIComponent(product.productId);
   }
 
   async function create() {

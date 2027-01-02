@@ -895,7 +895,7 @@ an existing repo that has to be connected, to the product's GitHub page; otherwi
 `POST /portal-api/products` takes `prd` or `file`, as `POST /portal-api/products/:id/prd` does, with the same
 limits and checks. It is read before anything is registered: one that cannot be taken makes no product. The portal
 keeps the text in its data folder (`waiting-prds.json`) and sends it to Archie once the product's repos are
-registered, as the person who gave it, while that person is signed in. The run checks do that
+registered, as the person who gave it, while that person is signed in. It is kept as soon as the product is saved, and the list of what is left has `send-prd` as `working` until then. The run checks do that
 (`PORTAL_RUN_CHECK_SECONDS`); looking at a page never does. It is sent once, and a portal restart does not lose it.
 When sending fails, the product page says why and keeps it, with **Send it now**. A PRD sent by hand meanwhile
 takes its place.
@@ -903,7 +903,7 @@ takes its place.
 ### What happens now
 
 The product page starts with one box, **What happens now**: connect or set up the repo, Archie is drawing the map,
-"Your map is ready" with a link to that map, being built, or "Try demo N" with its link. It updates by itself.
+"Your map is ready" with a link to that map, being built, work that is stopped with its reason and who acts, or "Try demo N" with its link. A missing agent does not hide a kept PRD that failed, a ready map or a demo to try. It updates by itself.
 
 ### One button approves a map and starts the building
 

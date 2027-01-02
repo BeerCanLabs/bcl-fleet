@@ -233,19 +233,19 @@ function installFloCard(org: string, url: string | undefined, isAdmin: boolean):
 }
 
 /** The first step: Flo is added to the repos on GitHub, by hand. */
-function addFloCard(x: NonNullable<RepoSetupState['addFlo']>[number], here: string, watch: string): string {
+function addFloCard(x: NonNullable<RepoSetupState['addFlo']>[number], here: string, watch: string, otherRepo = ''): string {
   const repos = escapeHtml(listOf(x.repos));
   const org = x.repos[0]!.split('/')[0]!;
   const ask = `Please add the GitHub App Flo to ${listOf(x.repos)}: ${x.link ? `open ${x.link} , choose` : 'open its page on GitHub, choose'} ${org}, then "Only select repositories", add ${listOf(x.repos)}, keep those already chosen, and press Save.`;
   const press = x.link ? bigLink(x.link, `Add Flo to ${repos} on GitHub`) + notFoundLine(org) : `<p><strong>Open Flo's GitHub App on GitHub and add it to ${repos}.</strong></p>`;
-  const next = `<p>Is the name ${repos} right? GitHub cannot tell a wrong name from a repo that Flo is not on.</p>${x.unsure ? '<p>This page cannot see GitHub for you.</p>' : watch}<p><a href="${here}?added=1">I have added Flo, go on</a></p>`;
+  const next = `<p>Is the name ${repos} right? GitHub cannot tell a wrong name from a repo that Flo is not on.${otherRepo ? ` <a href="${escapeHtml(otherRepo)}">Use another repo</a>` : ''}</p>${x.unsure ? '<p>This page cannot see GitHub for you.</p>' : watch}<p><a href="${here}?added=1">I have added Flo, go on</a></p>`;
   return `<div class="card"><h2>Add Flo to ${repos}</h2>${x.refused ? `<div class="alert" role="alert">${escapeHtml(notOnRepoText(listOf(x.refused)))}</div>` : ''}${press}
     <ol><li>Choose the organization ${escapeHtml(org)}, if GitHub asks.</li><li>Choose "Only select repositories".</li><li>Add ${repos}.</li><li>Keep the repos that are already chosen.</li><li>Press "Save".</li></ol>
     <p>If GitHub shows "Request" instead of "Save", press it, or send this to an owner of ${escapeHtml(org)}:</p><blockquote>${escapeHtml(ask)}</blockquote>${next}</div>`;
 }
 
 /** The product's repos on GitHub: how the last step went, each repo with its agents, and what can be done now. Drawn from the state that the JSON address answers. */
-export function repoSetupPage(opts: { company: string; principal: string; isAdmin: boolean; product?: Product; state: RepoSetupState; /** The person said that Flo is added now. */ added?: boolean }): string {
+export function repoSetupPage(opts: { company: string; principal: string; isAdmin: boolean; product?: Product; state: RepoSetupState; /** The person said that Flo is added now. */ added?: boolean; /** A PRD is kept or was sent already. */ hasPrd?: boolean }): string {
   const { product: p, state: s } = opts;
   const here = p ? escapeHtml(repoSetupPath(p.productId)) : '';
   const form = (action: string, inner: string) => `<form method="post" action="${here}"><input type="hidden" name="action" value="${action}">${inner}</form>`;
@@ -288,7 +288,7 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   }
   if (outcome?.notKept) parts.push(warningBox('What was done on GitHub is done, but the portal could not write it down in the product\'s record.'));
   const ready = p && !s.working && !s.problem && s.repos.some((r) => r.registered || r.createdBy);
-  const back = `${ready ? `<p><a href="/ui/products/${encodeURIComponent(p.productId)}">Upload a PRD</a> or <a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">chat with Flo</a>.</p>` : ''}<p><a href="${p ? `/ui/products/${encodeURIComponent(p.productId)}` : '/ui/products'}">${p ? 'Back to the product' : 'Your products'}</a></p>`;
+  const back = `${ready && !opts.hasPrd ? `<p><a href="/ui/products/${encodeURIComponent(p.productId)}">Upload a PRD</a> or <a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">chat with Flo</a>.</p>` : ''}<p><a href="${p ? `/ui/products/${encodeURIComponent(p.productId)}` : '/ui/products'}">${p ? 'Go on to the product' : 'Your products'}</a></p>`;
   if (s.working) {
     const minutes = Math.max(1, Math.ceil(s.working.msLeft / 60_000));
     parts.push(s.working.unanswered ? `<p>The factory did not say whether it is done with the product's repo, so nothing else is started for it now. Try again in ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.</p>`
@@ -345,7 +345,9 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
         const waiting = new Set(s.addFlo?.flatMap((x) => x.repos));
         const ready = (s.signIn?.repos ?? []).filter((r) => !waiting.has(r));
         if (ready.length) cards.push(signCard(ready));
-        if (addStep && p) cards.push(addFloCard(addStep, here, floWatch(p.productId, addStep.unsure ? [] : addStep.repos, uninstalled.map((r) => r.repo))));
+        // Only a repo that is not connected yet can be replaced.
+        const otherRepo = p && s.repos.length === 1 && !s.repos[0]!.registered ? `/ui/setup/product?repo=${encodeURIComponent(p.productId)}` : '';
+        if (addStep && p) cards.push(addFloCard(addStep, here, floWatch(p.productId, addStep.unsure ? [] : addStep.repos, uninstalled.map((r) => r.repo)), otherRepo));
         else if (first) cards.push(signCard(first.repos, '<input type="hidden" name="added" value="1">'));
       }
     }
@@ -409,6 +411,8 @@ export function productPage(opts: {
   steps?: Step[] | null;
   /** The "What happens now" box. */
   next?: string;
+  /** A PRD is kept, or a map is there: the page does not ask for one on top. */
+  hasPrd?: boolean;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -427,7 +431,7 @@ export function productPage(opts: {
     body: `
       <h1>${escapeHtml(opts.product.name)}</h1>
       ${opts.next ? `${opts.next}<script src="/ui/next-box.js"></script>` : ''}
-      <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD or choose a file to open a session with Archie. Planning starts here, with Archie.'}</p>
+      ${opts.hasPrd ? '' : `<p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD or choose a file to open a session with Archie. Planning starts here, with Archie.'}</p>`}
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${stepsPart(opts.product, opts.steps === undefined ? [] : opts.steps)}
       ${repoNotice(opts.product, opts.repoSetup, opts.connectUrl)}

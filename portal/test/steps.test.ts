@@ -2,6 +2,7 @@
 // something cannot be seen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fleetSteps, productSteps, settingsBody, type FleetFacts, type ProductFacts, type Step } from '../src/setup/steps.ts';
 import { CALLS } from '../src/calls.ts';
 import { productPage } from '../src/ui/intake.ts';
@@ -378,4 +379,10 @@ test('where the product deploys: nothing of it is the team\'s to do, and it hold
   assert.match(step({ state: 'removed' }).why!, /does not create it again by himself/);
   const without = states(of(undefined)), { 'have-a-cloud': _it, ...others } = states(of({ state: 'missing', why: 'x.' }));
   assert.deepEqual(others, without);
+});
+
+test('the steps name the button as the map\'s page does', () => {
+  const steps = readFileSync(new URL('../src/setup/steps.ts', import.meta.url), 'utf8');
+  assert.equal(steps.match(/press \\?"Approve and start building\\?"/g)?.length, 3);
+  assert.doesNotMatch(steps, /(Read|it,) (then|and) press Approve\b/);
 });

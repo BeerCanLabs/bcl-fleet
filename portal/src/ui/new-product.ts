@@ -41,12 +41,8 @@ export function newProductPage(opts: {
   // The others are read when "Change" is pressed (new-product.js), so the page itself names nobody else.
   const pick = (id: string, label: string) => `<label for="${id}">${label}</label><select id="${id}"><option value="${me}">${me}</option></select>`;
   const noNew = opts.noNewRepo ?? '';
-  return shell({
-    title: 'New product',
-    company: opts.company,
-    principal: opts.principal,
-    isAdmin: opts.isAdmin,
-    body: `${STYLE}
+  // The script tag is added after it, so that no value of the page stands in a template that holds a script.
+  const content = `${STYLE}
 <h1>New product</h1>
 ${opts.notice ?? ''}
 <form id="new-product" class="card np" novalidate data-org="${escapeHtml(opts.org)}" data-me="${me}">
@@ -77,6 +73,12 @@ ${opts.notice ?? ''}
   <button type="submit" id="create">Create product</button>
   <p class="err" id="form-err" role="alert"></p>
 </form>
-${SCRIPT}`,
+`;
+  return shell({
+    title: 'New product',
+    company: opts.company,
+    principal: opts.principal,
+    isAdmin: opts.isAdmin,
+    body: content + SCRIPT,
   });
 }

@@ -157,16 +157,17 @@ async function world(o: Opts = {}) {
     const first = await callback(state, as, code);
     assert.equal(first.referrer, 'no-referrer');
     if (first.status !== 303) return first;
-    assert.equal(first.to, '/ui/products/widget-shop/github');
+    // With nothing left to connect the person lands on the product's page. The step's page still says what was done.
+    assert.ok(['/ui/products/widget-shop/github', '/ui/products/widget-shop'].includes(first.to), first.to);
     assert.equal(first.cache, 'no-store');
-    return send(as, 'GET', first.to);
+    return send(as, 'GET', '/ui/products/widget-shop/github');
   };
   /** Back from GitHub for each repo in turn, as GitHub sends a person who is signed in there. */
   const through = async (state: string) => {
     for (let n = 0; n < 12; n++) {
       const first = await callback(state);
       assert.deepEqual([first.status, first.referrer, first.cache], [303, 'no-referrer', 'no-store'], first.text);
-      if (!first.to.startsWith('https://github.com/login/oauth/authorize?')) return send('pat', 'GET', first.to);
+      if (!first.to.startsWith('https://github.com/login/oauth/authorize?')) return send('pat', 'GET', '/ui/products/widget-shop/github');
       state = new URL(first.to).searchParams.get('state')!;
     }
     throw new Error('it does not end');
@@ -1786,4 +1787,26 @@ test('a page that stops checking says so and offers to check again', async () =>
   while (next.length) { await next.shift()!(); looks++; }
   assert.equal(looks, 720);
   assert.match(el.innerHTML, /stopped checking\. <a href="">Check again<\/a>/);
+});
+
+withWorld('back from GitHub with nothing left to connect the person is on the product\'s page; else the step\'s page leads there', { offers: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'], prd: 'Customers order widgets and see where each order is.' });
+  w.installed.flow!.push('acme/old-shop');
+  const stays = await w.callback(await w.go(), 'pat', '');
+  assert.equal(stays.to, '/ui/products/widget-shop/github');
+  assert.match((await w.page()).text, /Go on to the product/);
+  assert.equal((await w.callback(await w.go())).to, '/ui/products/widget-shop');
+  const { text } = await w.page();
+  assert.match(text, /Go on to the product/);
+  assert.doesNotMatch(text, /Upload a PRD/, 'one is kept already');
+});
+
+withWorld('a mistyped repo name has a way out, and a team member replaces the repo that is not connected', { offers: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-sohp'] });
+  assert.match((await w.page()).text, /Is the name acme\/old-sohp right\?.*<a href="\/ui\/setup\/product\?repo=widget-shop">Use another repo<\/a>/s);
+  assert.equal((await w.send('pat', 'GET', '/ui/setup/product?repo=widget-shop')).status, 200);
+  const replace = (as: 'pat' | 'outsider') => w.send(as, 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'other-repo', repo: 'acme/old-shop' }));
+  assert.equal((await replace('outsider')).status, 404);
+  assert.equal((await replace('pat')).status, 200);
+  assert.deepEqual((await w.registry.get('widget-shop'))!.reposToProve, ['acme/old-shop']);
 });

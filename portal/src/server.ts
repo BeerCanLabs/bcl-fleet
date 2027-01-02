@@ -197,7 +197,7 @@ import { ArchieRevisionStore, epicNumberOfMapId, publicArchieRevision, revisedEp
 import { revisionPanel } from './maps/revision-panel.ts';
 import { MapLockStore, LockError, type MapLock } from './maps/lock.ts';
 import { mapApproval } from './maps/approval.ts';
-import { goPanel, withGoPanel, type MapBlockedView, type MapWatchView } from './maps/go-panel.ts';
+import { goPanel, stopOf, withGoPanel, type MapBlockedView, type MapWatchView } from './maps/go-panel.ts';
 import { currentMaps, currentRecords, fromMapOn } from './maps/changed-map.ts';
 import { mapProgress, mapTitle, planMap } from './maps/progress.ts';
 import { progressPage, progressPanel } from './maps/progress-page.ts';
@@ -1168,6 +1168,8 @@ async function renderDraftMap(productId: string, draft: DraftRevision, which: st
   if (!found) return null;
   return mapPage(found.json, mapLinks(productId, draft, 'epic'));
 }
+
+const PRD_BEING_SENT = 'A PRD of this product is being sent to Archie now, so this one was not sent. Look again in a moment.';
 
 /** Where a PRD is sent to, as a page's form or as a call. */
 const bringsPrd = (method: string | undefined, parts: readonly string[]): boolean =>
@@ -2489,6 +2491,8 @@ export function createPortal(deps: PortalDeps) {
         signedIn: PortalSession,
         registration: RegistrationInput,
         maxRepos: number,
+        /** Runs once the product is saved, before the factory is asked for anything: what came with it is kept here. */
+        registered: (p: Product) => void = () => {},
       ): Promise<{ status: number; body: Record<string, unknown> }> => {
         const noName = productNameProblem(registration.name);
         if (noName) return { status: 400, body: { error: 'registration_invalid', errors: [noName] } };
@@ -2506,6 +2510,7 @@ export function createPortal(deps: PortalDeps) {
         const teamErrors = await teamIdentityErrors({ pm: registration.pm, techLead: registration.techLead }, signedIn.principal);
         if (teamErrors.length) return { status: 400, body: { error: 'team_not_factory_identity', errors: teamErrors } };
         const product = await deps.registry.register(askForRepos(registration), maxRepos);
+        registered(product);
         await productTeams?.sync({ sessionId: signedIn.id }, product.productId);
         // Flo has nothing to onboard before the repo is the team's. She is woken when there is a code to check.
         if (product.reposToProve?.length) {
@@ -2692,7 +2697,7 @@ export function createPortal(deps: PortalDeps) {
         const mayNotStart = setup?.state === 'failed' && !makesNoRepo(saved) ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
         const cloud = await productCloud(stateDir, saved.productId, (await fleetTestProduct())?.productId, await thanosSwitches.answerFor(saved.productId));
         return productSteps({
-          ...(cloud ? { cloud } : {}), base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
+          ...(cloud ? { cloud } : {}), ...(waitingPrds.get(saved.productId) ? { kept: waitingPrds.get(saved.productId)! } : {}), base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
           idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working', detail: againText(run).trim() } : { state: 'failed', detail: run.failure || run.progress },
         });
@@ -3282,11 +3287,10 @@ export function createPortal(deps: PortalDeps) {
             ...(input.protectBranch === true && kind === 'existing' && Array.isArray(input.repos) && input.repos.length === 1
               ? { branchProtectionYes: { repo: String(input.repos[0]), confirmedBy: session.principal, confirmedAt: new Date().toISOString() } } : {}),
             costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
-          }, config.repos.max_per_product);
+          }, config.repos.max_per_product, (p) => { if (kept) waitingPrds.put({ productId: p.productId, ...kept }); });
           const made = done.body.product as Product | undefined;
           if (done.status !== 201 || !made) return send(res, done.status, done.body);
           if (kept) {
-            waitingPrds.put({ productId: made.productId, ...kept });
             await sendWaitingPrd(made.productId, { principal: session.principal, sessionId: session.id });
           }
           // Where the person's one click on GitHub creates the repo, the page that made the product presses it for them.
@@ -3508,10 +3512,15 @@ export function createPortal(deps: PortalDeps) {
           if (!saved) return send(res, 404, { error: 'product_not_found' });
           if (!isProductMember(saved, session.principal)) return send(res, 404, { error: 'product_not_found' });
           if (archieRunner) {
+            let claimed = false;
             try {
+              const sent = await sentPrd(req);
+              if (prdSending.has(saved.productId)) return send(res, 409, { error: 'prd_being_sent', errors: [PRD_BEING_SENT] });
+              prdSending.add(saved.productId);
+              claimed = true;
               const submitted = await submitPrdToFactoryArchie({
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
-                actor: session.principal, sessionId: session.id, ...await prdOf(await sentPrd(req), fileSender(session.principal)),
+                actor: session.principal, sessionId: session.id, ...await prdOf(sent, fileSender(session.principal)),
               });
               if (submitted.run.state !== 'failed') waitingPrds.remove(saved.productId);
               return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
@@ -3526,6 +3535,8 @@ export function createPortal(deps: PortalDeps) {
               if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
               if ((err as { code?: string }).code === 'secret_rejected') return send(res, 400, { error: 'secret_rejected', errors: ['the PRD looks like it contains a secret'] });
               throw err;
+            } finally {
+              if (claimed) prdSending.delete(saved.productId);
             }
           }
           try {
@@ -3744,7 +3755,18 @@ export function createPortal(deps: PortalDeps) {
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
         const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
           const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...(p && boardFor(p) && !p.boardPull?.closed ? { board: boardConsent(boardFor(p)!) } : {}), ...view };
-          return asJson ? send(res, status, req.method === 'GET' ? state : { ...(state.problem ? { error: 'github_step_refused', errors: [state.problem] } : {}), ...state }, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p } : {}), ...(url.searchParams.get('added') === '1' ? { added: true } : {}) }), noStore);
+          return asJson ? send(res, status, req.method === 'GET' ? state : { ...(state.problem ? { error: 'github_step_refused', errors: [state.problem] } : {}), ...state }, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p, hasPrd: hasPrd(p.productId) } : {}), ...(url.searchParams.get('added') === '1' ? { added: true } : {}) }), noStore);
+        };
+        /** A PRD is kept, or one reached Archie: it is not asked for again. */
+        function hasPrd(id: string): boolean {
+          const run = archieRuns.latestForProduct(id);
+          return Boolean(waitingPrds.get(id) || (run && run.state !== 'failed') || drafts.current(id));
+        }
+        /** The sign-in did all there is to do here, so there is nothing to read on this step's page. */
+        const allDone = async (id: string, o: RepoSetupOutcome): Promise<boolean> => {
+          const now = await deps.registry.get(id);
+          return o.finish.kind === 'done' && !o.flo && !o.floWaits && !o.notKept && !o.goOn && Boolean(now?.repos.length && !now.reposToProve?.length)
+            && o.finish.repos.every((r) => !r.problem && r.apps.every((a) => a.result === 'added' || a.result === 'already'));
         };
         const state = isReturn ? url.searchParams.get('state') ?? '' : '';
         const waiting = isReturn ? githubRepoSetup?.waiting(session, state) ?? null : null;
@@ -3869,7 +3891,10 @@ export function createPortal(deps: PortalDeps) {
             if (answered) setup.release(productId); else setup.leaveHeld(productId);
           }
           // GitHub knows the person now, so it sends them straight back for the next repo.
-          return next ? redirect(res, next, noStore) : leave(outcome);
+          if (next) return redirect(res, next, noStore);
+          if (!await allDone(productId, outcome)) return leave(outcome);
+          setup.keep(session, productId, outcome);
+          return redirect(res, `/ui/products/${encodeURIComponent(productId)}`, noStore);
         }
         if (!found) return send(res, 404, { error: 'product_not_found' });
         if (!isProductMember(found, session.principal)) return asJson ? send(res, 404, { error: 'product_not_found' }) : html(res, 404, intakeForbiddenPage(who));
@@ -3983,6 +4008,11 @@ export function createPortal(deps: PortalDeps) {
           const isWorking = Boolean(run && (isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run))));
           const epics = (drafts.current(product.productId)?.maps ?? []).filter((m) => !m.kept).map((m) => draftMapId(m.epicNumber));
           const locked = locks.list(product.productId);
+          const unlocked = listProductMaps(product.productId, drafts).filter((m) => epics.includes(m.mapId) && !locked.some((l) => l.mapId === m.mapId))
+            .map(({ mapId, data }) => ({ mapId, repo: strangeRepo(fresh, shownRevision(product.productId, mapId, data).data), changing: Boolean(archieAt(product.productId, mapId)) }));
+          const building = progressNow(product.productId).filter((p) => { const l = locks.get(product.productId, p.map); return l && wasTold(l); });
+          const stops = await Promise.all(building.filter((p) => p.done < p.total).map(async (p) => ({ mapId: p.map, why: stopOf(await watchOf(product.productId, p.map)) })));
+          const stopped = stops.find((x) => x.why);
           const next = nextBox({
             productId: product.productId,
             // Without a factory there are no GitHub Apps to connect, so the box does not ask for that.
@@ -3991,11 +4021,16 @@ export function createPortal(deps: PortalDeps) {
             repoReady: repoReady(fresh),
             archie: isWorking ? 'working' : run?.state === 'failed' ? 'failed' : 'none',
             ...(run?.state === 'failed' ? { archieWhy: run.failure ?? run.progress } : {}),
-            open: epics.filter((id) => !locked.some((l) => l.mapId === id)),
+            viewer: session.principal,
+            open: unlocked.filter((m) => !m.changing && !m.repo).map((m) => m.mapId),
+            changing: unlocked.filter((m) => m.changing).map((m) => m.mapId),
+            wrong: unlocked.filter((m) => !m.changing && m.repo),
+            ...(stopped ? { stopped } : {}),
             notStarted: currentMaps(approvedMaps(product.productId)).map((m) => m.mapId).filter((id) => { const l = locks.get(product.productId, id); return l && !wasTold(l); }),
-            building: progressNow(product.productId).filter((p) => { const l = locks.get(product.productId, p.map); return l && wasTold(l); }),
+            building,
           });
           return productPage({
+            hasPrd: Boolean(waitingPrds.get(product.productId) || epics.length || locked.length),
             next,
             company: settings.company_name,
             principal: session.principal,
@@ -4029,14 +4064,17 @@ export function createPortal(deps: PortalDeps) {
           return html(res, 200, renderSetup(settings.company_name, session.principal, 'idea', admin, product));
         }
         if (req.method === 'POST' && parts[3] === 'prd' && parts.length === 4) {
-          let pasted = '';
+          let pasted = '', claimed = false;
           try {
             const sent = await sentPrd(req);
             pasted = sent.prd;
+            if (prdSending.has(product.productId)) return html(res, 409, await productView(PRD_BEING_SENT, pasted));
             if (!sent.file && !sent.prd.trim() && waitingPrds.get(product.productId)) {
               await sendWaitingPrd(product.productId, { principal: session.principal, sessionId: session.id });
               return redirect(res, `/ui/products/${product.productId}`);
             }
+            prdSending.add(product.productId);
+            claimed = true;
             const input = await prdOf(sent, fileSender(session.principal));
             const { session: opened } = archieRunner
               ? await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: session.principal, sessionId: session.id, ...input })
@@ -4049,6 +4087,8 @@ export function createPortal(deps: PortalDeps) {
             return html(res, err instanceof PrdFileError ? err.status : 400, e.code === 'secret_rejected' && archieRunner
               ? await productView('The PRD looks like it contains a secret.')
               : await productView((e.errors ?? [e.message ?? 'error']).join(' '), e.code === 'secret_rejected' ? '' : pasted), retryHeader(err));
+          } finally {
+            if (claimed) prdSending.delete(product.productId);
           }
         }
         if (req.method === 'GET' && parts[3] === 'archie' && parts[4] && parts.length === 5) {

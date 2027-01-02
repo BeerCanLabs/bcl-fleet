@@ -1824,7 +1824,8 @@
       return markAsk();
     }
     var help = runHelp(run);
-    if (!alreadySaid) {
+    // Where Flo never ran, there is only her question.
+    if (!alreadySaid && (run.state || !b.repoQuestion)) {
       if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
       else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
       if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
