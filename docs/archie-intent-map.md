@@ -425,27 +425,25 @@ dependent slices, and six of the shipped example maps (nine files) have them. So
 accept the map; `checkMap(map, { sliceIndependence: 'error' })` refuses it. Making it an error everywhere is the
 owner's decision, and needs those examples and `process/epic-map.md` to change first.
 
-**The length of an epic title.** The skill's validator takes an epic title of any length in a map without the handoff mark, and its own tests
-draw one of 488 characters, although its schema says 140. So `core/schema_check.py` leaves that one limit out, and the portal and `sdlc-map`
-keep it: `checkMap` refuses an epic title over 140 characters in every map, as before.
+**The length of an epic title.** Since intent map v0.14.0 the skill's own validator refuses an epic title over 140 characters in every map,
+as the portal and `sdlc-map` already did: `checkMap` refuses an epic title over 140 characters in every map.
 
-**Changes to the vendored skill.** `factory/intent-map/local-changes.patch` holds what the fleet changes in
-`skills/intent-map`. They belong upstream in `BeerCanLabs/intent-map`:
+**The vendored skill is upstream, unchanged.** `skills/intent-map` is `BeerCanLabs/intent-map` at tag v0.14.0 (`33b4683`), byte for byte
+(`skills/intent-map/SOURCE.md`). The fleet used to change six things in its copy with `factory/intent-map/local-changes.patch`. Upstream now has
+all of them, so the patch is deleted, and the sync and the factory package no longer apply any change of the fleet's own:
 
-- `schemas/epic-map-v3.schema.json`: `intervention` is any text and `observable` has no fixed length, because the skill's own validator
-  accepts both.
-- `render/html.py`: no backslash inside an f-string's braces, which Python before 3.12 does not take.
-- `core/schema_check.py`, called by `core/validate.py`: a map is checked against the skill's schema files, so every
-  length limit is enforced except that of `epic.title` (above).
-- `render/html.py`: in the map data in the page every `<` is escaped, so no text in a map can end the script it stands in. (The skill itself
-  now links only relative and `https` addresses.)
+- `schemas/epic-map-v3.schema.json` (and the new `epic-map-v4.schema.json`): `intervention` is any text and `observable` has no fixed length.
+- `render/html.py`: no backslash inside an f-string's braces, so it runs on Python before 3.12.
+- `core/schema_check.py`, called by `check_map` in `core/validate.py`: a map is checked against the skill's schema files, every length limit included.
+- `render/html.py`: in the map data in the page every `<` is escaped, so no text in a map can end the script it stands in.
 - `render/layout.py`: text wrapping takes time in proportion to the text, and gives the same lines as before.
-- `core/derive.py`: phases are worked out without recursion, so a chain of any length works. Before, a chain of about
-  1,000 demos stopped with an error.
+- `core/derive.py`: phases are worked out without recursion, so a chain of any length works.
 
-`scripts/sync-intent-map.mjs` applies the patch again on every sync. When upstream already has the changes it says to
-delete the patch, and when the patch does not apply it stops and changes nothing. The package for
-the factory gets the patch too when it is built from a downloaded copy, so one commit always gives one package.
+`scripts/sync-intent-map.mjs` takes `--tag <name>` (for example `--tag v0.14.0`) as well as `--commit <sha>`, and `--check` compares with the same.
+
+**epic-map-v4.** Since skill v0.13.0 a map can be `epic-map-v4`, with an `output` on each demo, optional `test_cases`, and an optional `output_home`.
+`checkMap` checks a v4 map against `schemas/epic-map-v4.schema.json`, and the portal draws progress on v4 maps as on v3 maps. Since v0.14.0 every page
+the skill draws ends with a footer naming the skill version ("Rendered with Intent Map v0.14.0"). The portal keeps the skill's page unchanged, footer included.
 
 ## 10. Archie uses his installed skill, and each commit has its own version (intent, December 31, 2026)
 

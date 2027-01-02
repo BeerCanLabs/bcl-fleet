@@ -1,12 +1,12 @@
-# Factory skill package (spec: 1) for the intent map skill, BeerCanLabs/intent-map at 8ac44f2.
+# Factory skill package (spec: 1) for the intent map skill, BeerCanLabs/intent-map at 33b4683.
 # Upstream label: 3.0.0
-# SKILL.md, references/, cli/, core/, render/, schemas/ and tests/ are that repo's files, with local-changes.patch where it applies.
+# SKILL.md, references/, cli/, core/, render/, schemas/ and tests/ are that repo's files, unchanged.
 # The version comes from the commit's time and the package revision (fleet/intent-map-source.ts, packageVersion). Raise the
 # revision when a file in factory/intent-map changes.
-# Package revision: 4
+# Package revision: 6
 spec: 1
 id: intent-map
-version: 3.20261231.5144804
+version: 3.20270102.9092406
 name: Intent Map
 description: Turn a PRD into an intent map (an epic map, or an initiative map with its epic maps); validate, derive, convert and render maps with the intent map skill's own code.
 language: python

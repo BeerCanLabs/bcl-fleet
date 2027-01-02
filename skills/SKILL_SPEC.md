@@ -17,7 +17,7 @@ skill is registered first"):
 - `tests/` holds the package's tests (`python -m unittest discover`).
 
 `factory skill pack skills/<id>` packs each of them. The intent map skill (`skills/intent-map`) is the
-intent-map repository with `factory/intent-map/local-changes.patch`, at a version made from its commit; `node scripts/pack-intent-map.mjs` builds its package.
+intent-map repository, unchanged, at a version made from its commit; `node scripts/pack-intent-map.mjs` builds its package.
 
 `fleet-skill.yaml`:
 

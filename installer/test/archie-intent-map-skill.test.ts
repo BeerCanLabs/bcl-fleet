@@ -224,13 +224,12 @@ test('each intent-map commit has one version: later commits have higher ones, al
 });
 
 test('a downloaded copy and the vendored copy of one commit give the same version and the same package', async () => {
-  // The upstream commit, as the vendored copy without the fleet's changes.
+  // The upstream commit, as the vendored copy: the fleet keeps no changes of its own to the skill.
   const src = mkdtempSync(join(tmpdir(), 'intent-map-upstream-'));
   cpSync(join(REPO_ROOT, 'skills', 'intent-map'), src, { recursive: true, filter: (f) => !/SOURCE\.md$|__pycache__/.test(f) });
   const time = vendoredCommitTime().toISOString();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', src, ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time } }).trim();
   git('init', '-q', '-b', 'main');
-  git('apply', '-R', join(REPO_ROOT, 'factory', 'intent-map', 'local-changes.patch'));
   git('add', '-A');
   git('commit', '-q', '-m', 'upstream');
   const copy = join(mkdtempSync(join(tmpdir(), 'intent-map-download-')), 'copy');

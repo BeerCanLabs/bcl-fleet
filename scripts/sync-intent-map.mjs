@@ -8,6 +8,7 @@
 //   node scripts/sync-intent-map.mjs --check    only report; exit 3 when the vendored copy is not the latest
 //   --source <folder>   read main from a local clone of BeerCanLabs/intent-map instead of GitHub
 //   --commit <sha>      sync to this commit instead of the latest main
+//   --tag <name>        sync to the commit this tag of BeerCanLabs/intent-map names (for example v0.14.0); --check compares with it
 //
 // A sync also records the intent map version and commit in installer/src/definition.ts and the factory manifest
 // factory/intent-map/skill.yaml, and rewrites the published fleet definition
@@ -17,10 +18,8 @@
 // not, even when the vendored copy is the latest (docs/archie-intent-map.md, section 8). The version is the factory package's own:
 // it comes from the commit's time, so it changes with every commit (fleet/intent-map-source.ts, packageVersion).
 //
-// Every file except SOURCE.md is the file at that commit, byte for byte, with the same executable bit, except for the
-// changes in factory/intent-map/local-changes.patch, when that file exists. A sync applies them to the new files. When
-// the new commit already has them it says so, and the patch file can be deleted. When they do not apply, the sync stops
-// and changes nothing.
+// Every file except SOURCE.md is the file at that commit, byte for byte, with the same executable bit. The fleet keeps no
+// changes of its own to the skill: the ones it had are upstream since intent-map v0.14.0.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +34,6 @@ const DEST = join(ROOT, 'skills', 'intent-map');
 const REPO = 'BeerCanLabs/intent-map';
 const DEF_TS = join(ROOT, 'installer', 'src', 'definition.ts');
 const MANIFEST = join(ROOT, 'factory', 'intent-map', 'skill.yaml');
-const LOCAL_CHANGES = join(ROOT, 'factory', 'intent-map', 'local-changes.patch');
 const DEFINITION_VERSION = /^export const DEFINITION_VERSION = '([^']+)';/m.exec(readFileSync(DEF_TS, 'utf8'))?.[1];
 const PUBLISHED = join(ROOT, 'installer', 'artifacts', `fleet-definition-${DEFINITION_VERSION}.json`);
 const PUBLISHED_NAME = `installer/artifacts/fleet-definition-${DEFINITION_VERSION}.json`;
@@ -47,31 +45,17 @@ function git(args, opts = {}) {
   return r.stdout;
 }
 
-/** Applies the fleet's local changes to a fresh copy of the skill. Returns whether the copy then differs from upstream. */
-function applyLocalChanges(tree) {
-  if (!existsSync(LOCAL_CHANGES)) return false;
-  const apply = (...args) => spawnSync('git', ['apply', ...args, LOCAL_CHANGES], { cwd: tree, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(tree) } });
-  if (apply().status === 0) return true;
-  if (apply('--check', '--reverse').status === 0) {
-    console.log('this commit already has the changes in factory/intent-map/local-changes.patch: delete that file.');
-    return false;
-  }
-  throw new Error('factory/intent-map/local-changes.patch does not apply to this commit; update the patch, then sync again. Nothing was changed');
-}
-
 export function recordedCommit() {
   const m = /BeerCanLabs\/intent-map at ([0-9a-f]{7,40})/.exec(readFileSync(join(DEST, 'SOURCE.md'), 'utf8'));
   return m ? m[1] : undefined;
 }
 
-function sourceNote(commit, committed, changed) {
-  return `Vendored from BeerCanLabs/intent-map at ${commit} (committed ${committed}), the whole repository, unchanged${changed ? ' except for the local changes below' : ''}.
+function sourceNote(commit, committed, tag) {
+  return `Vendored from BeerCanLabs/intent-map at ${commit} (committed ${committed})${tag ? `, tag ${tag}` : ''}, the whole repository, unchanged.
 `
-    + `Every file here except this SOURCE.md is the file at that commit, byte for byte, with the same executable bit${changed ? `,
-except for the changes in factory/intent-map/local-changes.patch, which belong upstream (docs/archie-intent-map.md, section 9).
-A sync applies that patch again; delete the patch once upstream has the changes` : ''}.
+    + `Every file here except this SOURCE.md is the file at that commit, byte for byte, with the same executable bit.
 `
-    + `Synced by scripts/sync-intent-map.mjs, which updates this copy to the latest main of BeerCanLabs/intent-map.
+    + `Synced by scripts/sync-intent-map.mjs, which updates this copy to the latest main of BeerCanLabs/intent-map, or to a tag or commit named with --tag or --commit.
 `
     + `The Product Portal draws its map pages with this copy (docs/archie-intent-map.md, section 11).
 `
@@ -166,14 +150,18 @@ async function main() {
     if (source) git(['clone', '-q', '--no-local', source, clone]);
     else git(['clone', '-q', `https://github.com/${REPO}.git`, clone]);
     const latest = git(['-C', clone, 'rev-parse', 'refs/remotes/origin/main']).trim();
-    const want = arg('--commit') ? git(['-C', clone, 'rev-parse', `${arg('--commit')}^{commit}`]).trim() : latest;
+    const tag = arg('--tag');
+    if (tag !== undefined && arg('--commit')) throw new Error('give --tag or --commit, not both');
+    if (tag !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag)) throw new Error(`--tag ${tag} is not a tag name`);
+    const asked = tag !== undefined ? `refs/tags/${tag}` : arg('--commit');
+    const want = asked ? git(['-C', clone, 'rev-parse', '--verify', `${asked}^{commit}`]).trim() : latest;
     // Only commits on main count as the intent map the fleet ships.
     const onMain = spawnSync('git', ['-C', clone, 'merge-base', '--is-ancestor', want, latest]).status === 0;
     if (!onMain) throw new Error(`${want} is not on main of ${REPO}`);
     const have = recordedCommit();
     const same = have && want.startsWith(have);
     console.log(`vendored: ${have ?? '(unknown)'}`);
-    console.log(`latest main of ${REPO}: ${latest.slice(0, 7)}${want !== latest ? ` (asked for ${want.slice(0, 7)})` : ''}`);
+    console.log(`latest main of ${REPO}: ${latest.slice(0, 7)}${want !== latest || tag !== undefined ? ` (asked for ${tag !== undefined ? `tag ${tag}, ` : ''}${want.slice(0, 7)})` : ''}`);
     if (same) {
       const version = vendoredVersion();
       const drift = disagreements(version, have);
@@ -197,15 +185,14 @@ async function main() {
     const x = spawnSync('tar', ['-xf', '-', '-C', tree], { input: tar.stdout });
     if (x.status !== 0) throw new Error('unpack failed');
     if (existsSync(join(tree, 'SOURCE.md'))) throw new Error(`${REPO} now has its own SOURCE.md; the fleet note would overwrite it`);
-    const changed = applyLocalChanges(tree);
     for (const n of readdirSync(DEST)) rmSync(join(DEST, n), { recursive: true, force: true });
     for (const n of readdirSync(tree)) spawnSync('cp', ['-a', join(tree, n), join(DEST, n)]);
     const committed = new Date(Number(git(['-C', clone, 'show', '-s', '--format=%ct', want])) * 1000).toISOString().replace('.000Z', 'Z');
-    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), committed, changed));
+    writeFileSync(join(DEST, 'SOURCE.md'), sourceNote(want.slice(0, 7), committed, tag));
     const version = vendoredVersion();
     // Record the commit and version where the fleet names them, including the published fleet definition.
     await recordPins(want.slice(0, 7), version);
-    console.log(`skills/intent-map updated to ${want.slice(0, 7)} (intent-map ${version}).`);
+    console.log(`skills/intent-map updated to ${tag !== undefined ? `tag ${tag}, ` : ''}${want.slice(0, 7)} (intent-map ${version}).`);
     return 0;
   } finally {
     rmSync(work, { recursive: true, force: true });

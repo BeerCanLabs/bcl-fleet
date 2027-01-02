@@ -343,14 +343,14 @@ Map as a core skill for planning with Archie, and that it should update automati
 
 - The install gives Archie `intent-map`, the intent map skill from `BeerCanLabs/intent-map`, in place of the
   fleet's `epic-map`. Flo keeps `epic-map` for the epic map gate.
-- The fleet ships the whole intent map skill, unchanged except for the patch named in `skills/intent-map/SOURCE.md`, as a core skill, and keeps it at the latest `main` of
+- The fleet ships the whole intent map skill, unchanged, as a core skill, and keeps it at the latest `main` of
   `BeerCanLabs/intent-map` on its own.
 - The skill's text is never sent in a message; Archie uses the one adopted on him (December 31, 2026).
 
 **Where the skill comes from.** `skills/intent-map` holds the whole `BeerCanLabs/intent-map` repository,
-unchanged except for that patch, vendored at the latest `main` when it was synced (`8ac44f2`, December 31, 2026).
-`skills/intent-map/SOURCE.md` records the commit. `node scripts/sync-intent-map.mjs` replaces that copy with the
-latest `main`. The skill's own label, `3.0.0`, is in its `adapters/github-issues/skill.yaml`. It does not change with each commit, so the
+unchanged, vendored at tag v0.14.0 (`33b4683`, January 2, 2027). The fleet's earlier changes to it are upstream since then.
+`skills/intent-map/SOURCE.md` records the commit and, when synced to one, the tag. `node scripts/sync-intent-map.mjs` replaces that copy with the
+latest `main`, or with the tag or commit named by `--tag` or `--commit`. The skill's own label, `3.0.0`, is in its `adapters/github-issues/skill.yaml`. It does not change with each commit, so the
 package's version is made from the commit ([archie-intent-map.md](../archie-intent-map.md), section 10).
 The factory skill package for `intent-map` is built from this copy by `node scripts/pack-intent-map.mjs`.
 

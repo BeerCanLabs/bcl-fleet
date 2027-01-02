@@ -448,7 +448,7 @@ export function checkMap(data: unknown, opts: CheckOptions = {}): MapCheck {
   if (errors.length) return result();
   let map: Obj = v1 ? v1ToV3(data) : data.template === 'epic-map-v2' ? v2ToV3(data) : data;
   if (opts.stored && isObj(map.approval)) map = { ...map, approval: { ...map.approval, state: 'proposed' } };
-  errors.push(...schemaErrors(map, loadSchema('epic-map-v3')));
+  errors.push(...schemaErrors(map, loadSchema(map.template === 'epic-map-v4' ? 'epic-map-v4' : 'epic-map-v3')));
   const wellFormed = !errors.length;
   if (!errors.length) checkNewerParts(map, errors);
   if (!errors.length) checkEpicRules(map, data.template !== 'epic-map-v2', errors, newer);

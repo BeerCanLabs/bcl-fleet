@@ -117,7 +117,7 @@ function lockedData(data: unknown, lock: MapLock | null): unknown {
  */
 export function withProgress(data: unknown, progress: MapProgress | undefined): unknown {
   const map = data as { template?: unknown; demos?: unknown } | null;
-  if (!progress || !map || map.template !== 'epic-map-v3' || !Array.isArray(map.demos)) return data;
+  if (!progress || !map || (map.template !== 'epic-map-v3' && map.template !== 'epic-map-v4') || !Array.isArray(map.demos)) return data;
   const states = new Map(progress.demos.map((d) => [d.demo, d]));
   return {
     ...map,

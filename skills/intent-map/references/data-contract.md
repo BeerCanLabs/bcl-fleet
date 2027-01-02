@@ -1,17 +1,48 @@
-# Data Contract (`epic-map-v3` & `initiative-map-v1`)
+# Data Contract (`epic-map-v4` & `initiative-map-v1`)
 
 Schemas live in `schemas/`:
-- `schemas/epic-map-v3.schema.json`
+- `schemas/epic-map-v4.schema.json` (current Epic Map schema, v0.13.0+)
+- `schemas/epic-map-v3.schema.json` (previous Epic Map schema, still supported)
 - `schemas/initiative-map-v1.schema.json`
 - `schemas/map-theme-v1.schema.json`
 
 ## Backward Compatibility
-`core/convert.py` automatically accepts and normalizes:
-- **`epic-map-v1`** (YAML or JSON — parsed using a built-in stdlib YAML subset parser, zero PyYAML required)
+`core/convert.py` and `core/validate.py` accept:
+- **`epic-map-v1`** (YAML or JSON — stdlib parser, zero PyYAML required)
 - **`epic-map-v2`** (JSON)
-- **`epic-map-v3`** (JSON)
+- **`epic-map-v3`** (JSON — validates cleanly; missing `demos[].output` produces a compatibility warning)
+- **`epic-map-v4`** (JSON — current format; `demos[].output` is required)
 
-Use `python3 cli/map.py convert <input> --out <output.json>` to upgrade v1/v2 maps to v3.
+Use `python3 cli/map.py convert <input> --to v4 --out <output.json>` to upgrade any v1/v2/v3 map to v4.
+
+## Outputs, Default Home, and Plain-Outcome Test Cases (v0.13.0)
+
+Maps set **intent, outcomes, done tests, and where results land**. Agents own the plan, steps, tools, and test methods — do not add fields that tell an agent how to work.
+
+### Per-demo `output` (required in `epic-map-v4`)
+Every demo carries an `output` object with three required fields:
+- `kind`: one of `code`, `decision-record`, `report`, `dataset`, `document`.
+- `location`: an `https://` URL or relative path, or a placeholder (such as `"TBD"`, `"TBD — file.md"`, or `"<link>"`) until the demo is completed. Unsafe links (`javascript:`, `data:`, `http:`, `file:`, `//`) are always rejected. Once a demo is completed with a real link/path, its green check in both SVG and HTML links directly to the resolved output.
+- `done_test` (10–500 chars, non-placeholder): what the output must contain to count as done.
+
+### Optional map-level `output_home`
+Top-level `output_home` (optional, `https://` base URL or relative directory path) sets a single default home for non-code outputs (`decision-record`, `report`, `dataset`, `document`).
+- When `output_home` is set, relative non-code `output.location` paths resolve beneath it.
+- When `output_home` is omitted, bare non-code filenames fall back to **`docs/outputs/`** (explicit paths with a directory segment stay as written).
+- `code` outputs and full `https://` URLs are never prefixed by `output_home`.
+
+### Defaults by kind of work
+- **Spike** → `decision-record`: question, options tried, findings, recommendation.
+- **Research** → `report`: findings with sources.
+- **Analysis** → `dataset` (or `report`): the data plus a written finding.
+
+### Per-demo `test_cases[]` (optional)
+Plain outcomes only: each item is `{ "given": "...", "expect": "..." }` ("given X, expect Y"). Do not include a `kind` (unit/integration/e2e/perf) or test-method field; `validate` rejects `kind` and any extra keys.
+
+## Migrating from `epic-map-v3` to `epic-map-v4`
+1. Existing `epic-map-v3` maps keep validating and rendering without changes; `validate` emits one compatibility warning listing demos that have no `output`.
+2. Run `python3 cli/map.py convert my-map.json --to v4 --out my-map.json` to bump `template` to `epic-map-v4` and add starter `output` objects with `"location": "TBD"`.
+3. Set each demo's real `output.kind` and `output.done_test`, optionally add top-level `output_home` and per-demo `test_cases`, and record the final link when marking a demo done with `python3 cli/map.py complete my-map.json --demo d1 --output-location <url-or-path>`.
 
 ## Epic and Initiative Titles (v0.11.0)
 
@@ -24,13 +55,14 @@ Use `python3 cli/map.py convert <input> --out <output.json>` to upgrade v1/v2 ma
 | Check | `"handoff": "v1"` maps | Other maps |
 |---|---|---|
 | More than 50 characters or more than 7 words | Error | Warning |
+| More than 140 characters | Error | Error |
 | Version number (`v2`, `2.0`, `version 3`), ticket or ID (`#104`, `PROJ-123`, `issue 12`), or date (`2026-12-30`, `12/30/2026`, `December`, `Q4`, `2027`) | Error | Warning |
 | Fewer than 3 words (epic) or fewer than 2 words (initiative) | Warning | Warning |
 | Not sentence case: Title Case, ALL CAPS, or a lowercase first letter | Warning | Warning |
 | Epic does not start with a recognized verb; initiative starts with a clear action verb | Warning | Warning |
 | List-like title: two or more conjunctions (`and`, `or`, `&`, `+`, `/`, `\|`), two or more commas, a comma with a conjunction, a semicolon, or the pattern "X and Y of Z" | Warning | Warning |
 
-Acronyms and proper nouns are allowed in sentence case. A word is treated as a proper noun when it is declared in `defined_terms` or appears capitalized mid-sentence in the epic's `outcome` or the initiative's `summary`. Initiative Maps do not use the `handoff` marker, so their title findings are warnings. The schemas still accept up to 140 characters so that existing maps keep validating.
+Acronyms and proper nouns are allowed in sentence case. A word is treated as a proper noun when it is declared in `defined_terms` or appears capitalized mid-sentence in the epic's `outcome` or the initiative's `summary`. Initiative Maps do not use the `handoff` marker, so their title findings are warnings. An epic title is at most 140 characters in every schema version, and `validate` refuses a longer title on every map. Between 51 and 140 characters, the 50-character rule still applies: an error on maps marked `handoff: "v1"`, otherwise a warning. An initiative title is also refused above 140 characters.
 
 ## Demo Actions and Classification (`demos[].actions[]`)
 Each action is `{ id, summary, user_facing, user_sees?, execution }`:
@@ -187,10 +219,21 @@ Screen-walkthrough example:
 
 ## Short "What You Should Expect" Text (v0.10.0)
 
-`demos[].observable` is the text shown under **What you should expect from this demo** in the detail tray. Write it as one plain sentence saying what the person sees, and put the detail in `acceptance_criteria` (or in `sample_output` when it shows the end result). The schema still allows up to 1,200 characters, but:
+`demos[].observable` is the text shown under **What you should expect from this demo** in the detail tray. Write it as one plain sentence saying what the person sees, and put the detail in `acceptance_criteria` (or in `sample_output` when it shows the end result). The schema sets no maximum length, but `validate` applies these rules:
 
 - Longer than 250 characters (after trimming surrounding whitespace): `validate` warns and names the demo and its length.
 - Longer than 1,000 characters on a map marked `"handoff": "v1"`: `validate` refuses the map.
 - Longer than 1,000 characters on a map without the marker: `validate` warns only, so existing maps keep validating.
 
 The minimum of 10 characters is unchanged.
+
+
+## Schema Checks in `validate` (v0.14.0)
+
+`validate` checks each `epic-map-v3`, `epic-map-v4`, and `initiative-map-v1` map against its own file in `schemas/`, using only the Python standard library. Length limits, patterns, types, required fields, and unknown fields in those files are enforced, and a problem already reported by the validator is not repeated. Legacy `epic-map-v1` and `epic-map-v2` maps keep their existing rules, and their epic title is still refused above 140 characters.
+
+`validate` now enforces every limit in the schema. Older maps that break one of these limits will now fail validation; shorten the offending field or otherwise correct the map. For example, an `epic.title` longer than 140 characters now fails validation.
+
+## Version Footer (v0.14.0)
+
+Every rendered HTML page and standalone SVG ends with the footer `Rendered with Intent Map v<version>`. The version comes from `core/version.py`. The footer has no date or timestamp. `--no-footer` on `render` and `watch` hides it. The SVG embedded in an HTML page does not repeat the footer.
