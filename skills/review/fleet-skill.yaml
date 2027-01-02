@@ -130,7 +130,7 @@ rules:
 settings: deploy.repo, deploy.pin_path, deploy.source_repo and optionally deploy.source_branch, from sdlc.yaml on the deploy repo's default branch
 errors:
   - incomplete_diff: the diff could not be loaded in full
-  - needs_split: the diff exceeds the review size limit, or a juror would need more than 6 parts to read all of it
+  - needs_split: the diff exceeds the review size limit, or a juror would need more than 8 parts to read all of it
   - head_moved: the PR head changed during review
   - model_reply_invalid: reply still invalid after retry and replacement
   - helpers_not_configured, helpers_unavailable, juror_models_missing: the factory does not let Rev start the jurors the round needs; nobody was started

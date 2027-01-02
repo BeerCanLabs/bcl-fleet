@@ -49,7 +49,7 @@ def is_note(finding: dict, stays: bool) -> bool:
 
 
 #: Every part votes on every finding, so a vote needs more parts than the review it follows, which is paid for already.
-MAX_VOTE_PARTS = 2 * MAX_PARTS
+MAX_VOTE_PARTS = 12
 #: What each outcome of a round is for the count of failed attempts. A clean round and one that was not ready are none.
 FAILED = ("send_back", "needs_human", "review_error")
 

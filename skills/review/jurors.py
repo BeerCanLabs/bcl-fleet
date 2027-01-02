@@ -40,10 +40,11 @@ DEFAULTS = {"juror_count": 3, "juror_timeout_seconds": 300, "diff_split_limit_by
 MAX_PROMPT_CHARS = 20_000
 #: GitHub lists at most this many files in a comparison.
 MAX_COMPARED_FILES = 300
-#: A longer hunk, such as a new file, is cut between lines into hunks of about this size.
-HUNK_CHARS = 6_000
+#: A longer hunk, such as a new file, is cut between lines into hunks of about this size. Hunks that fit in one prompt go out together, so a
+#: small size costs nothing, and a large one would not fit beside a long story and the findings of a few rounds.
+HUNK_CHARS = 3_000
 #: Each part is a paid run for every juror, and long text by a stranger makes the parts smaller, so there is a most.
-MAX_PARTS = 6
+MAX_PARTS = 8
 #: The factory cuts a tool's result, and the arguments of the next call, at 20,000 characters; the tally needs room for more.
 MAX_ANSWERS_CHARS = 14_000
 MAX_NEXT_CALL_CHARS = 20_000
@@ -338,7 +339,7 @@ LOCK_CITE_SETTLE = LOCK_OURS + "A finding that only says that the program's own 
 #: A lock file's diff up to this size is shown as it is.
 LOCK_DIFF_CHARS = 6_000
 #: What is said of a lock file goes out in pieces of about this size, so that a long list of names is never cut.
-LOCK_PIECE_CHARS = 5_000
+LOCK_PIECE_CHARS = 2_500
 NPM_TOP = {"name", "version", "lockfileVersion", "requires", "packages", "dependencies"}
 NPM_FIELDS = {"name", "version", "resolved", "integrity", "link", "dev", "optional", "devOptional", "peer", "inBundle", "extraneous", "hasInstallScript", "hasShrinkwrap", "license",
               "engines", "os", "cpu", "libc", "bin", "funding", "deprecated", "workspaces", "dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
@@ -658,7 +659,15 @@ def _part_note(given: dict, fence) -> list[str]:
     if total == 1:
         return []
     return [f"The change is too long for one prompt. This is part {n} of {total}, and you get the others separately. Do not report something as missing "
-            "because it is not in this part. All files the change touches:", fence("CHANGED FILES", "\n".join(given["all_files"]))]
+            "because it is not in this part. A previous or settled finding on a file of another part is given with that part. All files the change touches:", fence("CHANGED FILES", "\n".join(given["all_files"]))]
+
+
+def for_part(given: dict, some: list[dict]) -> dict:
+    """What a juror gets with one part of the diff: the earlier findings on its files, and those on files that no part shows. Every
+    finding goes with each part that shows its file, so none is left out of the round."""
+    here = {p["file"] for p in some}
+    mine = lambda f: f.get("file") in here or f.get("file") not in given["all_files"]  # noqa: E731
+    return {**given, **{k: [f for f in given[k] if mine(f)] for k in ("previous_kept", "look_again", "settled") if given.get(k)}}
 
 
 def _repair_asked(repo: str, pr: int, commit: str) -> bool:
@@ -853,7 +862,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
     def fits(some: list[dict], share=(), room: int = 0) -> bool:
         # One juror that reads all of it is told nothing about parts, so that sentence is not counted.
         part = (99, 99) if voting or len(some) < len(pieces) else (1, 1)
-        return len(write(f"{prefix}-5", {**given, "diff": _diff(some), "part": part, "voter_list": share})) + room <= MAX_PROMPT_CHARS
+        return len(write(f"{prefix}-5", {**(for_part(given, some) if len(some) < len(pieces) else given), "diff": _diff(some), "part": part, "voter_list": share})) + room <= MAX_PROMPT_CHARS
 
     def refuse(why: str) -> dict:
         # Pass 1 was paid for, so a vote that cannot be held is a failed round for the tally to count, not a free refusal.
@@ -881,7 +890,7 @@ def run(repo, pr, stage="review", previous_kept=None, voter_list=None, head_sha=
         return refuse(f"One piece of the change to {err} does not fit in a prompt with what a juror must read with it.")
     if len(parts) > MAX_PARTS:
         return refuse(f"Each juror would need {len(parts)} runs to read everything, and {MAX_PARTS} is the most.")
-    prompts = {name: [write(name, {**given, "diff": _diff(part), "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)] for name in names}
+    prompts = {name: [write(name, {**(for_part(given, part) if len(parts) > 1 else given), "diff": _diff(part), "part": (n + 1, len(parts)), **({"voter_list": shares[n]} if voting else {})}) for n, part in enumerate(parts)] for name in names}
     helper, models = _helper()
     if not models or (config["require_distinct_juror_models"] and len(set(models)) < config["juror_count"]):
         raise GateReadError("juror_models_missing", f"{helper} has {len(set(models))} approved model(s) and the round needs {config['juror_count']} different ones (review.require_distinct_juror_models).")

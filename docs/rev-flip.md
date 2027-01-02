@@ -186,7 +186,7 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
   before the merge. A voter gets each finding with the part that shows its line. A juror sees one part at a time, with the names of
   all changed files, so a problem that shows only across two parts is harder to find. A longer limit in the factory would remove this.
 - Each part is a paid run: a diff in 3 parts with 3 jurors starts 9 runs for pass 1. The answer names `parts` and `started`, also
-  when the head moved meanwhile. More than 6 parts is `needs_split`, because long text in a story or pull request would otherwise buy runs without end.
+  when the head moved meanwhile. More than 8 parts is `needs_split`, because long text in a story or pull request would otherwise buy runs without end.
 - When the head moves while the jurors run, their answers are void and the round is no failed attempt, because nobody
   failed. The runs were paid for all the same, so repeated pushes during a round cost money that no attempt shows.
 - A juror's time includes the start of its run, which can take the factory over a minute the first time. With three approved
