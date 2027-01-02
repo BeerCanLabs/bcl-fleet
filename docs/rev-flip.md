@@ -202,6 +202,16 @@ wakes Rev when each helper ends (`helper-run-ended`); such a wake has nothing le
   is ignored; its run ends by the factory's own limits.
 - Epic rounds do the same with `review_run_epic_round` (section 7).
 
+**A finding that comes back** ([process/review-loop.md](../process/review-loop.md#a-finding-that-comes-back), `skills/review/settle.py`).
+From round 2 on a juror names in `repeats` the earlier finding that it reports again. The tool checks that this id exists and fits; without
+it, the same place and most of the same words count. When the round keeps such a finding and the author changed something, each voter
+slot gets one more run, about all such findings at once. The cost is `juror_count` runs (3 by default, and as in every pass a failed
+one is asked for again, at most three times), also for a long diff or epic: a voter then gets the parts the findings are about, and what else fits. When nothing comes
+back it costs nothing. A bug is dropped by most of the full panel, a blocker only by all of it. It adds at most three times `juror_timeout_seconds` to the round, and asks nobody
+whose answer could come later than 55 minutes after the round began. A finding that was dropped is only a note while the whole diff, the base commit and the story
+(for an epic: the text and the map) are the same. After any change it is judged and voted on again, and the new decision replaces the old one. The record keeps the newest 40 decisions, as far as they fit, in `carry.settled`. A record without it is read as before.
+The TypeScript rounds in `skills/review/src/` do not hold this vote.
+
 A `helper-ended` event carries `repo`, `pr`, `head_sha` and the helper run id. Rev reads that one pull request's
 round record and confirms the pointer before acting. It does not list pull requests in every configured repo to
 find the round.
@@ -228,6 +238,7 @@ product team is asked to approve it. The round is the story round, on the epic t
    The tool reads the epic and its map from GitHub. Its report keeps (`carry`) what is still open and a hash of each section, so the next
    round knows which sections changed; a changed map puts every section in question. A blocker found late, in a section that did not
    change, goes back to Archie like a kept one, and is voted on only on the last attempt (`process/severity-rubric.md`).
+   A finding that comes back after a changed text gets one vote of its own, as for a pull request (section 6).
 6. At `max_retry_loops` failed attempts (send-backs and juror errors) the epic is held for a person. A comment on the epic from
    someone who may write to the repo starts it again with a fresh count.
 7. A story is not Ready until its epic carries a clean review record for the epic's current text.

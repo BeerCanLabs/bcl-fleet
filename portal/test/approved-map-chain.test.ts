@@ -590,6 +590,35 @@ test('somebody writes to Flo on the map\'s page: only by sending it, only for a 
   assert.match(w.hook.calls.at(-1)!.message, /user:pat\.po wrote to you on the page of epic map .*"Deploys are on now\."/);
 });
 
+test('Flo\'s tool could not read GitHub: that is no step, and whom she waits for stays as it was', async (t) => {
+  const w = await world(t);
+  w.lose = (wake) => wake.agent === 'archie';
+  await w.go();
+  await w.settle();
+  assert.equal(await w.step({ step: 'github_down', do: 'none', why: 'GitHub could not be reached through the factory.' }), 200);
+  const page = await w.page();
+  assert.match(page, /Flo asked Archie to save the epic/);
+  assert.doesNotMatch(page, /could not be reached through the factory/);
+});
+
+test('a map on which everything is built takes no message, because nobody would read it', async (t) => {
+  const w = await world(t);
+  w.build = true;
+  await w.go();
+  await w.settle();
+  const map = async () => (await (await fetch(`${w.base}/api/demos/widget-shop/${MAP_ID}`, { headers: { cookie: w.cookie } })).json()) as { demos: Array<Record<string, any>> };
+  for (let n = 0; n < 12; n++) {
+    const open = (await map()).demos.find((d) => d.state !== 'done' && d.try_it);
+    if (open) await w.tried(open, true, 'It shows the item.'); else if (!await w.minutes(10)) continue;
+    await w.settle();
+  }
+  assert.deepEqual((await map()).demos.map((d) => d.state).filter((s) => s !== 'done'), []);
+  const calls = w.hook.calls.length, no = await w.post(`/api/products/widget-shop/maps/${MAP_ID}/write-to-flo`, { message: 'Go on.' });
+  assert.deepEqual([no.status, no.body.error, no.body.sent], [409, 'map_finished', undefined]);
+  await w.minutes(10);
+  assert.equal(w.hook.calls.length, calls);
+});
+
 test('a map that stands still whatever Flo does says why and who changes it, starts nobody, and takes no message', async (t) => {
   const w = await lostReview(t);
   const stored = (w.locks as unknown as { locks: Map<string, { contentHash?: string }> }).locks, lock = () => [...stored.values()][0]!, hash = lock().contentHash;

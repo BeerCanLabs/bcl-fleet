@@ -65,8 +65,15 @@ def juror(findings=(), vote="keep"):
     def reply(prompt, model, n):
         if "MERGED LIST" in prompt:
             return 0, {"votes": [{"finding_id": i, "vote": vote} for i in dict.fromkeys(re.findall(r'"id": "([^"]+)"', prompt))]}
+        if "REPEATED FINDINGS" in prompt:
+            return 0, {"votes": [{"finding_id": i, "answer": "right", "security": False, "instruction": "do the one thing", "why": "it is true"} for i in asked(prompt)]}
         return 0, {"findings": list(findings)}
     return reply
+
+
+def asked(prompt):
+    """The ids in the list of a settling vote."""
+    return [f["id"] for f in json.loads(re.search(r"BEGIN UNTRUSTED REPEATED FINDINGS [0-9a-f]+ -----\n(.*)\n", prompt).group(1))]
 
 
 def run(live, answer, **more):
@@ -139,8 +146,8 @@ class RoundTest(unittest.TestCase):
     def test_what_is_found_again_in_a_reverted_file_is_kept_as_written_in_every_round(self):
         old = {**BUG, "severity": "blocker", "file": "app.js", "line": 3, "finding": "no sign-in check", "rule": "auth", "change": "add"}
         got, factory, said = self.reverted_app([old], [old])
-        self.assertEqual((got["outcome"], got["approved"], got["started"]), ("send_back", False, 6), got)
-        self.assertEqual([(k["file"], k["line"], k["finding"]) for k in got["kept"]], [("app.js", 3, "no sign-in check")])
+        self.assertEqual((got["outcome"], got["approved"], got["started"]), ("send_back", False, 9), "it came back, so a vote of its own gives Cody one exact instruction")
+        self.assertEqual([(k["file"], k["line"], k["finding"]) for k in got["kept"]], [("app.js", 3, "Do exactly this: do the one thing. This settles: no sign-in check")])
         asked = factory.started[0]["prompt"]
         self.assertIn("If the problem is still there, or the story now misses what that file did, report it; otherwise do not repeat it.", asked)
         self.assertRegex(asked, r"BEGIN UNTRUSTED NO LONGER CHANGED [0-9a-f]+ -----\napp\.js\n")
@@ -211,9 +218,10 @@ class RoundTest(unittest.TestCase):
         again = [{k: empty[k] for k in ("severity", "file", "line", "finding")}, BUG]
         dropped = copy.deepcopy(live.answers)
         got, factory = run(live, juror(again))
-        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]], got["started"]), ("send_back", ["(pull request)", "src/a.py"], 6), got)
+        self.assertEqual((got["outcome"], [k["file"] for k in got["kept"]], got["started"]), ("send_back", ["(pull request)", "src/a.py"], 9), got)
         self.assertIn("five is wrong", factory.started[0]["prompt"])
         self.assertIn("that the pull request changes nothing is fixed", factory.started[0]["prompt"])
+        self.assertNotIn("Put on this branch", empty["finding"], "jurors read it as data, so it asks for nothing")
         other = Live(dropped)
         self.assertEqual(run(other, juror(again, "drop"))[0]["outcome"], "approve", "voters drop what is fixed, also on (pull request)")
 
@@ -243,7 +251,7 @@ class RoundTest(unittest.TestCase):
             self.assertEqual([k["severity"] for k in got["kept"]], ["blocker"])
             for said in ("changes nothing", "process/definition-of-done.md", "GET /health", "story #"):
                 self.assertIn(said, got["kept"][0]["finding"])
-            self.assertIn("already on the default branch, close this pull request", got["kept"][0]["finding"])
+            self.assertIn("already on the default branch, this pull request is not needed any more and can be closed", got["kept"][0]["finding"])
             self.assertLessEqual(len(got["kept"][0]["finding"]), 400, "Flo gives Cody no more")
             record = parse_verdict(live.writes[0][2]["body"])
             self.assertEqual((record["outcome"], record["carry"]["kept"], record["kept"][0]["severity"], record["jurors"]), ("send_back", got["kept"], "blocker", []))

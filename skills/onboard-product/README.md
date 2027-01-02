@@ -26,7 +26,10 @@ Flo calls the tools in this order:
    GitHub is still generating from a template is waited for briefly (about 7 seconds).
 4. After the commit, in a repo Flo created, `commit_sdlc_yaml` adds the starter workflow `.github/workflows/test.yml`,
    which reports a check named `test`, so pull requests can merge from the start. It runs `npm test` when there is a
-   `package.json` and otherwise passes with a warning; the product team replaces that step. A repo whose template
+   `package.json` and otherwise passes with a warning; the product team replaces that step. The tests have an empty PostgreSQL, the one installed
+   on GitHub's runner, in `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. A repo that has an earlier starter workflow
+   keeps it. Tests that need a database are skipped there, and Cody says so in the pull request, until somebody who may write to the
+   repo gives the workflow the `env` and the step that starts the database. A repo whose template
    already has workflows keeps those and gets none. The tool answers `workflow: {added, path, reason}`.
    It also adds the two files Tessa and Thanos start their jobs with ([docs/agent-ci-jobs.md](../../docs/agent-ci-jobs.md)) and answers
    `jobs: {repo, branch, state, url?, reason?}`. `failed` is said and does not stop onboarding.

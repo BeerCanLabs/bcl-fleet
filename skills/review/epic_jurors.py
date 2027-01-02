@@ -5,12 +5,14 @@ between lines. Nothing here writes to GitHub.
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import time
 
 import fleet_attempts
-from fleet_epic import _HEADING, changed_sections, hash_epic_text, sections
+import settle
+from fleet_epic import _HEADING, _bodies, changed_sections, hash_epic_text, sections
 from fleet_findings import parse_ballot, parse_findings
 from fleet_github import REPO, GateReadError, may_write, read, read_all, read_settings, rec, reviewer_login, same_login, text
 from fleet_markers import is_int, parse_epic_verdict, read_marker
@@ -95,7 +97,7 @@ def _before(repo: str, epic: int, limit: int) -> tuple[dict | None, dict]:
                 if record["outcome"] not in ("review_error", "not_ready"):
                     last = record
         elif read_marker(body, "fleet-next-step") is not None and not fleet_attempts.is_go(body):
-            if may_write(repo, who) or user.get("type") == "Bot":
+            if user.get("type") == "Bot" and who.lower() != "github-actions[bot]" or user.get("type") != "Bot" and may_write(repo, who):
                 agents.add(who.lower())
         elif fleet_attempts.is_go(body) and fleet_attempts.go_of(post, agents, wrote := fleet_attempts.coders(repo) if wrote is None else wrote) > failed_at and (user.get("type") == "Bot" or may_write(repo, who)):
             events.append({"kind": "comment", "team": True})  # Flo's record of a person's go restarts a held epic
@@ -126,7 +128,7 @@ def _body(fence, given: dict) -> list[str]:
 
 
 def _plain(items: list[dict]) -> str:
-    keep = ("id", "severity", "section", "file", "finding", "suggested_fix", "rule", "change", "safe_placeholder")
+    keep = ("id", "severity", "section", "file", "finding", "suggested_fix", "rule", "change", "safe_placeholder", "instruction")
     return json.dumps([{k: i[k] for k in keep if k in i and not (k == "file" and "section" in i)} for i in items], ensure_ascii=False)
 
 
@@ -136,8 +138,9 @@ def _about_map(given: dict) -> list[str]:
 
 def review_prompt(juror: str, given: dict) -> str:
     note, fence = _fence()
-    later = [fence("PREVIOUS FINDINGS", _plain([*given["previous_kept"], *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
-             LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section."] if given["round"] > 1 else []
+    later = [fence("PREVIOUS FINDINGS", _plain([*settle.as_instructed(given["previous_kept"]), *(given.get("look_again") or [])])), fence("CHANGED SECTIONS", "\n".join(given["changed"]) or "none"),
+             LOOK_AGAIN if given.get("look_again") is not None else "Check that each previous finding is fixed, and review only the changed sections. When a change there causes a problem elsewhere, name the changed section.",
+             settle.REPEATS, *([settle.INSTRUCTED] if any(k.get("instruction") for k in given["previous_kept"]) else []), *settle.shown(given.get("settled"), fence)] if given["round"] > 1 else []
     return "\n".join([f"Pass 1 epic review for {juror}. Do not look at other jurors.", note, RUBRIC, *_about_map(given), *later, *_body(fence, given),
                       'Answer with JSON only: {"findings": [{"severity": "", "section": "", "finding": "", "suggested_fix": ""}]}. An empty list means you found nothing. ' + THIS_IS_A_REVIEW])
 
@@ -146,7 +149,13 @@ def vote_prompt(voter: str, given: dict) -> str:
     note, fence = _fence()
     part = ["The other parts vote on every finding too, and one keep counts. Vote drop when the passage a finding is about is in another part. Vote keep on a finding about something missing, or about more than one part, unless this part shows that it is wrong."] if given["part"][1] > 1 else []
     return "\n".join([f"Pass 2 vote for {voter}. Vote keep or drop on each merged finding. Do not look at other votes.", note, *_about_map(given), *part, *_body(fence, given),
+                      *([settle.INSTRUCTED_VOTE] if any(m.get("instruction") for m in given["voter_list"]) else []), *settle.shown(given.get("settled"), fence, True),
                       fence("MERGED LIST", _plain(given["voter_list"])), 'Answer with JSON only: {"votes": [{"finding_id": "", "vote": "keep"}]}, with one vote for every finding id. ' + THIS_IS_A_VOTE])
+
+
+def ground(said: str, map_text: str) -> str:
+    """A hash of everything a finding can hang on: the whole text and the map. Another section can make it right."""
+    return hashlib.sha256(json.dumps([said, map_text]).encode("utf-8")).hexdigest()[:16]
 
 
 def _sha_now(repo: str, epic: int) -> str | None:
@@ -160,7 +169,7 @@ def _sha_now(repo: str, epic: int) -> str | None:
     return None
 
 
-def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False, map_stays=False, down=None) -> dict:
+def run(repo, epic, stage="review", map_text="", previous_text=None, previous_map_text=None, previous_kept=None, voter_list=None, text_sha256=None, config=None, look_again=None, changed=None, map_approved=False, map_stays=False, down=None, settled=None) -> dict:
     """Pass 1 (`review`) or pass 2 (`vote`) of a round on an epic. Nothing is started until every check that can refuse it has passed."""
     if stage not in ("review", "vote") or not isinstance(repo, str) or not REPO.fullmatch(repo) or not is_int(epic) or epic < 1 or not isinstance(map_text, str):
         raise GateReadError("input_invalid", "repo must be owner/name, epic a number, stage review or vote and map_text text")
@@ -184,7 +193,7 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     if attempts["stopped"]:
         return {**none, "outcome": "epic_held", "why": attempts["why"]}
 
-    given: dict = {"voter_list": ballot, "sections": names_of, "map_approved": map_approved, "map_stays": map_stays}
+    given: dict = {"voter_list": ballot, "sections": names_of, "map_approved": map_approved, "map_stays": map_stays, "settled": settled}
     about: dict = {"text_sha256": sha, "sections": names_of, "prior_send_backs": attempts["failed_attempts"]}
     if not voting:
         round_no = (int(last["round"]) if is_int(last.get("round")) else 1) + 1 if last else 1
@@ -199,6 +208,8 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
         changed = [n for n in names_of if n in changed] if last and isinstance(changed, list) else changed_sections(previous_text, said) if known else names_of
         given.update(look_again=look_again, round=round_no, previous_kept=kept, changed=changed)
         about.update(round=round_no, **({"changed_sections": changed} if last else {}))
+        if last and settled:
+            about["unchanged_settled"] = [s["id"] for s in settle.dropped_before(settled) if s.get("ground") == ground(said, map_text)]
 
     prefix, write = ("voter", vote_prompt) if voting else ("juror", review_prompt)
     names = [f"{prefix}-{i + 1}" for i in range(config["juror_count"])]
@@ -249,9 +260,9 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
         found = [{**f, "id": f"{source}-{i + 1}"} for i, f in enumerate(parse_findings(reply, source, None, names_of))]
         # What is only written down needs no scope: said again about what did not change, it makes no round fail.
         notes = [{**{k: v for k, v in f.items() if k not in ("rule", "change", "safe_placeholder")}, "severity": "nit"} for f in found if map_approved and is_note(f, map_stays)]
-        rest = [f for f in found if not (map_approved and is_note(f, map_stays))]
-        kept, late = read_scoped(rest, given["round"], rows, given["previous_kept"], look_again is not None, seen)
-        return [*kept, *notes], late
+        rest, again_said = settle.split_notes([f for f in found if not (map_approved and is_note(f, map_stays))], settled, about.get("unchanged_settled", []))
+        kept, late = read_scoped(rest, given["round"], rows, [*given["previous_kept"], *settle.again(rest, settled)], look_again is not None, seen)
+        return [*kept, *notes, *again_said], late
 
     def join(answers: list):
         if voting:

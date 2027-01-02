@@ -67,7 +67,7 @@ class EpicRoundTest(unittest.TestCase):
             got, _ = self.round(juror([BUG if n == 1 else LATE]))
             self.assertEqual((got["outcome"], got["failed_attempts"]), ("send_back", n), got)
             self.edit("## Slices\n\n", f"## Slices\n\n{n} ")
-        self.assertEqual(got["kept"][0]["finding"], LATE["finding"])
+        self.assertTrue(got["kept"][0]["finding"].endswith(LATE["finding"]), "found again it has an instruction first")
         # Named again it is a finding of the last round, so the jury votes on it like on any other.
         self.answers[COMMENTS][-1]["body"] = self.answers[COMMENTS][-1]["body"].replace(LATE["finding"], "something else").replace('"section":"Outcome"', '"section":"Slices"')
         before = list(self.answers[COMMENTS])

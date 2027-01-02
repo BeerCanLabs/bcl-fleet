@@ -30,6 +30,7 @@ WHY = {
     "file": "a finding named a file the pull request does not change",
     "scope": "a finding below a blocker was about something this round does not review",
     "vote_shape": "a vote did not hold a finding_id and keep or drop",
+    "settle_shape": "a vote did not hold a finding_id, one of the three answers and, with right, an instruction",
     "vote_unknown": "a vote named a finding that is not in the list",
     "vote_count": "it did not hold exactly one vote for every finding id",
     "other": "it could not be read",
@@ -148,6 +149,7 @@ def merge(reviews: list[dict], groups=None) -> list[dict]:
             "finding": _join(ranked, "finding"), "suggested_fix": _join(ranked, "suggested_fix"),
             "rule": ruled.get("rule"), "change": ruled.get("change"), "safe_placeholder": ruled.get("safe_placeholder"),
             "source_ids": ids, "raised_by": list(dict.fromkeys(m["juror"] for m in members)), "section": lead.get("section"),
+            "repeats": next((m["repeats"] for m in ranked if m.get("repeats")), None),
         }
         merged.append({k: v for k, v in item.items() if v is not None})
     return merged
@@ -199,13 +201,14 @@ def late_needs_vote(config: dict, prior_send_backs: int) -> bool:
     return last_attempt(config, prior_send_backs)
 
 
-def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=(), changed_files=None) -> dict:
+def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_backs: int, previous_kept=(), prior_open_questions=(), changed_files=None, dropped=()) -> dict:
     """`merged` gets kept_by, and open_question where a finding waits for the owner (process/review-loop.md).
 
     Every ballot given counts; the caller has checked that the panel is full. A blocker found late sends
     the pull request back without a vote, but closes it only when the jury keeps it (process/severity-rubric.md).
     What is kept on a file the pull request no longer changes is never a question about an earlier finding: Cody took
-    the file back, so the opposite of what was asked there can be right.
+    the file back, so the opposite of what was asked there can be right. `dropped` are the ids of findings that came back and that a
+    vote of their own did not uphold (skills/review/settle.py).
     """
     kept = []
 
@@ -222,6 +225,8 @@ def tally(merged: list[dict], ballots: list[dict], config: dict, prior_send_back
                 ask(m, "already-open")
             elif prior:
                 ask(m, "contradiction", prior)
+            elif m["id"] in dropped and not m.get("late"):
+                m["settled"] = True
             else:
                 kept.append(m)
         elif m["severity"] == "owner-decision" and m["kept_by"]:
@@ -334,6 +339,8 @@ def _body(head: dict, reviews: list[dict], merged: list[dict], ballots: list[dic
             votes = [f"{b['voter']}={v['vote']}" for b in ballots for v in b["votes"] if v["finding_id"] == m["id"]]
             lines += [f"- {m['id']} {m['severity']} {_line(m)}", f"  - raised by: {', '.join(m['raised_by'])}",
                       f"  - votes: {', '.join(votes) or 'none'}", f"  - kept by: {', '.join(m.get('kept_by') or []) or 'nobody'}"]
+            if m.get("settled"):
+                lines.append("  - dropped: see Findings that came back")
             if "open_question" in m:
                 lines.append(f"  - open question for the owner ({m['open_question']}); placeholder: {one_line(redact(m['safe_placeholder'], _place(m)))}")
     if carried:
@@ -363,7 +370,7 @@ def _counts(head: dict, reviews: list[dict], merged: list[dict], ballots: list[d
         "jurors": [{"id": r["juror"], "pass": 1, "status": r["status"]} for r in reviews],
         "voters": [{"id": b["voter"], "pass": 2, "status": b["status"]} for b in ballots],
         "kept": [{"id": m["id"], "severity": m["severity"], **where(m), "raised_by": m["raised_by"], "kept_by": m["kept_by"]}
-                 for m in merged if (epic or not m.get("late")) and "open_question" not in m and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
+                 for m in merged if (epic or not m.get("late")) and "open_question" not in m and not m.get("settled") and m.get("kept_by") and m["severity"] in ("blocker", "bug")],
         "notes": sum(1 for m in merged if m["severity"] == "nit"),
         **({"late_blockers": sum(len(r.get("late_blockers") or []) for r in reviews)} if epic else
            {"late_blockers": sum(1 for f in late_all if f["open"]), "late_blocker_ids": [f["id"] for f in late_all if not f.get("dropped")],

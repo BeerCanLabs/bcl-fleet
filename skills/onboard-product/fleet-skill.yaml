@@ -1,5 +1,5 @@
 id: onboard-product
-version: 0.6.9
+version: 0.6.10
 summary: Flo onboards a brand-new product on a factory. It creates the repo, creates a board linked to it, commits the sdlc.yaml the portal built, adds a starter workflow and protects the default branch. Each step is safe to repeat.
 needs:
   access:

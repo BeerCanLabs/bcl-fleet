@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; tally.py serves it to the agent.
 spec: 1
 id: tally
-version: 0.6.7
+version: 0.6.8
 name: Tally
 description: "Merge juror findings without adding or dropping one, then tally pass 2 keep/drop votes into the verdict record."
 language: python

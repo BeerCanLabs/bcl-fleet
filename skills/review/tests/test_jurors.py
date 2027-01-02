@@ -424,7 +424,8 @@ class RoundTest(unittest.TestCase):
         prompts.append(jurors.vote_prompt("voter-1", given))
         for prompt in prompts:
             ours, theirs = prompt.split("----- BEGIN UNTRUSTED", 1)
-            self.assertIn(jurors.LOCK_CITE, ours)
+            voting = "Pass 2 vote" in ours
+            self.assertEqual((jurors.LOCK_CITE in ours, jurors.LOCK_CITE_VOTE in ours), (not voting, voting), "a vote is told how to vote, and not to report")
             self.assertIn(jurors.LOCK_SUMMARY, theirs)
             self.assertNotRegex(theirs.lower(), r"report a finding|give the line|judge each")
         _, factory = run(repo(), lambda p, m, n: (0, {"findings": []}))

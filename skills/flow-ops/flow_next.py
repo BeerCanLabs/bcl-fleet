@@ -57,9 +57,9 @@ MOST_RUNS = 3
 MAP_STAYS = re.compile(r"^[\s\"'*“]*the map stays( as it is)?[\"'*”]*\s*([.,;:!]|$)", re.I | re.M)
 #: The Product Portal wakes Flo by itself, and once a day to look whether a person has done what they had to (portal/src/fleet/lost-work.ts). Nothing tells it what happens on GitHub.
 NOW = "write to her on the map's page in the Product Portal"
-GOES_ON = f"After that Flo goes on. She looks once a day by herself; to have her look at once, {NOW}."
+GOES_ON = f"After that Flo goes on. She looks once a day by herself, but no longer after a week without progress. From then on, and to have her look at once, {NOW}."
 #: How a text ends that says what comes after it, in this version and before.
-_ENDS = re.compile(r"\s*(?:[^.]*press Tell Flo to go[^.]*|Nothing has to be pressed after that[^.]*|After that Flo goes on|She looks once a day by herself[^.]*)\.", re.I)
+_ENDS = re.compile(r"\s*(?:[^.]*press Tell Flo to go[^.]*|Nothing has to be pressed after that[^.]*|After that Flo goes on|She looks once a day by herself[^.]*|From then on, and to have her look at once[^.]*)\.", re.I)
 
 
 def anew(said: str, settle: str = "") -> str:
@@ -83,6 +83,8 @@ FOR_PERSON = {
 }
 #: What the Ready check says about Rev's review of the epic; the rest of its errors on an epic are about the epic's text or map.
 ABOUT_REVIEW = re.compile(r"epic \S+ (has no clean review record|review (record|outcome|is stale)|text was not given)")
+#: GitHub did not answer, so nothing could be looked at. The portal is told, and goes on looking also when that lasts for more than a week (lost-work.ts).
+UNREADABLE, GITHUB_DOWN = ("github_unreachable", "github_failed"), "github_down"
 _sleep, _now = time.sleep, time.time
 
 
@@ -109,6 +111,7 @@ class _Epic:
         self.ended: dict = {}  # when, by wait: those that are over, because the factory says that the agent's run has ended
         self.out_of_steps: list = []  # those of them whose run had used all its steps
         self.stopped: dict = {}  # when, by wait: those whose run a person stopped in the factory
+        self.live: dict = {}  # its state, by wait: those whose run the portal saw in the factory in the last two hours, also one that waits for its budget
         self.reason = ""  # why the last run of the agent that is asked now came to nothing, where that is known
         self.waits: dict = {}  # everybody this call found that Flo waits for, or wakes, as the portal is told
         self.turn: _Turn | None = None  # the turn this run has
@@ -199,6 +202,8 @@ class _Epic:
         if self.cancelled(ref, max(every, default=0.0)) or any(st == f"{step}{CANCELLED}" for st, _, _ in since_go(self.marks(on))):
             self.waits.pop(ref, None)
             return {"do": "tell_team", "as": CANCELLED, "key": root, "why": stopped_by_a_person(name)}
+        if ref in self.live and since != float("inf"):
+            return {"do": "wait", "why": still_there(name)}
         left = 0 if over else int(asked[-1] + LONGER.get(step, LONGER.get(agent, AGAIN_SECONDS)) - _now()) if asked and asked[-1] > since else 0
         if left > 0 and not self.again:
             return {"do": "wait", "why": f"{name} was woken for this {max(int(_now() - asked[-1]), 0) // 60} minutes ago and wakes you when it is done. Wake nobody. If nothing has come in {left // 60 + 1} minutes, {LOST_WAKE}"}
@@ -226,6 +231,14 @@ class _Epic:
         at = _time_of(self.stopped.get(ref))
         return at > asked > 0 and self.go <= at
 
+    def cody_live(self, story: int) -> bool:
+        """Whether his run for this story is still there, as the portal saw in the factory in the last two hours. It can wait for days, for its budget or for a person, and goes on
+        after that, so time alone never makes it lost."""
+        ref = f"cody_story:{story}"
+        if ref in self.live:
+            self.waits.setdefault(ref, {"agent": "cody", "ref": ref, "woken": False})
+        return ref in self.live
+
     def cody_over(self, story: int, asked: float) -> bool:
         """Whether the run of Cody that was woken for this story at `asked` has ended, as the factory says. The portal says so only when whom he woke is done
         too, and forgets it when he is woken again. Asking tells the portal that Flo waits for him."""
@@ -249,6 +262,8 @@ class _Epic:
         if same and self.cancelled(f"{step}:0:", at):
             self.waits.pop(f"{step}:0:", None)
             return {"do": "tell_team", "as": CANCELLED, "why": stopped_by_a_person(agent.capitalize())}
+        if same and f"{step}:0:" in self.live and not self.failed.get(agent):
+            return {"do": "wait", "why": still_there(agent.capitalize())}
         if same and is_int(times) and times >= MOST_IN_ALL and self.go <= at and (left <= 0 or self.again):
             self.waits.pop(f"{step}:0:", None)
             return {"do": "tell_team", "as": STOPPED, "why": in_all(agent.capitalize(), times, why, self.reason)}
@@ -285,6 +300,10 @@ def tries_again(name: str) -> str:
 
 def stopped_by_a_person(name: str) -> str:
     return f"A person stopped {name}'s run for this in the factory, so Flo does not wake {name} again by herself. To have it go on, {NOW}."
+
+
+def still_there(name: str) -> str:
+    return f"{name}'s run for this is still there in the factory. It can wait for its budget or for a person, and it goes on after that, so {name} is not woken a second time. Wake nobody."
 
 
 def in_all(name: str, times: int, why: str, reason: str) -> str:
@@ -703,7 +722,7 @@ def _stories(e: _Epic, board: dict, sync=None) -> list[dict]:
                         "phase": known.get("phase"), "since": text(known.get("updatedAt")), "done": known.get("state") == "done" or (issue.get("state") == "closed" and not known), "state": text(known.get("state")),
                         # Blocked: a person makes it go on. Lost twice: it is tried anew after a while, and after the last time only when the team answered.
                         "stopped": flow_story.gave_up(e.marks(int(issue["number"]))) if known.get("state") == "released" else False,
-                        "held": ("blocked" in labels_of(issue) and not unblocked) or flow_story.held(e.repo, issue, known, e.marks)})
+                        "held": ("blocked" in labels_of(issue) and not unblocked) or flow_story.held(e.repo, issue, known, e.marks) or (known.get("state") == "released" and e.cody_live(int(issue["number"])))})
         if len(batch) < 100:
             return sorted(out, key=lambda s: s["number"])
     raise GateReadError("incomplete_read", f"{e.repo} has too many stories to read")
@@ -985,6 +1004,7 @@ def _take_turn(e: _Epic) -> None:
             e.last = rec(got.get("last"))
             e.ended, e.out_of_steps = rec(got.get("ended")), got["out_of_steps"] if isinstance(got.get("out_of_steps"), list) else []
             e.stopped = rec(got.get("stopped"))
+            e.live = rec(got.get("live"))
             e.turn = _Turn(e.ids) if got.get("turn") is True else None
             return
         if _now() >= until:
@@ -1047,6 +1067,10 @@ def next_step(merge, repo, product=None, map_id=None, epic=None, pr=None, again=
         if ids and found.step["step"] != "turn":
             _tell_portal(e, found.step.pop("portal", None) or found.step)
         return found.step
+    except GateReadError as err:
+        if ids and err.error in UNREADABLE:
+            _say(ids, GITHUB_DOWN, "none", err.reason[:600])
+        raise
     finally:
         _end_turn(e)  # it failed: the next one need not wait for this one
     raise GateReadError("no_step", "no step was found")

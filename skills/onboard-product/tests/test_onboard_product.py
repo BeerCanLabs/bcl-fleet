@@ -725,6 +725,11 @@ class OnboardProductSkillTest(unittest.TestCase):
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read$")
         for used in re.findall(r"uses: (\S+)", text):
             self.assertRegex(used, r"@[0-9a-f]{40}$")
+        # The tests have a database, started before them, for every kind of project.
+        for name in ("DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+            self.assertRegex(text, rf"(?m)^      {name}: \S+$")
+        self.assertLess(text.index("systemctl start postgresql"), text.index("npm test"))
+        self.assertNotIn("${{", text)
         again = self.commit()
         self.assertFalse(again["workflow"]["added"], again)
         self.assertIn("already has it", again["workflow"]["reason"])

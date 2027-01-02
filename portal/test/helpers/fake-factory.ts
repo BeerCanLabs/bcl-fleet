@@ -149,7 +149,7 @@ export async function fakeFactory(opts: FactoryOpts = {}) {
     if (agents.rows && url.pathname === '/api/v1/runs') {
       if (!tokens.has(bearer)) return json(401, { error: 'unauthorized' });
       const [agent, active] = [url.searchParams.get('agent'), url.searchParams.get('active') === 'true'];
-      return json(200, agents.rows.filter((r) => (!agent || r.agentId === agent) && (!active || r.state === 'WORKING')));
+      return json(200, agents.rows.filter((r) => (!agent || r.agentId === agent) && (!active || !['DONE', 'FAILED', 'TIMED_OUT', 'CANCELLED'].includes(r.state))));
     }
     if (agents.list && url.pathname === '/api/v1/runs') return json(200, { runs: agents.list });
     if (wake && req.method === 'POST') {

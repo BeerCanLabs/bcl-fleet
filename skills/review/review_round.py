@@ -7,11 +7,13 @@ the record of the report on GitHub, so the caller has nothing to remember.
 from __future__ import annotations
 
 import re
+import time
 
 import fleet_attempts
 import jurors
 import merge_gate
 import pin_check
+import settle
 import tally
 from fleet_github import GateReadError, assert_same_head, checks_not_green, may_write, read, read_all, read_pull, read_settings, rec, reviewer_login, same_login, text
 from fleet_findings import NO_FILE, NOTHING_ID
@@ -20,7 +22,7 @@ from round_tally import SHORTENED, last_attempt, late_hints, report
 from fleet_write import WriteLost, check_text, comment, send
 
 #: What a later round gets from the one before.
-CARRIED = ("kept", "open_questions", "late_blockers", "late_seen")
+CARRIED = ("kept", "open_questions", "late_blockers", "late_seen", "settled")
 EVERYTHING = "This round failed after it found a blocker on something that did not change. The next round reviews everything again."
 WITHDRAWN = "Someone dismissed this approval. Rev does not give it again for the same commit; a new commit gets a new round."
 
@@ -50,7 +52,7 @@ def _carry(records: list) -> dict:
     # A report from before this tool has the places only. The jurors read what was wrong there in the report.
     kept = [rec(k) for k in last.get("kept") or []] if isinstance(last.get("kept"), list) else []
     return {"kept": [{**k, "finding": text(k.get("finding")) or "Kept in the last round; its report says what is wrong here."} for k in kept if isinstance(k.get("file"), str)],
-            "open_questions": [], "late_blockers": [], "late_seen": [], "everything": False}
+            "open_questions": [], "late_blockers": [], "late_seen": [], "settled": [], "everything": False}
 
 
 def _clean(value, where: str = "the carried findings"):
@@ -165,7 +167,7 @@ def _approved_map(pull: dict) -> bool:
         return False
     # The last map named on the epic decides: one handed over on GitHub was approved by nobody.
     named_there = [(mark, c) for c in read_all(f"{base}/issues/{epic}/comments") if (mark := read_marker(text(rec(c).get("body")), "fleet-epic-map")) and mark.get("epic") == epic
-                   and (by_app(c.get("user")) or may_write(repo, text(rec(c.get("user")).get("login"))))]
+                   and (by_app(c.get("user")) or (rec(c.get("user")).get("type") != "Bot" and may_write(repo, text(rec(c.get("user")).get("login")))))]
     return bool(named_there) and bool(rec(named_there[-1][0].get("portal")).get("map")) and same_login(text(rec(named_there[-1][1].get("user")).get("login")), pull["author"])
 
 
@@ -204,7 +206,7 @@ def _too_big(pull: dict, first: dict, records: list, config_version: int) -> dic
 
 
 #: What a pull request that changes nothing has to hold. Flo gives Cody this text, cut at 400 characters.
-NOTHING_CHANGED = ("This pull request changes nothing against {base}. Put on this branch what {story} needs; if its work is already on the default branch, close this pull request. "
+NOTHING_CHANGED = ("This pull request changes nothing against {base}. What {story} needs is not on this branch. When its work is already on the default branch, this pull request is not needed any more and can be closed. "
                    "A product that deploys also needs what process/definition-of-done.md asks for: a Dockerfile at the root, port 8080, GET /health and the database connection.")
 
 
@@ -221,7 +223,7 @@ def _nothing_changed(pull: dict, reviewer: str, first: dict, records: list, befo
                          "send_backs": prior + 1, "max_retry_loops": limit}, [], [blocker], [], first["reason"])
     # First, because Flo gives Cody only the first ones.
     kept = [{k: blocker[k] for k in ("id", "severity", "file", "line", "finding")}, *(k for k in before["kept"] if k.get("id") != NOTHING_ID)]
-    said = with_carry(said, {"kept": kept, "open_questions": before["open_questions"], "late_blockers": before["late_blockers"]})
+    said = with_carry(said, {"kept": kept, "open_questions": before["open_questions"], "late_blockers": before["late_blockers"], **({"settled": before["settled"]} if before["settled"] else {})})
     now = _open(pull["repo"], pull["number"], head, pull["base"])
     meanwhile = [r for _, r, _ in _records(now, reviewer)[len(records):] if r["head_sha"] == head and r["outcome"] not in ("review_error", "needs_split")]
     if meanwhile:
@@ -284,10 +286,11 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     # Nothing on an approved map changes between rounds, so a finding "outside the change" must not cost the round its juror.
     everything = bool(earlier) or before["everything"] or (notes_only and bool(records))
     hints = late_hints([*before["late_seen"], *earlier]) if everything else None
+    began = time.monotonic()
     down: set[str] = set()  # a model whose run fails in pass 1 is not asked first in pass 2
-    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints, down=down)
+    first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=hints, down=down, settled=before["settled"])
     if hints and first["outcome"] == "needs_split":  # nobody was started, and the hints are not needed
-        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[], down=down)
+        first = jurors.run(repo, pr, previous_kept=before["kept"], config=config, look_again=[], down=down, settled=before["settled"])
     if first["outcome"] == "no_changes":
         return _nothing_changed(pull, reviewer, first, records, before, config, int(config_version))
     if "reviews" not in first:
@@ -310,7 +313,7 @@ def run(repo, pr, config=None, config_version=0) -> dict:
         ballots: list = []
         if voters:
             try:
-                second = jurors.run(repo, pr, stage="vote", voter_list=voters, head_sha=head, config=config, down=down)
+                second = jurors.run(repo, pr, stage="vote", voter_list=settle.with_instructions(voters, before["kept"]), head_sha=head, config=config, down=down, settled=before["settled"])
                 started += second.get("started", 0)
                 ballots = second.get("ballots") or []
                 if second["outcome"] == "head_moved":
@@ -320,12 +323,21 @@ def run(repo, pr, config=None, config_version=0) -> dict:
                     raise
                 # Pass 1 was paid for, so a vote that cannot be held is a failed round and not a free one.
         result = tally._votes({**counted, "ballots": ballots})
+        # Taking a file back is a change too, and then the file has no changed lines any more.
+        changed = bool(first.get("changed_lines")) or (first.get("previous_head_sha") not in (None, head) and any(text(k.get("file")) not in (first.get("changed_files") or []) for k in before["kept"]))
+        grounds: list[str] = []
+        back = settle.run(result, before["kept"], before["settled"], first.get("unchanged_settled", []), changed, first["round"], config,
+                          lambda f: not notes_only, settle.ask_pull(repo, pr, head, reviewer, first, grounds, down, began), lambda: grounds[-1])
+        started += back["started"]
+        if back["dropped"]:
+            result = tally._votes({**counted, "ballots": ballots}, back["dropped"])
+        result = {**result, "kept": settle.instruct(result["kept"], back["kept"]), "report": settle.into_report(result["report"], back["lines"])}
     except (tally.InputError, tally.FindingError, tally.MergeInvalid) as err:
         raise GateReadError("tally_refused", f"The round could not be counted: {str(err)[:300]}") from None
 
     # After a failed round the next one still checks what was kept before it.
     kept = before["kept"] if result["outcome"] == "review_error" else result["kept"]
-    carry = {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"]}
+    carry = {"kept": kept, "open_questions": result["open_questions"], "late_blockers": result["late_blockers"], **({"settled": back["settled"]} if back["settled"] else {})}
     if result["outcome"] == "review_error":
         known = {f["id"] for f in result["late_blockers"]}
         carry["late_blockers"] = [*carry["late_blockers"], *(f for f in before["late_blockers"] if f.get("head_sha") != head and f.get("id") not in known)]
@@ -349,5 +361,5 @@ def run(repo, pr, config=None, config_version=0) -> dict:
     if approved:
         _approve(now, head, said)
     return {"outcome": result["outcome"], "kind": result["kind"], "head_sha": head, "round": first["round"], "failed_attempts": result["send_backs"], "started": started, "approved": approved, "posted": True,
-            "kept": [{k: i[k] for k in ("id", "severity", "file", "line", "finding") if k in i} for i in result["kept"]], **({"reason": result["reason"]} if result.get("reason") else {}),
+            "kept": [{k: i[k] for k in ("id", "severity", "file", "line", "finding", "instruction") if k in i} for i in result["kept"]], **({"settled": back["settled"]} if back["settled"] else {}), **({"reason": result["reason"]} if result.get("reason") else {}),
             **({"merged_before": before_this} if before_this else {}), **comment(repo, pr, said)}

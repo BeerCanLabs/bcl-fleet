@@ -225,6 +225,56 @@ test('for a week nothing came further and nobody did anything: the map rests, wh
   assert.deepEqual(await old.run(14 * 24 * 60), [], 'a closed epic ends it');
 });
 
+test('the factory takes no start, holds a run, or GitHub does not answer for more than a week: when that is over the work goes on by itself', async () => {
+  const DAY = 24 * 60, paused = world();
+  paused.w.answer = { kind: 'refused', why: 'Flo is paused in the factory' };
+  await paused.run(10 * DAY);
+  paused.w.answer = { kind: 'started' };
+  assert.equal((await paused.run(70)).length, 1, 'paused for ten days');
+  assert.equal(paused.lost.standing(paused.w.facts).state, 'moving');
+  paused.w.answer = { kind: 'refused', why: 'x' };
+  paused.w.facts.demos = [demo('d1', { state: 'done' })];
+  assert.equal(paused.lost.standing(paused.w.facts).state, 'finished');
+
+  const held = world();
+  for (let d = 0; d < 9 * 24; d++) {
+    held.w.facts = facts({ waits: [{ agent: 'cody', ref: 'cody_story:5', run: 'r', at: at(0), seen: new Date(held.w.t + 55 * MINUTE).toISOString(), state: 'BLOCKED_BUDGET_EXCEEDED' }] });
+    assert.deepEqual(await held.run(60), [], 'its run is there');
+  }
+  held.w.facts = facts({ ended: new Date(held.w.t).toISOString() });
+  assert.ok((await held.run(30)).length > 0, 'its run ended after nine days');
+
+  // GitHub: each of her runs finds nothing out, so they get rarer, and they do not go on for ever.
+  const down = world(), starts: number[] = [];
+  for (let d = 0; d < 60; d++) {
+    const n = (await down.run(DAY)).length;
+    starts.push(n);
+    if (n) down.lost.held(down.w.facts);
+    if (d === 10) assert.equal(down.lost.standing(down.w.facts).state, 'moving', 'down for more than a week');
+  }
+  assert.ok(starts.reduce((a, b) => a + b) <= 40 && starts.slice(45).every((n) => n === 0), JSON.stringify(starts));
+});
+
+test('what Flo said is shown as it is now: no button that is gone, and on a map that rests nothing about looks that do not come', async () => {
+  const { w, lost } = world(), says = (why: string) => { lost.note(w.facts, { step: 'story_held', do: 'tell_team', why }); return panel({ standing: lost.standing(w.facts), wakes: true, now: w.t }); };
+  const old = says('Story #5 is held. Raise its budget. Then, on the map\'s page in the Product Portal, press Tell Flo to go.');
+  assert.match(old, /Story #5 is held\. Raise its budget\. When it is settled, write to Flo on the map(&#39;|')s page\./);
+  assert.doesNotMatch(old, /press Tell Flo/);
+  assert.doesNotMatch(says('It is held. Then, on the map\'s page in the Product Portal, press Tell Flo to g'), /Product Portal, press/, 'what was cut off');
+  const goesOn = /^GOES_ON = f"(.*)"$/m.exec(readFileSync(new URL('../../skills/flow-ops/flow_next.py', import.meta.url), 'utf8'))![1]!.replace('{NOW}', 'write to her on the map\'s page in the Product Portal');
+  const why = `It is held. ${goesOn}`;
+  assert.match(says(why), /She looks once a day by herself, but no longer after a week without progress/);
+  for (const said of [why, why.slice(0, -5), 'It is held. After that Flo goes on. She looks once a day by herself; to have her look at once, write to her.']) {
+    says(said);
+    w.t += OLD_MS + MINUTE;
+    const page = panel({ standing: lost.standing(w.facts), wakes: true, now: w.t });
+    assert.match(page, /This map rests.*The last thing Flo said: It is held\.<\/p>/);
+    assert.doesNotMatch(page, /once a day|look at once/);
+    lost.write(w.facts, 'user:pat.po', 'x');
+    await lost.check();
+  }
+});
+
 test('a story is being built and Flo said that a person decides: she is still woken, and the page shows both', async () => {
   const { w, lost, run } = world({ facts: facts({ stories: [story()], waits: [{ agent: 'cody', ref: 'cody_story:12', at: at(0), seen: at(0), state: 'WORKING' }] as MapFacts['waits'] }) });
   lost.note(w.facts, { step: 'story_blocked', do: 'tell_team', why: 'The <owner> has to choose a color.' });

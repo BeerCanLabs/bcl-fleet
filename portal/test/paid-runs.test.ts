@@ -204,6 +204,60 @@ test('a person stopped the runs of Cody for his stories: none of them starts aga
   assert.equal(new Set(w.wakesOf('cody').slice(first).map((c) => c.story)).size >= first, true, w.steps().slice(-8).join(' '));
 });
 
+/** The factory lists each run of the agents that `listed` names, and a wake of them waits there as long as `held` says so. */
+function factoryRuns(w: ChainWorld, held: (agent: string, by: string) => Record<string, unknown> | null) {
+  const now = () => new Date(Date.now() + w.github.ahead * 1000).toISOString(), rows: Array<{ agentId: string; state: string } & Record<string, unknown>> = [];
+  w.agentRuns = rows;
+  w.lose = (wake, by) => {
+    wake.runId = `${wake.agent}-${rows.length}`;
+    const as = held(wake.agent, by);
+    rows.push({ runId: wake.runId, agentId: `127-${wake.agent}`, state: 'DONE', trigger: 'agent', actor: by, createdAt: now(), updatedAt: now(), ...as });
+    return Boolean(as);
+  };
+  return { rows, now };
+}
+
+test('a person stops a run of Flo\'s that an agent had woken: nobody starts her in fourteen days, until somebody writes to her', async (t) => {
+  const w = await world(t);
+  let stop = true;
+  const { rows } = factoryRuns(w, (agent, by) => (stop && agent === 'flow' && by.includes('rev') ? { state: 'CANCELLED', cancelledBy: 'user:sam.ops' } : null));
+  await w.go();
+  await w.settle();
+  assert.equal(rows.filter((r) => r.state === 'CANCELLED').length, 1);
+  const from = w.runs.length, days = await pass(w);
+  report(t, 'a person stopped Flo', count(w, { runs: from, lost: 0 }), days);
+  quietFrom(days, 0);
+  assert.match(await w.page(), /user:sam\.ops stopped Flo's run in the factory<\/strong>/);
+  stop = false;
+  await w.writes('Flo may go on.');
+  assert.ok(w.wakesOf('cody').length > 0);
+});
+
+test('Cody\'s runs wait for their budget for twelve days: each story has that one run, nothing says that it ended, and the work goes on with it', async (t) => {
+  const w = await world(t, true);
+  let held = true;
+  const { rows, now } = factoryRuns(w, (agent) => (held && agent === 'cody' ? { state: 'BLOCKED_BUDGET_EXCEEDED' } : null));
+  await w.go();
+  await w.settle();
+  const waiting = w.woken.filter((x) => x.agent === 'cody'), first = waiting.length;
+  assert.ok(first > 0);
+  const from = w.runs.length, days = await pass(w, 12);
+  report(t, 'Cody waits for his budget', count(w, { runs: from, lost: 0 }), days);
+  assert.equal(w.wakesOf('cody').length, first, 'no second run while one is there');
+  assert.ok(sum(days, 'flow') <= 2, JSON.stringify(days));
+  assert.match(await w.page(), /Cody<\/strong> has no budget left in the factory, so the run waits/);
+  for (let k = 0; k < 3; k++) await w.askAgain();
+  await w.writes('What is going on?');
+  assert.equal(w.wakesOf('cody').length, first, 'also when Flo looks');
+  for (const s of waiting.map((x) => JSON.parse(/\{.*\}(?= At the end)/.exec(x.message)![0]).story as number)) assert.doesNotMatch(JSON.stringify(w.github.comments.get(s) ?? []), /run for story #\d+ ended/);
+  // The budget is there again, and the same runs go on.
+  held = false;
+  for (const r of rows.filter((x) => x.agentId === '127-cody')) Object.assign(r, { state: 'DONE', updatedAt: now() });
+  for (const x of waiting) w.push('cody', x.message);
+  await w.settle();
+  assert.ok(w.steps().slice(-first * 3).some((s) => /^story_(review|deploy|test)/.test(s)), w.steps().slice(-9).join(' '));
+});
+
 test('Flo\'s own model never answers, or nobody ever hears of her: further and further apart, and none after a week', async (t) => {
   const MINUTE = 60_000, START = Date.parse('2027-01-01T10:00:00Z'), iso = (ms: number) => new Date(ms).toISOString();
   for (const state of ['failed', 'lost', 'unknown', 'succeeded'] as const) {

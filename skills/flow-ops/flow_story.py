@@ -15,7 +15,7 @@ import fleet_portal
 import flow_checks
 import flow_next
 import flow_plan
-from fleet_github import GateReadError, may_write, read, read_all, read_pull, read_settings, rec, records, reviewer_login, same_login, text
+from fleet_github import GateReadError, may_write, read, read_all, read_pull, read_settings, rec, records, reviewer_login, same_login, segment, text
 from fleet_issues import _change, _record_in, digest, read_issue, reopen, trusted
 from fleet_markers import is_int, one_line, parse_qa_result
 
@@ -26,6 +26,12 @@ DEPLOYED = "story_deployed"
 LOST, LOST_SECONDS, MOST_LOST = "story_lost", 30 * 60, 3
 TEAM = "your team"
 RACE_SECONDS = 120
+NOT_LAST = "When that is settled and it was the deploy that failed, run the product's CI/CD job again."
+#: A later success of the CI/CD job starts Thanos again this often at most, until somebody of the team answers.
+MOST_DEPLOYS = 3
+#: What nobody can see from GitHub, such as a permission, after the last try for it.
+SAY_SO = "Flo does not have it tried again by herself any more. When it is settled, say so in a comment here."
+RUN_AGAIN = "Flo does not have it tried again by herself any more. When it is settled, run the product's CI/CD job again: Flo goes on when GitHub shows that it deployed. Where the job has run or only a permission was missing, say so in a comment here."
 SETTLED = "When it is settled, say so in a comment here: nobody can see that from GitHub."
 #: What a person had to settle, by step. A comment of the team says that it is settled.
 PERSON = (LOST, "story_held", "story_stopped", "story_needs_a_person", "story_not_deployed")
@@ -167,16 +173,57 @@ def word_since(e, places: list[int], since: float) -> float:
     return 0.0
 
 
-def _still_waits(e, s: dict, on: int, *steps: str) -> None:
+def _to_repair(last: dict) -> list[dict]:
+    """What Rev's last round kept, as Cody gets it. A finding with an instruction asks for that and for no other fix."""
+    return [{k: one_line(text(f.get(k)))[:400] if isinstance(f.get(k), str) else f.get(k) for k in ("severity", "file", "line", "finding", "suggested_fix") if f.get(k) and not (k == "suggested_fix" and f.get("instruction"))} for f in records(rec(last.get("carry")).get("kept")) or records(last.get("kept"))][:12]
+
+
+def _by_thanos(s: dict) -> bool:
+    """Whether Thanos wrote this commit status about an environment of the product (thanos/src/pr-post.ts). One of a pull request's own is no deploy of the product, and a
+    person or a workflow of the repo can write a status with the same name."""
+    name, by = text(s.get("context")), rec(s.get("creator"))
+    return name.startswith("thanos/deploy/") and not name.startswith("thanos/deploy/pr-") and by.get("type") == "Bot" and text(by.get("login")).lower() != "github-actions[bot]"
+
+
+def _deployed_since(e, commit: str, since: float) -> float:
+    """When the product's CI/CD job last succeeded for this commit or for the newest one of its branch after `since`, or 0. Somebody ran it again then, or a later merge did."""
+    found = 0.0
+    try:
+        for sha in dict.fromkeys((commit, epic_maps.default_branch(e.repo))):
+            last: dict = {}  # by environment: GitHub lists the newest first. Only this list says who wrote each
+            for s in filter(_by_thanos, records(read(f"/repos/{e.repo}/commits/{segment(sha)}/statuses?per_page=100"))):
+                last.setdefault(text(s.get("context")), s)
+            found = max([found, *(_at(s.get("updated_at")) for s in last.values() if s.get("state") == "success")])
+    except GateReadError:
+        pass  # the next look reads it
+    return found if found > since else 0.0
+
+
+def _deploys_used(written: list[dict]) -> bool:
+    """Whether the story went on because of a deploy as often as it may since somebody of the team last answered."""
+    by = [m.get("by") for m in written if m.get("step") == flow_next.GONE_ON]
+    return by[-MOST_DEPLOYS:] == ["deploy"] * MOST_DEPLOYS
+
+
+def _last_try(written: list[dict]) -> str:
+    return SAY_SO if _deploys_used(written) else RUN_AGAIN
+
+
+def _still_waits(e, s: dict, on: int, *steps: str, commit: str = "") -> None:
     """The last thing said there is that a person has to act, and nobody answered since. What nobody can see from here, such as a permission, is tried
     again after a while, so that nobody has to say that it is settled."""
     marks = flow_next.since_go(e.marks(on)) or [("", "", 0.0)]
     last, at = marks[-1][0], marks[-1][2]
-    if last == "story_not_deployed" and (times := sum(st == last for st, _, _ in marks)) < flow_next.MOST_IN_ALL and flow_next._now() - at >= retry_after(times):
-        return
+    times, written = sum(st == last for st, _, _ in marks), []
+    if last == "story_not_deployed":
+        written = e.written(on)
+        if commit and not _deploys_used(written) and (since := _deployed_since(e, commit, at)):
+            return e._write(on, flow_next.GONE_ON, digest(f"{since}")[:32], "The product was deployed again since, so the story goes on.", by="deploy")
+        if times < flow_next.MOST_IN_ALL and flow_next._now() - at >= retry_after(times):
+            return None
     if last in steps:
         said = told(e, on, (last,))[-1].removeprefix(flow_next.WAITS).removeprefix(flow_next.NOT_YET).strip()
-        e.stop(last, "tell_team", flow_next.anew(said, SETTLED if last == "story_held" else ""), said_on=on, posted=False, story=s["number"])
+        e.stop(last, "tell_team", flow_next.anew(said, SETTLED if last == "story_held" else _last_try(written) if last == "story_not_deployed" and times >= flow_next.MOST_IN_ALL else ""), said_on=on, posted=False, story=s["number"])
 
 
 SENT_BACK = (*REPAIRS, "story_sent_back")
@@ -216,6 +263,14 @@ def _cut(e, s: dict) -> None:
         _finish(e, n, "released")
         s.update(state="released", held=False)
         e.stop("story_goes_on", "none", f"The team answered, so story #{n} starts again.", story=n)
+
+
+def _still_builds(e, s: dict, heard: dict) -> None:
+    """Ends here while his run for this story is still there, whatever was found meanwhile: a second one would work on the same story. Who answers after
+    his run had the work from him, so that run is over but for its end, unless the factory holds it."""
+    state = text(e.live.get(f"cody_story:{s['number']}"))
+    if heard.get("agent") != "cody" and (not heard.get("agent") or state.startswith("BLOCKED")) and e.cody_live(s["number"]):
+        e.stop("story_building", "wait", flow_next.still_there("Cody"), story=s["number"])
 
 
 def _give_up(e, s: dict, said: str, needs: str) -> None:
@@ -271,6 +326,7 @@ def _building(e, s: dict, pull: dict | None, heard: dict, since: float, why: str
     """Cody works on it, or his run is over."""
     n = s["number"]
     _cut(e, s)
+    _still_builds(e, s, heard)
     left = int(since + flow_next.LONGER["cody"] - flow_next._now())
     over = e.cody_over(n, _at(s["since"]))  # he can end without a word, and then only the factory knows
     if heard.get("agent") == "cody" or over or left <= 0:
@@ -282,6 +338,7 @@ def _send_back(e, s: dict, pull: dict, commit: str, step: str, why: str, heard: 
     """Cody repairs what was found on this commit, once the budgets let the story go on."""
     if heard.get("agent") != "cody":
         _cut(e, s)
+    _still_builds(e, s, heard)
     n, said = s["number"], [at for st, key, at in e.marks(pull["number"]) if (st, key) == (step, commit)]
     body = {"story": _ref(e, n), "head_sha": commit}
     if said and _went_on(e, pull["number"]) > _at(s["since"]):
@@ -379,7 +436,7 @@ def _review(e, s: dict, pr: int, heard: dict, merge, sync) -> None:
         event = flow_next._event("review-requested", f"{pr}-{pull['head'][:12]}", repo=e.repo, pr=pr, head_sha=pull["head"], payload={k: v for k, v in _data(e, s).items() if k != "repo"})
         e.wake("story_review", "rev", pr, f"{pull['head']} {why if why == 'late_blocker_accepted' else ''} {url if outcome != 'approve' else ''}".strip(), f"pull request #{pr} of story #{n} waits for a review.",
                f"Review pull request #{pr} of {e.repo} with review_run_round; it waits for checks that still run. {event}", same=pull["head"], story=n)
-    kept = [{k: one_line(text(f.get(k)))[:400] if isinstance(f.get(k), str) else f.get(k) for k in ("severity", "file", "line", "finding", "suggested_fix") if f.get(k)} for f in records(rec(last.get("carry")).get("kept")) or records(last.get("kept"))][:12]
+    kept = _to_repair(last)
     # close_rethink is the last attempt. Here the story is not stopped any more, so it was started again and Cody repairs it.
     if outcome in ("send_back", "close_rethink", "needs_split") or why == "late_blocker_to_fix":
         what = "is too large for one review, so it has to become smaller: keep what the story needs and nothing else" if outcome == "needs_split" else f"was sent back by Rev with {len(kept)} findings"
@@ -443,6 +500,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
     written = e.written(pr)
     marks = [(text(m.get("step")), text(m.get("key")), m["at"]) for m in written]
     if again := [at for st, key, at in marks if (st, key) == (AGAIN, commit)]:
+        _still_builds(e, s, heard)
         if heard.get("agent") != "cody":
             _still_waits(e, s, pr, "story_held")
         if e.cody_over(n, _at(s["since"])) or _ended(heard, max(again)) or _went_on(e, pr) > _at(s["since"]) or max(*again, _at(s["since"])) + flow_next.LONGER["cody"] <= flow_next._now():
@@ -458,7 +516,7 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
             _person(e, s, "story_repo_not_deployed", n, f"{commit} {main}", f"Story #{n} is merged with pull request #{pr} and is neither deployed nor tested: of this product the fleet deploys only {main}, its main repo, and this story is in {e.repo}. "
                     f"What is missing is a place to deploy {e.repo} and a CI/CD job for it, and the fleet cannot make these for a second repo yet. So the story stays open. Either it is built in {main} instead, or the product owner turns deploys off in the product's settings, and then a story of this product is done with its merge and green checks. {flow_next.GOES_ON}")
         if by not in ("thanos", "tessa"):
-            _still_waits(e, s, pr, "story_held", "story_not_deployed")
+            _still_waits(e, s, pr, "story_held", "story_not_deployed", commit=commit)
         if by == "thanos" and outcome == "no-deploy" and e.deploys():
             outcome, needs = "failed", needs or "the portal says that the fleet deploys this product"
         was = there = next((key for st, key, _ in reversed(marks) if st == DEPLOYED and key.startswith(commit)), "")
@@ -477,7 +535,8 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
         if by == "thanos" and outcome == "cody":
             _again(e, s, pull, commit, f"story #{n} is merged and could not be deployed: {needs or 'the log of the deploy says why'}.", heard, [{"finding": needs}])
         if by == "thanos" and outcome == "person":
-            _person(e, s, "story_not_deployed", pr, f"{commit} {needs} {sum(st == 'story_not_deployed' for st, _, _ in flow_next.since_go(marks))}", f"Story #{n} is merged and could not be deployed. {needs or 'Look at the last run of Thanos in the factory'}. When that is settled and it was the deploy that failed, run the product's CI/CD job again. {flow_next.GOES_ON}")
+            before = sum(st == "story_not_deployed" for st, _, _ in flow_next.since_go(marks))
+            _person(e, s, "story_not_deployed", pr, f"{commit} {needs} {before}", f"Story #{n} is merged and could not be deployed. {needs or 'Look at the last run of Thanos in the factory'}. {_last_try(written) if before + 1 >= flow_next.MOST_IN_ALL else NOT_LAST} {flow_next.GOES_ON}")
         gone = by == "tessa" and outcome == "not-deployed"
         if not there or gone:
             e.failed = {"thanos": needs or "the version is not deployed"} if gone or by == "thanos" else {}
@@ -697,8 +756,7 @@ def _address(e, pr: int, commit: str) -> str:
     except GateReadError:
         return ""
     for s in records(said):  # newest first
-        name, by = text(s.get("context")), rec(s.get("creator"))
-        if name.startswith("thanos/deploy/") and not name.startswith("thanos/deploy/pr-") and by.get("type") == "Bot" and text(by.get("login")).lower() != "github-actions[bot]":
+        if _by_thanos(s):
             at = text(s.get("target_url"))
             return at if s.get("state") == "success" and at.startswith("https://") else ""
     return ""
