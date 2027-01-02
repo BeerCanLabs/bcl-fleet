@@ -442,7 +442,7 @@ const SCRIPT = `
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ revision: approvalCfg.revision })
+        body: JSON.stringify({ revision: approvalCfg.revision, start: true })
       })
         .then(function (res) { return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); })
         .then(function (out) {
@@ -453,9 +453,18 @@ const SCRIPT = `
             }
             return;
           }
+          if (out.body.start && !out.body.start.started) sessionStorage.setItem(startKey, (out.body.start.errors || ['Flo could not be started.']).join(' '));
           location.reload();
         });
     });
+  }
+  var startKey = 'start-failed:' + location.pathname;
+  var notStarted = document.getElementById('start-error');
+  var why = notStarted && sessionStorage.getItem(startKey);
+  if (why) {
+    sessionStorage.removeItem(startKey);
+    notStarted.hidden = false;
+    notStarted.textContent = 'The map is approved. Building did not start: ' + why + ' Use the button above to start it.';
   }
   var sendBtn = document.getElementById('send-archie');
   if (sendBtn && commentsCfg && commentsCfg.sendUrl) {
@@ -645,11 +654,12 @@ export function renderHtml(map: NormalizedMap, layout: MapLayout, theme: MapThem
       (approval.locked
         ? `<p class="approval-ok">This epic map is locked at revision ${approval.lockedRevision ?? approval.revision}. ${esc(approval.approvedBy ?? '')} approved it as ${esc(approval.approvedRole ?? '')}${approval.throughAi ? `, through their AI, &ldquo;${esc(approval.throughAi)}&rdquo;` : ''}.</p>` +
           `<p>${esc(approval.flowProgress ?? 'Flo has taken over the work.')}</p>` +
+          '<p class="approval-error" id="start-error" role="alert" hidden></p>' +
           (approval.flowResult ? `<p>${esc(approval.flowResult)}</p>` : '')
         : `<p>Signed in as ${esc(approval.actor)}${approval.role ? ` · role ${esc(approval.role)}` : ''}.</p>` +
-          `<p>Approve the stored revision the team agreed on. Approval locks that revision. Then a team member whose role holds decision authority tells Flo to go.</p>` +
+          `<p>Approve the revision the team agreed on. That locks it, and Flo starts building.</p>` +
           (approval.canApprove
-            ? `<p><button type="button" id="approve-map">Approve revision ${approval.revision}</button></p><p class="approval-error" id="approval-error" hidden></p>`
+            ? `<p><button type="button" id="approve-map">Approve and start building</button> <span class="hint">Revision ${approval.revision}</span></p><p class="approval-error" id="approval-error" hidden></p>`
             : `<p class="hint">Open the current revision to approve the map the team agreed on.</p>`)) +
       `</div>`
     : '';

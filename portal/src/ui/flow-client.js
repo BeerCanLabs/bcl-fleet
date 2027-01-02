@@ -9,7 +9,6 @@
   var SLUG = /^[a-z][a-z0-9-]{0,62}$/;
   var BRANCH = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
   var BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
-  var STEPS = ['kind', 'name', 'code', 'people'];
 
   function slugify(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
@@ -29,14 +28,10 @@
   var PRODUCT_PAGE = '/ui/setup/product', FLEET_PAGE = '/ui/setup?fleet=1', READINESS_PAGE = '/ui/setup?readiness=1', THANOS_PAGE = '/ui/setup/product?thanos=1';
   function goTo(path) { location.href = path; }
   var ctx = null;
-  var a = freshProduct();
   var f = null; // fleet configuration draft (admin only)
   var fBase = null; // the saved settings, as JSON, that the draft started from
   var step = null, sub = null, busy = false, changing = false;
 
-  function freshProduct() {
-    return { repos: [], kind: '', name: '', purposeFor: null, purposeKind: null, scope_id: '', techLead: '', pm: '', plannedRepo: '', protectBranch: '' };
-  }
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -245,14 +240,8 @@
       bar.style.width = key === 'readiness' ? '100%' : '50%';
       return;
     }
-    var i = STEPS.indexOf(key);
-    if (i < 0) {
-      stepEl.textContent = key === 'saved' ? 'Saved' : 'Ready to save';
-      bar.style.width = '100%';
-      return;
-    }
-    stepEl.textContent = 'Step ' + (i + 1) + ' of ' + STEPS.length;
-    bar.style.width = Math.round(((i + 1) / STEPS.length) * 100) + '%';
+    stepEl.textContent = key === 'saved' ? 'Saved' : 'Ready to save';
+    bar.style.width = '100%';
   }
   function paintBrand(company) {
     if (!mark) return;
@@ -270,22 +259,22 @@
   }
   // Each screen keeps its own answers for the browser session.
   function storeKey() { return (MODE === 'product' ? 'portal-product-setup:' : 'portal-setup:') + ((ctx && ctx.principal) || ''); }
-  // Product answers (and a product's Thanos environment answers) kept under fleet setup's key, from before the two
+  // A product's Thanos environment answers kept under fleet setup's key, from before the two
   // screens were split, move to product onboarding's key so they are resumed there, never lost.
-  function isProductStep(s) { return !!s && (!!handlers[s] || s === 'recap' || s.indexOf('env:') === 0); }
+  function isProductStep(s) { return !!s && s.indexOf('env:') === 0; }
   function moveOldProductAnswers() {
     try {
       var who = (ctx && ctx.principal) || '';
       var oldKey = 'portal-setup:' + who, newKey = 'portal-product-setup:' + who;
       var old = JSON.parse(sessionStorage.getItem(oldKey) || 'null');
       if (!old || !isProductStep(old.step)) return false;
-      if (!sessionStorage.getItem(newKey)) sessionStorage.setItem(newKey, JSON.stringify({ a: old.a, step: old.step, sub: old.sub, ev: old.ev }));
+      if (!sessionStorage.getItem(newKey)) sessionStorage.setItem(newKey, JSON.stringify({ step: old.step, ev: old.ev }));
       sessionStorage.removeItem(oldKey);
       return true;
     } catch (e) { return false; }
   }
   function saveAnswers() {
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ step: step, f: f, fBase: fBase })); } catch (e) { /* private mode */ }
   }
   function loadAnswers() {
     try { return JSON.parse(sessionStorage.getItem(storeKey()) || 'null'); } catch (e) { return null; }
@@ -1686,389 +1675,13 @@
 
   // ---------------------------------------------------------------- product setup
 
-  // On fleet setup, "Set up a product" opens product onboarding, its own screen.
-  function startProduct() {
-    if (MODE !== 'product') return goTo(PRODUCT_PAGE);
-    a = freshProduct();
-    changing = false;
-    ask('kind');
-  }
+  // A product is made on its own page (new-product.js).
+  function startProduct() { return goTo(PRODUCT_PAGE); }
 
-  var handlers = {};
-  function ask(key, s) {
-    step = key;
-    sub = s || null;
-    progress(key);
-    clearAnswers();
-    saveAnswers();
-    handlers[key].ask();
-    markAsk();
-  }
-  function next(after) {
-    if (changing) { changing = false; return recap(); }
-    var n = STEPS[STEPS.indexOf(after) + 1];
-    if (!n) return recap();
-    ask(n);
-  }
-
-  handlers.kind = {
-    ask: function () {
-      say('Is this an existing product, with code already in GitHub, or a brand-new one?');
-      chips([
-        { label: 'Existing product', go: function () { a.kind = 'existing'; a.repos = []; a.plannedRepo = ''; tick('kind', true); next('kind'); } },
-        { label: 'Brand-new product', go: function () { a.kind = 'new'; a.repos = []; tick('kind', true); next('kind'); } },
-      ]);
-      markAsk();
-    },
-  };
-
-  handlers.name = {
-    ask: function () {
-      if (sub === 'confirm') {
-        say('Its short ID will be "' + a.scope_id + '".' + (a.scopeNote || ''));
-        chips([{ label: 'Use "' + a.scope_id + '"', cls: 'primary', go: function () { a.scopeNote = ''; tick('name', true); next('name'); } }]);
-        markAsk();
-        return;
-      }
-      say('What is the product called?');
-      chips(keepButton(a.name, '', function () { next('name'); }));
-      nameField({ label: 'Product name', max: 100, go: async function (v) {
-        if (!slugify(v)) { say('I need a name with at least one letter or digit.'); return handlers.name.ask(); }
-        a.name = v;
-        await proposeId();
-      } });
-      markAsk();
-    },
-  };
-
-  async function proposeId() {
-    var base = slugify(a.name), id = base, n = 1, r = null;
-    busy = true;
-    clearAnswers();
-    for (;;) {
-      r = await api('GET', '/portal-api/scope-available?id=' + encodeURIComponent(id));
-      if (r.status !== 200 || (r.body && r.body.available) || n >= 20) break;
-      n += 1;
-      id = base + '-' + n;
-    }
-    busy = false;
-    a.scope_id = id;
-    a.scopeNote = r && r.status !== 200 ? ' (I couldn\'t confirm it\'s free just now; I\'ll check again when you save.)' : '';
-    ask('name', 'confirm');
-  }
-
-  var PURPOSE_FOR = [
-    ['customers', 'Our customers', 'For our customers.'],
-    ['staff', 'Our own staff', 'For our own staff.'],
-    ['both', 'Our customers and staff', 'For our customers and staff.'],
-    ['teams', 'Other teams in the company', 'For other teams in the company.'],
-  ];
-  var PURPOSE_KIND = [
-    ['website', 'A website people use', 'A website people use.'],
-    ['webapp', 'A web app with accounts', 'A web app with accounts.'],
-    ['store', 'An online store', 'An online store.'],
-    ['internal', 'An internal tool', 'An internal tool.'],
-    ['api', 'An API or service', 'An API or service.'],
-  ];
-  function composePurpose() {
-    var parts = [];
-    var k = PURPOSE_KIND.filter(function (x) { return x[0] === a.purposeKind; })[0];
-    var w = PURPOSE_FOR.filter(function (x) { return x[0] === a.purposeFor; })[0];
-    if (k) parts.push(k[2]);
-    if (w) parts.push(w[2]);
-    return parts.join(' ');
-  }
-  handlers.purpose = {
-    ask: function () {
-      if (sub === 'kind') {
-        say('What kind of product is ' + a.name + '?');
-        var kl = PURPOSE_KIND.map(function (x) { return { label: x[1], value: x[0], go: function () { a.purposeKind = x[0]; next('name'); } }; });
-        kl.push({ label: 'Skip this', go: function () { a.purposeKind = null; next('name'); } });
-        chips(kl);
-        markAsk();
-        return;
-      }
-      say('Who is ' + a.name + ' for?');
-      var list = PURPOSE_FOR.map(function (x) { return { label: x[1], value: x[0], go: function () { a.purposeFor = x[0]; ask('purpose', 'kind'); } }; });
-      list.push({ label: 'Skip this', go: function () { a.purposeFor = null; ask('purpose', 'kind'); } });
-      chips(list);
-      markAsk();
-    },
-  };
-
-  handlers.code = {
-    ask: function () {
-      if (a.kind === 'new' && sub !== 'repos') return askNew();
-      if (sub === 'protect' && a.repos.length) return askProtect();
-      a.protectBranch = '';
-      say('Where does the code live? Pick the GitHub repo.');
-      var repos = (ctx.choices && ctx.choices.repos) || [];
-      chips(repos.map(function (r) { return { label: r, value: r, go: function () { a.repos = [r]; return checkRepos(); } }; }));
-      var parts = function (v) { return v.split(',').map(function (x) { return x.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, ''); }).filter(function (x, i, all) { return x && all.findIndex(function (y) { return y.toLowerCase() === x.toLowerCase(); }) === i; }); };
-      nameField({ label: (repos.length ? 'Another repository' : 'Repository') + ' (owner/name; ' + (ctx.maxRepos ? 'up to ' + ctx.maxRepos : 'several') + ' with a comma between them, the main one first)', repo: true, check: function (v) { return !parts(v).length || !parts(v).every(function (x) { return REPO.test(x); }) ? 'A repo is owner/name, like acme/web-app.' : parts(v).length > ctx.maxRepos ? 'A product can have at most ' + ctx.maxRepos + ' repos.' : ''; },
-        go: function (v) { a.repos = parts(v); return checkRepos(); } });
-      markAsk();
-    },
-  };
-
-  // The company's answer to who may create product repos. The server decides again when anything is saved or started.
-  function repoRefusal() { return ctx.repoCreation && ctx.repoCreation.allowed === false ? ctx.repoCreation.message : ''; }
-
-  async function askNew() {
-    if (repoRefusal()) {
-      say(repoRefusal() + '\nIf you already have a repo, we can carry on as an existing product.');
-      markAsk();
-      return chips([{ label: 'Use an existing repo instead', go: useExisting }]);
-    }
-    busy = true;
-    var r = await api('GET', '/portal-api/new-product/plan?' + new URLSearchParams({ name: a.name, scope_id: a.scope_id, purpose: composePurpose() }));
-    busy = false;
-    var p = r.body || {};
-    if (r.status !== 200) {
-      say('I couldn\'t load the new-product plan just now.');
-      markAsk();
-      return chips([{ label: 'Try again', go: askNew }, { label: 'Use an existing repo instead', go: useExisting }]);
-    }
-    if (!p.configured) {
-      say((p.message || 'Your fleet admin hasn\'t set up the defaults for new products yet, so I can\'t plan a repo for you.') + '\nIf you already have a repo, we can carry on as an existing product.');
-      markAsk();
-      var list = [];
-      if (ctx.isAdmin) list.push({ label: 'Set up fleet configuration now', cls: 'primary', go: function () { goTo(FLEET_PAGE); } });
-      list.push({ label: 'Use an existing repo instead', go: useExisting });
-      return chips(list);
-    }
-    say('Here\'s what Flo would create after you save:\n- Repo: ' + p.repo + ' (' + p.visibility + ')' + (p.template ? ', from the template ' + p.template : '') + '\n- Board: ' + p.boardDescription + '\nSave hands this product to Flo. Flo creates the repo and board.');
-    markAsk();
-    chips([
-      { label: 'Use this plan', cls: 'primary', go: function () { a.repos = []; a.plannedRepo = p.repo; tick('code', true); next('code'); } },
-      { label: 'Use an existing repo instead', go: useExisting },
-    ]);
-  }
-  function useExisting() { a.kind = 'existing'; ask('code', 'repos'); }
-
-  async function checkRepos() {
-    busy = true;
-    clearAnswers();
-    var names = a.repos.join(', ');
-    say('Let me check I can reach ' + names + '...');
-    var checks = await Promise.all(a.repos.map(function (repo) { return api('POST', '/portal-api/repo-check', { repo: repo, connect: true }); }));
-    busy = false;
-    if (checks.some(function (r) { return r.status !== 200; })) {
-      say('I couldn\'t run the check on ' + names + ' just now.');
-      markAsk();
-      return chips([{ label: 'Check again', go: checkRepos }, { label: 'Change the repo', go: function () { ask('code'); } }]);
-    }
-    var open = checks.map(function (r) { return r.body || {}; }).filter(function (b) { return !b.signIn; });
-    if (!open.length) {
-      say('After you save, you connect ' + names + ' on GitHub with one sign-in. ' + (a.repos.length > 1 ? 'Their' : 'Its') + ' branch rules stay as they are.');
-      return leaveRules();
-    }
-    open.forEach(function (b) {
-      say(b.summary || ('Checked ' + (b.repo || names) + '.'));
-      if (b.verdict === 'ok') return;
-      (b.apps || []).forEach(function (app) {
-        if (app.permission) return sayPermission(app.permission);
-        if (app.permissionHelp) return say(app.permissionHelp);
-        if (app.state === 'validated' || !app.installUrl) return;
-        say(app.identity + ' still needs to be installed on this repo.', { links: [{ label: 'Install ' + app.identity, url: app.installUrl }] });
-      });
-    });
-    if (open.every(function (b) { return b.verdict === 'ok'; })) return askProtect();
-    markAsk();
-    chips([
-      { label: 'Check again', cls: 'primary', go: checkRepos },
-      { label: 'Change the repo', go: function () { ask('code'); } },
-      { label: 'Continue (Flo checks again at onboarding)', go: function () { return askProtect(); } },
-    ]);
-  }
-  function leaveRules() {
-    a.protectBranch = 'no';
-    sub = null;
-    tick('code', true);
-    return next('code');
-  }
   // An existing repo is changed only after a clear yes (docs/guided-setup.md, "Branch protection on an existing repo").
   function protectRules(repo) {
     return 'Should Flo protect the default branch of ' + repo + '? If you say yes, these rules apply to everyone, admins included:\n- Changes go in only through a pull request with one approval, and new commits need a new approval.\n- A check named test must pass. If nothing in the repo reports a check with that name, no pull request can merge.\n- No force push, and the branch cannot be deleted.\nIf you say no, Flo changes no rules on this repo.';
   }
-  function askProtect() {
-    // Flo sets rules on one repo of a product. The page of the product warns about each repo that has none.
-    if (repoRefusal() || a.repos.length > 1) {
-      say('Flo leaves the branch rules of ' + a.repos.join(', ') + ' as they are. ' + repoRefusal());
-      return leaveRules();
-    }
-    sub = 'protect';
-    clearAnswers();
-    saveAnswers();
-    say(protectRules(a.repos[0]) + '\nAfter you save, I ask you to prove that the repo is yours before Flo changes its rules.');
-    markAsk();
-    var done = function (v) { return function () { a.protectBranch = v; sub = null; tick('code', true); next('code'); }; };
-    chips([{ label: 'Yes, protect it', value: 'yes', go: done('yes') }, { label: 'No, leave it as it is', value: 'no', go: done('no') }]);
-  }
-
-  function offeredPeople() {
-    var people = (ctx.choices && ctx.choices.people) || [];
-    if (ctx.principal && people.indexOf(ctx.principal) < 0) people = [ctx.principal].concat(people);
-    return people;
-  }
-  function peopleSource() {
-    return ctx.choices && ctx.choices.peopleAreFactoryIdentities
-      ? 'Pick from people who have signed in to the portal.'
-      : 'Pick from people who have signed in to the portal or are already on a product team.';
-  }
-  // A recap kept in this browser session may hold a person guided setup no longer offers (a typed name
-  // from an earlier product team). On a portal pointed at a factory, saving it would be refused.
-  function staleTechLead() {
-    if (!(ctx.choices && ctx.choices.peopleAreFactoryIdentities)) return false;
-    return Boolean(a.techLead && offeredPeople().indexOf(a.techLead) < 0);
-  }
-  function stalePeople() {
-    if (!(ctx.choices && ctx.choices.peopleAreFactoryIdentities)) return false;
-    var people = offeredPeople();
-    return Boolean((a.techLead && people.indexOf(a.techLead) < 0) || (a.pm && people.indexOf(a.pm) < 0));
-  }
-  function peopleButtons(go, current) {
-    return offeredPeople().map(function (p) {
-      return { label: p === ctx.principal ? p + ' (you)' : p, value: p, said: p, cls: p === current ? 'keep' : '', go: function () { go(p); } };
-    });
-  }
-  handlers.people = {
-    ask: function () {
-      // A session kept at the product manager question may hold a tech lead guided setup no longer offers.
-      if (sub === 'pm' && staleTechLead()) sub = null;
-      if (sub === 'pm') {
-        say('Who is the product manager? ' + peopleSource() + ' Someone who is not listed needs to sign in to the portal once, and then appears here.');
-        chips(peopleButtons(function (p) { a.pm = p; finishPeople(); }, a.pm));
-        markAsk();
-        return;
-      }
-      say('Who is the tech lead? ' + peopleSource() + ' Someone who is not listed needs to sign in to the portal once, and then appears here.');
-      chips(peopleButtons(function (p) { a.techLead = p; sub = 'pm'; handlers.people.ask(); saveAnswers(); }, a.techLead));
-      markAsk();
-    },
-  };
-  function finishPeople() {
-    say('Got it: tech lead ' + a.techLead + ', product manager ' + a.pm + '.');
-    tick('people', true);
-    next('people');
-  }
-
-  function recap() {
-    // Never offer Save while the tech lead or product manager is not a person guided setup offers.
-    if (stalePeople()) {
-      say('The tech lead or product manager kept from this session is not a person guided setup offers now. Please pick again.');
-      return ask('people');
-    }
-    step = 'recap';
-    progress('recap');
-    clearAnswers();
-    saveAnswers();
-    var card = el('div', 'msg flow recap');
-    card.appendChild(el('div', '', 'Here\'s everything. Check it, then save. Use Change to pick a different answer.'));
-    var dl = el('dl');
-    [
-      ['kind', 'New or existing', a.kind === 'new' ? 'Brand-new product' : 'Existing product'],
-      ['name', 'Name and ID', a.name + ' (' + a.scope_id + ')'],
-      ['purpose', 'Who it\'s for', composePurpose() || '(skipped)'],
-      ['code', 'Code', a.repos.join(', ') || a.plannedRepo || 'Flo will create the repo'],
-    ].concat(a.kind === 'existing' ? [['protect', 'Protect the default branch', a.protectBranch === 'yes' ? 'Yes' : a.protectBranch === 'no' ? 'No' : 'No (not answered)']] : [], [
-      ['people', 'Tech lead', a.techLead],
-      ['people', 'Product manager', a.pm],
-    ]).forEach(function (row) {
-      dl.appendChild(el('dt', '', row[1]));
-      var dd = el('dd', '', row[2] + ' ');
-      var ch = el('button', 'chip', 'Change');
-      ch.type = 'button';
-      ch.setAttribute('data-change', row[0]);
-      ch.style.padding = '2px 10px';
-      ch.style.fontSize = '12px';
-      ch.addEventListener('click', function () {
-        if (busy) return;
-        changing = true;
-        if (row[0] === 'people' && row[1] === 'Product manager') ask('people', 'pm');
-        else if (row[0] === 'protect') ask('code', 'protect');
-        else ask(row[0]);
-      });
-      dd.appendChild(ch);
-      dl.appendChild(dd);
-    });
-    card.appendChild(dl);
-    // Connecting the product is the yes for this one file (docs/guided-setup.md, "The board of an existing product").
-    if (a.kind === 'existing' && a.repos.length) card.appendChild(el('p', '', 'If ' + a.repos[0] + ' has no sdlc.yaml, Flo creates a board for the product and adds that one file to it: she opens a pull request and merges it when the repo\'s own rules let her. An sdlc.yaml that is there stays as it is.'));
-    var save = el('button', 'save', 'Save');
-    save.type = 'button';
-    save.addEventListener('click', doSave);
-    card.appendChild(save);
-    log.appendChild(card);
-    scroll();
-  }
-
-  async function doSave(ev) {
-    if (busy) return;
-    busy = true;
-    var btn = ev && ev.currentTarget;
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-    var r = await api('POST', '/portal-api/products', {
-      productId: a.scope_id,
-      name: a.name,
-      purpose: composePurpose(),
-      kind: a.kind,
-      repos: a.repos,
-      protectBranch: a.kind === 'existing' && a.protectBranch === 'yes',
-      techLead: a.techLead,
-      pm: a.pm,
-    });
-    busy = false;
-    if (r.status === 201) {
-      try { sessionStorage.removeItem(storeKey()); } catch (e) { /* ignore */ }
-      var product = (r.body && r.body.product) || {};
-      var run = (r.body && r.body.flowRun) || product.flowRun || {};
-      if (btn) { btn.disabled = true; btn.textContent = 'Saved'; }
-      progress('saved');
-      var prove = r.body && r.body.repoQuestion && r.body.repoQuestion.kind === 'prove';
-      if (r.body && r.body.connectUrl) {
-        say('Saved! ' + a.name + ' is registered. One thing is left: connect ' + a.repos.join(', ') + ' on GitHub with one sign-in.');
-        return githubStep(r.body.connectUrl);
-      }
-      if (r.body && r.body.githubStepUrl && !prove) {
-        say('Saved! ' + a.name + ' is registered. One thing is left: create its repo on GitHub as yourself. Flo then sets up the rest.');
-        return githubStep(r.body.githubStepUrl);
-      }
-      var notStarted = run.state === 'failed' && !run.runId;
-      say('Saved! ' + a.name + ' is registered.' + (prove ? ' One thing is left: its repo.' : notStarted ? '' : ' Flo is starting.'), product.productId ? { links: [{ label: 'Open this product', url: '/ui/products/' + encodeURIComponent(product.productId) }] } : undefined);
-      if (prove && r.body.githubStepUrl) say('First, the fleet\'s GitHub Apps need to be on the repo:', { links: [{ label: 'Add them on GitHub', url: r.body.githubStepUrl }] });
-      var question = r.body && r.body.repoQuestion;
-      var saidRun = null;
-      var outcome = function (x) {
-        saidRun = x;
-        if (x.state === 'succeeded') { say(x.result || 'Flo finished onboarding.'); sayProtection(x); }
-        else if (x.state === 'failed') say(failureOf(x) || 'Flo could not finish onboarding.', { cls: 'warn' });
-        sayPermission(runHelp(x));
-      };
-      if (run.progress && run.state !== 'succeeded' && run.state !== 'failed') say(run.progress);
-      if (run.state === 'succeeded' || run.state === 'failed') outcome(run);
-      else if (product.productId && !prove) {
-        var poll = await api('GET', '/portal-api/products/' + encodeURIComponent(product.productId));
-        var later = (poll.body && (poll.body.flowRun || (poll.body.product && poll.body.product.flowRun))) || {};
-        if (later.progress && later.state !== 'succeeded' && later.state !== 'failed') say(later.progress);
-        if (later.state === 'succeeded' || later.state === 'failed') outcome(later);
-        if (later.state) run = later;
-        question = (poll.body && poll.body.repoQuestion) || question;
-      }
-      clearAnswers();
-      var saved = { id: product.productId, name: a.name, kind: a.kind, then: function () { return afterProductSaved(product.productId, a.name); } };
-      if (question) return askRepo(saved, question);
-      // A factory's onboarding run is followed here before anything else is asked.
-      if (run.onboarding && run.onboarding.planned && (isGoing(run) || (run.state === 'failed' && runHelp(run)))) return showRepoRun(saved, { flowRun: run, product: product }, saidRun === run);
-      await afterProductSaved(product.productId, a.name);
-      return;
-    }
-    if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
-    var msg = (r.body && (r.body.errors || [r.body.message || r.body.error]).join(' ')) || 'Save didn\'t work.';
-    say(msg, { cls: 'warn' });
-  }
-
-
   // ------------------------------------------- a repo that already exists (docs/guided-setup.md)
 
   // p: { id, name, then }. The server keeps what was decided, so this can be left and opened again from the product page.
@@ -2211,7 +1824,8 @@
       return markAsk();
     }
     var help = runHelp(run);
-    if (!alreadySaid) {
+    // Where Flo never ran, there is only her question.
+    if (!alreadySaid && (run.state || !b.repoQuestion)) {
       if (run.state === 'succeeded') say(run.progress || run.result || 'Flo finished.');
       else say(failureOf(run) || run.progress || 'Flo did not finish.', { cls: 'warn' });
       if (help && run.state === 'succeeded') say('Where to remove it:', { links: permissionLinks(help) });
@@ -2277,7 +1891,7 @@
   }
   function saveEnvState() {
     step = 'env:' + (ev ? ev.q : 'start');
-    try { sessionStorage.setItem(storeKey(), JSON.stringify({ a: a, step: step, sub: sub, f: f, fBase: fBase, ev: ev })); } catch (e) { /* private mode */ }
+    try { sessionStorage.setItem(storeKey(), JSON.stringify({ step: step, f: f, fBase: fBase, ev: ev })); } catch (e) { /* private mode */ }
   }
   function envAsk(q) {
     ev.q = q;
@@ -2531,38 +2145,7 @@
     envAsk('start');
   }
 
-  async function afterProductSaved(productId, name) {
-    if (!productId) return;
-    if (!ctx.isAdmin) {
-      say('Thanos deploys ' + (name || productId) + " in the fleet's cloud account, which a fleet admin connects once. The product's page says when that is still to do.");
-      return;
-    }
-    var r = await api('GET', '/portal-api/thanos-environments/' + encodeURIComponent(productId));
-    if (r.status === 200 && r.body && r.body.shared) {
-      var f = r.body.environment;
-      say('Thanos deploys ' + (name || productId) + " in the fleet's cloud: " + CLOUD_NAMES[f.cloud] + ' ' + f.account + ' / ' + f.region + ' / environment ' + f.environment + ". He creates what it needs while its first story is built. To give it a cloud account of its own, choose Set up Thanos's environment.");
-      return;
-    }
-    if (r.status === 200 && r.body && r.body.recorded) {
-      var c = r.body.environment;
-      say('Thanos environment for ' + (name || productId) + ': ' + CLOUD_NAMES[c.cloud] + ' ' + c.account + ' / ' + c.region + ' / environment ' + c.environment + ', credential reference ' + c.credentialRef + '.');
-    } else if (r.status === 200) {
-      say('No environment is recorded yet for Thanos to create infrastructure for ' + (name || productId) + '.');
-    }
-    await startEnvSetup(productId, name);
-  }
-
-  // The name question is followed by the two purpose questions; STEPS keeps 'name' as one checklist item.
-  var realNext = next;
-  next = function (after) {
-    if (after === 'name' && step === 'name' && !changing) {
-      return ask('purpose');
-    }
-    return realNext(after);
-  };
-
   function resume(saved) {
-    a = saved.a || freshProduct();
     f = saved.f || null;
     fBase = saved.fBase || null;
     var s = saved.step || '';
@@ -2576,8 +2159,6 @@
     say('I still have the answers from this session.');
     if (MODE === 'product') {
       if (s.indexOf('env:') === 0 && ctx.isAdmin && saved.ev) return resumeEnv(saved.ev, s);
-      if (handlers[s]) return ask(s, saved.sub);
-      if (s === 'recap') return recap();
       return begin();
     }
     if (s.indexOf('fleet:') === 0 && ctx.isAdmin && f) {
@@ -2745,8 +2326,8 @@
         if (ctx.isAdmin) return pickEnvProduct();
         say("A fleet admin sets up where Thanos creates a product's infrastructure.");
       }
-      say('Let\'s enable your product for the fleet, so the fleet\'s agents can work on it.');
-      return ask('kind');
+      say('A new product is made on one page.', { links: [{ label: 'Create a product', url: PRODUCT_PAGE }] });
+      return;
     }
     // Fleet setup is for the fleet admin; the portal sends anyone else to product onboarding.
     if (!ctx.isAdmin) {

@@ -15,9 +15,9 @@ repo as before, and the same page shows one link for each app that is not on the
   the apps, and offers **Continue to GitHub** and **Let Flo create it** for someone who may not create repos. Flo is started
   when the person is back and her app is on the repo.
 - **Existing repos.** The same page, linked from the chat and the product page, shows each repo in one line: no agent yet, those
-  that are missing, or all six. First the person adds Flo's app to the repos by hand: the page has one link
-  for each organization and says what to click. Then **Sign in with GitHub** adds the
-  other apps. When the factory says that GitHub calls the person an admin of a repo, that repo is connected to the product, with
+  that are missing, or all six. The page shows one step at a time
+  ([below](#whether-flo-is-on-the-repo)). First the person adds Flo's app to the repos by hand. Then **Sign in with GitHub**
+  adds the other apps. When the factory says that GitHub calls the person an admin of a repo, that repo is connected to the product, with
   no one-time code. A repo they are no admin of is named, and the others go on. One of its admins does
   that one: anyone on the team adds them on the product page, then they open this page. Flo starts once, after the last one.
 - **Several repos.** The factory does one repo for each authorization. The portal goes from one to the next by itself; GitHub
@@ -90,7 +90,39 @@ authorization that was not used, for example because the factory was busy, is no
 nor the agents' GitHub Apps. The portal takes the agents' ids from `PORTAL_FLEET_COMPANY`, which the installer sets. Without it, it
 goes by what it kept from the last fleet admin who opened fleet setup (`known-fleet.json` in the data folder: the six ids, and GitHub's
 page for each app; no key, no permission). The factory checks the ids again. For such a member the page cannot see which apps are on a
-repo: it goes by what the last sign-in did, and shows Flo's link next to the sign-in with "You can skip this if Flo is on it already".
+repo: it goes by what the last sign-in did.
+
+## Whether Flo is on the repo
+
+The portal first asks the factory with the person's own authorization which apps are on that one repo
+(`GET /api/v1/keymaster/agents/<Flo's id>/github-app/repo-setup/apps?repo=<owner>/<name>`). The factory answers it for a person who
+may start the step, a plain member of a product's team included. Only a clear `true` or `false` counts: an empty answer, a
+refusal, a failure or `installed: null` says nothing, and never that Flo is there.
+
+A factory that is older has no such call (404). Then, and whenever it says nothing, the portal reads each app's repos with the
+person's own authorization. The factory asks for `credentials.agent.read` there, which a plain member of a product's team does
+not have. Then the portal asks with its own read
+identity (`PORTAL_FACTORY_SERVICE_TOKEN_FILE`), if it has one and the factory lets that token read this. It does so only for a
+member of the product and only about the product's own repos; no other repo's name leaves that answer. No permission is added
+for this. The token that [install-path.md](it/install-path.md) describes may do `runs.read` and `ledger.read` only, and a portal on
+the factory has no token, so in both the factory does not show it. Then the last sign-in counts: when it was refused with
+`repo_missing`, Flo is not on that repo.
+
+The page shows Flo's step for the repos that wait for her, and above it the sign-in for those that are ready:
+
+| What the portal knows | The page |
+|---|---|
+| Flo is not on the organization | That an organization owner installs her first, with the link. It looks until she is there. |
+| Flo is not on the repo | A button to her install page, what to choose there, and what to send an organization owner when GitHub shows "Request". It asks whether the repo's name is right, because GitHub cannot tell a wrong name from a repo she is not on. It looks every 5 seconds (`GET /portal-api/products/<id>/github?check=flo&repo=<repo>`, for the team, changes nothing) and offers **I have added Flo, go on**. |
+| Flo is on it | **Sign in with GitHub**. |
+| It can't be seen | The same step without the looking. |
+
+A repo where the factory showed Flo stays so when a later answer fails. After an hour of looking the page offers **Check again**.
+The link to a GitHub App uses the name the factory reads from GitHub now, so it still works after a rename. Under it the page
+gives the organization's installations page, for someone who may not manage the app.
+
+After `repo_missing` the page is at the first step again and says "Flo is not on <repo> yet, so nothing was done."
+The JSON has the same in `addFlo` (`unsure`, `refused`), and the `connect-github` step in `click` and `link`.
 
 ## Once for the factory
 

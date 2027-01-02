@@ -298,6 +298,9 @@ approval button. It shows a **Tell Flo to go** button to a team member whose rol
 authority under the product's approval rule (the same people who may approve the map). Pressing it is the
 owner's go, a structured action with no free text to interpret.
 
+The map page's **Approve and start building** does the approval and this go in one press, and so does the
+approval call with `"start": true`. The approval stands when the go is refused.
+
 `POST /api/products/:id/maps/:mapId/go` (the button's form posts here). Only `POST` is the go. Any other
 method, such as a `GET` from a pasted or linked address, starts nothing and answers `405`.
 
@@ -397,9 +400,8 @@ other end states become `failed` with the run's error, `QUEUED` stays `queued`, 
 
 ### 5. Local stand-in
 
-The map page says what approval does in the new terms: "Approval locks that revision. Then a team member
-whose role holds decision authority tells Flo to go." The same wording is used on the maps list and in the
-portal README.
+The map page says what its button does: "Approve the revision the team agreed on. That locks it, and Flo
+starts building."
 
 Without a configured factory, the local stand-in (`LocalFlowRunner`) handles Save and go for development and
 tests. Its records say "local stand-in" so nobody mistakes them for a factory run.

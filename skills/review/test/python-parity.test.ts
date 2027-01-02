@@ -292,7 +292,8 @@ for (const [skill, call] of [
       const [instructions, answer] = python(folder, entry, [{ tool: `${entry}_instructions`, arguments: {} }, call]);
       assert.match(String(instructions?.text), new RegExp(`id: ${skill}`));
       assert.equal(answer?.ok, true, JSON.stringify(answer));
-      execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: folder, stdio: 'pipe', env: { PATH: process.env.PATH } });
+      // No certificates: the tests call only servers of their own, and Python would read them all for each call.
+      execFileSync('python3', ['-B', '-m', 'unittest', 'discover'], { cwd: folder, stdio: 'pipe', env: { PATH: process.env.PATH, SSL_CERT_FILE: '/dev/null', SSL_CERT_DIR: '/dev/null' } });
     } finally {
       rmSync(work, { recursive: true, force: true });
     }

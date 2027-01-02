@@ -19,8 +19,8 @@ Docs are split by audience. **Product teams never see the IT docs.**
    Flo, Archie, Cody, Rev, Tessa and Thanos, gives each a model from the factory catalog, and confirms
    Chuck Finley is available from the factory house staff. Chuck Finley is factory house staff for budget
    governance, not a fleet agent the fleet installs.
-2. **PM registers the product** in the portal's product onboarding (`/ui/setup/product`, "Enable your product
-   for the fleet") and names the **tech lead**. The PM does not need to know the repos.
+2. **PM registers the product** in the portal's product onboarding (`/ui/setup/product`, "New
+   product") and names the **tech lead**. The PM does not need to know the repos.
 3. **Tech lead signs in**, sees the products they lead, and records the repos. A product can have
    several; the first is its main repo ([github-repo-setup.md](github-repo-setup.md)).
 4. **Portal generates an install link** that opens GitHub's install flow for the fleet's agent apps on that repo.

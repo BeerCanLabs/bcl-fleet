@@ -196,9 +196,9 @@ test('brand-new product setup names a missing setting instead of failing silentl
     const plan = await planRes.json() as { repo: string; cloud: { target: string } };
     assert.equal(plan.repo, 'acme/app-widget-shop');
     assert.equal(plan.cloud.target, 'aws');
+    // The one-page setup works the repo's name out as the person types, by the plan call below; with all settings there it asks for none.
     const ready = await (await fetch(base + '/ui/setup?name=Widget%20Shop', { headers: { cookie } })).text();
-    assert.match(ready, /acme\/app-widget-shop/);
-    assert.match(ready, /aws \/ us-east-1 \/ devspace/);
+    assert.doesNotMatch(ready, /A fleet admin needs to fill in/);
     const readyRes = await fetch(base + '/portal-api/new-product/plan?name=Widget%20Shop&scope_id=widget-shop', {
       headers: { cookie, accept: 'application/json' },
     });

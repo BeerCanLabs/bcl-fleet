@@ -724,6 +724,14 @@ export class FactoryReadiness {
     return refreshFactoryGrant({ sessions: this.sessions, fetch: this.fetchImpl, timeoutMs: this.timeoutMs, now: this.now }, session.id, grant);
   }
 
+  /** A read that must be of now, as for a page that waits for a change: it is not shared with an earlier page. */
+  async readNow(session: PortalSession, path: string): Promise<Answer | null> {
+    const grant = this.sessions.get(session.id)?.factoryGrant ?? session.factoryGrant;
+    if (!grant || this.deadline?.passed) return null;
+    const read = this.ask(session, grant, path);
+    return this.deadline ? this.deadline.within(read, null) : read;
+  }
+
   private async call(session: PortalSession, grant: FactoryGrant, path: string, method: 'GET' | 'POST' | 'PUT' = 'GET', body?: unknown, timeoutMs?: number): Promise<Answer | null> {
     if (method !== 'GET') {
       try { return await this.ask(session, grant, path, method, body, timeoutMs); } finally { this.reads?.forget(session.id + ' '); }

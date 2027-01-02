@@ -42,6 +42,15 @@ export class IntakeError extends Error {
   }
 }
 
+/** The PRD as it is taken, or why it is not. */
+export function checkedPrd(text: string, file?: PrdFileNote): string {
+  const prd = text.replace(/^\uFEFF/, '').trim();
+  if (!prd) throw new IntakeError('prd_required', ['paste a PRD or choose a file to open a session with Archie']);
+  if (prd.length > MAX_PRD_CHARS) throw new IntakeError('prd_invalid', ['the PRD is too large: it may have at most 400,000 characters']);
+  assertNoSecrets({ prd, file: file?.name });
+  return prd;
+}
+
 export class ArchieIntakeStore {
   private sessions = new Map<string, ArchieSession>();
   private readonly dataDir?: string;
@@ -94,10 +103,7 @@ export class ArchieIntakeStore {
     runner?: 'factory' | 'local-stand-in';
     archieReply?: string;
   }): ArchieSession {
-    const prd = opts.prd.replace(/^\uFEFF/, '').trim();
-    if (!prd) throw new IntakeError('prd_required', ['paste a PRD or choose a file to open a session with Archie']);
-    if (prd.length > MAX_PRD_CHARS) throw new IntakeError('prd_invalid', ['the PRD is too large: it may have at most 400,000 characters']);
-    assertNoSecrets({ prd, file: opts.file?.name });
+    const prd = checkedPrd(opts.prd, opts.file);
     const draftLine = opts.draft
       ? ` I drafted ${opts.draft.epicCount} epic${opts.draft.epicCount === 1 ? '' : 's'} and ${opts.draft.hasInitiative ? 'an initiative map with epic maps' : 'an epic map'} for the team. Draft revision ${opts.draft.revision} is published.`
       : '';

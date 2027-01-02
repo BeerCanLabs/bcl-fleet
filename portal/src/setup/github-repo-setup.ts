@@ -46,6 +46,9 @@ export interface RepoToCreate { visibility: string; description: string; templat
 
 export interface AppResult { name: string; result: 'added' | 'already' | 'not-installed' | 'refused' | 'unknown' }
 
+/** What the factory says about the apps on one repo now, each by the agent's name. */
+export interface AppsNow { on: Record<string, boolean>; /** Where each is added, by the app's name on GitHub now. */ links: Record<string, string> }
+
 export type RepoSetupStart = { kind: 'go'; url: string } | { kind: 'problem'; status: number; message: string };
 /** What was done for one repo. */
 export interface RepoResult {
@@ -100,6 +103,9 @@ export interface Pending {
 }
 type RepoChanged = 'renamed' | 'other-repo';
 
+/** What is said when the factory found no repo that Flo is on. */
+export const notOnRepoText = (repo: string): string => `Flo is not on ${repo} yet, so nothing was done.`;
+
 /** What is said for the factory's error codes. The factory's own text is not shown. */
 function problemText(error: string, repo: string): string | undefined {
   const org = repo.split('/')[0]!;
@@ -110,7 +116,7 @@ function problemText(error: string, repo: string): string | undefined {
     repo_exists: `A repo named ${repo} already exists and was not made for this product, so nothing in it was changed.`,
     repo_not_marked: `${repo} was created, but it could not be marked as this product's yet. Do this step again: it goes on with the same repo and adds the agents that are missing.`,
     busy: `Someone else is doing this step for ${repo} right now, so nothing was done for you. Try again in a few minutes.`,
-    repo_missing: `Flo's GitHub App is not on ${repo} yet, or there is no such repo, so nothing was done. Add Flo to it first, then sign in again.`,
+    repo_missing: notOnRepoText(repo),
     template_failed: `${repo} could not be made from the company's template repo. A fleet admin checks the template, and that you may read it.`,
     github_unavailable: 'GitHub is not answering or asks to wait. What is done already is kept. Try again in a few minutes.',
     state_invalid: 'This step took too long or was used already, so nothing was done. Start again.',
@@ -141,6 +147,8 @@ export class GitHubRepoSetup {
   private readonly pending = new Map<string, Pending>();
   private readonly held = new Map<string, { until: number; unanswered: boolean }>();
   private readonly outcomes = new Map<string, { at: number; productId: string; outcome: RepoSetupOutcome }>();
+  /** The repos where the factory told this session that Flo is, by when it did. */
+  private readonly floSeen = new Map<string, number>();
 
   constructor(opts: { factory: FactoryReadiness; publicBase: string; githubOrigin?: string; now?: () => number; finishTimeoutMs?: number; busyPauseMs?: number }) {
     this.busyPauseMs = opts.busyPauseMs ?? BUSY_PAUSE_MS;
@@ -158,6 +166,46 @@ export class GitHubRepoSetup {
     if (!flo) return false;
     const res = await this.factory.request(session, 'GET', `/api/v1/keymaster/agents/${encodeURIComponent(flo.id)}/github-app/repo-setup?org=${encodeURIComponent(org)}`);
     return res?.status === 200 && rec(res.body).ready === true;
+  }
+
+  /** Whether the factory said that Flo is on the repo, and has not said since that she is not. */
+  sawFlo(session: PortalSession, repo: string): boolean {
+    this.sweep();
+    return this.floSeen.has(`${session.id} ${repo.toLowerCase()}`);
+  }
+
+  /** `appsOn`, where an answer that says nothing about Flo, such as a 429, does not undo that she was seen. */
+  async appsOn(session: PortalSession, repo: string): Promise<AppsNow> {
+    const now = await this.askApps(session, repo);
+    const key = `${session.id} ${repo.toLowerCase()}`;
+    if (now.on.Flo === false) this.floSeen.delete(key);
+    else if (now.on.Flo) {
+      while (this.floSeen.size >= MAX_PENDING) this.floSeen.delete(this.floSeen.keys().next().value as string);
+      this.floSeen.set(key, this.now());
+    } else if (this.sawFlo(session, repo)) now.on.Flo = true;
+    return now;
+  }
+
+  /**
+   * Which of the apps are on the repo, as the factory tells it to the person who may connect it, by the agent's name. A name
+   * is left out of `on` when GitHub did not answer for it. Empty when the factory has no such call or did not answer it.
+   */
+  private async askApps(session: PortalSession, repo: string): Promise<AppsNow> {
+    const none: AppsNow = { on: {}, links: {} };
+    const fleet = await this.factory.fleetIds(session);
+    const flo = 'agents' in fleet ? fleet.agents.find((a) => a.role === 'flow') : undefined;
+    if (!('agents' in fleet) || !flo) return none;
+    const res = await this.factory.readNow(session, `/api/v1/keymaster/agents/${encodeURIComponent(flo.id)}/github-app/repo-setup/apps?repo=${encodeURIComponent(repo)}`);
+    const b = rec(res?.body);
+    if (res?.status !== 200 || !sameRepo(typeof b.repo === 'string' ? b.repo : '', repo)) return none;
+    const rows = (Array.isArray(b.apps) ? b.apps : []).map(rec);
+    for (const { id, name } of fleet.agents) {
+      const row = rows.find((r) => r.agentId === id);
+      if (typeof row?.installed === 'boolean') none.on[name] = row.installed;
+      const link = githubInstallUrl(row?.installUrl, this.github);
+      if (link) none.links[name] = link;
+    }
+    return none;
   }
 
   async start(session: PortalSession, ask: { productId: string; repos: string[]; create?: RepoToCreate; before?: RepoResult[] }): Promise<RepoSetupStart> {
@@ -295,6 +343,7 @@ export class GitHubRepoSetup {
   private sweep(): void {
     for (const [k, v] of this.pending) if (this.now() - v.at > PENDING_TTL_MS) this.pending.delete(k);
     for (const [k, v] of this.outcomes) if (this.now() - v.at > RESULT_TTL_MS) this.outcomes.delete(k);
+    for (const [k, at] of this.floSeen) if (this.now() - at > PENDING_TTL_MS) this.floSeen.delete(k);
     for (const [k, v] of this.held) if (this.now() >= v.until) this.held.delete(k);
   }
 }
@@ -311,6 +360,8 @@ export interface RepoOnPage {
   agents: AppOnRepo[];
   /** Why it cannot be connected. */
   problem?: string;
+  /** The last sign-in for it found that Flo is not on it, so nothing was done. */
+  floRefused?: true;
 }
 
 /** Everything the product's GitHub page says. The page is drawn from it, and it is what the JSON address answers. */
@@ -323,7 +374,13 @@ export interface RepoSetupState {
   /** The repos one GitHub sign-in connects now. Left out when the factory does not offer it. */
   signIn?: { repos: string[] };
   /** Flo's app is added by hand to repos that were there before, once for each organization. */
-  addFlo?: Array<{ repos: string[]; link?: string; click: string; /** The portal cannot see whether she is on them already. */ unsure?: true }>;
+  addFlo?: Array<{
+    repos: string[]; link?: string; click: string;
+    /** The portal cannot see whether she is on them now. */
+    unsure?: true;
+    /** The repos of these where the last sign-in found that she is not, so nothing was done. */
+    refused?: string[];
+  }>;
   /** Another repo can be added to the product here. */
   mayAddRepo: boolean;
   /** Flo is working on the product. */
@@ -348,16 +405,24 @@ export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSet
   const open = repos.filter((r) => !r.problem);
   const flo = (r: RepoOnPage) => r.agents.find((a) => a.name === 'Flo');
   // GitHub adds other apps with Flo's sign-in only to a repo that her own app is on.
-  const unsure = (r: RepoOnPage) => flo(r)?.state === 'unknown' && !r.registered;
+  // Not seen now: nobody can tell, or only the last sign-in says that she is not there. The person may have added her since.
+  const unseenMissing = (r: RepoOnPage) => flo(r)?.state === 'missing' && flo(r)?.fromSignIn === true;
+  const unsure = (r: RepoOnPage) => unseenMissing(r) || (flo(r)?.state === 'unknown' && !r.registered);
   const without = open.filter((r) => flo(r)?.state === 'missing' || unsure(r));
-  const ready = open.filter((r) => flo(r)?.state !== 'missing' && flo(r)?.state !== 'not-installed' && (!r.registered || r.agents.some((a) => a.state === 'missing')));
+  const can = open.filter((r) => (flo(r)?.state !== 'missing' || unseenMissing(r)) && flo(r)?.state !== 'not-installed' && (!r.registered || r.agents.some((a) => a.state === 'missing')));
+  // The repos that wait for Flo do not hold up those that are ready. Where none is known to be, those nobody can see are tried.
+  const sure = can.filter((r) => !without.includes(r));
+  const ready = sure.length ? sure : can;
   // One sign-in is for one organization. The next one shows up when this one is done.
   const org = (r: string) => r.split('/')[0]!.toLowerCase();
   const signIn = ready.filter((r) => org(r.repo) === org(ready[0]!.repo)).map((r) => r.repo);
   const addFlo = [...new Set(without.map((r) => org(r.repo)))].map((o) => {
     const mine = without.filter((r) => org(r.repo) === o);
     const link = mine.map((r) => flo(r)?.url).find(Boolean);
-    return { repos: mine.map((r) => r.repo), ...(link ? { link } : {}), click: `Choose "Only select repositories", pick ${listOf(mine.map((r) => r.repo))}, and press Save.`, ...(mine.some(unsure) ? { unsure: true as const } : {}) };
+    const repos = mine.map((r) => r.repo);
+    const refused = mine.filter((r) => r.floRefused).map((r) => r.repo);
+    const click = `Choose the organization if GitHub asks. Choose "Only select repositories", add ${listOf(repos)}, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it.`;
+    return { repos, ...(link ? { link } : {}), click, ...(mine.some(unsure) ? { unsure: true as const } : {}), ...(refused.length ? { refused } : {}) };
   });
   return {
     ...(offered && signIn.length ? { signIn: { repos: signIn } } : {}),
@@ -371,26 +436,52 @@ export const listOf = (parts: string[]): string => (parts.length < 2 ? parts.joi
 export const appName = (role: string): string => (role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1));
 
 /** What is known of the apps where the factory does not show them to this person. */
-export interface KnownApps { links?: Record<string, string>; results?: ReadonlyArray<{ name: string; result: string }> }
+export interface KnownApps {
+  links?: Record<string, string>;
+  results?: ReadonlyArray<{ name: string; result: string }>;
+  /** The last sign-in for this repo was refused because Flo is not on it. */
+  floRefused?: boolean;
+  /** What the factory says now about this repo (`appsOn`). It comes before every other source, and so do its links. */
+  now?: AppsNow;
+}
 
 /**
- * Each fleet app on the repo as the factory reads it from GitHub now, with the page where a missing one is added. A product's
- * team may not read that: then what the last sign-in did counts.
+ * Each fleet app on the repo as the factory reads it from GitHub now, with the page where a missing one is added. `known.now`
+ * is what the factory told the person about this repo, and it decides. A product's team may not read the apps: then `own`, the portal's own read identity, is asked, where it is allowed to. It is asked about
+ * this one repo, and its answer names no other. Without an answer, what the last sign-in did counts.
  */
-export async function appsOnRepo(inspector: InstallationInspector, repo: string, known: KnownApps = {}, github = githubWebOrigin()): Promise<AppOnRepo[]> {
-  return Promise.all(FLEET_ROLES.map(async (role): Promise<AppOnRepo> => {
+export async function appsOnRepo(inspector: InstallationInspector, repo: string, known: KnownApps = {}, github = githubWebOrigin(), own?: InstallationInspector, roles: readonly string[] = FLEET_ROLES): Promise<AppOnRepo[]> {
+  const read = async (by: InstallationInspector, role: FleetIdentity, name: string): Promise<AppOnRepo> => {
+    if ((await by.installation(role, repo)).installed) return { name, state: 'on' };
+    const app = await by.appOn?.(role, repo.split('/')[0]!);
+    const url = githubInstallUrl(app?.installUrl, github);
+    return { name, state: app?.installed === true ? 'missing' : 'not-installed', ...(url ? { url } : {}) };
+  };
+  const one = async (role: string): Promise<AppOnRepo> => {
     const name = appName(role);
-    try {
-      if ((await inspector.installation(role as FleetIdentity, repo)).installed) return { name, state: 'on' };
-      const app = await inspector.appOn?.(role as FleetIdentity, repo.split('/')[0]!);
-      const url = githubInstallUrl(app?.installUrl, github);
-      return { name, state: app?.installed === true ? 'missing' : 'not-installed', ...(url ? { url } : {}) };
-    } catch {
-      const last = known.results?.find((x) => x.name === name)?.result;
-      const url = githubInstallUrl(known.links?.[role], github);
-      // An app that was not installed then may be by now, so the sign-in is offered again for it.
-      const state = last === 'added' || last === 'already' ? 'on' : last && last !== 'unknown' && role !== 'flow' ? 'missing' : 'unknown';
-      return { name, state, ...(state === 'on' ? { fromSignIn: true as const } : url ? { url } : {}) };
+    const now = known.now?.on[name];
+    if (now === true) return { name, state: 'on' };
+    const link = githubInstallUrl(known.links?.[role], github);
+    for (const by of own ? [inspector, own] : [inspector]) {
+      try {
+        const seen = await read(by, role as FleetIdentity, name);
+        // Not on the repo: for Flo, adding her is the step, whether or not her app is on the organization yet.
+        // An app that is known not to be on the organization stays so: an owner installs it before anyone adds a repo.
+        if (now === false && seen.state !== 'not-installed' && (role === 'flow' || seen.state === 'on')) return { name, state: 'missing', ...(seen.url ?? link ? { url: seen.url ?? link } : {}) };
+        return seen;
+      } catch { /* the next one, or what is known */ }
     }
+    if (now === false) return { name, state: 'missing', ...(link ? { url: link } : {}) };
+    const last = known.results?.find((x) => x.name === name)?.result;
+    const url = githubInstallUrl(known.links?.[role], github);
+    if (role === 'flow' && known.floRefused) return { name, state: 'missing', fromSignIn: true, ...(url ? { url } : {}) };
+    // An app that was not installed then may be by now, so the sign-in is offered again for it.
+    const state = last === 'added' || last === 'already' ? 'on' : last && last !== 'unknown' && role !== 'flow' ? 'missing' : 'unknown';
+    return { name, state, ...(state === 'on' ? { fromSignIn: true as const } : url ? { url } : {}) };
+  };
+  return Promise.all(roles.map(async (role) => {
+    const seen = await one(role);
+    const live = githubInstallUrl(known.now?.links[seen.name], github);
+    return live && seen.state !== 'on' ? { ...seen, url: live } : seen;
   }));
 }

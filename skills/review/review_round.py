@@ -20,6 +20,7 @@ from fleet_findings import NO_FILE, NOTHING_ID
 from fleet_markers import _SECRETS, format_marker, is_int, parse_pin_check, parse_verdict, read_marker, redact, with_marker
 from round_tally import SHORTENED, last_attempt, late_hints, report
 from fleet_write import WriteLost, check_text, comment, send
+from settle import by_app
 
 #: What a later round gets from the one before.
 CARRIED = ("kept", "open_questions", "late_blockers", "late_seen", "settled")
@@ -144,11 +145,6 @@ def _pin(pull: dict, settings: dict, reviewer: str) -> dict | None:
     assert_same_head(pull)
     _approve(pull, pull["head"], pin_check.comment(result["record"]))
     return {**done, "posted": True}
-
-
-def by_app(user) -> bool:
-    """Whether an app posted it. Any workflow of the repo writes as github-actions, which no agent does, so that says nothing."""
-    return rec(user).get("type") == "Bot" and text(rec(user).get("login")).lower() != "github-actions[bot]"
 
 
 def _approved_map(pull: dict) -> bool:

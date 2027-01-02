@@ -84,14 +84,18 @@ test('fleet setup shows only the fleet checklist; product onboarding is its own 
     const product = await fetch(base + '/ui/setup/product', { headers: { cookie }, redirect: 'manual' });
     assert.equal(product.status, 200, 'a fleet admin can open product onboarding too');
     const productHtml = await product.text();
-    assert.match(productHtml, /data-mode="product"/);
-    assert.match(productHtml, /<title>Enable your product - Product portal<\/title>/);
-    for (const item of ['kind">New or existing product', 'name">Name and who it\'s for', 'code">Where the code lives', 'people">Tech lead and product manager']) {
-      assert.ok(productHtml.includes('data-check="' + item + '</li>'), item);
-    }
-    assert.doesNotMatch(productHtml, /id="fleet-card"|data-fleet=/, 'no fleet checklist on product onboarding');
+    assert.match(productHtml, /<h1>New product<\/h1>/);
+    assert.equal(productHtml.match(/<form id="new-product"/g)!.length, 1, 'one form for the product');
+    assert.match(productHtml, /<button type="submit" id="create">Create product<\/button>/);
+    assert.match(productHtml, /You are the tech lead and the product manager\./);
+    assert.match(productHtml, /You can add this later\./);
+    assert.doesNotMatch(productHtml, /id="fleet-card"|data-fleet=|data-check=/, 'no checklist on the page');
     assert.doesNotMatch(productHtml, /[Pp]roject/);
-    assert.match(productHtml, /<a class="switch" href="\/ui\/setup">Back to fleet setup<\/a>/);
+
+    // The chat stays for the questions about a product's repo or cloud.
+    const chat = await (await fetch(base + '/ui/setup/product?repo=widget-shop', { headers: { cookie } })).text();
+    assert.match(chat, /data-mode="product"/);
+    assert.match(chat, /<a class="switch" href="\/ui\/setup">Back to fleet setup<\/a>/);
 
     // Old and product-naming addresses lead to product onboarding.
     const reg = await fetch(base + '/ui/register', { headers: { cookie }, redirect: 'manual' });
@@ -148,7 +152,7 @@ test('a signed-in person who is not a fleet admin goes straight to product onboa
       assert.equal(res.headers.get('location'), '/ui/setup/product', path);
     }
     const page = await (await fetch(base + '/ui/setup/product', { headers: { cookie } })).text();
-    assert.match(page, /Enable your product for the fleet/);
+    assert.match(page, /<h1>New product<\/h1>/);
     assert.doesNotMatch(page, /Back to fleet setup|id="fleet-card"/);
   } finally { server.close(); }
 });
@@ -289,8 +293,6 @@ test('an existing product\'s finished onboarding does not say Flo is still onboa
     const body = await res.json() as { flowRun: { state: string; result?: string } };
     assert.equal(body.flowRun.state, 'succeeded');
     assert.equal(body.flowRun.result, 'Flo onboarded Existing One on octocat/Hello-World.');
-    const js = await (await fetch(base + '/ui/flow-client.js')).text();
-    assert.match(js, /run\.state !== 'succeeded'/);
   } finally { server.close(); }
 });
 

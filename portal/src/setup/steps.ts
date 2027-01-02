@@ -291,6 +291,8 @@ export interface ProductFacts {
   /** The last PRD or idea sent to Archie: none, he works on it, it did not work out, or its map is there. */
   idea: { state: 'none' | 'working' | 'failed'; /** What went wrong, or that this is a later try. */ detail?: string } | { state: 'drawn' };
   /** The epic maps as they are now, in order. `go`: Flo was told to go on it. */
+  /** A PRD that the portal keeps until it can send it to Archie (intake/waiting-prd.ts). `problem`: sending it did not work. */
+  kept?: { by: string; problem?: string };
   maps: ReadonlyArray<{ mapId: string; title: string; revision: number; approved: boolean; go: boolean; /** The repo it names, when that is none of the product's. */ strangeRepo?: string; /** Archie answers a message about it or revises it now: what he is at. */ archie?: string }>;
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
@@ -375,9 +377,16 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, ...blocked(`Flo's GitHub App is not installed on ${listOf(orgs)}. A GitHub owner of ${listOf(orgs)} installs it. That is part of fleet setup.`) };
     }
     const add = g.addFlo?.[0];
+    // The repos that the sign-in connects now, without waiting for those that still need Flo.
+    const ready = g.signIn?.repos.filter((r) => !g.addFlo?.some((x) => x.repos.includes(r))) ?? [];
+    if (add && ready.length) {
+      return { ...step, state: 'open', click: `Press "Sign in with GitHub" for ${listOf(ready)}; you have to be an admin of ${ready.length > 1 ? 'them' : 'it'}. Then ${listOf(add.repos)}, which still ${add.repos.length > 1 ? 'wait' : 'waits'} for Flo: ${add.click}${add.link ? ` Her page: ${add.link}` : ''}${consent}` };
+    }
     if (add) {
       const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
-      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${add.click}${more} Then open ${githubPage} and press "Sign in with GitHub".${add.unsure ? ' You can skip the first part if Flo is on it already.' : ''}${consent}` };
+      const refused = add.refused ? `Flo is not on ${listOf(add.refused)} yet, so nothing was done. ` : '';
+      const after = add.unsure ? `Then open ${githubPage}, press "I have added Flo, go on" and "Sign in with GitHub". You can skip adding her if Flo is on it already.` : `${githubPage} then shows "Sign in with GitHub" by itself: press it.`;
+      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${refused}${add.click}${more} ${after}${consent}` };
     }
     if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.${consent}` };
     // The factory has no GitHub sign-in: Flo asks for a one-time code in an issue.
@@ -415,6 +424,12 @@ export function productSteps(f: ProductFacts): Step[] {
   const waitsForGo = approved.find((m) => !m.go);
   const idea = (): Draft => {
     const step = { id: 'send-prd', title: 'Upload a PRD or describe the product', who: 'product team' as const, ai: 'may' as const, call: { method: 'POST', path: `/portal-api/products/${id}/prd`, body: { prd: '<the PRD as text>' } }, click: 'This need not wait for the steps before it: Archie only draws the map from it, and nothing is built before Flo is told to go. A Word, PowerPoint or PDF file can be sent as it is: in a call as "file" with its name and contentBase64, in place of "prd".' };
+    // The kept PRD is the newest one: what was drawn or failed before does not count for it.
+    if (f.kept) {
+      return f.kept.problem
+        ? { ...step, title: `Send the PRD again: ${f.kept.problem}`, link: productPage, click: 'The PRD is kept. "Send it now" on the product\'s page sends it again, or send another one.', state: 'open' }
+        : { ...step, ...working(`The PRD is kept. It goes to Archie by itself when the repo is ready, while ${f.kept.by} is signed in to the portal.`, AGENT_WAIT) };
+    }
     const why = f.idea.state === 'failed' ? f.idea.detail || 'Archie could not draw a map from it' : '';
     // The maps are from an earlier PRD. That is said, and what was approved on them still goes on first. One that names a foreign repo cannot be approved, so the PRD comes before it.
     if (why && f.maps.length) return { ...step, title: `The newest PRD did not become a map: ${why}`, click: 'Send the PRD again. The map you see is from an earlier PRD.', state: 'open', ...(waitsForGo ? { after: ['tell-flo-to-go'] } : open && !open.archie && !open.strangeRepo ? { after: ['approve-map'] } : {}) };
@@ -426,8 +441,8 @@ export function productSteps(f: ProductFacts): Step[] {
   const approve = (): Draft => {
     const step = { id: 'approve-map', title: 'Approve the intent map', who: 'product team' as const, ai: 'when told' as const, after: open && waitsForGo ? ['tell-flo-to-go'] : open && f.idea.state === 'failed' ? [] : ['send-prd'] };
     const last = open ?? approved[0];
-    const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press Approve.' }
-      : { link: `${productPage}/maps`, click: 'Open the map, read it, then press Approve.' };
+    const call = last ? { call: { method: 'POST', path: `/api/products/${id}/maps/${last.mapId}/approve`, body: { revision: last.revision, ...TOLD } }, link: mapLink(last.mapId), click: 'Read the map, then press "Approve and start building".' }
+      : { link: `${productPage}/maps`, click: 'Open the map, read it, then press "Approve and start building".' };
     // Before anything else: what he brings can be another revision, and nobody sends him the same again meanwhile.
     if (open?.archie) return { ...step, title: `Approve the intent map: ${open.title}`, link: mapLink(open.mapId), ...working(open.archie, AGENT_WAIT) };
     if (open?.strangeRepo) {
@@ -435,7 +450,7 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, state: 'open', title: `Have Archie correct the intent map: ${open.title}`, ai: 'may', link: mapLink(open.mapId), call: { method: 'POST', path: `/api/products/${id}/maps/${open.mapId}/talk`, body: { action: 'say', message: `The map names the repo ${open.strangeRepo}, but this product's is ${of}. Correct it.` } },
         click: `The map names the repo ${open.strangeRepo}, which is not this product's, so it cannot be approved. Tell Archie there that it is ${of}.` };
     }
-    if (open && f.idea.state === 'failed') return { ...step, ...call, title: `Approve the map of an earlier PRD: ${open.title}`, click: 'The newest PRD did not become a map. This one is from an earlier PRD. To use it, read it and press Approve, or else send the PRD again.', state: 'open' };
+    if (open && f.idea.state === 'failed') return { ...step, ...call, title: `Approve the map of an earlier PRD: ${open.title}`, click: 'The newest PRD did not become a map. This one is from an earlier PRD. To use it, read it and press "Approve and start building", or else send the PRD again.', state: 'open' };
     if (open) return { ...step, ...call, title: `Approve the intent map: ${open.title}`, state: 'open' };
     if (approved.length) return { ...step, ...call, state: 'done' };
     if (f.idea.state === 'working') return { ...step, ...call, ...working(`Archie is drawing the map. That takes some minutes.${f.idea.detail ? ` ${f.idea.detail}` : ''}`, AGENT_WAIT) };

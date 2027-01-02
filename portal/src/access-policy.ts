@@ -93,6 +93,8 @@ export const ROUTES: readonly RouteRule[] = [
   { methods: 'POST', path: '/api/ai/token', access: 'public' },
   { methods: 'GET', path: '/ui/flow-client.js', access: 'public' },
   { methods: 'GET', path: '/ui/flow-mascot.webp', access: 'public' },
+  { methods: 'GET', path: '/ui/new-product.js', access: 'public' },
+  { methods: 'GET', path: '/ui/next-box.js', access: 'public' },
 
   // Pages. The page handlers check the product team or the fleet admin and answer with a page.
   { methods: 'GET', path: '/', access: 'page' },

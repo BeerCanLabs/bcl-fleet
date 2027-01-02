@@ -65,6 +65,8 @@ export interface RunReconcilerOptions {
   costs?: () => Promise<void>;
   /** Starts Archie again where his run ended without what was asked for, after the runs were read. */
   archie?: () => Promise<void>;
+  /** Sends the PRDs that wait for their product's repo. */
+  prds?: () => Promise<void>;
   /** Finishes what a fleet admin approved for the products' teams. */
   teams?: () => Promise<void>;
   /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
@@ -154,6 +156,11 @@ export class RunReconciler {
       await this.o.teams?.();
     } catch (e) {
       this.log(`Teams: what was approved could not be finished (${e instanceof Error ? e.message : String(e)})`);
+    }
+    try {
+      await this.o.prds?.();
+    } catch (e) {
+      this.log(`PRDs: what waits to be sent could not be looked at (${e instanceof Error ? e.message : String(e)})`);
     }
     try {
       await this.o.archie?.();

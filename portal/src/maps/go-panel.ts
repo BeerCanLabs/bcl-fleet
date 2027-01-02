@@ -151,6 +151,22 @@ function nowLines(view: MapWatchView, flow: MapLock['flow'], action: string): st
   return lines;
 }
 
+/** Why the work on a map is stopped now and who acts, in plain text, for the product's page. Empty while it goes on. */
+export function stopOf(view: MapWatchView | MapBlockedView | null, run?: MapLock['flow']): string {
+  if (!view) return '';
+  if ('blocked' in view) return view.blocked;
+  const { state, stopped, restsSince, said, waits, flo, active, missed } = view.standing;
+  const name = (role: string) => role === 'flow' ? 'Flo' : role.charAt(0).toUpperCase() + role.slice(1);
+  if (state === 'stopped') return `${stopped!.by ?? 'Somebody'} stopped ${name(stopped!.who)}'s run in the factory. Someone on the team writes to Flo on the map's page, and the work then goes on.`;
+  if (state === 'resting') return `This map rests since ${when(restsSince!)}, so Flo is not started for it any more. If it is still wanted, someone on the team writes to Flo on the map's page.`;
+  if (state === 'person') return `This waits for a person. ${said?.do === 'tell_team' && !triesAgain(said.step) ? `Flo said: ${said.why}` : 'The demos on the map\'s page say for whom and what to do.'}`;
+  if (state !== 'moving') return '';
+  if (flo && run && isHeldUp(run)) return `Flo: ${heldUpText(run, 'Flo')}`;
+  const held = !flo && waits?.length && waits.every((w) => w.state && HELD[w.state]) ? waits[0]! : undefined;
+  if (held) return `${name(held.agent)} ${HELD[held.state!]}`;
+  return !view.wakes && !active && missed ? 'The portal cannot start Flo by itself. A fleet admin lets it, once, in fleet setup under "Lost work is picked up by itself".' : '';
+}
+
 export function goPanel(opts: {
   productId: string;
   mapId: string;

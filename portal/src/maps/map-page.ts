@@ -57,9 +57,9 @@ export const MAP_PAGE_SCRIPT = `
     });
   }
   function all(selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); }
-  function post(url, body, errorId, fallback, done) {
+  function post(url, body, errorId, fallback, done, refused) {
     var err = typeof errorId === 'string' ? document.getElementById(errorId) : errorId;
-    var failed = function (text) { if (err) { err.hidden = false; err.textContent = text; } };
+    var failed = function (text) { if (err) { err.hidden = false; err.textContent = text; } if (refused) refused(); };
     var init = { method: 'POST', credentials: 'same-origin' };
     if (body) { init.headers = { 'content-type': 'application/json' }; init.body = JSON.stringify(body); }
     fetch(url, init)
@@ -286,8 +286,20 @@ export const MAP_PAGE_SCRIPT = `
   });
   var approve = document.getElementById('approve-map');
   if (approve && approval && approval.approveUrl) approve.addEventListener('click', function () {
-    post(approval.approveUrl, { revision: approval.revision }, 'approval-error', 'Approval was refused.', function () { location.reload(); });
+    approve.disabled = true;
+    post(approval.approveUrl, { revision: approval.revision, start: true }, 'approval-error', 'Approval was refused.', function (body) {
+      if (body.start && !body.start.started) sessionStorage.setItem(startKey, (body.start.errors || ['Flo could not be started.']).join(' '));
+      location.reload();
+    }, function () { approve.disabled = false; });
   });
+  var startKey = 'start-failed:' + location.pathname;
+  var notStarted = document.getElementById('start-error');
+  var why = notStarted && sessionStorage.getItem(startKey);
+  if (why) {
+    sessionStorage.removeItem(startKey);
+    notStarted.hidden = false;
+    notStarted.textContent = 'The map is approved. Building did not start: ' + why + ' Use the button above to start it.';
+  }
   var send = document.getElementById('send-archie');
   if (send && cfg && cfg.sendUrl) send.addEventListener('click', function () {
     post(cfg.sendUrl, null, 'revision-error', 'Could not send the comments to Archie.', function (body) { if (body.href) location.href = body.href; });
@@ -360,11 +372,12 @@ function approvalBox(a: NonNullable<PageLinks['approval']>): string {
     (a.locked
       ? `<p class="approval-ok">This epic map is locked at revision ${a.lockedRevision ?? a.revision}. ${esc(a.approvedBy ?? '')} approved it as ${esc(a.approvedRole ?? '')}${a.throughAi ? `, through their AI, &ldquo;${esc(a.throughAi)}&rdquo;` : ''}.</p>` +
         `<p>${esc(a.flowProgress ?? 'Flo has taken over the work.')}</p>` +
+        '<p class="pm-error" id="start-error" role="alert" hidden></p>' +
         (a.flowResult ? `<p>${esc(a.flowResult)}</p>` : '')
       : `<p>Signed in as ${esc(a.actor)}${a.role ? ` · role ${esc(a.role)}` : ''}.</p>` +
-        '<p>Approve the stored revision the team agreed on. Approval locks that revision. Then a team member whose role holds decision authority tells Flo to go.</p>' +
+        '<p>Approve the revision the team agreed on. That locks it, and Flo starts building.</p>' +
         (a.canApprove
-          ? `<p><button type="button" id="approve-map">Approve revision ${a.revision}</button></p><p class="pm-error" id="approval-error" role="alert" hidden></p>`
+          ? `<p><button type="button" id="approve-map">Approve and start building</button> <span class="hint">Revision ${a.revision}</span></p><p class="pm-error" id="approval-error" role="alert" hidden></p>`
           : '<p class="hint">Open the current revision to approve the map the team agreed on.</p>')) +
     '</section>';
 }

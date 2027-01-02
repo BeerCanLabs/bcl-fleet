@@ -79,12 +79,14 @@ test('every place in the pages that sends something is one of the known actions'
     'ui/quality-settings.html': ['Change the product\'s rules', 'Try a review round'],
     'ui/registration.html': ['Register a product'],
     'maps/go-panel.ts': ['Tell Flo to go', 'Write to Flo'],
-    'maps/map-page.ts': ['Approve'],
+    'maps/map-page.ts': ['Approve and start building'],
     'maps/progress-page.ts': ['Sign a demo off, or say it is not right'],
     'maps/talk-panel.ts': ['Talk with Archie'],
+    'ui/new-product.js': ['Create product'],
+    'ui/next-box.ts': ['Upload a PRD'],
     'ui/flow-client.js': [
       'Answer the fleet configuration questions and save', 'Let Cody work in the products\' repos', 'Allow the GitHub sign-in', 'Approve setup for later products', 'Choose the agents\' models', 'Set the fleet budget',
-      'Create the fleet\'s test product', 'Check a repo', 'Save the product', 'Answer what Flo asks about the repo', 'Set up Thanos\'s environment', 'Chat with Flo, and send her PRD to Archie',
+      'Create the fleet\'s test product', 'Answer what Flo asks about the repo', 'Set up Thanos\'s environment', 'Chat with Flo, and send her PRD to Archie',
     ],
   };
   assert.deepEqual(found, Object.fromEntries(Object.entries(known).map(([f, actions]) => [f, actions.length])));
