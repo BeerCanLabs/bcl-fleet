@@ -66,12 +66,12 @@ function boxOf(f: NextFacts): Box {
     const [done, total] = f.building.reduce(([d, t], p) => [d! + p.done, t! + p.total], [0, 0]);
     return { title: 'Being built', text: `${done} of ${total} demos are done. You do nothing now.`, link: { href: map(first.map), label: 'See how it goes' } };
   }
+  if (f.archie === 'failed' && !f.waiting) return { title: 'Archie could not draw the map', text: f.archieWhy ?? '', link: { href: `${page}#prd`, label: 'Send the PRD again' } };
   if (repo) return repoBox(repo);
   if (f.waiting) {
     return f.repoReady ? { title: 'Your PRD waits to be sent', text: `It goes to Archie by itself within a few minutes, ${signedIn}.`, send: true }
       : { title: 'Setting up the repo', text: `You do nothing now. ${kept}` };
   }
-  if (f.archie === 'failed') return { title: 'Archie could not draw the map', text: f.archieWhy ?? '', link: { href: `${page}#prd`, label: 'Send the PRD again' } };
   if (!f.steps) return { title: 'Looking', text: 'The factory has not answered yet. This box tries again by itself.' };
   return { title: 'Add your PRD', text: 'Archie draws the map from it.', link: { href: `${page}#prd`, label: 'Add it below' } };
 }

@@ -229,6 +229,7 @@ test('a missing agent does not hide a PRD that failed, a ready map or a demo to 
   assert.match(nextBox(facts({ open: ['epic-1'] })), /Your map is ready/);
   assert.match(nextBox(facts({ building: [{ map: 'epic-1', done: 0, total: 1, demos: [{ name: 'Order', state: 'waiting', try_it: 'x' }] }] as never })), /Try demo 1/);
   for (const more of [{}, { building }, { notStarted: ['epic-1'] }]) assert.match(nextBox(facts(more)), /Add the agents.*Rev is not installed/);
+  assert.match(nextBox(facts({ archie: 'failed', archieWhy: 'The factory had no answer.' })), /could not draw the map.*no answer.*Send the PRD again/);
 });
 
 test('the box says when a map cannot be approved or is being changed, and whose sign-in the kept PRD needs', () => {
@@ -245,6 +246,8 @@ test('work that is stopped says why and who acts, with the map to open', () => {
   assert.match(stopOf(view({ state: 'stopped', stopped: { who: 'flow', at: '2027-01-01T00:00:00Z', by: 'user:lee' } })), /user:lee stopped Flo's run.*writes to Flo/);
   assert.match(stopOf(view({ state: 'person' })), /waits for a person/);
   assert.equal(stopOf({ blocked: 'The repo is not connected.' }), 'The repo is not connected.');
+  const noBudget = { state: 'running', progress: 'x', watch: { factoryState: 'BLOCKED_BUDGET_EXCEEDED' } } as never;
+  assert.match(stopOf(view({ state: 'moving', active: true, flo: true }), noBudget), /no budget left.*factory admin can raise it/);
   const box = nextBox(facts({ steps: [], building, stopped: { mapId: 'epic-1', why: 'This waits for a person.' } }));
   assert.match(box, /The work waits.*This waits for a person\..*Open the map/);
   assert.doesNotMatch(box, /You do nothing now/);

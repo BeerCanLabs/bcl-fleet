@@ -186,7 +186,7 @@ import { MapCommentStore, assertCanComment, type CommentTarget } from './maps/co
 import { listCatalogMaps, targetExists } from './maps/catalog.ts';
 import { MapDrawError, skillPageScripts } from './maps/draw.ts';
 import { talkPanel, TALK_SCRIPT } from './maps/talk-panel.ts';
-import { IdeaChats, IdeaChatStore } from './intake/idea-chat.ts';
+import { ChatError, IdeaChats, IdeaChatStore } from './intake/idea-chat.ts';
 import { ideaChatView, stepIdeaChat } from './intake/chat-routes.ts';
 import { mayRetry, TALK_MESSAGE_LIMIT, talkAnswer, talkFor, talkView } from './intake/map-talk.ts';
 import { MAP_PAGE_SCRIPT, mapNotDrawn, mapPage } from './maps/map-page.ts';
@@ -1993,7 +1993,18 @@ export function createPortal(deps: PortalDeps) {
   /** The chats with Flo about an idea. Only with a factory: without one there is no Flo to ask. */
   const ideas = isFactoryFlowRunner(flowRunner) && archieRunner ? new IdeaChats({
     store: ideaChats, flow: flowRunner, product: (id) => deps.registry.get(id),
-    toArchie: (product, prd, auth, before) => submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: auth.principal, sessionId: auth.sessionId, prd, chat: { before } }),
+    // The same one at a time as for a PRD, and like one sent by hand it takes the place of the PRD that is kept.
+    toArchie: async (product, prd, auth, before) => {
+      if (prdSending.has(product.productId)) throw new ChatError(409, 'prd_being_sent', PRD_BEING_SENT);
+      prdSending.add(product.productId);
+      try {
+        const sent = await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: auth.principal, sessionId: auth.sessionId, prd, chat: { before } });
+        if (sent.run.state !== 'failed') waitingPrds.remove(product.productId);
+        return sent;
+      } finally {
+        prdSending.delete(product.productId);
+      }
+    },
     archieRun: (sessionId) => archieRuns.get(sessionId),
     /** The team starts a new idea: what a held-up run of the old one brings later is not used. */
     leaveArchie: (sessionId) => {
@@ -4011,7 +4022,7 @@ export function createPortal(deps: PortalDeps) {
           const unlocked = listProductMaps(product.productId, drafts).filter((m) => epics.includes(m.mapId) && !locked.some((l) => l.mapId === m.mapId))
             .map(({ mapId, data }) => ({ mapId, repo: strangeRepo(fresh, shownRevision(product.productId, mapId, data).data), changing: Boolean(archieAt(product.productId, mapId)) }));
           const building = progressNow(product.productId).filter((p) => { const l = locks.get(product.productId, p.map); return l && wasTold(l); });
-          const stops = await Promise.all(building.filter((p) => p.done < p.total).map(async (p) => ({ mapId: p.map, why: stopOf(await watchOf(product.productId, p.map)) })));
+          const stops = await Promise.all(building.filter((p) => p.done < p.total).map(async (p) => ({ mapId: p.map, why: stopOf(await watchOf(product.productId, p.map), locks.get(product.productId, p.map)?.flow) })));
           const stopped = stops.find((x) => x.why);
           const next = nextBox({
             productId: product.productId,
