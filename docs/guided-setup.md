@@ -49,11 +49,9 @@ they are two screens, and the setup chat calls the second one a product, never a
   agent, fleet can reach the GitHub organization, Thanos cloud credentials and Tessa test infrastructure. It
   asks no product questions. **Set up a product**, on the start question and on the readiness list, opens
   product onboarding; once nothing is left in the readiness next steps, it is the highlighted choice.
-- **Product onboarding**, `/ui/setup/product`, heading "Enable your product for the fleet". Its checklist,
-  "Your product", is: new or existing product, name and who it's for, where the code lives, and tech lead and
-  product manager. It asks the product setup questions below and nothing about the fleet configuration. A
-  fleet admin who opens it also gets a **Back to fleet setup** link, and the plan question's **Set up fleet
-  configuration now** opens fleet setup.
+- **Product onboarding**, `/ui/setup/product`, is one page with one form ("One page makes a product" below). It
+  asks nothing about the fleet configuration. The chat with Flo is still at this address with `?repo=<id>`, for
+  what is still open about a product's repo, and with `?thanos=1`, for where Thanos creates a product's cloud.
 - **Who goes where.** The portal decides with the fleet admin check below. A fleet admin who opens `/ui/setup`
   gets fleet setup. A signed-in person who is not a fleet admin and opens `/ui/setup` (including
   `/ui/setup?fleet=1`) is sent on with 303 to `/ui/setup/product`, keeping any other query. Anyone signed in can
@@ -66,12 +64,10 @@ they are two screens, and the setup chat calls the second one a product, never a
 - **Thanos's environment for a product is asked on product onboarding.** It is a question about one product. The
   fleet readiness list keeps its Thanos cloud credentials item, and its **Set up Thanos's environment for a
   product** button opens `/ui/setup/product?thanos=1`, where a fleet admin picks the product (or **Enable a new
-  product instead**). A person who is not a fleet admin who opens that address is told a fleet admin sets it up,
-  and goes on to enable their product.
-- Each screen keeps its own answers for the browser session, so an unfinished product does not reappear on fleet
-  setup. Product answers (and a product's Thanos environment answers) kept under fleet setup's key from before the
-  split are moved to product onboarding's key and resumed there; fleet setup says they are kept on product
-  onboarding, with a link.
+  product instead**, which opens the new product page). A person who is not a fleet admin who opens that address is
+  told a fleet admin sets it up. Creating a product asks nothing about it.
+- Each screen keeps its own answers for the browser session. A product's Thanos environment answers kept under
+  fleet setup's key from before the split are moved to product onboarding's key.
 - `GET /api/fleet` (the fleet's modules and agent names) needs a signed-in session, as the setup routes do; with no
   session it answers 401.
 
@@ -606,7 +602,7 @@ the repo is registered once it is shown to be the team's. Until then the product
 not told of it, Flo is not woken to onboard it, telling Flo to go on a map is refused (409 `repo_not_registered`), and another
 product may still show that the repo is theirs.
 
-1. After **Save** the chat offers **Get a code**, the same one-time code as below.
+1. After **Create product** the chat offers **Get a code**, the same one-time code as below.
 2. Someone who may write to the repo opens a new issue there with the code in it.
 3. **It's posted, check it** wakes Flo with the code's hash. Her tool `check_repo_access` finds the issue and asks GitHub for
    its author's permission: write or admin counts. It reads only.
@@ -873,32 +869,52 @@ The portal tests add 18 cases for this (`portal/test/factory-readiness-github-ap
 `main` at `2cf54c1`. Still open: not yet run against a deployed factory. The item does not say whether each app is
 installed on a particular product repo; the repo check does that.
 
-## Product setup questions
+## One page makes a product
 
-Product onboarding (`/ui/setup/product`) asks these.
+`/ui/setup/product` is one form and one button, **Create product**. It replaces the product questions of the chat.
 
-| # | Question | Structured answers | Saves |
-|---|---|---|---|
-| P1 | Is this an existing product, with code already in GitHub, or a brand-new one? | Buttons: **Existing product**, **Brand-new product**. | product `kind` |
-| P2 | What is the product called? | Name field "Product name". Flo then proposes the short ID made from the name (adding a number if taken) and asks **Use "<id>"** to confirm. | product `name`, `productId` |
-| P3 | Who is it for? | Buttons: **Our customers**, **Our own staff**, **Our customers and staff**, **Other teams in the company**. Plus **Skip this**. | product `purpose`, as "For our customers." and so on |
-| P4 | What kind of product is it? | Buttons: **A website people use**, **A web app with accounts**, **An online store**, **An internal tool**, **An API or service**. Plus **Skip this**. | added to `purpose`, for example "A website people use. For our customers." |
-| P5 (existing) | Where does the code live? | List of repos already registered in the portal, each shown once. Plus a name field "Another repository (owner/name)". Flo then checks the repo as today and offers **Check again**, **Change the repo**, **Continue**. | product `repos` |
-| P5 (brand-new) | Here is what Flo would create after you save. | Buttons: **Use this plan**, **Use an existing repo instead**. If fleet settings are missing, Flo names them; a fleet admin gets **Set up fleet configuration now**, and everyone gets **Use an existing repo instead**. | planned repo (created by Flo's run after save) |
-| P6 | Who is the tech lead? | Buttons only, one per factory identity the portal knows: the signed-in person and everyone who has signed in to the portal. No typed name. Intended (December 20, 2026): on a portal pointed at a factory, people who appear only on earlier product teams are not offered, because an earlier team may hold typed names (such as `pat.po`) that the products API refuses with `team_not_factory_identity`; a recap kept in the same browser session that holds such a name asks who the tech lead is again, and so does a session kept at the product manager question whose kept tech lead is such a name; the recap never offers Save while the tech lead or product manager is not offered. On `main` since [PR #138](https://github.com/BeerCanLabs/bcl-fleet/pull/138) (merged December 20, 2026, 11:26 PM MST), people already on product teams in the portal are no longer offered when the portal is pointed at a factory. With no factory configured, people already on product teams are offered as well. If the person is not listed, they sign in to the portal once and then appear in the list. | product `techLead`, as the factory identity |
-| P7 | Who is the product manager? | Same as P6. | product `pm`, as the factory identity |
-| P8 | Recap. | Buttons: **Save**, and **Change** for each answer. | registers the product and starts Flo's run, as today |
+| Field | What it is | Saves |
+|---|---|---|
+| Product name | Text. The line under it, "Repo: org/short-name", is made from it as the person types, by the fleet's repo naming rule. **Change** opens the short name. | `name`, `productId` |
+| Code | **A new repo** (preselected) or **A repo we already have**, which shows one field, owner/name, that starts with the fleet's organization. When no new repo can be made, the page says why and preselects the other. | `kind`, `repos` |
+| What should it do? | A PRD file or typed text. Optional: "You can add this later". | kept until the repo is ready (below) |
+| Team | "You are the tech lead and the product manager." **Change** opens two pickers with the people who have signed in. | `techLead`, `pm` |
 
-After **Save**, Flo's run for a brand-new product uses the fleet configuration saved in the chat (GitHub
-organization, repo naming rule, visibility, template, base branch, required checks, board naming rule,
-columns and board to copy). The portal process uses those saved settings unless a deployment supplies its
-own defaults. When the saved backlog tool is **Jira**, the plan says so, and also says that Flo creates a
-GitHub Projects board for a brand-new product today; creating a Jira project is not built yet.
-Flo's run for a brand-new product then stops with a plain failure saying that creating a Jira project is not
-built yet, instead of naming a missing setting.
+What the chat asked besides has a default now, and is not asked: what the product is for and what kind it is
+(empty), "Use this name" and "Use this plan" (the name and the plan are shown on the page), protecting the default
+branch of an existing repo (no; Flo changes no branch rules; a call can still send `protectBranch`), a second or
+further repo (added on the product's GitHub page), and Thanos's environment (the fleet's cloud; a fleet admin can
+change it at `/ui/setup/product?thanos=1`).
 
-After **Save**, the chat shows Flo's run in time order and never contradicts itself: while the run is going
-it shows the progress text, and when the run has finished it shows the result (or the failure). For an existing product the result says that Flo onboarded <product> on <repo>, not that it is still onboarding it.
+An error is shown next to the field it is about, and what was typed or chosen stays. Pressing the button saves the
+product and goes on: for a new repo that the person creates with their own GitHub sign-in, straight to GitHub; for
+an existing repo that has to be connected, to the product's GitHub page; otherwise to the product page.
+
+### The PRD is kept until the repo is ready
+
+`POST /portal-api/products` takes `prd` or `file`, as `POST /portal-api/products/:id/prd` does, with the same
+limits and checks. It is read before anything is registered: one that cannot be taken makes no product. The portal
+keeps the text in its data folder (`waiting-prds.json`) and sends it to Archie once the product's repos are
+registered, as the person who gave it, while that person is signed in. The run checks do that
+(`PORTAL_RUN_CHECK_SECONDS`); looking at a page never does. It is sent once, and a portal restart does not lose it.
+When sending fails, the product page says why and keeps it, with **Send it now**. A PRD sent by hand meanwhile
+takes its place.
+
+### What happens now
+
+The product page starts with one box, **What happens now**: connect or set up the repo, Archie is drawing the map,
+"Your map is ready" with a link to that map, being built, or "Try demo N" with its link. It updates by itself.
+
+### One button approves a map and starts the building
+
+The map page has **Approve and start building**. It records the approval of the revision shown and then tells Flo to
+go, by the rules of each ([flow-handoff.md](flow-handoff.md)). When Flo cannot be told, the approval stays, the page
+says why, and **Tell Flo to go** is offered there. A map that was approved and not started shows that button alone.
+`POST /api/products/:id/maps/:map/approve` does the same with `"start": true`; without it, it only approves.
+
+A brand-new product's run uses the saved fleet configuration (GitHub organization, repo naming rule, visibility,
+template, base branch, required checks, board naming rule, columns and board to copy). When the saved backlog tool
+is **Jira**, Flo's run stops with a plain failure that says creating a Jira project is not built yet.
 
 The signed-in person's GitHub repositories are not listed yet. Sign-in now identifies a real factory
 person, and the portal keeps that person's factory access token with their session on the server (never
@@ -1141,11 +1157,11 @@ whoami reads and no wake. Not yet run on a deployed factory.
 Thanos needs cloud credentials and an identified environment where he can create cloud infrastructure, and
 that environment can be per product ([ga.md](ga.md), "What setup includes";
 [thanos-environments.md](thanos-environments.md)). Guided setup asks for it with structured answers only, in
-Flo's chat on product onboarding (`/ui/setup/product`), when a product is registered, or for a product
-already registered from fleet setup's readiness list (**Set up Thanos's environment for a product**). The answers are written to the same per-product environment record
+Flo's chat on product onboarding (`/ui/setup/product?thanos=1`), for a product
+registered already, from fleet setup's readiness list (**Set up Thanos's environment for a product**). The answers are written to the same per-product environment record
 that `node thanos/cli.ts env set` writes, so Thanos's commands and the portal read one record.
 
-After **Save** on a product (P8), once the chat has shown Flo's status for the run it started (started, running, finished or failed), the chat continues for a fleet admin. It does not wait for Flo's run to finish:
+Once a product is picked, the chat continues:
 
 | # | Question | Structured answers | Saves |
 |---|---|---|---|

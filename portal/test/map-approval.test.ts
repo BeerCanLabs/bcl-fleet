@@ -103,7 +103,7 @@ test('a member without decision authority is refused, and an authorized role loc
     const first = await fetch(base + '/ui/products/widget-shop/maps/epic-40', { headers: { cookie: owner } });
     assert.equal(first.status, 200);
     const firstHtml = await first.text();
-    assert.match(firstHtml, /Approve revision 1/);
+    assert.match(firstHtml, /Approve and start building<\/button> <span class="hint">Revision 1</);
     assert.match(firstHtml, /Phase 1/);
     assert.doesNotMatch(firstHtml.replace(/<script[\s\S]*?<\/script>/g, ''), /\bLayer\b/);
 
@@ -253,7 +253,7 @@ test('PRD intake still opens Archie, keeps the formatted PRD, and draft maps can
     const review = await fetch(base + '/ui/products/widget-shop/maps/epic-1', { headers: { cookie } });
     assert.equal(review.status, 200);
     const reviewHtml = await review.text();
-    assert.match(reviewHtml, /Approve revision 1/);
+    assert.match(reviewHtml, /Approve and start building<\/button> <span class="hint">Revision 1</);
     assert.match(reviewHtml, /Send comments to Archie/);
 
     const approved = await fetch(base + '/api/products/widget-shop/maps/epic-1/approve', {

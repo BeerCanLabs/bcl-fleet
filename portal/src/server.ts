@@ -34,8 +34,11 @@ import { GroomingWorkspace } from './grooming/workspace.ts';
 import { actorOnTeam, epicItemId, mapItemId } from './grooming/gate.ts';
 import { formatBreakdown } from './grooming/breakdown.ts';
 import { isProductMember, managesTeam, whyNotRemoved, whyNotTeam } from './intake/access.ts';
-import { ArchieIntakeStore, IntakeError, type ArchieSession } from './intake/store.ts';
+import { ArchieIntakeStore, checkedPrd, IntakeError, type ArchieSession } from './intake/store.ts';
 import { parsePrd } from './grooming/prd.ts';
+import { newProductPage } from './ui/new-product.ts';
+import { nextBox } from './ui/next-box.ts';
+import { WaitingPrdStore, type WaitingPrd } from './intake/waiting-prd.ts';
 import { DraftError, DraftStore, publicDraft, type DraftRevision } from './intake/drafts.ts';
 import { ProductDraftStore } from './product-drafts.ts';
 import { ArchieRunStore, publicArchieRun } from './intake/archie-runs.ts';
@@ -386,6 +389,7 @@ const AI_GUIDE = 'https://github.com/BeerCanLabs/bcl-fleet/blob/main/AGENTS.md';
 const LOGIN = readFileSync(new URL('./ui/login.html', import.meta.url), 'utf8');
 const SETUP = readFileSync(new URL('./ui/setup.html', import.meta.url), 'utf8');
 const FLOW_CLIENT = readFileSync(new URL('./ui/flow-client.js', import.meta.url), 'utf8');
+const PAGE_SCRIPTS = new Map(['new-product.js', 'next-box.js'].map((name) => [`/ui/${name}`, readFileSync(new URL(`./ui/${name}`, import.meta.url), 'utf8')]));
 const FLOW_MASCOT = readFileSync(new URL('./ui/flow-mascot.webp', import.meta.url));
 
 const HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,99}$/;
@@ -1167,7 +1171,8 @@ async function renderDraftMap(productId: string, draft: DraftRevision, which: st
 
 /** Where a PRD is sent to, as a page's form or as a call. */
 const bringsPrd = (method: string | undefined, parts: readonly string[]): boolean =>
-  method === 'POST' && parts.length === 4 && (parts[0] === 'ui' || parts[0] === 'portal-api') && parts[1] === 'products' && parts[3] === 'prd';
+  method === 'POST' && ((parts.length === 4 && (parts[0] === 'ui' || parts[0] === 'portal-api') && parts[1] === 'products' && parts[3] === 'prd')
+    || (parts.length === 2 && parts[0] === 'portal-api' && parts[1] === 'products'));
 
 interface SentPrd { prd: string; file?: { name: string; bytes: Buffer } }
 
@@ -1229,9 +1234,9 @@ const SETUP_SCREENS = {
     keep: 'FLEET',
   },
   product: {
-    title: 'Enable your product',
-    heading: 'Enable your product for the fleet',
-    sub: 'Flo will ask a few quick questions so the fleet\'s agents can work on your product. Pick an answer each time. No forms.',
+    title: 'Your product',
+    heading: 'A question about your product',
+    sub: 'Flo asks what is still open about a product\'s repo, or where Thanos creates its cloud.',
     keep: 'PRODUCT',
   },
   // The chat about an idea is on the same page and in the same client (docs/archie-intent-map.md, section 12).
@@ -1808,6 +1813,53 @@ export function createPortal(deps: PortalDeps) {
   const demoViewer = (product: Product): FlowRunAuthorization | null => {
     const s = sessions.get(demoViewers.get(product.productId) ?? '');
     return s?.factoryGrant && isProductMember(product, s.principal) ? { principal: s.principal, sessionId: s.id } : null;
+  };
+  /** PRDs that were given when a product was made, until its repo is ready. */
+  const waitingPrds = new WaitingPrdStore({ dataDir: deps.lostWorkDir });
+  const prdSending = new Set<string>();
+  /** Archie reads the repos, so a PRD waits for them. Without a factory there is nothing to wait for. */
+  const repoReady = (p: Product): boolean => !archieRunner || (p.repos.length > 0 && !p.reposToProve?.length);
+  /**
+   * Sends the PRD that waits for a product, once. `asks` is the person who asks for it now; without one it is sent with the
+   * rights of the person who gave it, while they are signed in. Never from a look at a page.
+   */
+  const sendWaitingPrd = async (productId: string, asks?: FlowRunAuthorization): Promise<void> => {
+    const waits = waitingPrds.get(productId);
+    if (!waits || prdSending.has(productId) || (waits.problem && !asks)) return;
+    prdSending.add(productId);
+    try {
+      const product = await deps.registry.get(productId);
+      if (!product) return waitingPrds.remove(productId);
+      // A PRD reached Archie since: this one, sent by a portal that stopped before it noted that, or a newer one.
+      const last = archieRuns.latestForProduct(productId);
+      if (last && last.state !== 'failed' && last.submittedAt >= waits.at) return waitingPrds.remove(productId);
+      if (!repoReady(product)) return;
+      let by: FlowRunAuthorization | null = asks ?? null;
+      if (!by) {
+        const own = sessions.signedIn?.(waits.by);
+        if (archieRunner && (!own?.factoryGrant || !isProductMember(product, own.principal))) return;
+        by = { principal: waits.by, sessionId: own?.id ?? '' };
+      }
+      const input = { prd: waits.prd, ...(waits.file ? { file: waits.file } : {}) };
+      const failed = (why: string): void => { if (waitingPrds.get(productId) === waits) waitingPrds.put({ ...waits, problem: why }); };
+      try {
+        if (!archieRunner) publishAfterSubmit({ intake, drafts, revisions, productId, productName: product.name, actor: by.principal, ...input });
+        else {
+          const { run } = await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: by.principal, sessionId: by.sessionId, ...input });
+          // One that the portal tries again by itself counts as sent.
+          if (run.state === 'failed') return failed(run.failure ?? run.progress);
+        }
+        if (waitingPrds.get(productId) === waits) waitingPrds.remove(productId);
+      } catch (err) {
+        const e = err as { errors?: string[]; message?: string };
+        failed((e.errors ?? [e.message ?? 'error']).join(' '));
+      }
+    } finally {
+      prdSending.delete(productId);
+    }
+  };
+  const sendWaitingPrds = async (): Promise<void> => {
+    for (const w of waitingPrds.list()) await sendWaitingPrd(w.productId);
   };
   const refreshArchie = (run: ArchieRunRecord, session: { principal: string; id: string }, productName: string) => {
     lookedAt.set(run.productId, session.id);
@@ -2860,6 +2912,10 @@ export function createPortal(deps: PortalDeps) {
         res.writeHead(200, { ...type, 'content-encoding': 'gzip' });
         return res.end(flowClientGzip);
       }
+      if (req.method === 'GET' && PAGE_SCRIPTS.has(url.pathname)) {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+        return res.end(rewriteDocument(PAGE_SCRIPTS.get(url.pathname)!, basePath));
+      }
       if (req.method === 'GET' && url.pathname === '/ui/flow-mascot.webp') {
         res.writeHead(200, { 'content-type': 'image/webp', 'cache-control': 'no-cache' });
         return res.end(FLOW_MASCOT);
@@ -2882,24 +2938,24 @@ export function createPortal(deps: PortalDeps) {
         const setupName = setupMode === 'product' ? (url.searchParams.get('name') ?? '') : '';
         const setupAdm = await adminStore.get();
         const setupPlan = setupName ? newProductPlan(setupAdm, { name: setupName, scope_id: url.searchParams.get('scope_id') ?? undefined }) : null;
+        // A product is made on one page with one form. The chat stays for what else is asked about a product's repo or cloud.
+        if (setupMode === 'product' && !url.searchParams.has('repo') && !url.searchParams.has('thanos')) {
+          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
+          const missing = newProductPlan(settings, { name: 'Example', scope_id: 'example' });
+          const noNewRepo = repoCreationRefusal(settings, admin) || (missing.configured ? '' : 'Fleet setup is not finished, so no new repo can be made yet.');
+          const asked = setupPlan && !setupPlan.configured ? setupPlan : null;
+          return html(res, 200, newProductPage({
+            company: settings.company_name,
+            principal: session!.principal,
+            isAdmin: admin,
+            org: settings.new_product.github_org,
+            noNewRepo,
+            name: setupName,
+            scopeId: url.searchParams.get('scope_id') ?? '',
+            ...(asked ? { notice: `<div class="alert" role="alert"><p>${esc(asked.message)}</p><ul>${asked.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${admin ? '<p><a href="/ui/setup?fleet=1">Set up fleet configuration in the guided chat</a></p>' : ''}</div>` } : {}),
+          }));
+        }
         let setupPageHtml = renderSetup(settings.company_name, session!.principal, setupMode, admin);
-        if (setupPlan && setupPlan.configured) {
-          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
-          const notice = `<div class="notice">New-product plan from the saved admin settings</div>
-       <div class="plan">Company: ${esc(setupPlan.company_name)}
-Cloud: ${esc(setupPlan.cloud.target)} / ${esc(setupPlan.cloud.region)} / ${esc(setupPlan.cloud.environment)}
-Repo: ${esc(setupPlan.repo)} (${esc(setupPlan.visibility)})
-Board: ${esc(setupPlan.boardDescription)}</div>`;
-          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', notice + '\n      <div class="log" id="flow-log"');
-
-
-        }
-        if (setupPlan && !setupPlan.configured) {
-          const esc = (v: string) => v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] as string));
-          const isAdm = admin;
-          const alert = `<div class="alert" role="alert"><p>${esc(setupPlan.message)}</p><ul>${setupPlan.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul>${isAdm ? '<p><a href="/ui/setup?fleet=1">Set up fleet configuration in the guided chat</a></p>' : ''}</div>`;
-          setupPageHtml = setupPageHtml.replace('<div class="log" id="flow-log"', alert + '\n      <div class="log" id="flow-log"');
-        }
         return html(res, 200, setupPageHtml);
       }
       // Guided setup step d8: create or install one fleet agent's GitHub App (fleet admin only). The portal asks the
@@ -3174,9 +3230,27 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           return send(res, 200, plan);
         }
         if (req.method === 'POST' && url.pathname === '/portal-api/products') {
+          // It may bring a PRD file. Without one it is no larger than any other body.
+          fileRequests.add(req);
+          const raw = await rawBody(req);
+          readBodies.set(req, raw);
           const input = (await jsonBody(req)) as Record<string, unknown>;
           const config = resolveConfig();
           const kind = input.kind === 'new' || input.kind === 'existing' ? input.kind : undefined;
+          // A PRD may come with the product. It is read first, so that a file that cannot be read makes no product.
+          let kept: Omit<WaitingPrd, 'productId'> | undefined;
+          const given = typeof input.prd === 'string' && input.prd.trim() !== '';
+          if (given || (input.file !== undefined && input.file !== null)) {
+            const read = await prdOf({ prd: given ? input.prd as string : '', ...(input.file !== undefined && input.file !== null ? { file: fileInJson(input.file) } : {}) }, fileSender(session.principal));
+            try {
+              kept = { prd: checkedPrd(read.prd, read.file), ...(read.file ? { file: read.file } : {}), by: session.principal, at: new Date().toISOString() };
+            } catch (err) {
+              const e = err as { code?: string; errors?: string[] };
+              if (err instanceof IntakeError) return send(res, 400, { error: err.code, errors: err.errors });
+              if (e.code === 'secret_rejected') return send(res, 400, { error: 'prd_secret_rejected', errors: ['The PRD looks like it contains a secret. Take it out.'] });
+              throw err;
+            }
+          } else if (Buffer.byteLength(raw) > MAX_BODY_BYTES) throw new RequestBodyTooLargeError();
           const done = await saveProductAndStartFlow(session, {
             name: String(input.name ?? ''),
             repos: Array.isArray(input.repos) ? input.repos.map(String) : [],
@@ -3191,7 +3265,16 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               ? { branchProtectionYes: { repo: String(input.repos[0]), confirmedBy: session.principal, confirmedAt: new Date().toISOString() } } : {}),
             costCenter: typeof input.costCenter === 'string' ? input.costCenter : undefined,
           }, config.repos.max_per_product);
-          return send(res, done.status, done.body);
+          const made = done.body.product as Product | undefined;
+          if (done.status !== 201 || !made) return send(res, done.status, done.body);
+          if (kept) {
+            waitingPrds.put({ productId: made.productId, ...kept });
+            await sendWaitingPrd(made.productId, { principal: session.principal, sessionId: session.id });
+          }
+          // Where the person's one click on GitHub creates the repo, the page that made the product presses it for them.
+          const plan = made.kind === 'new' && done.body.githubStepUrl ? onboardingInput(made, await defaults()) : null;
+          const signIn = Boolean(plan?.ready && !(plan.template && plan.visibility === 'internal'));
+          return send(res, 201, { ...done.body, ...(kept ? { prd: waitingPrds.get(made.productId) ? 'kept' : 'sent' } : {}), ...(signIn ? { githubSignIn: true } : {}) });
         }
         // The fleet's test product (docs/guided-setup.md, "The fleet's test product"). Fleet admin only. Made from the
         // saved new-product guidelines by the same path as any brand-new product, so Thanos and Tessa are checked
@@ -3412,6 +3495,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
                 intake, runs: archieRuns, runner: archieRunner, product: saved,
                 actor: session.principal, sessionId: session.id, ...await prdOf(await sentPrd(req), fileSender(session.principal)),
               });
+              if (submitted.run.state !== 'failed') waitingPrds.remove(saved.productId);
               return send(res, submitted.run.state === 'failed' ? whyStatus(submitted.run.failure) : 202, {
                 session: submitted.session,
                 archieRun: publicArchieRun(submitted.run),
@@ -3436,6 +3520,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
               actor: session.principal,
               ...await prdOf(await sentPrd(req), fileSender(session.principal)),
             });
+            waitingPrds.remove(saved.productId);
             return send(res, 201, {
               session: published.session,
               draft: publicDraft(published.draft),
@@ -3861,12 +3946,30 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         }
         const productView = async (error?: string, prd = '') => {
           const fresh = await onPage(withFreshFlowRun(product, session), product);
+          const steps = await onPage<Step[] | null>(stepsOfProduct(session, fresh), null);
+          const run = archieRuns.latestForProduct(product.productId);
+          const isWorking = Boolean(run && (isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run))));
+          const epics = (drafts.current(product.productId)?.maps ?? []).filter((m) => !m.kept).map((m) => draftMapId(m.epicNumber));
+          const locked = locks.list(product.productId);
+          const next = nextBox({
+            productId: product.productId,
+            // Without a factory there are no GitHub Apps to connect, so the box does not ask for that.
+            steps: appSetupFactory ? steps : steps?.filter((x) => x.id !== 'connect-github' && x.id !== 'add-agents') ?? null,
+            waiting: waitingPrds.get(product.productId),
+            repoReady: repoReady(fresh),
+            archie: isWorking ? 'working' : run?.state === 'failed' ? 'failed' : 'none',
+            ...(run?.state === 'failed' ? { archieWhy: run.failure ?? run.progress } : {}),
+            open: epics.filter((id) => !locked.some((l) => l.mapId === id)),
+            notStarted: currentMaps(approvedMaps(product.productId)).map((m) => m.mapId).filter((id) => { const l = locks.get(product.productId, id); return l && !wasTold(l); }),
+            building: progressNow(product.productId).filter((p) => { const l = locks.get(product.productId, p.map); return l && wasTold(l); }),
+          });
           return productPage({
+            next,
             company: settings.company_name,
             principal: session.principal,
             isAdmin: admin,
             product: fresh,
-            steps: await onPage<Step[] | null>(stepsOfProduct(session, fresh), null),
+            steps,
             draft: drafts.current(product.productId),
             archieRun: archieRuns.latestForProduct(product.productId),
             factoryArchie: Boolean(archieRunner),
@@ -3898,10 +4001,15 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           try {
             const sent = await sentPrd(req);
             pasted = sent.prd;
+            if (!sent.file && !sent.prd.trim() && waitingPrds.get(product.productId)) {
+              await sendWaitingPrd(product.productId, { principal: session.principal, sessionId: session.id });
+              return redirect(res, `/ui/products/${product.productId}`);
+            }
             const input = await prdOf(sent, fileSender(session.principal));
             const { session: opened } = archieRunner
               ? await submitPrdToFactoryArchie({ intake, runs: archieRuns, runner: archieRunner, product, actor: session.principal, sessionId: session.id, ...input })
               : publishAfterSubmit({ intake, drafts, revisions, productId: product.productId, productName: product.name, actor: session.principal, ...input });
+            if (archieRuns.get(opened.id)?.state !== 'failed') waitingPrds.remove(product.productId);
             return redirect(res, `/ui/products/${product.productId}/archie/${opened.id}`);
           } catch (err) {
             const e = err as { errors?: string[]; message?: string; code?: string };
@@ -4378,6 +4486,92 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         });
       }
 
+      /** Tells Flo to go on an approved map, for somebody of the team: by the go call, and by the approval that starts the work. */
+      type Told = { status: number; body: Record<string, unknown> };
+      const tellFlo = async (session: PortalSession, mapId: string, catalog: NonNullable<ReturnType<typeof resolveProductMap>>): Promise<Told> => {
+        const actor = session.principal, team = product.team ?? [];
+        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo)
+          && isUnfinished(product.flowRun.state) && product.flowRun.state !== 'stuck') {
+          return { status: 409, body: { error: 'flow_running', errors: [`Flo is still checking ${product.flowRun.onboarding.checksRepo} for this product. Tell her to go when she is done.`] } };
+        }
+        const waited = mainRepoWaited(product);
+        if (waited) {
+          return { status: 409, body: { error: 'repo_not_registered', errors: [`${waited} is not registered for this product yet. First show that it is your team's: open the product and carry on with Flo.`] } };
+        }
+        const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});
+        const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
+        if (!authority.allowed)
+          return { status: 403, body: { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flo to go'] } };
+        // Two goes that arrive together start Flo once: the second waits for the first and returns its record.
+        const goKey = `${id}::${mapId}`;
+        const answer = (flow: FlowRunRecord, revision: number, alreadyStarted: boolean): Told => ({
+          status: flow.state !== 'failed' || alreadyStarted ? 200 : flow.later && flowHook?.ready() ? 202 : whyStatus(flow.failure),
+          body: { productId: id, mapId, revision, alreadyStarted, flow, runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in', href: `/ui/products/${id}/maps/${mapId}` },
+        });
+        const earlier = goInFlight.get(goKey);
+        if (earlier) {
+          await earlier;
+          const lock = locks.get(id, mapId);
+          if (!lock)
+            return { status: 409, body: { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] } };
+          return answer(lock.flow, lock.revision, wasTold(lock));
+        }
+        let releaseGo = () => {};
+        goInFlight.set(goKey, new Promise<void>((resolve) => { releaseGo = resolve; }));
+        try {
+        const lock = locks.get(id, mapId);
+        if (!lock)
+          return { status: 409, body: { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] } };
+        let already = wasTold(lock);
+        if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
+          return { status: 409, body: { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] } };
+        let flow = lock.flow;
+        if (!already) {
+          if (githubRepoSetup?.busy(id)) return { status: 409, body: { error: 'flow_running', errors: [REPO_BUSY] } };
+          const notYet = await setupOpen(await deps.registry.get(id) ?? product, session);
+          if (notYet) return { status: 409, body: { error: 'product_not_set_up', errors: [`${notYet} GET /api/products/${id}/enablement has the call.`] } };
+          // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
+          if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
+          const run = await productLock.run(id, async () => {
+            if (githubRepoSetup?.busy(id)) return null;
+            const now = locks.get(id, mapId);
+            if (now && wasTold(now)) { already = true; return now.flow; }
+            const run = flowRunner.takeOverApprovedMap
+              ? await flowRunner.takeOverApprovedMap({
+                product: await deps.registry.get(id) ?? product,
+                mapId,
+                revision: lock.revision,
+                authorization: { principal: actor, sessionId: session.id },
+                approvedBy: lock.approvedBy,
+                approvedRole: lock.role,
+                lockedAt: lock.lockedAt,
+              })
+              : {
+                runId: '',
+                state: 'failed' as const,
+                progress: 'Flo could not start.',
+                failure: 'No harness is configured to start a Flo run.',
+                startedBy: actor,
+              };
+            const started: FlowRunRecord = lostWork ? { ...run, goAt: new Date(clockNow()).toISOString() } : run;
+            locks.setFlow(id, mapId, started);
+            await deps.registry.recordFlowRun(id, started);
+            return started;
+          });
+          if (!run) return { status: 409, body: { error: 'flow_running', errors: [REPO_BUSY] } };
+          flow = run;
+          await Promise.all([allowJobsFor(session, await deps.registry.get(id)), setUpFlowHook(session)]);
+        } else if (flowRunner.refreshRun) {
+          flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
+          locks.setFlow(id, mapId, flow);
+        }
+        return answer(flow, lock.revision, already);
+        } finally {
+          goInFlight.delete(goKey);
+          releaseGo();
+        }
+      };
+
       if (parts[3] === 'maps' && parts[5] === 'approve' && parts.length === 6 && req.method === 'POST') {
         if (!session) return send(res, 401, SIGN_IN_FIRST);
         const actor = session.principal;
@@ -4390,7 +4584,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         const existing = locks.get(id, mapId);
         if (existing) return send(res, 409, { error: 'map_locked', errors: [`this epic map is already locked at revision ${existing.revision}`], lock: existing });
         const current = revisions.current(id, mapId, catalog.data);
-        const input = (await jsonBody(req)) as { revision?: number };
+        const input = (await jsonBody(req)) as { revision?: number; start?: unknown };
         const revision = Number(input.revision ?? current.revision);
         if (!Number.isInteger(revision) || revision < 1)
           return send(res, 400, { error: 'approval_invalid', errors: ['revision must be a positive integer'] });
@@ -4427,15 +4621,30 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           lockedAt: new Date().toISOString(),
           flow,
         });
+        // "Approve and start building": the approval stands on its own, and Flo is told as the go call tells her. When that
+        // does not work, the answer says why, and the map's page offers the start.
+        let start: Record<string, unknown> | undefined;
+        if (input.start === true) {
+          try {
+            const told = await tellFlo(session, mapId, catalog);
+            const flow = told.body.flow as FlowRunRecord | undefined;
+            start = { started: told.status < 300, ...told.body, ...(told.status >= 300 && !told.body.errors ? { errors: [flow?.failure ?? flow?.progress ?? 'Flo could not be started.'] } : {}) };
+          } catch (err) {
+            logError(req, err);
+            start = { started: false, errors: ['Flo could not be started. The approval is kept.'] };
+          }
+        }
+        const now = locks.get(id, mapId) ?? lock;
         return send(res, 201, {
           productId: id,
           mapId,
-          revision: lock.revision,
+          revision: now.revision,
           locked: true,
-          approvedBy: lock.approvedBy,
-          role: lock.role,
-          flow: lock.flow,
+          approvedBy: now.approvedBy,
+          role: now.role,
+          flow: now.flow,
           href: `/ui/products/${id}/maps/${mapId}`,
+          ...(start ? { start } : {}),
         });
       }
 
@@ -4460,86 +4669,9 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
         if (!catalog || catalog.map.kind !== 'epic-map') return send(res, 404, { error: 'not_found' });
         if (!team.some((member) => member.id === actor))
           return send(res, 404, { error: 'comment_forbidden' });
-        if (product.flowRun?.onboarding?.checksRepo && product.reposToProve?.includes(product.flowRun.onboarding.checksRepo)
-          && isUnfinished(product.flowRun.state) && product.flowRun.state !== 'stuck') {
-          return send(res, 409, { error: 'flow_running', errors: [`Flo is still checking ${product.flowRun.onboarding.checksRepo} for this product. Tell her to go when she is done.`] });
-        }
-        const waited = mainRepoWaited(product);
-        if (waited) {
-          return send(res, 409, { error: 'repo_not_registered', errors: [`${waited} is not registered for this product yet. First show that it is your team's: open the product and carry on with Flo.`] });
-        }
-        const config = resolveConfig((await deps.configs.latest(id))?.overrides ?? {});
-        const authority = holdsDecisionAuthority(team, actor, config.approval_rule.roles);
-        if (!authority.allowed)
-          return send(res, 403, { error: 'go_refused', errors: [authority.reason || 'only a team member whose role holds decision authority may tell Flo to go'] });
-        // Two goes that arrive together start Flo once: the second waits for the first and returns its record.
-        const goKey = `${id}::${mapId}`;
-        const answer = (flow: FlowRunRecord, revision: number, alreadyStarted: boolean) => send(res, flow.state !== 'failed' || alreadyStarted ? 200 : flow.later && flowHook?.ready() ? 202 : whyStatus(flow.failure), {
-          productId: id, mapId, revision, alreadyStarted, flow, runner: isFactoryFlowRunner(flowRunner) ? 'factory' : 'local-stand-in', href: back,
-        });
-        const earlier = goInFlight.get(goKey);
-        if (earlier) {
-          await earlier;
-          const lock = locks.get(id, mapId);
-          if (!lock)
-            return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-          return wantsPage ? redirect(res, back) : answer(lock.flow, lock.revision, wasTold(lock));
-        }
-        let releaseGo = () => {};
-        goInFlight.set(goKey, new Promise<void>((resolve) => { releaseGo = resolve; }));
-        try {
-        const lock = locks.get(id, mapId);
-        if (!lock)
-          return send(res, 409, { error: 'map_not_approved', errors: ['approve the map before you tell Flo to go'] });
-        let already = wasTold(lock);
-        if (!already && lock.contentHash && hashContent(revisions.get(id, mapId, lock.revision, catalog.data).data) !== lock.contentHash)
-          return send(res, 409, { error: 'map_changed', errors: ['the stored map is not the one that was approved, so Flo was not started. Tell a fleet admin.'] });
-        let flow = lock.flow;
-        if (!already) {
-          if (githubRepoSetup?.busy(id)) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
-          const notYet = await setupOpen(await deps.registry.get(id) ?? product, session);
-          if (notYet) return send(res, 409, { error: 'product_not_set_up', errors: [`${notYet} GET /api/products/${id}/enablement has the call.`] });
-          // Cody works in these repos next. When this person may not allow it, fleet setup says what an admin does; Flo starts either way.
-          if (product.repos.length) await new Deadline(deps.pageWaitMs ?? PAGE_WAIT_MS).within(allowCody(session, product.repos), null);
-          const run = await productLock.run(id, async () => {
-            if (githubRepoSetup?.busy(id)) return null;
-            const now = locks.get(id, mapId);
-            if (now && wasTold(now)) { already = true; return now.flow; }
-            const run = flowRunner.takeOverApprovedMap
-              ? await flowRunner.takeOverApprovedMap({
-                product: await deps.registry.get(id) ?? product,
-                mapId,
-                revision: lock.revision,
-                authorization: { principal: actor, sessionId: session.id },
-                approvedBy: lock.approvedBy,
-                approvedRole: lock.role,
-                lockedAt: lock.lockedAt,
-              })
-              : {
-                runId: '',
-                state: 'failed' as const,
-                progress: 'Flo could not start.',
-                failure: 'No harness is configured to start a Flo run.',
-                startedBy: actor,
-              };
-            const started: FlowRunRecord = lostWork ? { ...run, goAt: new Date(clockNow()).toISOString() } : run;
-            locks.setFlow(id, mapId, started);
-            await deps.registry.recordFlowRun(id, started);
-            return started;
-          });
-          if (!run) return send(res, 409, { error: 'flow_running', errors: [REPO_BUSY] });
-          flow = run;
-          await Promise.all([allowJobsFor(session, await deps.registry.get(id)), setUpFlowHook(session)]);
-        } else if (flowRunner.refreshRun) {
-          flow = await flowRunner.refreshRun(flow, { principal: actor, sessionId: session.id });
-          locks.setFlow(id, mapId, flow);
-        }
-        if (wantsPage) return redirect(res, back);
-        return answer(flow, lock.revision, already);
-        } finally {
-          goInFlight.delete(goKey);
-          releaseGo();
-        }
+        const told = await tellFlo(session, mapId, catalog);
+        if (wantsPage && told.status < 300) return redirect(res, back);
+        return send(res, told.status, told.body);
       }
 
       // Somebody of the team writes to Flo on the map's page (docs/flow-handoff.md, "Lost wakes"): what waited for the team is settled, and she is started with it.
@@ -5063,6 +5195,7 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
       runs: trackedRuns,
       ...(factoryCosts ? { costs: () => factoryCosts.check() } : {}),
       ...(again ? { archie: archieAgain } : {}),
+      prds: sendWaitingPrds,
       ...(productTeams ? { teams: () => productTeams.goOn() } : {}),
       ...(lostWork ? { lostWork: () => lostWork.check() } : {}),
       ...(flowHook ? { boards: lookAtBoards } : {}),

@@ -32,6 +32,11 @@ const PAGE_CSS = `
   .sub{color:#a9cbd6;font-size:18px;margin:0 0 28px}
   .card{background:rgba(7, 20, 36, 0.86);border:1px solid rgba(56, 189, 248, 0.22);border-radius:18px;padding:22px 24px;margin:0 0 18px}
   .card h2{font-size:15px;text-transform:uppercase;letter-spacing:1.2px;color:#8fd8cd;margin:0 0 12px}
+  .next-title{font-size:24px;font-weight:700;color:#fff;margin:0 0 6px;line-height:1.25}
+  #next-box{border-color:#14b8a6;overflow-wrap:anywhere}
+  #next-box button{margin-top:0}
+  a.next-go{display:inline-block;background:#14b8a6;color:#04131c;border-radius:12px;padding:10px 20px;font-weight:700;text-decoration:none}
+  @media (max-width:640px){.top{flex-wrap:wrap;padding:14px 16px}nav a{margin:0 1rem 0 0}.wrap{padding:24px 16px 60px}h1{font-size:28px}}
   ul.products{list-style:none;margin:0;padding:0}
   ul.products li{padding:12px 0;border-bottom:1px solid rgba(56,189,248,.12)}
   ul.products li:last-child{border-bottom:0}
@@ -329,6 +334,8 @@ export function productPage(opts: {
   connectUrl?: string;
   /** What is left before the work goes on by itself. */
   steps?: Step[] | null;
+  /** The "What happens now" box. */
+  next?: string;
 }): string {
   const draft = opts.draft
     ? `<div class="card draft">
@@ -346,6 +353,7 @@ export function productPage(opts: {
     isAdmin: opts.isAdmin,
     body: `
       <h1>${escapeHtml(opts.product.name)}</h1>
+      ${opts.next ? `${opts.next}<script src="/ui/next-box.js"></script>` : ''}
       <p class="sub">${opts.ideaChat ? 'Tell Flo what you need, or upload a PRD. Archie draws the map from it.' : 'Paste a PRD or choose a file to open a session with Archie. Planning starts here, with Archie.'}</p>
       <p class="maps-link"><a href="/ui/products/${escapeHtml(opts.product.productId)}/maps">Open this product's maps list</a></p>
       ${stepsPart(opts.product, opts.steps === undefined ? [] : opts.steps)}

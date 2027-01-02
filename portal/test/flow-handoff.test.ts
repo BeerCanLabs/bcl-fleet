@@ -60,10 +60,10 @@ const team = [
 ];
 const MAP = 'epic-40';
 
-async function registerAndApprove(base: string, cookie: string, registry: InMemoryProductRegistry, members = team) {
+async function registerAndApprove(base: string, cookie: string, registry: InMemoryProductRegistry, members = team, more: { start?: true } = {}) {
   const regBody = await saveWithProvenRepo(base, cookie, registry, { name: 'Widget Shop', repos: ['example-org/widget-shop'], techLead: 'user:pat.po', pm: 'user:pat.po', team: members });
   const approve = await fetch(base + `/api/products/widget-shop/maps/${MAP}/approve`, {
-    method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }),
+    method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1, ...more }),
   });
   return { regBody, approve };
 }
@@ -388,7 +388,7 @@ test('review #117: a GET on the go address starts nothing; only POST tells Flo t
     assert.equal(reg.status, 201);
     const beforePage = await (await fetch(`${base}/ui/products/widget-shop/maps/${MAP}`, { headers: { cookie } })).text();
     const beforeBox = beforePage.match(/<section class="pm-box approval-box"[\s\S]*?<\/section>/)?.[0] ?? '';
-    assert.match(beforeBox, /Then a team member whose role holds decision authority tells Flo to go/);
+    assert.match(beforeBox, /That locks it, and Flo starts building/);
     assert.doesNotMatch(beforeBox, /hands the map to Flo/);
     const approve = await fetch(`${base}/api/products/widget-shop/maps/${MAP}/approve`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ revision: 1 }) });
     assert.equal(approve.status, 201);
@@ -444,4 +444,19 @@ test('merge with guided setup: Save of a brand-new product wakes Flo in the fact
     assert.equal(input.fleetConfiguration.repo_name_rule, '{scope_id}');
     assert.equal(input.fleetConfiguration.board_title_rule, '{name} board');
   } finally { await closeAll(app, ff.server); }
+});
+
+test('one call approves a map and tells Flo to go; the approval stays when she cannot be told', async () => {
+  const ff = await fakeFactory();
+  const { app, base, registry } = await startPortal(ff.url);
+  try {
+    const cookie = await factorySignIn(base);
+    const { approve } = await registerAndApprove(base, cookie, registry, team, { start: true });
+    assert.equal(approve.status, 201);
+    const body = await approve.json() as { locked: boolean; flow: { runId: string }; start: { started: boolean } };
+    assert.equal(body.locked, true);
+    assert.equal(body.start.started, true);
+    assert.equal(body.flow.runId, 'run-2');
+    assert.match(wokenWith((ff.calls[1]!.body as { input: Record<string, unknown> }).input).message as string, /told Flo to go/);
+  } finally { app.close(); ff.server.close(); }
 });

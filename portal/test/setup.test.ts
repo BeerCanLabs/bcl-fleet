@@ -86,20 +86,25 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     const page = await fetch(base + '/ui/setup', { headers: { cookie } });
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /Flo - your scrum master/);
-    assert.match(html, /\/ui\/flow-client\.js/);
-    assert.match(html, /data-mode="product"/);
-    assert.match(html, /<h1>Enable your product for the fleet<\/h1>/);
-    assert.match(html, /Flo will ask a few quick questions so the fleet's agents can work on your product\. Pick an answer each time\. No forms\./);
-    assert.match(html, /Your product/);
+    assert.match(html, /<h1>New product<\/h1>/);
+    assert.match(html, /\/ui\/new-product\.js/);
     assert.doesNotMatch(html, /[Pp]roject/, 'product onboarding never says project');
     assert.doesNotMatch(html, /id="fleet-card"|Fleet setup/, 'product onboarding has no fleet checklist');
-    assert.match(html, /class="mascot"/);
-    assert.match(html, /\/ui\/flow-mascot\.webp/);
-    assert.match(html, /id="flow-step"/);
-    assert.match(html, /id="wordmark"/);
-    assert.match(html, /id="flow-answers"/);
-    assert.match(html, /#040c18/);
+    const form = await fetch(base + '/ui/new-product.js');
+    assert.equal(form.status, 200);
+    assert.match(await form.text(), /\/portal-api\/products/);
+
+    // The chat, for what else is asked about a product.
+    const chat = await (await fetch(base + '/ui/setup/product?thanos=1', { headers: { cookie } })).text();
+    assert.match(chat, /Flo - your scrum master/);
+    assert.match(chat, /\/ui\/flow-client\.js/);
+    assert.match(chat, /data-mode="product"/);
+    assert.match(chat, /class="mascot"/);
+    assert.match(chat, /\/ui\/flow-mascot\.webp/);
+    assert.match(chat, /id="flow-step"/);
+    assert.match(chat, /id="wordmark"/);
+    assert.match(chat, /id="flow-answers"/);
+    assert.match(chat, /#040c18/);
 
     const mascot = await fetch(base + '/ui/flow-mascot.webp');
     assert.equal(mascot.status, 200);
@@ -110,11 +115,7 @@ test('signed-in owner can open setup and every chat portal call succeeds', async
     assert.equal(script.status, 200);
     const js = await script.text();
     assert.match(js, /\/portal-api\/guided-setup/);
-    assert.doesNotMatch(html, /Type your answer here/);
     assert.doesNotMatch(js, /Type your answer/);
-    assert.match(js, /\/portal-api\/scope-available/);
-    assert.match(js, /\/portal-api\/repo-check/);
-    assert.match(js, /\/portal-api\/new-product\/plan/);
     assert.match(js, /\/portal-api\/products/);
     assert.match(js, /credentials: 'same-origin'/);
 

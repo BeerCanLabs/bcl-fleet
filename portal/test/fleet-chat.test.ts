@@ -530,18 +530,12 @@ test('fleet setup, once ready, offers product onboarding as its own screen and a
   } finally { c.close(); }
 });
 
-test('product onboarding asks about the product, never a project, and keeps its own answers', async () => {
+test('the product chat sends a new product to its own page, and never says project', async () => {
   const c = await startChat({ mode: 'product', admin: false, saved: complete });
   try {
-    assert.ok(c.messages().some((m) => /Let's enable your product for the fleet, so the fleet's agents can work on it\./.test(m)), c.messages().join('\n'));
-    assert.equal(c.lastSaid(), 'Is this an existing product, with code already in GitHub, or a brand-new one?');
-    assert.deepEqual(c.chipLabels(), ['Existing product', 'Brand-new product']);
+    assert.equal(c.lastSaid().split('\n')[0]!.startsWith('A new product is made on one page.'), true, c.lastSaid());
+    assert.deepEqual(c.chipLabels(), []);
     assert.ok(!c.calls.some((x) => x.includes('fleet-settings')), 'product onboarding never reads the fleet configuration');
-    await c.click('Existing product');
-    assert.ok(c.p.root.querySelector('li[data-check="kind"]')!.classList.contains('done'));
-    assert.match(c.lastSaid(), /What is the product called\?/);
-    assert.ok(c.store.has('portal-product-setup:user:admin'), 'answers are kept under the product onboarding key');
-    assert.ok(!c.store.has('portal-setup:user:admin'));
     assert.doesNotMatch(c.p.log.textContent, /project/i);
   } finally { c.close(); }
 });
@@ -569,33 +563,11 @@ test('product onboarding asks a fleet admin which product Thanos\'s environment 
   } finally { c.close(); }
 });
 
-test('product onboarding tells a non-admin who comes for Thanos that a fleet admin does it, then asks about the product', async () => {
+test('product onboarding tells a non-admin who comes for Thanos that a fleet admin does it, then points to the new product\'s page', async () => {
   const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?thanos=1' });
   try {
     assert.ok(c.messages().some((m) => /A fleet admin sets up where Thanos creates a product's infrastructure\./.test(m)), c.messages().join('\n'));
-    assert.equal(c.lastSaid(), 'Is this an existing product, with code already in GitHub, or a brand-new one?');
-  } finally { c.close(); }
-});
-
-const oldProductSession = JSON.stringify({ a: { repos: [], kind: 'existing', name: 'Pantry', purposeFor: null, purposeKind: null, scope_id: 'pantry', techLead: '', pm: '', plannedRepo: '' }, step: 'code', sub: null, f: null, fBase: null });
-
-test('product answers kept under fleet setup\'s old key are moved to product onboarding and resumed there', async () => {
-  const c = await startChat({ mode: 'product', saved: complete, storedRaw: { 'portal-setup:user:admin': oldProductSession } });
-  try {
-    assert.ok(c.messages().some((m) => /I still have the answers from this session\./.test(m)), c.messages().join('\n'));
-    assert.match(c.lastSaid(), /Where does the code live\?/);
-    assert.ok(!c.store.has('portal-setup:user:admin'), 'the old key is cleared');
-    assert.match(c.store.get('portal-product-setup:user:admin')!, /"name":"Pantry"/);
-  } finally { c.close(); }
-});
-
-test('fleet setup moves old product answers to product onboarding and says where they are', async () => {
-  const c = await startChat({ saved: complete, storedRaw: { 'portal-setup:user:admin': oldProductSession } });
-  try {
-    assert.ok(c.messages().some((m) => /Your unfinished product answers are kept on product onboarding\./.test(m)), c.messages().join('\n'));
-    assert.match(c.lastSaid(), /What would you like to do\?/);
-    assert.match(c.store.get('portal-product-setup:user:admin')!, /"step":"code"/);
-    assert.doesNotMatch(c.store.get('portal-setup:user:admin') ?? '', /Pantry/, 'fleet setup keeps no product answers');
+    assert.match(c.lastSaid(), /^A new product is made on one page\./);
   } finally { c.close(); }
 });
 
@@ -875,53 +847,6 @@ test('the chat gives the warning that an agent could merge its own work, after s
   } finally { c.close(); }
 });
 
-/** Product onboarding for an existing product, kept at the repo question. */
-async function atRepo(admin = true) {
-  const flowRun = () => ({ runId: 'run-1', state: 'running' as const, progress: 'Flo is onboarding it.' });
-  const c = await startChat({ mode: 'product', admin, saved: complete, flowRun, storedRaw: { 'portal-product-setup:user:admin': oldProductSession } });
-  await c.fill('acme/pantry');
-  return c;
-}
-const savedProduct = (c: Awaited<ReturnType<typeof startChat>>) => c.bodies.find((b) => b.path === '/portal-api/products')!.body;
-async function pickPeopleAndSave(c: Awaited<ReturnType<typeof startChat>>) {
-  for (let i = 0; i < 2; i++) await c.click('user:admin (you)');
-  const card = c.recap();
-  card.querySelector('button.save')!.click();
-  await c.settle();
-  return card.textContent;
-}
-
-for (const [answer, protect] of [['Yes, protect it', true], ['No, leave it as it is', false]] as const) {
-  test(`an existing repo: the chat says what protection changes, and "${answer}" is what is saved`, async () => {
-    const c = await atRepo();
-    try {
-      assert.match(c.lastSaid(), /^Should Flo protect the default branch of acme\/pantry\?.*pull request with one approval.*A check named test must pass.*no pull request can merge.*No force push.*If you say no, Flo changes no rules.*prove that the repo is yours/s);
-      assert.deepEqual(c.chipLabels(), ['Yes, protect it', 'No, leave it as it is']);
-      await c.click(answer);
-      assert.match(await pickPeopleAndSave(c), new RegExp(`Protect the default branch${protect ? 'Yes' : 'No'} Change`));
-      assert.equal(savedProduct(c).protectBranch, protect);
-      const product = (await c.registry.get('pantry'))!;
-      assert.equal(product.branchProtectionYes?.confirmedBy, protect ? 'user:admin' : undefined);
-      assert.equal(product.branchProtectionYes?.repo, protect ? 'acme/pantry' : undefined);
-    } finally { c.close(); }
-  });
-}
-
-test('a session kept at the recap without an answer about protection saves no protection', async () => {
-  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
-  Object.assign(kept.a, { repos: ['acme/pantry'], techLead: 'user:admin', pm: 'user:admin' });
-  kept.step = 'recap';
-  const c = await startChat({ mode: 'product', saved: complete, flowRun: () => ({ runId: 'run-1', state: 'running', progress: 'x' }), storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) } });
-  try {
-    const card = c.recap();
-    assert.match(card.textContent, /Protect the default branchNo \(not answered\)/);
-    card.querySelector('button.save')!.click();
-    await c.settle();
-    assert.equal(savedProduct(c).protectBranch, false);
-    assert.equal((await c.registry.get('pantry'))!.branchProtectionYes, undefined);
-  } finally { c.close(); }
-});
-
 test('the chat asks who may reach an AWS environment, refuses what Thanos refuses, and suggests no address', async () => {
   process.env.BCL_FLEET_STATE_DIR = mkdtempSync(join(tmpdir(), 'chat-env-'));
   const c = await startChat({ mode: 'product', saved: complete, products: true, search: '?thanos=1' });
@@ -1037,25 +962,6 @@ test('recording an environment while Thanos is not turned on says that he create
   }
 });
 
-test('a product team the company does not let create repos is told so, and is not asked about protection', async () => {
-  const saved = { ...complete, repo_creation: { who: 'fleet-admins' } };
-  const session = (kind: string) => ({ 'portal-product-setup:user:admin': JSON.stringify({ ...JSON.parse(oldProductSession), a: { ...JSON.parse(oldProductSession).a, kind } }) });
-  const fresh = await startChat({ mode: 'product', admin: false, saved, storedRaw: session('new') });
-  try {
-    assert.match(fresh.lastSaid(), /^Your company lets only fleet admins create product repos.*Ask a fleet admin/s);
-    assert.deepEqual(fresh.chipLabels(), ['Use an existing repo instead']);
-  } finally { fresh.close(); }
-  const flowRun = () => ({ runId: 'run-1', state: 'succeeded' as const, progress: 'x' });
-  const old = await startChat({ mode: 'product', admin: false, saved, flowRun, storedRaw: session('existing') });
-  try {
-    await old.fill('acme/pantry');
-    assert.ok(old.messages().some((m) => /^Flo leaves the branch rules of acme\/pantry as they are\. Your company lets only fleet admins/.test(m)), old.messages().join('\n'));
-    assert.doesNotMatch(old.p.log.textContent, /Should Flo protect/);
-    assert.match(await pickPeopleAndSave(old), /Protect the default branchNo Change/);
-    assert.equal(savedProduct(old).protectBranch, false);
-  } finally { old.close(); }
-});
-
 // A new product's repo already exists (docs/guided-setup.md). test/repo-ownership.test.ts covers what the server does.
 /** Flo as the portal records her: she stops at a repo named "pantry" until it is proven, and makes any other. */
 function stoppingFlow() {
@@ -1079,13 +985,11 @@ function stoppingFlow() {
 }
 async function atExistingRepo() {
   const flow = stoppingFlow();
-  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
-  Object.assign(kept.a, { kind: 'new', plannedRepo: 'acme/pantry', techLead: 'user:admin', pm: 'user:admin' });
-  kept.step = 'recap';
-  const c = await startChat({ mode: 'product', admin: false, saved: complete, flowRunner: flow.runner, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) } });
-  flow.use(c.registry);
-  c.recap().querySelector('button.save')!.click();
-  await c.settle();
+  const registry = new InMemoryProductRegistry();
+  flow.use(registry);
+  const product = await registry.register({ name: 'Pantry', kind: 'new', repos: [], techLead: 'user:admin', pm: 'user:admin' });
+  await flow.runner.start({ product, authorization: { principal: 'user:admin', sessionId: 's' }, defaults: {} });
+  const c = await startChat({ mode: 'product', admin: false, saved: complete, search: '?repo=pantry', registry, flowRunner: flow.runner });
   assert.match(c.lastSaid(), /^A repo named acme\/pantry already exists\. Flo changed nothing in it\..*prove it.*another name\. The product's own name and ID stay/s);
   assert.deepEqual(c.chipLabels(), ["It's ours", 'Use another name']);
   return { c, starts: flow.starts };
@@ -1115,48 +1019,6 @@ test('"Use another name": the chat takes a repo name only, and the product keeps
     const p = (await c.registry.get('pantry'))!;
     assert.deepEqual([p.productId, p.name], ['pantry', 'Pantry']);
     assert.ok(c.messages().includes('Flo onboarded Pantry on acme/pantry-app.'), c.messages().join('\n'));
-  } finally { c.close(); }
-});
-
-test('where the person creates the repo on GitHub, the chat leads there after saving', async () => {
-  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
-  Object.assign(kept.a, { kind: 'new', plannedRepo: 'acme/pantry', techLead: 'user:admin', pm: 'user:admin' });
-  kept.step = 'recap';
-  const c = await startChat({
-    mode: 'product', admin: false, saved: complete, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
-    intercept: async (path, init, response) => (path === '/portal-api/products' && init.method === 'POST'
-      ? Response.json({ product: { productId: 'pantry', name: 'Pantry', kind: 'new' }, flowRun: null, repoQuestion: null, githubStepUrl: '/ui/products/pantry/github' }, { status: 201 }) : response),
-  });
-  try {
-    c.recap().querySelector('button.save')!.click();
-    await c.settle();
-    assert.match(c.lastSaid(), /^Saved! Pantry is registered\. One thing is left: create its repo on GitHub as yourself/);
-    assert.deepEqual(c.chipLabels(), ['Continue']);
-    await c.click('Continue');
-    assert.equal(c.location.href, '/ui/products/pantry/github');
-  } finally { c.close(); }
-});
-
-test('several repos in one answer: no question about their rules and no code, and the chat leads to the page that connects them', async () => {
-  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
-  Object.assign(kept.a, { kind: 'existing', repos: [] });
-  kept.step = 'code';
-  const c = await startChat({
-    mode: 'product', admin: false, saved: complete, repoCheck: { repo: 'x', signIn: true }, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
-    intercept: async (path, init, response) => (path === '/portal-api/products' && init.method === 'POST'
-      ? Response.json({ product: { productId: 'pantry', name: 'Pantry', kind: 'existing' }, flowRun: null, repoQuestion: { kind: 'prove', repo: 'acme/web' }, connectUrl: '/ui/products/pantry/github', githubStepUrl: '/ui/products/pantry/github' }, { status: 201 }) : response),
-  });
-  try {
-    assert.match(await c.fill('acme/web, nonsense'), /A repo is owner\/name/);
-    assert.match(await c.fill(Array.from({ length: 11 }, (_, i) => `acme/r${i}`).join(', ')), /A product can have at most 10 repos\./);
-    assert.equal(await c.fill('https://github.com/acme/web, acme/api, Acme/Web'), '');
-    assert.ok(c.messages().some((m) => /you connect acme\/web, acme\/api on GitHub with one sign-in\. Their branch rules stay as they are/.test(m)), c.messages().join('\n'));
-    assert.ok(!c.messages().some((m) => /Should Flo protect/.test(m)));
-    await pickPeopleAndSave(c);
-    assert.deepEqual([savedProduct(c).repos, savedProduct(c).protectBranch], [['acme/web', 'acme/api'], false]);
-    assert.match(c.lastSaid(), /^Saved! Pantry is registered\. One thing is left: connect acme\/web, acme\/api on GitHub/);
-    await c.click('Continue');
-    assert.equal(c.location.href, '/ui/products/pantry/github');
   } finally { c.close(); }
 });
 
@@ -1296,23 +1158,6 @@ test('going back from the test product opens fleet readiness, not the configurat
     assert.deepEqual(c.chipLabels(), ['Next: back to fleet setup'], c.messages().join('\n'));
     await c.click('Next: back to fleet setup');
     assert.equal(c.location.href, '/ui/setup?readiness=1');
-  } finally { c.close(); }
-});
-
-test('a new product whose pre-check stops Flo shows that failure once', async () => {
-  const kept = JSON.parse(oldProductSession) as { a: Record<string, unknown>; step: string };
-  Object.assign(kept.a, { kind: 'new', repos: [], name: 'Notes', scope_id: 'notes', techLead: 'user:admin', pm: 'user:admin' });
-  kept.step = 'recap';
-  const c = await startChat({
-    mode: 'product', saved: complete, storedRaw: { 'portal-product-setup:user:admin': JSON.stringify(kept) },
-    flowRun: () => ({ runId: '', state: 'failed', progress: 'Flo was not started.', failure: 'Flo was not started for this test.', purpose: 'onboarding', onboarding: { planned, report: { stopped: 'app_cannot_create_repos' }, permission: help as never } }),
-  });
-  try {
-    c.recap().querySelector('button.save')!.click();
-    await c.settle();
-    assert.equal(c.messages().filter((m) => m.includes('Flo was not started for this test.')).length, 1, c.messages().join('\n'));
-    assert.equal(c.messages().filter((m) => m.includes(help.text)).length, 1, c.messages().join('\n'));
-    assert.ok(c.chipLabels().includes('Start Flo again'), c.chipLabels().join(' | '));
   } finally { c.close(); }
 });
 
