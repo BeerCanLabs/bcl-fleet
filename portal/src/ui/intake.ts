@@ -13,7 +13,7 @@ import { readablePrdHtml } from './prd.ts';
 import { fileSummary, PRD_FILE_ACCEPT } from '../intake/prd-file.ts';
 import { repoQuestion, sameRepo } from '../setup/repo-ownership.ts';
 import { whoText, type Step } from '../setup/steps.ts';
-import { listOf, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
+import { listOf, notOnRepoText, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
 
 const PAGE_CSS = `
   *{box-sizing:border-box}
@@ -40,6 +40,8 @@ const PAGE_CSS = `
   textarea:focus{outline:2px solid #14b8a6;border-color:transparent}
   button{margin-top:1.25rem;background:#14b8a6;color:#04131c;border:0;border-radius:12px;padding:12px 22px;font:inherit;font-weight:700;cursor:pointer}
   button.secondary{background:transparent;color:#7fe3d6;border:1px solid rgba(56,189,248,.35);padding:8px 16px;margin:0 0 16px}
+  a.big-button{display:inline-block;background:#14b8a6;color:#04131c;border-radius:12px;padding:16px 28px;font-size:1.15rem;font-weight:700;text-decoration:none}
+  blockquote{margin:.5rem 0;padding:.5rem 1rem;border-left:3px solid rgba(56,189,248,.35);overflow-wrap:anywhere}
   label input{display:block;width:100%;max-width:420px;margin:.4rem 0 1rem;background:#071422;border:1px solid rgba(56,189,248,.22);border-radius:10px;padding:10px 14px;color:#fff;font:inherit}
   .alert{background:rgba(176,0,32,.18);color:#ffb4c0;padding:.7rem .9rem;border-radius:10px;margin:0 0 16px}
   .chat{display:flex;flex-direction:column;min-height:520px;background:rgba(7, 20, 36, 0.86);border:1px solid rgba(56, 189, 248, 0.22);border-radius:20px;overflow:hidden}
@@ -183,8 +185,39 @@ function protectionNotice(p: Product): string {
   return `<div class="alert branch-protection" role="alert">Warning: ${what} Work carries on. To close this gap, a person who owns the repo turns on a ruleset on GitHub that requires a pull request, one approval that new commits dismiss, and the test check. Flo looks again each time an approved map is started.</div>`;
 }
 
+/** Looks every 5 seconds whether Flo is on the repos the page waits for, and shows the next step then. */
+export const FLO_WATCH_SCRIPT = `
+const w = document.querySelector('[data-flo-watch]');
+if (w) {
+  const want = JSON.parse(w.dataset.repos);
+  let looks = 0;
+  const look = async () => {
+    try {
+      const r = await fetch(w.dataset.floWatch, { headers: { accept: 'application/json' } });
+      const j = r.ok ? await r.json() : null;
+      if (j && want.every((x) => j.repos.some((y) => y.repo === x && y.flo === 'on'))) return location.replace(location.pathname);
+    } catch {}
+    if (++looks < 720) setTimeout(look, 5000);
+  };
+  setTimeout(look, 5000);
+}`;
+
+/** The first step: Flo is added to the repos on GitHub, by hand. */
+function addFloCard(x: NonNullable<RepoSetupState['addFlo']>[number], productId: string, here: string): string {
+  const repos = escapeHtml(listOf(x.repos));
+  const org = x.repos[0]!.split('/')[0]!;
+  const ask = `Please add the GitHub App Flo to ${listOf(x.repos)}: ${x.link ? `open ${x.link} , choose` : 'open its page on GitHub, choose'} ${org}, then "Only select repositories", add ${listOf(x.repos)}, keep those already chosen, and press Save.`;
+  const press = x.link ? `<p><a class="big-button" href="${escapeHtml(x.link)}" target="_blank" rel="noopener noreferrer">Add Flo to ${repos} on GitHub</a></p>` : `<p><strong>Open Flo's GitHub App on GitHub and add it to ${repos}.</strong></p>`;
+  const next = x.unsure
+    ? `<p>This page cannot see GitHub for you.</p><p><a href="${here}?added=1">I have added Flo</a></p>`
+    : `<p data-flo-watch="/portal-api/products/${encodeURIComponent(productId)}/github?check=flo" data-repos="${escapeHtml(JSON.stringify(x.repos))}">This page checks every 5 seconds and moves on by itself.</p><script>${FLO_WATCH_SCRIPT}</script>`;
+  return `<div class="card"><h2>Add Flo to ${repos}</h2>${x.refused ? `<div class="alert" role="alert">${escapeHtml(notOnRepoText(listOf(x.refused)))}</div>` : ''}${press}
+    <ol><li>Choose the organization ${escapeHtml(org)}, if GitHub asks.</li><li>Choose "Only select repositories".</li><li>Add ${repos}.</li><li>Keep the repos that are already chosen.</li><li>Press "Save".</li></ol>
+    <p>If GitHub shows "Request" instead of "Save", press it, or send this to an owner of ${escapeHtml(org)}:</p><blockquote>${escapeHtml(ask)}</blockquote>${next}</div>`;
+}
+
 /** The product's repos on GitHub: how the last step went, each repo with its agents, and what can be done now. Drawn from the state that the JSON address answers. */
-export function repoSetupPage(opts: { company: string; principal: string; isAdmin: boolean; product?: Product; state: RepoSetupState }): string {
+export function repoSetupPage(opts: { company: string; principal: string; isAdmin: boolean; product?: Product; state: RepoSetupState; /** The person said that Flo is added now. */ added?: boolean }): string {
   const { product: p, state: s } = opts;
   const here = p ? escapeHtml(repoSetupPath(p.productId)) : '';
   const form = (action: string, inner: string) => `<form method="post" action="${here}"><input type="hidden" name="action" value="${action}">${inner}</form>`;
@@ -197,9 +230,14 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   const cards: string[] = [];
   const outcome = s.result;
   const went = outcome?.finish;
+  // One step at a time: Flo first. Where nobody can see her, the person says that she is added.
+  const first = s.addFlo?.[0];
+  const addStep = first && !(opts.added && first.unsure && s.signIn) ? first : undefined;
+  // That she is missing is said once, in the first step, and not at all once she is there.
+  const staleMissing = (repo: string) => Boolean(opts.added || addStep?.refused?.includes(repo) || s.repos.find((r) => r.repo === repo)?.agents.some((a) => a.name === 'Flo' && a.state === 'on'));
   const toTeam = p ? ` <a href="/ui/products/${encodeURIComponent(p.productId)}#team">The product's team</a>` : '';
   if (went?.kind === 'problem') {
-    parts.push(warningBox(went.message, went.used === 'not_repo_admin' ? toTeam : ''), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', outcome!.flo ? warningBox(outcome!.flo) : '');
+    parts.push(went.used === 'repo_missing' && outcome!.repos.every(staleMissing) ? '' : warningBox(went.message, went.used === 'not_repo_admin' ? toTeam : ''), went.login ? `<p>GitHub account: ${escapeHtml(went.login)}.</p>` : '', outcome!.flo ? warningBox(outcome!.flo) : '');
     if (went.ssoUrl) parts.push(`<p><a href="${escapeHtml(went.ssoUrl)}">Authorize single sign-on on GitHub</a></p>`);
     if (p && went.repoExists) parts.push(`<p><a href="/ui/setup/product?repo=${encodeURIComponent(p.productId)}">Decide about the repo</a></p>`);
   } else if (went) {
@@ -211,6 +249,7 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
     if (well.length) parts.push(`<p>Done on GitHub: ${escapeHtml(listOf(well.map((r) => r.repo)))}.${account(went.login ?? well[0]!.login)}${starts}</p>`);
     for (const r of went.repos.filter((x) => !well.includes(x))) {
       const full = escapeHtml(r.repo);
+      if (r.refused === 'repo_missing' && staleMissing(r.repo)) continue;
       if (r.problem) parts.push(warningBox(r.problem, r.refused === 'not_repo_admin' ? toTeam : ''));
       if (r.problem && !r.apps.length) continue;
       parts.push(`<p>${r.createdNow ? `${full} is created.` : r.madeEarlier ? `${full} was created for this product in an earlier try.` : `This is what happened on ${full}.`}${r.admin ? ' You are its admin.' : ''}`
@@ -265,11 +304,11 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
         <p>Your authorization is used at once and not kept. No agent sees it.</p>${button('github', 'Continue to GitHub')}<p class="sub">You may not create repos on GitHub?</p>`
         : `<p>Flo creates ${repo} (${escapeHtml(s.create.visibility)}).</p>`, button('flo', 'Let Flo create it'));
     } else if (!s.create && oneStep) {
-      const flo = s.addFlo?.map((x) => `<strong>Add Flo to ${x.repos.length > 1 ? 'your repos' : 'your repo'}${s.addFlo!.length > 1 ? ` in ${escapeHtml(x.repos[0]!.split('/')[0]!)}` : ''}.</strong> ${x.link ? `<a href="${escapeHtml(x.link)}" target="_blank" rel="noopener noreferrer">Open Flo's page on GitHub</a>. ` : 'Open Flo\'s GitHub App on GitHub. '}${escapeHtml(x.click)} ${x.unsure ? 'You can skip this if Flo is on it already.' : 'Then come back here.'}`) ?? [];
-      const all = [...new Set([...(s.signIn?.repos ?? []), ...(s.addFlo ?? []).flatMap((x) => x.repos)])];
-      const sign = `<strong>Sign in with GitHub once.</strong> GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.${button('github', 'Sign in with GitHub')}`;
+      const all = s.signIn?.repos ?? [];
+      const sign = `GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.`;
       if (outcome?.goOn && s.signIn) cards.push(`<div class="card"><h2>${went?.kind === 'done' ? went.repos.length : 0} repos are done</h2><p>${s.signIn.repos.length} ${s.signIn.repos.length === 1 ? 'is' : 'are'} left. Flo starts after the last one.</p>${button('github', 'Go on')}</div>`);
-      else cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2>${flo.length ? list([...flo, sign], 'ol') : `<p>${sign}</p>`}</div>`);
+      else if (addStep && p) cards.push(addFloCard(addStep, p.productId, here));
+      else if (s.signIn) cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2><p>${sign}</p>${button('github', 'Sign in with GitHub')}</div>`);
     }
     if (s.floWaitsFor && !s.floWorking) parts.push(`<p>Flo starts when the main repo, ${escapeHtml(s.floWaitsFor)}, is connected or left out.</p>`);
     if (s.floCanStart && !s.floWorking) parts.push(`<p>Flo has not started on ${escapeHtml(listOf(p?.floToTell ?? []))} yet.</p>${button('flo', 'Start Flo')}`);

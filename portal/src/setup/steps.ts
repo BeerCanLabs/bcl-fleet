@@ -377,7 +377,9 @@ export function productSteps(f: ProductFacts): Step[] {
     const add = g.addFlo?.[0];
     if (add) {
       const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
-      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${add.click}${more} Then open ${githubPage} and press "Sign in with GitHub".${add.unsure ? ' You can skip the first part if Flo is on it already.' : ''}${consent}` };
+      const refused = add.refused ? `Flo is not on ${listOf(add.refused)} yet, so nothing was done. ` : '';
+      const after = add.unsure ? `Then open ${githubPage}, press "I have added Flo" and "Sign in with GitHub". You can skip adding her if Flo is on it already.` : `${githubPage} then shows "Sign in with GitHub" by itself: press it.`;
+      return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${refused}${add.click}${more} ${after}${consent}` };
     }
     if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.${consent}` };
     // The factory has no GitHub sign-in: Flo asks for a one-time code in an issue.
