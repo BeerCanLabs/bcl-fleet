@@ -442,7 +442,9 @@ all of them, so the patch is deleted, and the sync and the factory package no lo
 `scripts/sync-intent-map.mjs` takes `--tag <name>` (for example `--tag v0.14.0`) as well as `--commit <sha>`, and `--check` compares with the same.
 
 **epic-map-v4.** Since skill v0.13.0 a map can be `epic-map-v4`, with an `output` on each demo, optional `test_cases`, and an optional `output_home`.
-`checkMap` checks a v4 map against `schemas/epic-map-v4.schema.json`, and the portal draws progress on v4 maps as on v3 maps. Since v0.14.0 every page
+`checkMap` checks a v4 map against `schemas/epic-map-v4.schema.json`, and the portal draws progress on v4 maps as on v3 maps. The skill writes new epic maps as v4, so the places that read an approved map treat v4 as they treat v3:
+the Ready check and the epic gate (`isIntentMap`), the epic's approval tie, and Flo's and Archie's map readers
+(`skills/flow-ops/epic_maps.py`, `skills/plan-ops/epic_maps.py`). Since v0.14.0 every page
 the skill draws ends with a footer naming the skill version ("Rendered with Intent Map v0.14.0"). The portal keeps the skill's page unchanged, footer included.
 
 ## 10. Archie uses his installed skill, and each commit has its own version (intent, December 31, 2026)
