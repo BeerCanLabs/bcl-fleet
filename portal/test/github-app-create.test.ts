@@ -10,6 +10,8 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { InMemoryConfigStore } from '../src/config/store.ts';
 import { InMemoryProductRegistry } from '../src/registry/product.ts';
 import { InMemoryAdminSettingsStore } from '../src/admin/store.ts';
+import { settingsFromForm } from '../src/admin/schema.ts';
+import { adminSettingsPage } from '../src/ui/html.ts';
 import { FactorySignIn } from '../src/factory-signin.ts';
 import { REQUIRED_PERMISSIONS } from '../src/github/identities.ts';
 import { freePort } from './helpers/free-port.ts';
@@ -139,13 +141,13 @@ async function fakeFactory(opts: Opts = {}) {
 const cookieOf = (res: Response, name: string) =>
   (res.headers.getSetCookie() ?? []).map((c) => (c.split(';')[0] ?? '')).find((c) => c.startsWith(name + '=')) ?? '';
 
-async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string; publicUrl?: (origin: string) => string } = {}) {
+async function startPortal(factoryUrl: string, o: { admin?: boolean; basePath?: string; org?: string; prefix?: string; publicUrl?: (origin: string) => string } = {}) {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   const publicUrl = origin + (o.basePath ?? '');
   const adminSettings = new InMemoryAdminSettingsStore();
   await adminSettings.put({
-    company_name: 'Acme', cloud: { target: 'aws', region: 'us-east-1', environment: '' },
+    company_name: 'Acme', ...(o.prefix ? { github_app_prefix: o.prefix } : {}), cloud: { target: 'aws', region: 'us-east-1', environment: '' },
     new_product: { github_org: o.org ?? 'acme', backlog_tool: 'github' },
     draft: { answer: 'already-adopted', drafting_table: 'acme/acme-drafting-table' },
   }, 'user:pat.admin');
@@ -555,4 +557,33 @@ test('an app that was deleted on GitHub reads as no app, so it is created again'
     assert.deepEqual([cody.state, cody.detail], ['no-app', 'Its GitHub App was deleted on GitHub. Create it again; the new one takes its place.']);
     assert.equal((await create(base, cookie, 'cody')).status, 200, 'the factory starts a new one');
   } finally { await close(app, ff.server); }
+});
+
+test('a chosen prefix names all seven apps; without one the factory names them', async () => {
+  for (const prefix of ['fl', '']) {
+    const ff = await fakeFactory();
+    const { app, base, origin } = await startPortal(ff.url, { prefix });
+    try {
+      const cookie = await signIn(base, origin);
+      for (const role of ROLES) assert.equal((await create(base, cookie, role)).status, 200, role);
+      assert.equal((await register(base, cookie)).status, 200);
+      const names = ff.calls.filter((c) => c.path.endsWith('/start')).map((c) => (c.body as { name?: string }).name);
+      assert.deepEqual(names, prefix ? ['fl-flo', 'fl-archie', 'fl-cody', 'fl-rev', 'fl-tessa', 'fl-thanos', 'fl-registration'] : Array(7).fill(undefined));
+      if (!prefix) assert.ok(ff.calls.every((c) => !c.body || !('name' in (c.body as object))));
+    } finally { await close(app, ff.server); }
+  }
+});
+
+test('the prefix is letters, digits and hyphens, and short enough for the registration app\'s name', async () => {
+  const store = new InMemoryAdminSettingsStore();
+  for (const ok of ['fl', 'bcl-fleet', '7', 'a'.repeat(21), '']) {
+    assert.equal((await store.put({ github_app_prefix: ok }, 'admin')).github_app_prefix, ok);
+  }
+  assert.ok(`${'a'.repeat(21)}-registration`.length <= 34);
+  for (const bad of ['-fl', 'fl flo', 'fl_x', 'fl.x', 'a'.repeat(22)]) {
+    await assert.rejects(store.put({ github_app_prefix: bad }, 'admin'), /GitHub App name prefix/, bad);
+  }
+  const form = settingsFromForm(new URLSearchParams({ company_name: 'Acme', github_app_prefix: 'fl' }));
+  assert.equal(form.github_app_prefix, 'fl');
+  assert.match(adminSettingsPage({ settings: form }), /name="github_app_prefix" value="fl"/);
 });

@@ -670,6 +670,12 @@ manifest: it computes each agent's permissions from the skills the agent adopted
    (for example `https://<factory>/fleet/ui/setup/github-app/callback`). `setup_url` is fleet setup (`/ui/setup?apps=1`), where
    GitHub sends the admin after the app is installed. No agent app signs anyone in; the
    seventh app, the registration app, is created next to them ([github-repo-setup.md](github-repo-setup.md#once-for-the-factory)).
+   **Names.** The adopting company may give the apps a short prefix of its own, in the field on the GitHub Apps step
+   (or "GitHub App name prefix" in fleet admin settings). It is kept in the fleet configuration
+   (`github_app_prefix`) and goes with every start as `name`: `fl` gives `fl-flo`, `fl-archie`, `fl-cody`, `fl-rev`,
+   `fl-tessa`, `fl-thanos` and `fl-registration`. It is up to 21 letters, digits and hyphens and starts with a letter
+   or digit. Empty: the factory names the apps. It does not rename apps that exist, and GitHub's own form says when a
+   name is taken. The reviewer's login follows Rev's app, such as `fl-rev[bot]`.
 3. **Already there.** When the factory answers that the agent already has an app (`github_app_exists`), the
    Portal records the organization for that app (`POST .../github-app/installations` with `{ orgs: [org] }`) and
    sends the admin to the app's install page, where they choose "Only select repositories" and pick the repos.

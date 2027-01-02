@@ -3,6 +3,7 @@
 // Field names match the existing Product Portal admin settings so parallel setup slices share one contract.
 
 import { assertNoSecrets } from '../secrets/detect.ts';
+import { APP_PREFIX } from '../setup/app-names.ts';
 
 // GA is a factory in AWS or GCP, so the cloud target is only aws or gcp.
 export const CLOUD_TARGETS = ['aws', 'gcp'] as const;
@@ -80,6 +81,8 @@ export interface ThanosSettings {
 
 export interface FleetAdminSettings {
   company_name: string;
+  /** Goes before each fleet GitHub App's name (fl-flo). Empty: the factory names the apps. */
+  github_app_prefix: string;
   cloud: CloudSettings;
   new_product: NewProductSettings;
   draft: DraftSettings;
@@ -94,6 +97,7 @@ export interface MissingSetting {
 
 export const EMPTY_SETTINGS: FleetAdminSettings = Object.freeze({
   company_name: '',
+  github_app_prefix: '',
   cloud: { target: '', region: '', environment: '' },
   new_product: {
     github_org: '',
@@ -173,6 +177,7 @@ export function withoutFleetDefaults(input: unknown): unknown {
 /** Human labels used when a brand-new product setup names a missing setting. */
 export const SETTING_LABELS: Record<string, string> = {
   company_name: 'Company name',
+  github_app_prefix: 'GitHub App name prefix',
   'cloud.target': 'Cloud target',
   'cloud.region': 'Cloud region',
   'cloud.environment': 'Cloud environment',
@@ -234,6 +239,7 @@ export function fillSettings(input: unknown): FleetAdminSettings {
   const th = isPlainObject(src.thanos) ? src.thanos : {};
   const out: FleetAdminSettings = {
     company_name: str(src.company_name).slice(0, 80),
+    github_app_prefix: str(src.github_app_prefix),
     cloud: {
       target: str(cloud.target),
       region: str(cloud.region),
@@ -280,7 +286,7 @@ export function validateSettings(input: unknown): string[] {
     return errors;
   }
   const src = isPlainObject(input) ? input : {};
-  rejectUnknown(src, ['company_name', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
+  rejectUnknown(src, ['company_name', 'github_app_prefix', 'cloud', 'new_product', 'draft', 'repo_creation', 'thanos'], '', errors);
   if (src.cloud !== undefined) rejectUnknown(src.cloud, ['target', 'region', 'environment'], 'cloud.', errors);
   if (src.new_product !== undefined) {
     rejectUnknown(src.new_product, Object.keys(EMPTY_SETTINGS.new_product), 'new_product.', errors);
@@ -288,6 +294,8 @@ export function validateSettings(input: unknown): string[] {
 
   const s = fillSettings(input);
   if (s.company_name.length > 80) errors.push('Company name must be 80 characters or fewer');
+  if (s.github_app_prefix && !APP_PREFIX.test(s.github_app_prefix))
+    errors.push('The GitHub App name prefix is up to 21 letters, digits and hyphens, and starts with a letter or digit.');
   if (s.cloud.target && !isCloudTarget(s.cloud.target))
     errors.push('Cloud target must be aws or gcp');
   if (s.cloud.region && !REGION.test(s.cloud.region))
@@ -393,7 +401,7 @@ export function settingsFromForm(form: URLSearchParams): FleetAdminSettings {
   const cloud = doc.cloud as Record<string, unknown>;
   const np = doc.new_product as Record<string, unknown>;
   for (const [key, value] of form.entries()) {
-    if (key === 'company_name') doc.company_name = value;
+    if (key === 'company_name' || key === 'github_app_prefix') doc[key] = value;
     else if (key.startsWith('cloud.')) cloud[key.slice('cloud.'.length)] = value;
     else if (key.startsWith('new_product.')) {
       const field = key.slice('new_product.'.length);

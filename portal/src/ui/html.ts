@@ -82,6 +82,7 @@ interface Field {
 
 const SETTINGS_FIELDS: Field[] = [
   { key: 'company_name', label: 'Company name', hint: 'Shown as plain text at the top of every portal page. Leave empty to show "Product portal".' },
+  { key: 'github_app_prefix', label: 'GitHub App name prefix (optional)', hint: 'Goes before each fleet GitHub App\'s name, for example fl gives fl-flo. Applies to apps created from now on. Empty: the factory names them.' },
   { key: 'cloud.target', label: 'Cloud target', hint: 'aws or gcp. Names only; never keys or account secrets.' },
   { key: 'cloud.region', label: 'Cloud region', hint: 'Default region for new products, for example us-east-1.' },
   { key: 'cloud.environment', label: 'Cloud environment', hint: 'Default environment name for new products, for example devspace.' },
@@ -118,7 +119,7 @@ export function adminSettingsPage(opts: {
   ${opts.notice ? `<div class="notice">${escapeHtml(opts.notice)}</div>` : ''}
   ${opts.error ? `<div class="alert" role="alert">${escapeHtml(opts.error)}</div>` : ''}
   <form method="post" action="/ui/admin/settings">
-    ${renderField(s, SETTINGS_FIELDS[0]!)}
+    ${SETTINGS_FIELDS.filter((f) => !f.key.includes('.')).map((f) => renderField(s, f)).join('')}
     <fieldset><legend>Cloud</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('cloud.')).map((f) => renderField(s, f)).join('')}</fieldset>
     <fieldset><legend>New product repo</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('new_product.') && ['github_org', 'repo_name_rule', 'repo_visibility', 'repo_template', 'base_branch', 'required_checks'].includes(f.key.split('.')[1]!)).map((f) => renderField(s, f)).join('')}</fieldset>
     <fieldset><legend>New product backlog</legend>${SETTINGS_FIELDS.filter((f) => f.key.startsWith('new_product.') && ['backlog_tool', 'jira_project_key_rule'].includes(f.key.split('.')[1]!)).map((f) => renderField(s, f)).join('')}</fieldset>

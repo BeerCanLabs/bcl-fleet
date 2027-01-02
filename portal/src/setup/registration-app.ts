@@ -9,6 +9,7 @@ import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubInstallUrl, githubWebOrigin, isGitHubManifestAction } from './github-urls.ts';
 import { PENDING_TTL_MS } from './github-app-create.ts';
 import { permissionWords } from './app-permissions.ts';
+import { appNameField } from './app-names.ts';
 
 export const REGISTRATION_APP_START_PATH = '/ui/setup/registration-app/start';
 export const REGISTRATION_APP_CALLBACK_PATH = '/ui/setup/registration-app/callback';
@@ -79,8 +80,8 @@ export class RegistrationApp {
     };
   }
 
-  async start(session: PortalSession, org: string, replace: boolean): Promise<RegistrationAppStart> {
-    const res = await this.factory.post(session, `${API}/start`, { org, redirectUri: this.redirectUri, ...(replace ? { replace: true } : {}) });
+  async start(session: PortalSession, org: string, replace: boolean, prefix = ''): Promise<RegistrationAppStart> {
+    const res = await this.factory.post(session, `${API}/start`, { org, redirectUri: this.redirectUri, ...(replace ? { replace: true } : {}), ...appNameField(prefix, 'registration') });
     const problem = (status: number, message: string): RegistrationAppStart => ({ kind: 'problem', status, message });
     if (!res) return problem(503, 'The factory did not answer, so the registration app was not started. Try again in a moment.');
     const b = rec(res.body);

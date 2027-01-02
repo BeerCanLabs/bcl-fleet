@@ -15,8 +15,11 @@ import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
 import { githubAuthorizeUrl, githubInstallUrl, githubSsoUrl, githubWebOrigin } from './github-urls.ts';
 import { PENDING_TTL_MS } from './github-app-create.ts';
+import { appName } from './app-names.ts';
 import { sameRepo } from './repo-ownership.ts';
 import type { RepoFile, RepoRuleset } from './repo-files.ts';
+
+export { appName };
 
 export const GITHUB_REPO_CALLBACK_PATH = '/ui/setup/github-repo/callback';
 const MAX_PENDING = 500;
@@ -410,9 +413,6 @@ export function connectable(repos: RepoOnPage[], offered: boolean): Pick<RepoSet
 }
 
 export const listOf = (parts: string[]): string => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
-
-/** An agent's name, as the results of a sign-in have it. */
-export const appName = (role: string): string => (role === 'flow' ? 'Flo' : role[0]!.toUpperCase() + role.slice(1));
 
 /** What is known of the apps where the factory does not show them to this person. */
 export interface KnownApps {
