@@ -158,6 +158,10 @@ function offline(env) {
     symlinkSync(standIn, join(dir, 'bin', 'git'));
   }
   env.BCL_NO_NETWORK = outside;
+  // These tests reach only servers of their own, without TLS. Python would read every root certificate for each call
+  // all the same, which is most of the time of the skills' tests.
+  env.SSL_CERT_FILE = '/dev/null';
+  env.SSL_CERT_DIR = '/dev/null';
   env.PATH = [join(dir, 'bin'), env.PATH].join(delimiter);
   env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${pathToFileURL(join(root, 'scripts/ci/no-network.mjs')).href}`].filter(Boolean).join(' ');
   return () => {
