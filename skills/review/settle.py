@@ -235,9 +235,13 @@ def hold(given: dict, pieces: list[dict], findings: list[dict], config: dict, do
     return given["findings"], panel, len(started)
 
 
+def by_app(user) -> bool:
+    """Whether an app posted it. Any workflow of the repo writes as github-actions, which no agent does, so that says nothing."""
+    return rec(user).get("type") == "Bot" and text(rec(user).get("login")).lower() != "github-actions[bot]"
+
+
 def answer_of(repo: str, number: int, reviewer: str, author: str = "") -> str:
     """What the author's side wrote since the reviewer's last report: the last comments of the author, the agents and the team."""
-    from review_round import by_app
     said: list[str] = []
     for c in sorted(read_all(f"/repos/{repo}/issues/{number}/comments"), key=lambda c: text(c.get("created_at"))):
         user, body = rec(c.get("user")), text(c.get("body")).strip()
@@ -337,17 +341,6 @@ def into_report(report: str, lines: list[str]) -> str:
 
 
 # --- what the voters see --------------------------------------------------------------------------------------------
-
-def ask_epic(repo: str, epic: int, said: str, map_text: str, reviewer: str, about: list[str], names: list[str], down: set[str], began: float):
-    import epic_jurors
-    pieces = [*epic_jurors._pieces(said, "Header"), *(epic_jurors._pieces(map_text, "EPIC MAP", True) if map_text.strip() else [])]
-
-    def ask(findings: list[dict], config: dict):
-        given = {"what": "the text of this epic", "names": names, "rules": about, "answer": answer_of(repo, epic, reviewer),
-                 "material": lambda fence, some: epic_jurors._body(fence, {"part": (1, 1), "pieces": some, "sections": names})}
-        return hold(given, pieces, findings, config, down, began)
-    return ask
-
 
 def ask_pull(repo: str, pr: int, head: str, reviewer: str, first: dict, grounds: list[str], down: set[str], began: float):
     def ask(findings: list[dict], config: dict):

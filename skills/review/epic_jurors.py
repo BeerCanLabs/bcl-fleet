@@ -300,3 +300,14 @@ def run(repo, epic, stage="review", map_text="", previous_text=None, previous_ma
     if len(json.dumps(entries, ensure_ascii=False)) > most or len(json.dumps(result, ensure_ascii=False)) > MAX_RESULT_CHARS:
         return void("answers_too_large", "The answers are more than the next step can take. Post the failed round and shorten or split the epic.")
     return {**result, **uncounted(seen, [] if voting else entries)}
+
+
+def ask_epic(repo: str, epic: int, said: str, map_text: str, reviewer: str, about: list[str], names: list[str], down: set[str], began: float):
+    """What asks the jury about the findings a round of this epic keeps again."""
+    pieces = [*_pieces(said, "Header"), *(_pieces(map_text, "EPIC MAP", True) if map_text.strip() else [])]
+
+    def ask(findings: list[dict], config: dict):
+        given = {"what": "the text of this epic", "names": names, "rules": about, "answer": settle.answer_of(repo, epic, reviewer),
+                 "material": lambda fence, some: _body(fence, {"part": (1, 1), "pieces": some, "sections": names})}
+        return settle.hold(given, pieces, findings, config, down, began)
+    return ask

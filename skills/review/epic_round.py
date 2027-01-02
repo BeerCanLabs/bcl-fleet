@@ -184,7 +184,7 @@ def run(repo, epic, config=None, config_version=0, product_id=None) -> dict:
         result = tally._epic_votes({**counted, "ballots": ballots})
         # What the team approved in the map is for the team to answer, so no vote settles it.
         back = settle.run(result, kept, settled, first.get("unchanged_settled", []), bool(last) and (before.get("text_sha256") or last.get("text_sha256")) != sha, first["round"], config,
-                          lambda f: not (approved and epic_jurors.locked(f.get("section"))), settle.ask_epic(repo, epic, said, map_text, reviewer, epic_jurors._about_map({"map_approved": approved, "map_stays": stays}), first["sections"], down, began),
+                          lambda f: not (approved and epic_jurors.locked(f.get("section"))), epic_jurors.ask_epic(repo, epic, said, map_text, reviewer, epic_jurors._about_map({"map_approved": approved, "map_stays": stays}), first["sections"], down, began),
                           lambda: epic_jurors.ground(said, map_text))
         started += back["started"]
         if back["dropped"]:

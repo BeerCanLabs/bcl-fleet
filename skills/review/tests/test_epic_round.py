@@ -2,7 +2,9 @@
 import base64
 import hashlib
 import json
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import epic_jurors
@@ -48,6 +50,20 @@ class EpicRoundTest(unittest.TestCase):
         self.assertEqual((event["type"], event["repo"], event["epic"], event["payload"]), ("epic-review-outcome", REPO, EPIC, {"outcome": "pass_to_approval"}))
         got, factory = self.round(juror())
         self.assertEqual((got["already_reviewed"], factory.started, self.posts), (True, [], 1))
+
+    def test_a_round_needs_no_file_that_is_loaded_while_it_runs(self):
+        # The factory forgets the skill's modules and takes its folder off the path once the skill is loaded.
+        folder = Path(review.__file__).resolve().parent
+        own = {p.stem for p in folder.glob("*.py")}
+        path = [p for p in sys.path if p and Path(p).resolve() != folder]
+        with mock.patch.object(sys, "path", path), mock.patch.dict(sys.modules):
+            for name in own:
+                sys.modules.pop(name, None)
+            got, _ = self.round(juror([BUG]))
+            self.assertEqual((got["outcome"], got["posted"]), ("send_back", True), got)
+            self.edit("Only new orders.", "Orders and returns.")
+            got, _ = self.round(juror([BUG]))  # it comes back, so it gets a vote of its own
+            self.assertEqual(got["posted"], True, got)
 
     def test_a_model_that_failed_in_pass_1_is_asked_last_in_pass_2(self):
         got, factory = self.round(lambda prompt, model, n: (0, None) if model == "model-c" else juror([BUG])(prompt, model, n))
