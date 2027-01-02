@@ -156,13 +156,20 @@ export function skillPageScripts(): string[] {
   if (!script) throw new Error('skills/intent-map/render/html.py holds no page script');
   const without = (text: string, ...marks: string[]) => text.split(/(?<=\n)/).filter((line) => !marks.some((m) => line.includes(m))).join('');
   const forms = new Set<string>();
-  for (const a of [script, without(script, 'v080-only')]) {
+  // Since skill v0.13.0 a map with outputs or test cases keeps the v0130-only lines and drops the legacy detail grid;
+  // any other map drops the v0130-only lines and keeps the legacy grid line without its marker.
+  const outputs = [without(script, 'legacy-detail-grid'), without(script, 'v0130-only').replaceAll(' /*legacy-detail-grid*/', '')];
+  // Since skill v0.11.1 a page whose decision chips do not all fit keeps the v0111-only lines; any other page drops them.
+  const decisions = outputs.flatMap((o) => [o, without(o, 'v0111-only')]);
+  for (const v0130 of decisions) {
+  for (const a of [v0130, without(v0130, 'v080-only')]) {
     for (const b of [a, without(a, 'v090-only')]) {
       const noProgress = without(b, 'v060-only');
       forms.add(b.replaceAll('COMPLETION_ACTIVE', 'true'));
       forms.add(noProgress.replaceAll('COMPLETION_ACTIVE', 'true'));
       forms.add(without(noProgress, 'COMPLETION_ACTIVE', 'doneHtml', 'Completion is progress', 'done-only'));
     }
+  }
   }
   return [...forms];
 }

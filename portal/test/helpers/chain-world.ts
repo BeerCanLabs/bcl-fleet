@@ -435,7 +435,10 @@ export class ChainWorld {
     if (list) return { votes: [...new Set([...list.matchAll(/"id": ?"([^"]+)"/g)].map((m) => m[1]!))].map((finding_id) => ({ finding_id, vote: 'keep' })) };
     if (!prompt.includes('"section": ""')) return { findings: prompt.includes('src/story-') ? this.storyFindings(prompt) : this.mapFinding ? [this.mapFinding] : [] };
     if (this.epicFindings) return { findings: this.epicFindings(prompt) };
-    return { findings: prompt.includes(MEASURED) ? [] : [{ severity: 'blocker', section: 'Success measure', finding: HOW_OFTEN, suggested_fix: 'Say it.' }] };
+    // A v4 map is longer, so the epic can be split over several prompts. A later part does not hold the success measure,
+    // and says not to report something as missing because it is not in that part.
+    const laterPart = /This is part [2-9]\d* of \d/.test(prompt);
+    return { findings: laterPart || prompt.includes(MEASURED) ? [] : [{ severity: 'blocker', section: 'Success measure', finding: HOW_OFTEN, suggested_fix: 'Say it.' }] };
   }
 }
 

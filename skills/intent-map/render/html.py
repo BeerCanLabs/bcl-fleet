@@ -13,6 +13,8 @@ from render.layout import (
     demo_sign_off, waiting_demos_of, format_iso_date,
 )
 from render.theme import resolve_theme
+from core.version import version_footer_text
+from core.outputs import OUTPUT_KIND_LABELS, resolve_output_link
 from core.handoff import (
     cold_read_of, cold_read_rows, cold_read_summary, contract_has_detail, defined_terms_of, demo_labels,
     edge_cases_of, is_marked, schema_format_of, schema_text,
@@ -111,9 +113,13 @@ _INTERACTIVE_JS = r"""
       ? '<span class="html-pill neutral">' + esc(demo.status) + '</span>'
       : "";
     // Completion is progress on an approved map; shown only when tracking is active.
+    var outputHref = (meta && meta.output_href) ? meta.output_href : ""; /*v0130-only*/
     var doneHtml = (completionActive && demo.completed === true) /*done-only*/
       ? '<span class="html-pill done-pill"><svg class="done-pill-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="6" fill="currentColor" opacity="0.0"/><path d="M 1.6 6.3 L 4.6 9.2 L 10.4 2.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Completed</span></span>' /*done-only*/
       : ""; /*done-only*/
+    if (doneHtml && outputHref) { /*v0130-only*/ /*done-only*/
+      doneHtml = '<a class="html-pill done-pill done-pill-link" href="' + esc(outputHref) + '" rel="noopener noreferrer"><svg class="done-pill-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="6" fill="currentColor" opacity="0.0"/><path d="M 1.6 6.3 L 4.6 9.2 L 10.4 2.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Completed · Open output</span></a>'; /*v0130-only*/ /*done-only*/
+    } /*v0130-only*/ /*done-only*/
     function fmtIsoDate(val) { /*v060-only*/
       var s = String(val || "").trim(); /*v060-only*/
       var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); /*v060-only*/
@@ -221,6 +227,33 @@ _INTERACTIVE_JS = r"""
           '<ul class="detail-list hs-list hs-steps">' + stepItems + '</ul></div>';
     }
 
+    var outputHtml = ""; /*v0130-only*/
+    if (demo.output && typeof demo.output === "object") { /*v0130-only*/
+      var kindLabels = { "code": "Code", "decision-record": "Decision record", "report": "Report", "dataset": "Dataset", "document": "Document" }; /*v0130-only*/
+      var oKind = kindLabels[demo.output.kind] || String(demo.output.kind || ""); /*v0130-only*/
+      var oLoc = String(demo.output.location || ""); /*v0130-only*/
+      var locHtml = outputHref ? ('<a class="output-link" href="' + esc(outputHref) + '" rel="noopener noreferrer">' + esc(outputHref) + '</a>') : ('<span class="output-placeholder">' + esc(oLoc) + '</span>'); /*v0130-only*/
+      outputHtml = '<div class="detail-block output-block"><h3>Output</h3><p><strong>' + esc(oKind) + '</strong> · ' + locHtml + '</p><p><strong>Done test:</strong> ' + esc(demo.output.done_test || "") + '</p></div>'; /*v0130-only*/
+    } /*v0130-only*/
+    var testCasesHtml = ""; /*v0130-only*/
+    if (Array.isArray(demo.test_cases) && demo.test_cases.length) { /*v0130-only*/
+      testCasesHtml = '<div class="detail-block test-cases-block"><h3>Test cases</h3><ul class="detail-list">' + demo.test_cases.map(function (tc) { return '<li><strong>Given</strong> ' + esc(tc.given || "") + ', <strong>expect</strong> ' + esc(tc.expect || "") + '</li>'; }).join("") + '</ul></div>'; /*v0130-only*/
+    } /*v0130-only*/
+    var decisionsHtml = ""; /*v0111-only*/
+    Array.prototype.slice.call(document.querySelectorAll(".decision-tag-more")).forEach(function (more) { /*v0111-only*/
+      if (more.getAttribute("data-decision-demo") !== demo.id) return; /*v0111-only*/
+      var all = Array.isArray(data.upfront_decisions) ? data.upfront_decisions.filter(function (u) { return u && typeof u === "object"; }) : []; /*v0111-only*/
+      var items = []; /*v0111-only*/
+      all.forEach(function (u, idx) { /*v0111-only*/
+        if (!Array.isArray(u.applies_to) || u.applies_to.indexOf(demo.id) === -1) return; /*v0111-only*/
+        var code = (typeof u.code === "string" && u.code) ? u.code : "D" + (idx + 1); /*v0111-only*/
+        var answered = u.status === "answered"; /*v0111-only*/
+        var text = "<strong>" + esc(code) + "</strong> (" + (answered ? "answered" : "open") + "): " + esc(u.question || ""); /*v0111-only*/
+        if (answered && u.answer) text += "<br><strong>Answer:</strong> " + esc(u.answer); /*v0111-only*/
+        items.push("<li>" + text + "</li>"); /*v0111-only*/
+      }); /*v0111-only*/
+      decisionsHtml = '<div class="detail-block detail-decisions"><h3>Decisions (' + items.length + ')</h3><ul class="detail-list">' + items.join("") + "</ul></div>"; /*v0111-only*/
+    }); /*v0111-only*/
     panel.innerHTML =
       '<div class="detail-header">' +
         '<div>' +
@@ -238,6 +271,7 @@ _INTERACTIVE_JS = r"""
       '</div>' +
       progressBlockHtml + /*v060-only*/
       signOffBlockHtml + /*v060-only*/
+      decisionsHtml + /*v0111-only*/
       '<div class="detail-grid">' +
         '<div class="detail-block">' +
           '<h3>Value Statement</h3>' +
@@ -256,7 +290,8 @@ _INTERACTIVE_JS = r"""
                 ? '<p>This demo also has a separate acceptance gate, listed under Human gates &amp; actions.</p>' : '') +
               '</div>') +
         '</div>' +
-        '<div>' + sampleHtml + criteriaHtml + humanHtml + edgesHtml + '</div>' +
+        '<div>' + outputHtml + testCasesHtml + sampleHtml + criteriaHtml + humanHtml + edgesHtml + '</div>' + /*v0130-only*/
+        '<div>' + sampleHtml + criteriaHtml + humanHtml + edgesHtml + '</div>' + /*legacy-detail-grid*/
       '</div>';
   }
 
@@ -459,6 +494,19 @@ _INTERACTIVE_JS = r"""
     });
   });
 
+  Array.prototype.slice.call(document.querySelectorAll(".decision-tag-more")).forEach(function (more) { /*v0111-only*/
+    function openDecisions(ev) { /*v0111-only*/
+      ev.stopPropagation(); /*v0111-only*/
+      var target = cardById(more.getAttribute("data-decision-demo")); /*v0111-only*/
+      if (target && selectedId !== target.getAttribute("data-card-id")) selectCard(target); /*v0111-only*/
+      var list = panel.querySelector(".detail-decisions"); /*v0111-only*/
+      if (list && list.scrollIntoView) list.scrollIntoView({ block: "nearest" }); /*v0111-only*/
+    } /*v0111-only*/
+    more.addEventListener("click", openDecisions); /*v0111-only*/
+    more.addEventListener("keydown", function (ev) { /*v0111-only*/
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); openDecisions(ev); } /*v0111-only*/
+    }); /*v0111-only*/
+  }); /*v0111-only*/
   cards.forEach(function (cardEl) {
     cardEl.addEventListener("click", function () { selectCard(cardEl); });
     cardEl.addEventListener("keydown", function (ev) {
@@ -481,6 +529,7 @@ _INTERACTIVE_JS = r"""
     if (ev.target.closest && ev.target.closest(".hs-demo-link")) return;
     if (ev.target.closest && ev.target.closest(".human-marker")) return;
     if (ev.target.closest && ev.target.closest(".upfront-demo-link")) return;
+    if (ev.target.closest && ev.target.closest(".decision-tag-more")) return; /*v0111-only*/
     if (ev.target.closest && ev.target.closest(".decision-tag-link")) return;
     clearSelection(false);
   });
@@ -611,6 +660,7 @@ def render_html(
     theme=None,
     show_pills: bool = True,
     show_title: bool = True,
+    show_footer: bool = True,
 ) -> str:
     """Render a validated epic-map-v3 view or initiative-map-v1 document to self-contained HTML."""
     resolved = resolve_theme(theme)
@@ -632,7 +682,17 @@ def render_html(
         demo_sign_off(d) is not None for d in (doc.get("demos") or []) if isinstance(d, dict)
     )
     has_v060 = has_progress or has_sign_off
+    has_v0130 = (
+        isinstance(doc.get("output_home"), str) and bool(doc["output_home"].strip())
+    ) or any(
+        isinstance(d, dict) and (isinstance(d.get("output"), dict) or bool(d.get("test_cases")))
+        for d in (doc.get("demos") or [])
+    )
     js_code = _INTERACTIVE_JS
+    if has_v0130:
+        js_code = "".join(line for line in js_code.splitlines(keepends=True) if "legacy-detail-grid" not in line)
+    else:
+        js_code = "".join(line.replace(" /*legacy-detail-grid*/", "") for line in js_code.splitlines(keepends=True) if "v0130-only" not in line)
     if not any(e.get("applies_to") for e in edge_cases_of(doc)):
         js_code = "".join(line for line in js_code.splitlines(keepends=True) if "v080-only" not in line)
     if not any(
@@ -695,8 +755,23 @@ def render_html(
         or any(contract_has_detail(c) for c in contracts)
     ):
         done_css_rules += _HANDOFF_CSS
+    if has_v0130:
+        if show_done:
+            done_css_rules += (
+                ".demo-done-check-link { cursor: pointer; }\n"
+                ".demo-done-check-link:focus-visible .demo-done-check-bg { stroke-width: 2.6; }\n"
+                ".html-pill.done-pill-link { text-decoration: none; }\n"
+                ".html-pill.done-pill-link:hover, .html-pill.done-pill-link:focus-visible { text-decoration: underline; }\n"
+            )
+        done_css_rules += (
+            ".output-link { color: var(--text); text-decoration: underline; text-underline-offset: 2px; word-break: break-word; }\n"
+            ".output-placeholder { color: var(--text-muted); font-style: italic; }\n"
+        )
 
     svg_markup = render_svg(enriched, theme=th, show_pills=show_pills, show_title=show_title, embedded=True)
+    if 'class="decision-tag decision-tag-more"' not in svg_markup:
+        # Pages whose decision chips all fit keep byte-identical HTML.
+        js_code = "".join(line for line in js_code.splitlines(keepends=True) if "v0111-only" not in line)
     kind = enriched.get("kind", "epic-map")
     if kind == "initiative-map":
         page_title = f'Intent Map · {enriched["initiative"]["id"]} — {enriched["initiative"]["title"]}'
@@ -731,6 +806,10 @@ def render_html(
                     "action_kinds": [classify_action(a)[0] for a in d.get("actions") or []],
                     "user_sees": user_sees_of(d.get("actions")),
                 }
+                if has_v0130:
+                    href = resolve_output_link(doc, d)
+                    if href:
+                        derived_map[d["id"]]["output_href"] = href
     derived_json = _script_json(derived_map)
 
     banner_html = ""
@@ -967,6 +1046,9 @@ def render_html(
             )
 
     next_line = "\n  "
+    footer_html = (
+        f'<footer class="map-version-footer">{escape(version_footer_text())}</footer>\n' if show_footer else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1130,6 +1212,12 @@ button:focus-visible {{
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}}
+.map-version-footer {{
+  margin: 14px 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
 }}
 .detail-panel {{
   position: fixed;
@@ -1569,7 +1657,7 @@ button:focus-visible {{
   {contract_html}
   {human_html}{(next_line + cold_html) if cold_html else ""}
 </main>
-<script type="application/json" id="map-data">{embedded_json}</script>
+{footer_html}<script type="application/json" id="map-data">{embedded_json}</script>
 <script type="application/json" id="map-derived">{derived_json}</script>
 <script>{js_code}</script>
 </body>

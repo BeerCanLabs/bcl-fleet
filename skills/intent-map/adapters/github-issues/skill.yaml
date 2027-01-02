@@ -4,11 +4,11 @@ repository: BeerCanLabs/intent-map
 version: 3.0.0
 summary: Validate and deterministically render an epic map or initiative map (slices = parallel tracks, demos = verifiable checkpoints, phases = front-loaded dependency layers). Zero external dependencies. The agent writes the data file; this Intent Map skill validates and renders what the product team reviews.
 entrypoint: ../../SKILL.md
-runtime: python3
+runtime: python3  # Python 3.10 or newer
 dependencies: []
 cli: ../../cli/map.py
 schemas:
-  epic: ../../schemas/epic-map-v3.schema.json
+  epic: ../../schemas/epic-map-v4.schema.json
   initiative: ../../schemas/initiative-map-v1.schema.json
   theme: ../../schemas/map-theme-v1.schema.json
 needs:

@@ -2,7 +2,7 @@
 # rules, errors) is fleet-skill.yaml, in the format of skills/SKILL_SPEC.md; flow_ops.py serves it to the agent.
 spec: 1
 id: flow-ops
-version: 0.4.19
+version: 0.4.20
 name: Flow Ops
 description: "Flo's writes on pull requests and stories: merge what the merge gate allows, record QA failures and stops, comment, save and show an epic map, keep the phase issue, ask for the Ready check, find the next step of an approved map."
 language: python

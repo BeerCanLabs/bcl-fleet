@@ -9,7 +9,7 @@ export type Schema = Record<string, any>;
 
 const loaded = new Map<string, Schema>();
 
-export function loadSchema(name: 'epic-map-v3' | 'initiative-map-v1'): Schema {
+export function loadSchema(name: 'epic-map-v3' | 'epic-map-v4' | 'initiative-map-v1'): Schema {
   let schema = loaded.get(name);
   if (!schema) {
     schema = JSON.parse(readFileSync(new URL(`../../../skills/intent-map/schemas/${name}.schema.json`, import.meta.url), 'utf8')) as Schema;

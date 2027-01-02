@@ -223,7 +223,7 @@ function checkOne(s: ReadyStoryInput, product: ProductReadyRules, records: Ready
     && a.contentHash !== undefined && a.contentHash === records.approvals.getItem(product.productId, isEpic ? epicItemId(own!) : storyItemId(own!))?.contentHash);
 
   // The team's approval of an intent map is its yes to the work of one epic, so nobody signs that work again.
-  const agreedMap = locked !== null && onIts.template === 'epic-map-v3' && changed === null && epicNumber ? epicsOwn?.mapId ?? place!.mapId : null;
+  const agreedMap = locked !== null && (onIts.template === 'epic-map-v3' || onIts.template === 'epic-map-v4') && changed === null && epicNumber ? epicsOwn?.mapId ?? place!.mapId : null;
   let approvedFor = agreedMap === null ? null : approved.epicOf(agreedMap);
   const check = (agreed: boolean) => checkStoryForProduct({ header, ctx: { ...documents, approval, ...(review ? { review } : {}), signed, agreed } }, product);
   let agreed = agreedMap !== null && (approvedFor === null || approvedFor === epicNumber);

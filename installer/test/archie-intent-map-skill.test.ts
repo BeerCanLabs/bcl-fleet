@@ -23,13 +23,13 @@ test('the definition gives Archie the intent-map skill, and Flo keeps epic-map (
   }
 });
 
-test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 8ac44f2', () => {
+test('the intent-map skill version matches the vendored copy from BeerCanLabs/intent-map at 33b4683', () => {
   const source = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SOURCE.md'), 'utf8');
   assert.match(source, new RegExp(INTENT_MAP_SKILL.commit));
   assert.equal(INTENT_MAP_SKILL.version, packageVersion(vendoredCommitTime()));
   const skill = readFileSync(join(REPO_ROOT, 'skills', 'intent-map', 'SKILL.md'), 'utf8');
   assert.match(skill, /^name: intent-map$/m);
-  // The vendored copy is the whole repository at 8ac44f2, unchanged (SOURCE.md is the fleet's own note).
+  // The vendored copy is the whole repository at 33b4683, unchanged (SOURCE.md is the fleet's own note).
   for (const f of ['SKILL.md', 'references', 'cli/map.py', 'cli/intent-map', 'core/validate.py', 'render/svg.py', 'schemas/epic-map-v3.schema.json', 'tests', 'examples']) {
     assert.equal(existsSync(join(REPO_ROOT, 'skills', 'intent-map', f)), true, f);
   }
@@ -158,7 +158,7 @@ test('the factory package for intent-map holds the vendored skill unchanged plus
   assert.match(manifest, /^id: intent-map$/m);
   assert.ok(manifest.split('\n').includes(`version: ${INTENT_MAP_SKILL.version}`));
   assert.match(manifest, /^# Upstream label: 3\.0\.0$/m);
-  assert.match(manifest, /BeerCanLabs\/intent-map at 8ac44f2/);
+  assert.match(manifest, /BeerCanLabs\/intent-map at 33b4683/);
   assert.match(manifest, /^entry: intent_map$/m);
   assert.match(manifest, /^smoke:$/m);
   // The skill's files are unchanged at the package root (not under vendor/, which is for third-party dependencies).
@@ -224,13 +224,12 @@ test('each intent-map commit has one version: later commits have higher ones, al
 });
 
 test('a downloaded copy and the vendored copy of one commit give the same version and the same package', async () => {
-  // The upstream commit, as the vendored copy without the fleet's changes.
+  // The upstream commit, as the vendored copy: the fleet keeps no changes of its own to the skill.
   const src = mkdtempSync(join(tmpdir(), 'intent-map-upstream-'));
   cpSync(join(REPO_ROOT, 'skills', 'intent-map'), src, { recursive: true, filter: (f) => !/SOURCE\.md$|__pycache__/.test(f) });
   const time = vendoredCommitTime().toISOString();
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', src, ...args], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: time, GIT_COMMITTER_DATE: time } }).trim();
   git('init', '-q', '-b', 'main');
-  git('apply', '-R', join(REPO_ROOT, 'factory', 'intent-map', 'local-changes.patch'));
   git('add', '-A');
   git('commit', '-q', '-m', 'upstream');
   const copy = join(mkdtempSync(join(tmpdir(), 'intent-map-download-')), 'copy');

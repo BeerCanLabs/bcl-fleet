@@ -17,11 +17,11 @@ PORTAL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 
 def view(data, number=None) -> dict:
-    """`number`: the epic issue, for a map that does not name it. The slices of an epic map (v1, v2 or v3) in demo order. Refuses a map whose picture would be wrong."""
+    """`number`: the epic issue, for a map that does not name it. The slices of an epic map (v1, v2, v3 or v4) in demo order. Refuses a map whose picture would be wrong."""
     data, wrong = rec(data), []
     old = data.get("template") == "epic-map-v1"
-    if data.get("kind") != "epic-map" or data.get("template") not in ("epic-map-v1", "epic-map-v2", "epic-map-v3"):
-        raise GateReadError("map_invalid", "this is no epic map (kind epic-map, template epic-map-v1, -v2 or -v3)")
+    if data.get("kind") != "epic-map" or data.get("template") not in ("epic-map-v1", "epic-map-v2", "epic-map-v3", "epic-map-v4"):
+        raise GateReadError("map_invalid", "this is no epic map (kind epic-map, template epic-map-v1, -v2, -v3 or -v4)")
     epic, version = {**({"number": number} if number else {}), **rec(data.get("epic"))}, data.get("version")
     if not is_int(version) or version < 1 or not is_int(epic.get("number")) or epic["number"] < 1 or not text(epic.get("title")).strip():
         raise GateReadError("map_invalid", "the map needs a version, epic.number (the epic issue) and epic.title")

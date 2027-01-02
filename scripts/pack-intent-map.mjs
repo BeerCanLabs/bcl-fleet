@@ -2,8 +2,7 @@
 // copy of it such as the latest main downloaded at install time) as a factory skill package (factory
 // docs/SKILLS.md, spec: 1).
 //
-// The skill's files go at the package root, with the fleet's local changes (factory/intent-map/local-changes.patch) when they
-// apply, so a downloaded commit gives the same package as the same commit vendored. Beside them stand the factory manifest and Python entry the fleet adds
+// The skill's files go at the package root, unchanged, so a downloaded commit gives the same package as the same commit vendored. Beside them stand the factory manifest and Python entry the fleet adds
 // (factory/intent-map). The factory skill check refuses the package because the skill names outside web
 // addresses; putting the skill under vendor/ would hide it from that check, and vendor/ is for third-party
 // dependencies, so the package does not do that (docs/it/install-path.md, "Archie's intent map skill package").
@@ -16,8 +15,7 @@
 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packFiles } from '../installer/src/skill-package.ts';
 import { packageRevision, packageVersion, skillLabel, vendoredCommit, vendoredCommitTime } from '../fleet/intent-map-source.ts';
@@ -33,11 +31,6 @@ function skip(src) {
   return !/(^|\/)(__pycache__|\.pytest_cache|\.DS_Store)(\/|$)/.test(src) && !src.endsWith('.pyc');
 }
 
-/** Applies the fleet's local changes to a copy of the skill's files that may not have them. */
-function withLocalChanges(dir, root) {
-  const patch = join(root, 'factory', 'intent-map', 'local-changes.patch');
-  if (existsSync(patch)) spawnSync('git', ['apply', patch], { cwd: dir, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(dir) } });
-}
 
 /**
  * Writes the package tree into `outDir` (which must not exist) and returns it.
@@ -49,7 +42,6 @@ export function packDir(outDir, root = ROOT, skillDir = join(root, 'skills', 'in
   for (const f of SKILL_FILES) {
     if (existsSync(join(skillDir, f))) cpSync(join(skillDir, f), join(outDir, f), { recursive: true, filter: skip });
   }
-  if (!existsSync(join(skillDir, 'SOURCE.md'))) withLocalChanges(outDir, root); // the vendored copy has them
   const manifest = readFileSync(join(root, 'factory', 'intent-map', 'skill.yaml'), 'utf8')
     .replace(/^version: .*$/m, `version: ${version}`)
     .replace(/^# Upstream label: .*$/m, `# Upstream label: ${skillLabel(skillDir)}`)

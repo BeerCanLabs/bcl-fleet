@@ -11,7 +11,7 @@ export interface IntentMap {
 
 export function isIntentMap(map: unknown): map is IntentMap {
   const template = (map as { template?: unknown } | null)?.template;
-  return template === 'epic-map-v3' || template === 'epic-map-v2';
+  return template === 'epic-map-v4' || template === 'epic-map-v3' || template === 'epic-map-v2';
 }
 
 /** What is wrong with a map, by the rules it was approved under: rules made later don't take an approved map's stories back. Worked out once for each: many stories can share a large one. */

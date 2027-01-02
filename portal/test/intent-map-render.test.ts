@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -112,27 +112,31 @@ test('a map with text over a schema limit is refused before it is drawn', () => 
   assert.match(r.errors.join('; '), /epic\.outcome must be at most 500 characters, got 40000/);
 });
 
-test('the recorded patch is exactly what the vendored skill changes, and a sync keeps it', () => {
-  const work = mkdtempSync(join(tmpdir(), 'intent-map-patch-'));
+test('the vendored skill is the upstream commit unchanged, and a sync keeps it so', () => {
+  const work = mkdtempSync(join(tmpdir(), 'intent-map-sync-'));
   const env = { ...process.env, GIT_CEILING_DIRECTORIES: work };
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+  assert.equal(existsSync(root + 'factory/intent-map/local-changes.patch'), false, 'the fleet keeps no patch of its own');
   const upstream = join(work, 'upstream');
   cpSync(root + 'skills/intent-map', upstream, { recursive: true, filter: (f) => !/SOURCE\.md$|__pycache__/.test(f) });
-  execFileSync('git', ['apply', '--reverse', root + 'factory/intent-map/local-changes.patch'], { cwd: upstream, env, stdio: 'pipe' });
-  assert.doesNotMatch(readFileSync(join(upstream, 'core/validate.py'), 'utf8'), /schema_errors/);
   git(upstream, 'init', '-q', '-b', 'main');
   cpSync(join(upstream, 'README.md'), join(upstream, 'NEW.md'));
   git(upstream, 'add', '-A');
   git(upstream, 'commit', '-q', '-m', 'newer');
+  git(upstream, 'tag', '-a', 'v9.9.9', '-m', 'newer');
 
   const fleet = join(work, 'fleet');
   for (const p of ['scripts', 'skills', 'factory', 'installer/src', 'installer/artifacts', 'fleet']) cpSync(root + p, join(fleet, p), { recursive: true });
   for (const p of ['package.json', 'installer/package.json']) cpSync(root + p, join(fleet, p));
-  execFileSync('node', ['scripts/sync-intent-map.mjs', '--source', upstream], { cwd: fleet, env, stdio: 'pipe' });
-  for (const f of ['core/validate.py', 'core/schema_check.py', 'render/html.py', 'render/layout.py']) {
-    assert.equal(readFileSync(join(fleet, 'skills/intent-map', f), 'utf8'), readFileSync(root + 'skills/intent-map/' + f, 'utf8'), f);
+  execFileSync('node', ['scripts/sync-intent-map.mjs', '--source', upstream, '--tag', 'v9.9.9'], { cwd: fleet, env, stdio: 'pipe' });
+  for (const f of ['core/validate.py', 'core/schema_check.py', 'render/html.py', 'render/layout.py', 'core/derive.py']) {
+    assert.equal(readFileSync(join(fleet, 'skills/intent-map', f), 'utf8'), readFileSync(join(upstream, f), 'utf8'), f);
   }
-  assert.match(readFileSync(join(fleet, 'skills/intent-map/SOURCE.md'), 'utf8'), /local-changes\.patch/);
+  assert.equal(readFileSync(join(fleet, 'skills/intent-map/NEW.md'), 'utf8'), readFileSync(join(upstream, 'NEW.md'), 'utf8'));
+  const note = readFileSync(join(fleet, 'skills/intent-map/SOURCE.md'), 'utf8');
+  assert.match(note, /\(committed \S+Z\), tag v9\.9\.9,/);
+  assert.doesNotMatch(note, /local-changes\.patch/);
+  execFileSync('node', ['scripts/sync-intent-map.mjs', '--source', upstream, '--tag', 'v9.9.9', '--check'], { cwd: fleet, env, stdio: 'pipe' });
 });
 
 test('a chain of 1,500 demos gets its phases, passes the check and draws', () => {
