@@ -375,10 +375,15 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, ...blocked(`Flo's GitHub App is not installed on ${listOf(orgs)}. A GitHub owner of ${listOf(orgs)} installs it. That is part of fleet setup.`) };
     }
     const add = g.addFlo?.[0];
+    // The repos that the sign-in connects now, without waiting for those that still need Flo.
+    const ready = g.signIn?.repos.filter((r) => !g.addFlo?.some((x) => x.repos.includes(r))) ?? [];
+    if (add && ready.length) {
+      return { ...step, state: 'open', click: `Press "Sign in with GitHub" for ${listOf(ready)}; you have to be an admin of ${ready.length > 1 ? 'them' : 'it'}. Then ${listOf(add.repos)}, which still ${add.repos.length > 1 ? 'wait' : 'waits'} for Flo: ${add.click}${add.link ? ` Her page: ${add.link}` : ''}${consent}` };
+    }
     if (add) {
       const more = g.addFlo!.length > 1 ? ` Then the same for ${listOf(g.addFlo!.slice(1).flatMap((x) => x.repos))}; ${githubPage} has the link.` : '';
       const refused = add.refused ? `Flo is not on ${listOf(add.refused)} yet, so nothing was done. ` : '';
-      const after = add.unsure ? `Then open ${githubPage}, press "I have added Flo" and "Sign in with GitHub". You can skip adding her if Flo is on it already.` : `${githubPage} then shows "Sign in with GitHub" by itself: press it.`;
+      const after = add.unsure ? `Then open ${githubPage}, press "I have added Flo, go on" and "Sign in with GitHub". You can skip adding her if Flo is on it already.` : `${githubPage} then shows "Sign in with GitHub" by itself: press it.`;
       return { ...step, state: 'open', title: `Connect GitHub: add Flo to ${listOf(add.repos)}`, link: add.link ?? githubPage, click: `${refused}${add.click}${more} ${after}${consent}` };
     }
     if (g.signIn) return { ...step, state: 'open', click: `Press "Sign in with GitHub". You have to be an admin of ${listOf(g.signIn.repos)}. The missing agents are added at the same time.${consent}` };

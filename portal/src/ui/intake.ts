@@ -13,6 +13,7 @@ import { readablePrdHtml } from './prd.ts';
 import { fileSummary, PRD_FILE_ACCEPT } from '../intake/prd-file.ts';
 import { repoQuestion, sameRepo } from '../setup/repo-ownership.ts';
 import { whoText, type Step } from '../setup/steps.ts';
+import { githubWebOrigin } from '../setup/github-urls.ts';
 import { listOf, notOnRepoText, REPO_RENAMED, repoSetupPath, type AppOnRepo, type RepoOnPage, type RepoSetupState } from '../setup/github-repo-setup.ts';
 
 const PAGE_CSS = `
@@ -190,27 +191,49 @@ export const FLO_WATCH_SCRIPT = `
 const w = document.querySelector('[data-flo-watch]');
 if (w) {
   const want = JSON.parse(w.dataset.repos);
+  const orgs = JSON.parse(w.dataset.installs || '[]');
   let looks = 0;
   const look = async () => {
     try {
       const r = await fetch(w.dataset.floWatch, { headers: { accept: 'application/json' } });
       const j = r.ok ? await r.json() : null;
-      if (j && want.every((x) => j.repos.some((y) => y.repo === x && y.flo === 'on'))) return location.replace(location.pathname);
+      const is = (x, states) => j.repos.some((y) => y.repo === x && states.includes(y.flo));
+      if (j && ((want.length && want.every((x) => is(x, ['on']))) || orgs.some((x) => is(x, ['on', 'missing'])))) return location.replace(location.pathname);
     } catch {}
     if (++looks < 720) setTimeout(look, 5000);
+    else w.innerHTML = 'This page stopped checking. <a href="">Check again</a>';
   };
   setTimeout(look, 5000);
 }`;
 
+/** The one element of a page that the script looks for: which repos wait for Flo, and which for her on the organization. */
+function floWatch(productId: string, repos: string[], installs: string[]): string {
+  if (!repos.length && !installs.length) return '';
+  const ask = [...repos, ...installs].map((r) => `&repo=${encodeURIComponent(r)}`).join('');
+  return `<p data-flo-watch="${escapeHtml(`/portal-api/products/${encodeURIComponent(productId)}/github?check=flo${ask}`)}" data-repos="${escapeHtml(JSON.stringify(repos))}" data-installs="${escapeHtml(JSON.stringify(installs))}">This page checks every 5 seconds and moves on by itself.</p><script>${FLO_WATCH_SCRIPT}</script>`;
+}
+
+/** Under a link to an app on GitHub: someone who may not manage the app is shown "page not found" there. */
+function notFoundLine(org: string): string {
+  const page = escapeHtml(`${githubWebOrigin()}/organizations/${encodeURIComponent(org)}/settings/installations`);
+  return `<p class="sub">GitHub says 'page not found'? Then you may not manage this app: ask an organization owner, and send them this link: <a href="${page}" target="_blank" rel="noopener noreferrer">${page}</a></p>`;
+}
+
+const bigLink = (url: string, label: string) => `<p><a class="big-button" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a></p>`;
+
+/** Flo's app is not on the organization at all: an owner installs it before a repo can be added to it. */
+function installFloCard(org: string, url: string | undefined, isAdmin: boolean): string {
+  const name = escapeHtml(org);
+  return `<div class="card"><h2>An organization owner installs Flo on ${name} first</h2><p>Flo is not installed on ${name}, so no repo of it can be added to her yet.</p>${url ? bigLink(url, `Install Flo on ${name}`) + notFoundLine(org) : ''}${isAdmin ? '<p><a href="/ui/setup">Fleet setup</a> has this step.</p>' : ''}</div>`;
+}
+
 /** The first step: Flo is added to the repos on GitHub, by hand. */
-function addFloCard(x: NonNullable<RepoSetupState['addFlo']>[number], productId: string, here: string): string {
+function addFloCard(x: NonNullable<RepoSetupState['addFlo']>[number], here: string, watch: string): string {
   const repos = escapeHtml(listOf(x.repos));
   const org = x.repos[0]!.split('/')[0]!;
   const ask = `Please add the GitHub App Flo to ${listOf(x.repos)}: ${x.link ? `open ${x.link} , choose` : 'open its page on GitHub, choose'} ${org}, then "Only select repositories", add ${listOf(x.repos)}, keep those already chosen, and press Save.`;
-  const press = x.link ? `<p><a class="big-button" href="${escapeHtml(x.link)}" target="_blank" rel="noopener noreferrer">Add Flo to ${repos} on GitHub</a></p>` : `<p><strong>Open Flo's GitHub App on GitHub and add it to ${repos}.</strong></p>`;
-  const next = x.unsure
-    ? `<p>This page cannot see GitHub for you.</p><p><a href="${here}?added=1">I have added Flo</a></p>`
-    : `<p data-flo-watch="/portal-api/products/${encodeURIComponent(productId)}/github?check=flo" data-repos="${escapeHtml(JSON.stringify(x.repos))}">This page checks every 5 seconds and moves on by itself.</p><script>${FLO_WATCH_SCRIPT}</script>`;
+  const press = x.link ? bigLink(x.link, `Add Flo to ${repos} on GitHub`) + notFoundLine(org) : `<p><strong>Open Flo's GitHub App on GitHub and add it to ${repos}.</strong></p>`;
+  const next = `<p>Is the name ${repos} right? GitHub cannot tell a wrong name from a repo that Flo is not on.</p>${x.unsure ? '<p>This page cannot see GitHub for you.</p>' : watch}<p><a href="${here}?added=1">I have added Flo, go on</a></p>`;
   return `<div class="card"><h2>Add Flo to ${repos}</h2>${x.refused ? `<div class="alert" role="alert">${escapeHtml(notOnRepoText(listOf(x.refused)))}</div>` : ''}${press}
     <ol><li>Choose the organization ${escapeHtml(org)}, if GitHub asks.</li><li>Choose "Only select repositories".</li><li>Add ${repos}.</li><li>Keep the repos that are already chosen.</li><li>Press "Save".</li></ol>
     <p>If GitHub shows "Request" instead of "Save", press it, or send this to an owner of ${escapeHtml(org)}:</p><blockquote>${escapeHtml(ask)}</blockquote>${next}</div>`;
@@ -230,9 +253,9 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   const cards: string[] = [];
   const outcome = s.result;
   const went = outcome?.finish;
-  // One step at a time: Flo first. Where nobody can see her, the person says that she is added.
+  // Flo is added first, unless the person says that she is added now.
   const first = s.addFlo?.[0];
-  const addStep = first && !(opts.added && first.unsure && s.signIn) ? first : undefined;
+  const addStep = opts.added ? undefined : first;
   // That she is missing is said once, in the first step, and not at all once she is there.
   const staleMissing = (repo: string) => Boolean(opts.added || addStep?.refused?.includes(repo) || s.repos.find((r) => r.repo === repo)?.agents.some((a) => a.name === 'Flo' && a.state === 'on'));
   const toTeam = p ? ` <a href="/ui/products/${encodeURIComponent(p.productId)}#team">The product's team</a>` : '';
@@ -268,6 +291,13 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
   } else if (s.problem) {
     parts.push(warningBox(s.problem), p ? `<p><a href="${here}">Back to this step</a></p>` : '');
   } else {
+    const flo = (r: RepoOnPage) => r.agents.find((a) => a.name === 'Flo');
+    const uninstalled = s.create ? [] : s.repos.filter((r) => !r.problem && flo(r)?.state === 'not-installed');
+    for (const org of new Set(uninstalled.map((r) => r.repo.split('/')[0]!))) {
+      cards.push(installFloCard(org, uninstalled.filter((r) => r.repo.startsWith(`${org}/`)).map((r) => flo(r)?.url).find(Boolean), opts.isAdmin));
+    }
+    // One element is watched for the whole page. Where Flo is added by hand too, it is on that card.
+    if (uninstalled.length && p && !(s.addFlo && addStep)) cards.push(`<div class="card">${floWatch(p.productId, [], uninstalled.map((r) => r.repo))}</div>`);
     const oneStep = Boolean(s.signIn || s.addFlo);
     const many = s.repos.length > 1;
     // With the sign-in the other apps need no link of their own, unless the sign-in was tried and left them out.
@@ -292,7 +322,7 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
     parts.push(...s.repos.map(repoPart));
     if (s.board && !s.create && !s.floWorking) parts.push(`<p>${escapeHtml(s.board)}</p>`);
     for (const org of new Set(s.repos.map((r) => r.repo.split('/')[0]!))) {
-      const off = new Map(s.repos.filter((r) => r.repo.startsWith(`${org}/`)).flatMap((r) => r.agents.filter((x) => x.state === 'not-installed')).map((x) => [x.name, x]));
+      const off = new Map(s.repos.filter((r) => r.repo.startsWith(`${org}/`)).flatMap((r) => r.agents.filter((x) => x.state === 'not-installed' && !(x.name === 'Flo' && !s.create))).map((x) => [x.name, x]));
       if (off.size) parts.push(`<p>Fleet setup is not finished: ${escapeHtml(listOf([...off.keys()]))} ${off.size === 1 ? 'is' : 'are'} not installed on ${escapeHtml(org)}. An organization owner installs ${off.size === 1 ? 'it' : 'them'} once: ${[...off.values()].map((x) => link(x, escapeHtml(x.name))).join(', ')}. The others are not held up by it.</p>`);
     }
     if (s.repos.some((r) => linksOn(r) && r.agents.some((x) => x.state === 'missing' && x.url))) parts.push('<p class="sub">An admin of the repo can add an agent that is missing: open its link, choose "Only select repositories", pick the repo and press Save. If GitHub does not offer it, your organization has turned off adding repos for repo admins, and an organization owner does it.</p>');
@@ -304,11 +334,15 @@ export function repoSetupPage(opts: { company: string; principal: string; isAdmi
         <p>Your authorization is used at once and not kept. No agent sees it.</p>${button('github', 'Continue to GitHub')}<p class="sub">You may not create repos on GitHub?</p>`
         : `<p>Flo creates ${repo} (${escapeHtml(s.create.visibility)}).</p>`, button('flo', 'Let Flo create it'));
     } else if (!s.create && oneStep) {
-      const all = s.signIn?.repos ?? [];
-      const sign = `GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.`;
+      const signCard = (all: string[], more = '') => `<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2><p>GitHub shows whether you are an admin of ${escapeHtml(listOf(all))}.${all.length > 1 ? ' It opens once for each repo and asks you only the first time.' : ''} The agents that are missing are then added as you, and to no other repo. Your authorization is used at once and not kept.</p>${form('github', `${more}<button type="submit">Sign in with GitHub</button>`)}</div>`;
       if (outcome?.goOn && s.signIn) cards.push(`<div class="card"><h2>${went?.kind === 'done' ? went.repos.length : 0} repos are done</h2><p>${s.signIn.repos.length} ${s.signIn.repos.length === 1 ? 'is' : 'are'} left. Flo starts after the last one.</p>${button('github', 'Go on')}</div>`);
-      else if (addStep && p) cards.push(addFloCard(addStep, p.productId, here));
-      else if (s.signIn) cards.push(`<div class="card"><h2>Connect ${all.length > 1 ? 'the repos' : 'the repo'}</h2><p>${sign}</p>${button('github', 'Sign in with GitHub')}</div>`);
+      else {
+        const waiting = new Set(s.addFlo?.flatMap((x) => x.repos));
+        const ready = (s.signIn?.repos ?? []).filter((r) => !waiting.has(r));
+        if (ready.length) cards.push(signCard(ready));
+        if (addStep && p) cards.push(addFloCard(addStep, here, floWatch(p.productId, addStep.unsure ? [] : addStep.repos, uninstalled.map((r) => r.repo))));
+        else if (first) cards.push(signCard(first.repos, '<input type="hidden" name="added" value="1">'));
+      }
     }
     if (s.floWaitsFor && !s.floWorking) parts.push(`<p>Flo starts when the main repo, ${escapeHtml(s.floWaitsFor)}, is connected or left out.</p>`);
     if (s.floCanStart && !s.floWorking) parts.push(`<p>Flo has not started on ${escapeHtml(listOf(p?.floToTell ?? []))} yet.</p>${button('flo', 'Start Flo')}`);

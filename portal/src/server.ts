@@ -126,7 +126,7 @@ import { FactoryReadiness } from './setup/factory-readiness.ts';
 import { githubWebOrigin } from './setup/github-urls.ts';
 import { FleetBudget } from './setup/fleet-budget.ts';
 import { ProductLock } from './setup/product-lock.ts';
-import { appName, appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, notDone, REPO_RENAMED, REPOS_AT_ONCE, repoSetupPath, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
+import { appName, appsOnRepo, connectable, GITHUB_REPO_CALLBACK_PATH, GitHubRepoSetup, listOf, notDone, REPO_RENAMED, REPOS_AT_ONCE, repoSetupPath, type AppsNow, type RepoOnPage, type RepoSetupOutcome, type RepoSetupState, type RepoToCreate } from './setup/github-repo-setup.ts';
 import { allowWorkspace, type WorkspaceAnswer } from '../../access/workspace-policy.ts';
 import { Deadline, SharedReads } from './setup/shared-reads.ts';
 import { GITHUB_APP_CALLBACK_PATH, GITHUB_APP_START_PATH, GITHUB_APPS_PAGE, GitHubAppSetup, manifestPostPage, setupProblemPage } from './setup/github-app-create.ts';
@@ -2541,8 +2541,10 @@ export function createPortal(deps: PortalDeps) {
           : undefined;
       };
       /** What the factory tells this person about the apps on one of the product's repos. Empty when it does not. */
-      const appsNow = (by: PortalSession, repo: string): Promise<Record<string, boolean>> =>
-        githubRepoSetup ? onPage(githubRepoSetup.appsOn(by, repo), {}) : Promise.resolve({});
+      const appsNow = (by: PortalSession, repo: string): Promise<AppsNow> => {
+        const late = (): AppsNow => ({ on: githubRepoSetup?.sawFlo(by, repo) ? { Flo: true } : {}, links: {} });
+        return githubRepoSetup ? onPage(githubRepoSetup.appsOn(by, repo), late()) : Promise.resolve(late());
+      };
       /**
        * How a product's repos stand on GitHub for this person, and what can be done now. The product's GitHub page, its JSON
        * and the list of what is left are all made from it.
@@ -3792,8 +3794,11 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
           const plan = await planFor(found);
           const inspector = inspectorFor(req, setupDeadline);
           const own = ownInspector(session, found);
-          const repos = await Promise.all(('repos' in plan ? plan.all.filter((r) => !plan.taken.includes(r)) : []).map(async (repo) =>
-            ({ repo, flo: (await appsOnRepo(inspector, repo, { floRefused: floRefused(found, repo), now: await appsNow(session, repo) }, undefined, own, ['flow']))[0]!.state })));
+          // The page names the repos it still waits for. One where Flo was seen already is not asked about again.
+          const awaited = url.searchParams.getAll('repo');
+          const asked = ('repos' in plan ? plan.all.filter((r) => !plan.taken.includes(r)) : []).filter((r) => !awaited.length || awaited.some((x) => sameRepo(x, r)));
+          const repos = await Promise.all(asked.map(async (repo) =>
+            ({ repo, flo: githubRepoSetup?.sawFlo(session, repo) ? 'on' : (await appsOnRepo(inspector, repo, { floRefused: floRefused(found, repo), now: await appsNow(session, repo) }, undefined, own, ['flow']))[0]!.state })));
           return send(res, 200, { repos }, noStore);
         }
         const saved = await onPage(withFreshFlowRun(found, session), found);
@@ -3861,8 +3866,10 @@ Board: ${esc(setupPlan.boardDescription)}</div>`;
             return why ? no(409, why) : did(repoSetupPath(productId));
           }
           const can = action === 'github' && !create ? connectable(await readRepos(), true) : null;
-          if (can?.addFlo && !can.signIn && await offeredFor(can.addFlo[0]!.repos[0]!)) return no(409, `Flo is not on ${listOf(can.addFlo.flatMap((x) => x.repos))} yet. Add her first, then sign in.`);
-          const repos = action !== 'github' ? [] : create ? plan.repos : can?.signIn?.repos ?? [];
+          if (can?.addFlo && !can.signIn && form?.get('added') !== '1' && await offeredFor(can.addFlo[0]!.repos[0]!)) return no(409, `Flo is not on ${listOf(can.addFlo.flatMap((x) => x.repos))} yet. Add her first, then sign in.`);
+          // "I have added Flo, go on": the person says so, and the factory finds out with their authorization.
+          const added = form?.get('added') === '1' ? can?.addFlo?.[0]?.repos : undefined;
+          const repos = action !== 'github' ? [] : create ? plan.repos : added ?? can?.signIn?.repos ?? [];
           if (action !== 'github') return no(409, 'This product\'s repo is not created yet, so no other repo can be added or left out. Nothing was changed.');
           if (!repos.length) return no(409, 'There is no repo of this product to connect, and no agent to add. Nothing was changed.');
           if (!await offeredFor(repos[0]!)) return no(409, `${noSignIn(repos[0]!)} Nothing was changed.`);

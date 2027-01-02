@@ -108,13 +108,18 @@ for this. The token that [install-path.md](it/install-path.md) describes may do 
 the factory has no token, so in both the factory does not show it. Then the last sign-in counts: when it was refused with
 `repo_missing`, Flo is not on that repo.
 
-The page shows one step:
+The page shows Flo's step for the repos that wait for her, and above it the sign-in for those that are ready:
 
 | What the portal knows | The page |
 |---|---|
-| Flo is not on the repo | A button to her install page, what to choose there, and what to send an organization owner when GitHub shows "Request". No sign-in. It looks every 5 seconds (`GET /portal-api/products/<id>/github?check=flo`, for the team, changes nothing) and shows the sign-in once she is there. |
-| Flo is on it | **Sign in with GitHub** only. |
-| It can't be seen | The first step, with **I have added Flo**, which shows the sign-in. |
+| Flo is not on the organization | That an organization owner installs her first, with the link. It looks until she is there. |
+| Flo is not on the repo | A button to her install page, what to choose there, and what to send an organization owner when GitHub shows "Request". It asks whether the repo's name is right, because GitHub cannot tell a wrong name from a repo she is not on. It looks every 5 seconds (`GET /portal-api/products/<id>/github?check=flo&repo=<repo>`, for the team, changes nothing) and offers **I have added Flo, go on**. |
+| Flo is on it | **Sign in with GitHub**. |
+| It can't be seen | The same step without the looking. |
+
+A repo where the factory showed Flo stays so when a later answer fails. After an hour of looking the page offers **Check again**.
+The link to a GitHub App uses the name the factory reads from GitHub now, so it still works after a rename. Under it the page
+gives the organization's installations page, for someone who may not manage the app.
 
 After `repo_missing` the page is at the first step again and says "Flo is not on <repo> yet, so nothing was done."
 The JSON has the same in `addFlo` (`unsure`, `refused`), and the `connect-github` step in `click` and `link`.
