@@ -244,7 +244,8 @@ def _lost(e, s: dict, pull: dict | None, why: str, needs: str):
 def _later(e, s: dict, said: str, needs: str):
     """The story gave its place back, and is started anew after a while (held)."""
     s.update(state="released", held=True)  # nothing starts it again in this very call
-    _person(e, s, LOST, s["number"], f"{e.now}", f"{said} Flo starts the story again by herself after half an hour, {MOST_LOST} times in a day at most. {'Somebody can settle what it says meanwhile' if needs else "Who can see the factory finds the reason in Cody's last runs"}.", wait_for="Flo")
+    meanwhile = "Somebody can settle what it says meanwhile" if needs else "Who can see the factory finds the reason in Cody's last runs"
+    _person(e, s, LOST, s["number"], f"{e.now}", f"{said} Flo starts the story again by herself after half an hour, {MOST_LOST} times in a day at most. {meanwhile}.", wait_for="Flo")
 
 
 def held(repo: str, issue: dict, known: dict, marks) -> bool:
