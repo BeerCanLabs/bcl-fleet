@@ -60,6 +60,8 @@ interface Opts {
   appsCall?: true | { status: number; body: unknown };
   /** With `appsCall: true`, the name Flo's app has on GitHub now. */
   renamed?: string;
+  /** The apps answer names the installation page for an app that is not on the repo, as a factory from 2027-01 does. */
+  installationPages?: true;
 }
 
 async function world(o: Opts = {}) {
@@ -85,7 +87,7 @@ async function world(o: Opts = {}) {
     if (o.appsCall && u.pathname === '/api/v1/keymaster/agents/acme-flow/github-app/repo-setup/apps') {
       if (o.appsCall !== true) return reply(o.appsCall.status, o.appsCall.body);
       const repo = u.searchParams.get('repo')!;
-      return reply(200, { repo, apps: ROLES.map((r) => ({ agentId: `acme-${r}`, app: `acme-${r}-app`, installed: installed[r]!.includes(repo), ...(o.renamed && r === 'flow' ? { installUrl: `https://github.com/apps/${o.renamed}/installations/new` } : {}) })) });
+      return reply(200, { repo, apps: ROLES.map((r) => ({ agentId: `acme-${r}`, app: `acme-${r}-app`, installed: installed[r]!.includes(repo), ...(o.renamed && r === 'flow' ? { installUrl: `https://github.com/apps/${o.renamed}/installations/new` } : {}), ...(o.installationPages && !installed[r]!.includes(repo) ? { installUrl: `https://github.com/organizations/acme/settings/installations/${ROLES.indexOf(r) + 1}` } : {}) })) });
     }
     const inst = /agents\/acme-([a-z]+)\/github-app\/installations$/.exec(u.pathname);
     if (inst) {
@@ -1776,6 +1778,15 @@ withWorld('a renamed app is linked by the name GitHub gives now, on the page and
   assert.doesNotMatch(text, /acme-flow-app/);
   assert.match(text, /GitHub says 'page not found'\? Then you may not manage this app: ask an organization owner.*https:\/\/github\.com\/organizations\/acme\/settings\/installations/s);
   assert.equal((await stepsOf(w))['connect-github'].link, 'https://github.com/apps/flo-renamed/installations/new');
+});
+
+withWorld('an app that is on the organization is added on its installation page, and the waiting page reads no installations', { offers: true, plain: 'pat', knownFleet: knownFleet(), appsCall: true, installationPages: true }, async (w) => {
+  await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
+  assert.match((await w.page()).text, /href="https:\/\/github\.com\/organizations\/acme\/settings\/installations\/1"[^>]*>Add Flo to/);
+  assert.equal((await stepsOf(w))['connect-github'].link, 'https://github.com/organizations/acme/settings/installations/1');
+  const reads = w.calls.filter((c) => c.path.endsWith('/installations')).length;
+  assert.deepEqual((await w.send('pat', 'GET', '/portal-api/products/widget-shop/github?check=flo')).json, { repos: [{ repo: 'acme/old-shop', flo: 'missing' }] });
+  assert.equal(w.calls.filter((c) => c.path.endsWith('/installations')).length, reads);
 });
 
 test('a page that stops checking says so and offers to check again', async () => {

@@ -4,6 +4,7 @@
 
 const SLUG = '[A-Za-z0-9][A-Za-z0-9-]{0,99}';
 const INSTALL_PATH = new RegExp(`^/apps/${SLUG}/installations/new$`);
+const INSTALLATION_PATH = /^\/organizations\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/settings\/installations\/\d{1,20}$/;
 const ACTION_PATH = /^\/(?:organizations\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/)?settings\/apps\/new$/;
 
 /** GitHub's web origin, such as https://github.com. An unusable setting falls back to https://github.com. */
@@ -32,6 +33,18 @@ export function githubInstallUrl(raw: unknown, origin: string): string {
   const u = onGitHub(raw, origin);
   return u && !u.search && INSTALL_PATH.test(u.pathname) ? u.toString() : '';
 }
+
+/**
+ * The page of an app that is on an organization already (/organizations/<org>/settings/installations/<id>, no query), where
+ * an admin of a repo adds that repo, or '' when it is anything else.
+ */
+export function githubInstallationUrl(raw: unknown, origin: string): string {
+  const u = onGitHub(raw, origin);
+  return u && !u.search && INSTALLATION_PATH.test(u.pathname) ? u.toString() : '';
+}
+
+/** Where a repo is added to an app: one of the two pages above, or ''. */
+export const githubAddRepoUrl = (raw: unknown, origin: string): string => githubInstallationUrl(raw, origin) || githubInstallUrl(raw, origin);
 
 /** Whether a create-from-manifest address is GitHub's own page, carrying exactly this signed state. */
 export function isGitHubManifestAction(raw: unknown, origin: string, state: string): boolean {

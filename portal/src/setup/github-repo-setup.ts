@@ -13,7 +13,7 @@ import type { InstallationInspector } from '../github/validate.ts';
 import { FLEET_ROLES } from '../github/factory-installations.ts';
 import type { PortalSession } from '../session.ts';
 import type { FactoryReadiness } from './factory-readiness.ts';
-import { githubAuthorizeUrl, githubInstallUrl, githubSsoUrl, githubWebOrigin } from './github-urls.ts';
+import { githubAddRepoUrl, githubAuthorizeUrl, githubInstallationUrl, githubInstallUrl, githubSsoUrl, githubWebOrigin } from './github-urls.ts';
 import { PENDING_TTL_MS } from './github-app-create.ts';
 import { sameRepo } from './repo-ownership.ts';
 
@@ -202,7 +202,7 @@ export class GitHubRepoSetup {
     for (const { id, name } of fleet.agents) {
       const row = rows.find((r) => r.agentId === id);
       if (typeof row?.installed === 'boolean') none.on[name] = row.installed;
-      const link = githubInstallUrl(row?.installUrl, this.github);
+      const link = githubAddRepoUrl(row?.installUrl, this.github);
       if (link) none.links[name] = link;
     }
     return none;
@@ -461,6 +461,10 @@ export async function appsOnRepo(inspector: InstallationInspector, repo: string,
     const name = appName(role);
     const now = known.now?.on[name];
     if (now === true) return { name, state: 'on' };
+    // The factory names the installation's page only for an app that is on the organization and not on this repo, so there is
+    // nothing more to read. A member may not read an agent's installations, and the waiting page would be refused each time.
+    const page = githubInstallationUrl(known.now?.links[name], github);
+    if (now === false && page) return { name, state: 'missing', url: page };
     const link = githubInstallUrl(known.links?.[role], github);
     for (const by of own ? [inspector, own] : [inspector]) {
       try {
@@ -481,7 +485,7 @@ export async function appsOnRepo(inspector: InstallationInspector, repo: string,
   };
   return Promise.all(roles.map(async (role) => {
     const seen = await one(role);
-    const live = githubInstallUrl(known.now?.links[seen.name], github);
+    const live = githubAddRepoUrl(known.now?.links[seen.name], github);
     return live && seen.state !== 'on' ? { ...seen, url: live } : seen;
   }));
 }
