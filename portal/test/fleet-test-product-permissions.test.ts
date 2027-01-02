@@ -45,7 +45,7 @@ for (const method of ['GET', 'POST'] as const) {
     const baseSettings = fillSettings({
       company_name: 'Acme',
       cloud: { target: 'aws', region: 'us-east-1', environment: 'dev' },
-      new_product: { github_org: 'acme', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name}', board_columns: ['Done'], backlog_tool: 'github' },
+      new_product: { github_org: 'acme', repo_name_rule: '{scope_id}', repo_visibility: 'private', backlog_tool: 'github' },
       draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
       thanos: { deploys: 'yes' },
     });

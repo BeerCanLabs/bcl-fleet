@@ -5,7 +5,7 @@ export type FleetIdentity = 'flow' | 'cody' | 'rev' | 'archie' | 'uxDesigner' | 
 export type GitHubPermissionLevel = 'read' | 'write';
 export type GitHubPermissions = Partial<Record<
   | 'contents' | 'pull_requests' | 'issues' | 'checks' | 'statuses' | 'metadata'
-  | 'organization_projects' | 'actions' | 'administration' | 'workflows',
+  | 'actions' | 'administration' | 'workflows',
   GitHubPermissionLevel
 >>;
 
@@ -57,37 +57,11 @@ export interface CreatedRepo {
   htmlUrl: string;
   defaultBranch: string;
   private: boolean;
-  /** GraphQL node id, used to link a project board to the repo. */
-  nodeId: string;
 }
 
 /** Creates a repo in an org through an app installation token. Callers never see the token. */
 export interface RepoCreator {
   createOrgRepo(identity: FleetIdentity, input: CreateOrgRepoInput): Promise<CreatedRepo>;
-}
-
-export interface CreateLinkedBoardInput {
-  org: string;
-  repo: string;
-  repoNodeId: string;
-  title: string;
-  columns?: string[];
-  /** Optional `org/projects/N` board to copy instead of building columns. */
-  templateProject?: string;
-}
-
-export interface CreatedBoard {
-  /** `org/projects/N` */
-  board: string;
-  url: string;
-  number: number;
-  title: string;
-  columns: string[];
-}
-
-/** Creates a Projects v2 board and links it to the repo that was just created. */
-export interface BoardCreator {
-  createLinkedBoard(identity: FleetIdentity, input: CreateLinkedBoardInput): Promise<CreatedBoard>;
 }
 
 export interface FirstCommitInput {

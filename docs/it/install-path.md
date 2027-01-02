@@ -583,7 +583,7 @@ Until then people do these steps. **Rev reviews and approves, and Flo merges, wi
 `flow_ops_merge`; not tried on a running factory). Rev wakes Flo with the outcome. A comment of the team on GitHub starts no agent yet, so
 tell Flo about it. Her check before a merge counts only an approval that Rev gave with a record of the round, so it says no to a person's approval; people can still
 review and merge themselves, by the repo's own branch protection. Flo's onboarding of a new
-product's repo and board has its tools, and those do write to GitHub. The actions for the missing steps are declared
+product's repo has its tools, and those do write to GitHub. The actions for the missing steps are declared
 already, so tools that make the same calls need no new approval of them; the new skill version is still to be adopted.
 The setup page shows this as an item of its own
 that is not Ready, and no other step waits for it. The text is in `access/factory-limits.ts`.
@@ -744,7 +744,7 @@ permissions, never remove these. Secret references are names only (`github-app-<
 
 | Agent | Minimum permissions | Why |
 |---|---|---|
-| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, organization projects write, workflows write, administration write | Moves work, updates issues and the board, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration) and its board (organization projects), and adds the starter workflow to that repo (workflows) |
+| Flo | metadata read, contents write, pull requests write, issues write, checks read, statuses read, workflows write, administration write | Moves work, updates issues, merges when the gate passes; creates a brand-new product's repo and its default branch ruleset (administration), and adds the starter workflow to that repo (workflows) |
 | Archie | metadata read, contents read, issues write | Reads the repo, writes epic and story issues |
 | Cody | metadata read, contents write, pull requests write, issues write | Pushes code and opens pull requests; writes the rethink note on the story |
 | Rev | metadata read, contents read, pull requests write, issues write, checks read, statuses read | Reviews and approves, posts the report of a round on an epic; never writes code |

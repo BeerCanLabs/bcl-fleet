@@ -27,7 +27,7 @@ READS = ("read", "read_all", "read_file")
 #: The functions that send a request whose method and path they are given. Any other use of urllib is an error.
 SENDERS = {("fleet_github.py", "_request"), ("fleet_portal.py", "call"), ("onboard_product.py", "_request"), ("jurors.py", "_factory"), ("open_checked.py", "_write"), ("fleet_write.py", "send"), ("fleet_jobs.py", "_ci")}
 #: Functions that pass a method and path on to those. Their callers are read instead of them.
-PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql"), ("flow_plan.py", "_graphql"), ("flow_checks.py", "_sent")}
+PASS_ON = {("open_checked.py", "_send"), ("stories.py", "_ask"), ("triage.py", "_ask"), ("portal_record.py", "_portal"), ("onboard_product.py", "_graphql"), ("flow_checks.py", "_sent")}
 #: Senders that reach the factory's own API for the agent's run, which needs no declaration.
 FACTORY = ("_factory",)
 #: The commands an agent runs besides its tools, and which skill holds the grant for their portal calls.
@@ -89,19 +89,12 @@ ISSUES_ONLY = ("plan-ops",)
 ISSUES_TOO = ("review",)
 #: The same for the named GraphQL operations.
 GRAPHQL = {
-    "repository.issues": {"issues": "read"}, "repository.projectsV2": {"organization_projects": "read"},
-    "organization.id": {"metadata": "read"}, "viewer.login": {"metadata": "read"}, "organization.projectV2": {"organization_projects": "read"},
-    "organization.projectsV2": {"organization_projects": "read"}, "node.ProjectV2": {"organization_projects": "read"},
-    "createProjectV2": {"organization_projects": "write"}, "copyProjectV2": {"organization_projects": "write"},
-    "linkProjectV2ToRepository": {"organization_projects": "write"}, "updateProjectV2Field": {"organization_projects": "write"},
-    "addProjectV2ItemById": {"organization_projects": "write"}, "updateProjectV2ItemFieldValue": {"organization_projects": "write"}, "repository.issue": {"issues": "read"},
+    "repository.issues": {"issues": "read"}, "viewer.login": {"metadata": "read"},
     "markPullRequestReadyForReview": {"pull_requests": "write", "contents": "write"},
     "convertPullRequestToDraft": {"pull_requests": "write", "contents": "write"},
 }
 #: Fields with fields of their own that ask for nothing more than the operation they are in. Any other is an error.
-WITHIN = ("nodes", "projectV2", "projectsV2", "repository", "field", "options", "owner", "repositories", "author", "pullRequest", "projectV2Field",
-          "ProjectV2", "ProjectV2SingleSelectField", "pageInfo", "items",
-          "projectItems", "project", "fieldValueByName", "ProjectV2ItemFieldSingleSelectValue", "item", "projectV2Item", "issue")
+WITHIN = ("nodes", "repository", "author", "pullRequest", "pageInfo")
 #: Ways to reach the network that are not ours.
 CLIENTS = ("requests", "httpx", "aiohttp", "urllib3", "socket", "websocket", "websockets", "ftplib", "smtplib", "github", "pycurl")
 OPENS = ("Request", "urlopen", "urlretrieve", "build_opener", "HTTPConnection", "HTTPSConnection", "create_connection")

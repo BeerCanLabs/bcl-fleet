@@ -1,5 +1,5 @@
 id: plan-ops
-version: 0.3.7
+version: 0.3.8
 summary: Archie's reads and writes on GitHub. Only Archie adopts it. A PRD becomes epics, a map and, after the approval, stories.
 needs:
   access:

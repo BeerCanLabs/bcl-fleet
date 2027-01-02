@@ -1,8 +1,8 @@
-// Confirm a brand-new product: create its repo, linked board, and sdlc.yaml first commit, then record
+// Confirm a brand-new product: create its repo and sdlc.yaml first commit, then record
 // whether Cody and Rev can see that repo. Guided setup, admin settings pages, and Save-to-Flo are later slices.
 
 import type {
-  BoardCreator, FirstCommitWriter, FleetIdentity, RepoCreator, RepoVisibility, RepoVisibilityChecker,
+  FirstCommitWriter, FleetIdentity, RepoCreator, RepoVisibility, RepoVisibilityChecker,
 } from '../../../access/interface.ts';
 import { AccessLayerError } from '../../../access/errors.ts';
 import { assertNoSecrets } from '../secrets/detect.ts';
@@ -16,9 +16,6 @@ export interface NewProductDefaults {
   repo_name_rule?: string;
   repo_visibility?: RepoVisibility | '';
   repo_template?: string;
-  board_title_rule?: string;
-  board_columns?: string[];
-  board_template_project?: string;
   base_branch?: string;
   required_checks?: string[];
   /** Saved backlog tool. Jira project creation is not built yet (#103). */
@@ -43,9 +40,6 @@ export interface NewProductPlan {
   repoName?: string;
   visibility?: RepoVisibility;
   template?: string;
-  boardTitle?: string;
-  boardColumns?: string[];
-  boardTemplate?: string;
   baseBranch?: string;
   requiredChecks?: string[];
 }
@@ -64,14 +58,6 @@ export function expandRepoName(rule: string, vars: { scope_id: string; name: str
     .slice(0, 100);
 }
 
-export function expandBoardTitle(rule: string, vars: { scope_id: string; name: string }): string {
-  return String(rule)
-    .split('{scope_id}').join(vars.scope_id)
-    .split('{name}').join(vars.name)
-    .trim()
-    .slice(0, 120);
-}
-
 /** Why a repo name the product team typed cannot be used; '' when it can. GitHub's own rule for a repo name. */
 export function repoNameProblem(name: string): string {
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(name) || /^\.+$/.test(name) || /\.git$/i.test(name))
@@ -87,19 +73,13 @@ export function planNewProduct(defaults: NewProductDefaults, input: { name: stri
   const missing: string[] = [];
   const org = (defaults.github_org ?? '').trim();
   const rule = (defaults.repo_name_rule ?? '').trim();
-  const boardRule = (defaults.board_title_rule ?? '').trim();
-  const boardTemplate = (defaults.board_template_project ?? '').trim();
   if (!org) missing.push('github_org');
   else if (!ORG.test(org)) missing.push('github_org');
   if (!rule) missing.push('repo_name_rule');
   else if (!/\{scope_id\}|\{name\}/.test(rule)) missing.push('repo_name_rule');
-  if (!boardRule && !boardTemplate) missing.push('board_title_rule');
-  else if (boardRule && !/\{scope_id\}|\{name\}/.test(boardRule)) missing.push('board_title_rule');
   if (missing.length) return { configured: false, missing };
   const repoName = input.repo_name && !repoNameProblem(input.repo_name) ? input.repo_name : expandRepoName(rule, input);
   if (!repoName) return { configured: false, missing: ['repo_name_rule'] };
-  const boardTitle = expandBoardTitle(boardRule || '{name}', input);
-  if (!boardTitle) return { configured: false, missing: ['board_title_rule'] };
   const visibility: RepoVisibility = defaults.repo_visibility === 'public' || defaults.repo_visibility === 'internal'
     ? defaults.repo_visibility
     : 'private';
@@ -111,9 +91,6 @@ export function planNewProduct(defaults: NewProductDefaults, input: { name: stri
     repo: `${org}/${repoName}`,
     visibility,
     template: (defaults.repo_template ?? '').trim() || undefined,
-    boardTitle,
-    boardColumns: (defaults.board_columns ?? []).map((c) => c.trim()).filter(Boolean),
-    boardTemplate: boardTemplate || undefined,
     baseBranch: (defaults.base_branch ?? '').trim() || undefined,
     requiredChecks: (defaults.required_checks ?? []).map((c) => c.trim()).filter(Boolean),
   };
@@ -130,7 +107,6 @@ function refuseCredentialFields(body: unknown): void {
 export async function confirmNewProduct(opts: {
   registry: InMemoryProductRegistry;
   repoCreator: RepoCreator;
-  boardCreator: BoardCreator;
   firstCommit: FirstCommitWriter;
   visibility: RepoVisibilityChecker;
   defaults: NewProductDefaults;
@@ -140,10 +116,9 @@ export async function confirmNewProduct(opts: {
 }): Promise<{
   product: Product;
   repo: string;
-  board: string;
   sdlcCommit: string;
   appVisibility: AppVisibilityRecord;
-  created: { repo: true; board: true; sdlcYaml: true };
+  created: { repo: true; sdlcYaml: true };
 }> {
   refuseCredentialFields(opts.input);
   assertNoSecrets(opts.input);
@@ -186,20 +161,10 @@ export async function confirmNewProduct(opts: {
     pm: opts.input.pm,
   }, opts.maxRepos ?? 1, typeof opts.input.costCenter === 'string' ? { costCenter: opts.input.costCenter } : {});
 
-  const board = await opts.boardCreator.createLinkedBoard(identity, {
-    org: plan.org!,
-    repo: created.fullName,
-    repoNodeId: created.nodeId,
-    title: plan.boardTitle!,
-    columns: plan.boardColumns,
-    templateProject: plan.boardTemplate,
-  });
-
   const yaml = buildSdlcYaml({
     repo: created.fullName,
     baseBranch: plan.baseBranch || created.defaultBranch || 'main',
     requiredChecks: plan.requiredChecks,
-    board: board.board,
     scopeId: scope_id,
     name,
     pm: opts.input.pm,
@@ -221,8 +186,6 @@ export async function confirmNewProduct(opts: {
   const appVisibility: AppVisibilityRecord = { cody: cody.canSee, rev: rev.canSee };
 
   const product = await opts.registry.recordNewProductSetup(productId, {
-    board: board.board,
-    boardUrl: board.url,
     sdlcCommit: commit.sha,
     appVisibility,
   });
@@ -230,10 +193,9 @@ export async function confirmNewProduct(opts: {
   return {
     product,
     repo: created.fullName,
-    board: board.board,
     sdlcCommit: commit.sha,
     appVisibility,
-    created: { repo: true, board: true, sdlcYaml: true },
+    created: { repo: true, sdlcYaml: true },
   };
 }
 
@@ -245,7 +207,6 @@ export function repoClaimedText(repo: string): string {
 export async function onboardSavedNewProduct(opts: {
   registry: InMemoryProductRegistry;
   repoCreator: RepoCreator;
-  boardCreator: BoardCreator;
   firstCommit: FirstCommitWriter;
   visibility: RepoVisibilityChecker;
   defaults: NewProductDefaults;
@@ -254,7 +215,6 @@ export async function onboardSavedNewProduct(opts: {
 }): Promise<{
   product: Product;
   repo: string;
-  board: string;
   sdlcCommit: string;
   appVisibility: AppVisibilityRecord;
 }> {
@@ -273,7 +233,7 @@ export async function onboardSavedNewProduct(opts: {
 
   const identity = opts.identity ?? 'flow';
   const created = product.repos[0]
-    ? { fullName: product.repos[0], nodeId: '', defaultBranch: plan.baseBranch || 'main' }
+    ? { fullName: product.repos[0], defaultBranch: plan.baseBranch || 'main' }
     : await opts.repoCreator.createOrgRepo(identity, {
       org: plan.org!,
       name: plan.repoName!,
@@ -284,20 +244,10 @@ export async function onboardSavedNewProduct(opts: {
 
   await opts.registry.claimRepo(product.productId, created.fullName);
 
-  const board = await opts.boardCreator.createLinkedBoard(identity, {
-    org: plan.org!,
-    repo: created.fullName,
-    repoNodeId: created.nodeId,
-    title: plan.boardTitle!,
-    columns: plan.boardColumns,
-    templateProject: plan.boardTemplate,
-  });
-
   const yaml = buildSdlcYaml({
     repo: created.fullName,
     baseBranch: plan.baseBranch || created.defaultBranch || 'main',
     requiredChecks: plan.requiredChecks,
-    board: board.board,
     scopeId: product.productId,
     name: product.name,
     pm: product.pm,
@@ -318,15 +268,12 @@ export async function onboardSavedNewProduct(opts: {
   ]);
   const appVisibility: AppVisibilityRecord = { cody: cody.canSee, rev: rev.canSee };
   const updated = await opts.registry.recordNewProductSetup(product.productId, {
-    board: board.board,
-    boardUrl: board.url,
     sdlcCommit: commit.sha,
     appVisibility,
   });
   return {
     product: updated,
     repo: created.fullName,
-    board: board.board,
     sdlcCommit: commit.sha,
     appVisibility,
   };

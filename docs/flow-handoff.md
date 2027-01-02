@@ -273,8 +273,8 @@ It is one mechanism for all of these:
 (`FLOW_HOOK_SECRET`). The authority for the work is the approval and the go that are recorded; the call carries no person's rights, and the portal checks
 again that both are there. The factory runs her as its webhook, so her own policy and budget hold. The secret can start Flo, for the team of a product of this fleet, and do nothing else. A call that is sent twice starts
 one run. A forged one is refused, and an old one that got through would only make her look at an approved map again: her tool reads the map and its approval
-from the portal, not from the call. The portal also wakes her this way to look again at her pull request that names an existing product's board; the authority for that is
-the yes of the repo admin who connected the product ([guided-setup.md](guided-setup.md), "The board of an existing product").
+from the portal, not from the call. The portal also wakes her this way to look again at her pull request with an existing product's `sdlc.yaml`; the authority for that is
+the yes of the repo admin who connected the product ([guided-setup.md](guided-setup.md), "The sdlc.yaml of an existing product").
 
 **Setup.** `factory fleet install` or `upgrade` gives Flo the webhook ([install-path.md](it/install-path.md), "Flo's hook"). The portal makes the secret, stores it on the factory
 with the rights of a signed-in person who may, and keeps its copy in `flow-hook.json` in the data folder, readable only by the portal. It does so when such a person saves a product or tells Flo to go,
@@ -306,8 +306,8 @@ method, such as a `GET` from a pasted or linked address, starts nothing and answ
 
 - `401` when not signed in; `404` when the caller is not on the product team; `403` when the caller's role
   does not hold decision authority; `409` when the map is not locked (not approved yet), and
-  `409 product_not_set_up` while Flo has not finished setting a brand-new product up: her run on the map would hide that. The same holds for a product with its own repos while no board is known for it: she would stop at the first story. The answer says why, and the
-  map's page then has no button. A product whose map she started on before, or whose stories are under way, is not held up by a board or `sdlc.yaml` that only the record misses.
+  `409 product_not_set_up` while Flo has not finished setting a brand-new product up: her run on the map would hide that. The same holds for a product with its own repos while no `sdlc.yaml` is known for it: she would stop at the first story. The answer says why, and the
+  map's page then has no button. A product whose map she started on before, or whose stories are under way, is not held up by an `sdlc.yaml` that only the record misses.
 - **The go is given once for an approved revision.** From then on the page has no button for that map, whatever happens, and shows what is going on instead. A go that is sent again
   starts nothing and returns the recorded run with `alreadyStarted: true`. A revision that is approved later gets its own first go.
 - A go counts when the factory started Flo, or could not at that moment for a reason that passes (it cannot be reached, is overloaded, she is paused or her budget is spent: then it answers
@@ -358,7 +358,7 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
   - `event`: `{ "type": "phase-start", "repo": <product repo>, "product": <product id> }`
   - `source`: `"product-portal"`
   - `go`: `{ "by": <owner's factory actor>, "at": <time> }`
-  - `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
+  - `product`: `{ "id", "name", "kind", "purpose", "repos" }`
   - `map`: `{ "id", "revision", "approvedBy", "role", "lockedAt", "data": <the approved map revision> }`
   - `message`: a plain sentence telling Flo the owner approved the map and said go, and asking it to build
     and deploy the product with Cody, Rev, Thanos and Tessa.
@@ -366,10 +366,10 @@ An explicit `PORTAL_FLOW_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as s
   `savedBy`, the same `product` block plus the team's tech lead and product manager, and a plain message
   asking Flo to onboard the product. For an existing product Flo is not woken by Save but once there is a code to check, and
   the context then holds `repoAccess`: she onboards it after the repo is shown to be the team's
-  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). For a brand-new product, Flo creates the repo and board; the portal
+  ([guided-setup.md](guided-setup.md), "A repo is registered only by someone who can write to it"). For a brand-new product, Flo creates the repo; the portal
   does not. For a brand-new product, the Save context also carries `fleetConfiguration`: the fleet
   configuration saved in guided setup (GitHub organization, repo naming rule, visibility, template, base
-  branch, required checks, board naming rule, columns, board to copy and backlog tool), the same settings
+  branch, required checks and backlog tool), the same settings
   the local stand-in uses, so the saved configuration drives Flo's onboarding in the factory too.
 
 ### 4. What the portal records

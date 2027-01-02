@@ -346,9 +346,9 @@ test('Flo\'s open pull request with the board: a person merges it, or her checks
   const made = { ...shop.product, kind: 'existing' as const, repos: ['acme/web'], reposToProve: undefined } as ProductFacts['product'];
   const since = '2027-01-01T10:00:00.000Z', at0 = Date.parse(since);
   const github = { ...shop.github, repos: [{ repo: 'acme/web', registered: true, agents: [{ name: 'Flo', state: 'on' as const }] }] } as unknown as ProductFacts['github'];
-  const step = (waits: 'checks' | 'person', boardLook: ProductFacts['boardLook'], more: object = {}) => {
+  const step = (waits: 'checks' | 'person', sdlcLook: ProductFacts['sdlcLook'], more: object = {}) => {
     const pull = { url: 'https://github.com/acme/web/pull/3', waits, why: 'Flo opened it.', since, looks: 0, ...more };
-    return product({ product: made, github, setup: { state: 'failed', why: pull.why, unsure: true, pull }, boardLook }).find((s) => s.id === 'add-agents')!;
+    return product({ product: made, github, setup: { state: 'failed', why: pull.why, unsure: true, pull }, sdlcLook }).find((s) => s.id === 'add-agents')!;
   };
   const soon = { at: at0 + 15 * 60_000, now: at0 };
   const look = { method: 'POST', path: `/portal-api/products/${made.productId}/repo`, body: { action: 'retry' } };

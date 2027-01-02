@@ -84,7 +84,7 @@ An explicit `PORTAL_ARCHIE_AGENT_ID` or `PORTAL_FLEET_COMPANY` is always used as
 - `event`: `{ "type": "prd-submitted", "product": <product id> }`
 - `source`: `"product-portal"`
 - `submittedBy`: the member's factory actor
-- `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
+- `product`: `{ "id", "name", "kind", "purpose", "repos" }`
 - `prd`: the PRD text as submitted
 - `startKey`: the key of this start ([flow-handoff.md](flow-handoff.md), section 6)
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "installed": true, "version": <the version he adopted, when the factory says it> }`.
@@ -248,7 +248,7 @@ published the revised map.
 - `event`: `{ "type": "map-comments-sent", "product": <product id>, "map": <map id>, "revision": <current revision> }`
 - `source`: `"product-portal"`
 - `submittedBy`: the member's factory actor
-- `product`: `{ "id", "name", "kind", "purpose", "repos", "board" }`
+- `product`: `{ "id", "name", "kind", "purpose", "repos" }`
 - `map`: `{ "id": <map id>, "revision": <current revision>, "data": <the current stored epic map> }`
 - `comments`: the unsent comments on the current revision, each `{ "author", "target": { "kind", "id" }, "text" }`
 - `skill`: `{ "id": "intent-map", "source": "BeerCanLabs/intent-map", "instructions": <the intent map skill's SKILL.md> }`

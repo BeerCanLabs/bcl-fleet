@@ -71,8 +71,8 @@ export interface RunReconcilerOptions {
   teams?: () => Promise<void>;
   /** Wakes Flo again for an approved map whose work stands still, after the runs were read. */
   lostWork?: () => Promise<void>;
-  /** Wakes Flo to look again at her pull requests that name a product's board. */
-  boards?: () => Promise<void>;
+  /** Wakes Flo to look again at her pull requests with a product's sdlc.yaml. */
+  sdlcPulls?: () => Promise<void>;
   onAlert?: (alert: RaisedAlert) => void | Promise<void>;
   log?: (line: string) => void;
   clock?: ReconcilerClock;
@@ -178,9 +178,9 @@ export class RunReconciler {
       this.log(`Lost work: could not be looked for (${e instanceof Error ? e.message : String(e)})`);
     }
     try {
-      await this.o.boards?.();
+      await this.o.sdlcPulls?.();
     } catch (e) {
-      this.log(`Boards: could not be looked at (${e instanceof Error ? e.message : String(e)})`);
+      this.log(`sdlc.yaml pull requests: could not be looked at (${e instanceof Error ? e.message : String(e)})`);
     }
   }
 

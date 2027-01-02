@@ -6,8 +6,8 @@ Not for product teams.
    `fleet.uxDesigner` is set). Minimum permissions per agent, including Thanos, are in [install-path.md](install-path.md). Each with only the permissions its role
    needs. The UX Designer app can comment and
    post a verdict; it cannot merge or deploy. Separate apps keep author and approver distinct. To create a brand-new product repo, Flo's app also needs
-   Administration (write) on the organization. To create and link that product's board and write `sdlc.yaml` as the
-   first commit, it also needs Organization projects (write) and Contents (write). The access layer mints an
+   Administration (write) on the organization. To write `sdlc.yaml` as the
+   first commit, it also needs Contents (write). The access layer mints an
    installation token from that app; nobody pastes a key into the portal. An organization owner installs each app once, with
    **Only select repositories** and the repos the fleet works on, never **All repositories**.
    A new repo does not need an owner again ([below](#a-new-repo-does-not-need-an-organization-owner)).
@@ -29,7 +29,7 @@ Not for product teams.
    `PORTAL_FACTORY_CLIENT_ID` to a client registered with the factory; otherwise the portal registers itself. Do not
    set `PORTAL_DEV_TYPED_LOGIN` on a deployed portal; it is ignored anyway once a factory URL is set.
 6. **Fleet admin settings.** A fleet admin answers Flo's fleet configuration questions in the guided chat at `/ui/setup` and saves the company name (the portal
-   wordmark), the cloud section (target, region, environment), and the new-product GitHub and board rules.
+   wordmark), the cloud section (target, region, environment), and the new-product GitHub rules.
    Settings hold names and rules only. Never put a key, token or other secret in them. Thanos, the fleet's
    CloudOps agent, provisions the cloud infrastructure a product needs, using cloud credentials and an environment
    where he can create it (possibly per product). See [ga.md](../ga.md). Today no code creates infrastructure.
@@ -91,14 +91,13 @@ decides who can approve ([GitHub's installation rules](https://docs.github.com/e
 - **Organization setting:** an organization owner can turn off "Allow repository admins to install GitHub Apps
   for their repositories" ([limiting app installs](https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/limiting-oauth-app-and-github-app-access-requests-and-installations)).
   Then repository admins cannot install apps or add their repos, and must request it from an organization owner.
-- **Flo's app with organization permissions:** to create a brand-new product repo and its board, Flo's app
-  also needs Administration (write) on the organization and Organization projects (write) (step 1 above). Flo creates a brand-new product's repo, board and `sdlc.yaml`
-  with the `onboard-product` skill. Because of them, a repository admin cannot install it the first time; an
+- **Flo's app with organization permissions:** to create a brand-new product repo, Flo's app
+  also needs Administration (write) on the organization (step 1 above). Flo creates a brand-new product's repo and `sdlc.yaml`
+  with the `onboard-product` skill. Because of it, a repository admin cannot install it the first time; an
   organization member with GitHub App manager rights can create it, but only an organization owner can install
   it: the manager sees **Request** instead of Install, and the owner approves the request. GitHub also does not
   let the app's permissions be raised later without an organization owner accepting them, so create Flo's app
-  with these permissions from the start ([install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line
+  with this permission from the start ([install-path.md](install-path.md#github-app-for-each-fleet-agent)), and line
   up an organization owner for that one time. After that, a repository admin can add their repo unless the organization turned that off.
-  Archie's app lists Organization projects (write) as optional, so the same applies if it is given that.
 - **Everyone else:** a member who cannot install an app can send a request, which GitHub emails to the
   organization owner to approve.

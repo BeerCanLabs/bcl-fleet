@@ -8,20 +8,20 @@ import { rec, type FactoryAnswer } from './factory-client.ts';
  * Flo's tool for the next step (flow-ops) and Archie's for the epic and its stories (plan-ops).
  */
 export const NEEDED_SKILLS: Record<'flow' | 'archie', Record<string, string>> = {
-  flow: { rules: '0.4.9', 'onboard-product': '0.6.6', 'flow-ops': '0.4.1' },
+  flow: { rules: '0.4.9', 'onboard-product': '0.6.11', 'flow-ops': '0.4.1' },
   archie: { rules: '0.4.7', 'plan-ops': '0.3.0' },
 };
 
 /** The rules with how to answer in the portal's chats (process/portal-wakes.md, "idea-chat" and "map-chat"). Only a chat asks for them. */
 export const CHAT_SKILLS: Record<'flow' | 'archie', Record<string, string>> = { flow: { rules: '0.4.13' }, archie: { rules: '0.4.13' } };
 
-/** Flo's tool that finds or makes the board of an existing product. Only a start that asks for that needs it. */
-export const BOARD_SKILLS: Record<string, string> = { rules: '0.4.16', 'onboard-product': '0.6.8' };
+/** Flo's tool that finds or adds the sdlc.yaml of an existing product. Only a start that asks for that needs it. */
+export const SDLC_SKILLS: Record<string, string> = { rules: '0.4.22', 'onboard-product': '0.6.11' };
 
 /** What the agent is asked for beyond its usual steps. */
-type Asked = '' | 'chat' | 'board';
+type Asked = '' | 'chat' | 'sdlc';
 
-const neededFor = (role: 'flow' | 'archie', asked: Asked): Record<string, string> => ({ ...NEEDED_SKILLS[role], ...(asked === 'chat' ? CHAT_SKILLS[role] : asked === 'board' ? BOARD_SKILLS : {}) });
+const neededFor = (role: 'flow' | 'archie', asked: Asked): Record<string, string> => ({ ...NEEDED_SKILLS[role], ...(asked === 'chat' ? CHAT_SKILLS[role] : asked === 'sdlc' ? SDLC_SKILLS : {}) });
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 

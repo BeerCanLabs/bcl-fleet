@@ -22,8 +22,6 @@ const complete = fillSettings({
     repo_name_rule: '{scope_id}',
     repo_visibility: 'private',
     backlog_tool: 'github',
-    board_title_rule: '{name} board',
-    board_columns: ['Backlog', 'Done'],
   },
   draft: { answer: 'already-adopted', drafting_table: 'example-org/drafting-table' },
   thanos: { deploys: 'yes' },
@@ -53,7 +51,7 @@ async function withPortal(opts: { admin?: boolean; configured?: boolean; registr
     },
     async refreshRun(record) {
       refreshed += 1;
-      return { ...record, state: 'succeeded', progress: 'done', result: 'Flo created the repo, the board and sdlc.yaml.' };
+      return { ...record, state: 'succeeded', progress: 'done', result: 'Flo created the repo and sdlc.yaml.' };
     },
   };
   const server = createPortal({
@@ -127,11 +125,10 @@ test('the fleet admin creates the test product from the saved guidelines, and Fl
   const p = await withPortal();
   try {
     const cookie = await signIn(p.base);
-    const before = await (await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).json() as { product: unknown; plan: { configured: boolean; repo: string; title: string } };
+    const before = await (await fetch(p.base + '/portal-api/fleet-test-product', { headers: { cookie } })).json() as { product: unknown; plan: { configured: boolean; repo: string } };
     assert.equal(before.product, null);
     assert.equal(before.plan.configured, true);
     assert.equal(before.plan.repo, 'example-org/fleet-test-product');
-    assert.equal(before.plan.title, 'Fleet test product board');
 
     const res = await post(p.base, cookie);
     assert.equal(res.status, 201);
@@ -155,8 +152,6 @@ test('the fleet admin creates the test product from the saved guidelines, and Fl
     assert.deepEqual(run.authorization.principal, 'user:admin');
     assert.equal(run.defaults.github_org, 'example-org');
     assert.equal(run.defaults.repo_name_rule, '{scope_id}');
-    assert.equal(run.defaults.board_title_rule, '{name} board');
-    assert.deepEqual(run.defaults.board_columns, ['Backlog', 'Done']);
   } finally { p.server.close(); }
 });
 

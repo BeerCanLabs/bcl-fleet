@@ -86,7 +86,7 @@ that changes something got a 503 or no answer, look first whether it happened be
    link, then the person signs in to GitHub once. The portal adds the other agents from that sign-in. That sign-in is all:
    no one-time code is needed when `repoQuestion` has `signIn`. When Flo did not finish setting a product up, a step gives her reason and
    the call that starts her again.
-   For an existing repo Flo makes a board and adds one file, `sdlc.yaml`, by a pull request that she merges herself where the repo
+   For an existing repo Flo adds one file, `sdlc.yaml`, by a pull request that she merges herself where the repo
    allows it. Tell the person before they connect it.
 3. Send the PRD (if the person has it at step 1, send it there as `prd` or `file`: the portal keeps it and sends it to
    Archie once the repo is ready). Otherwise `POST /portal-api/products/<id>/prd` with `{"prd":"<text>"}`, or a .docx, .pptx, .pdf, .md or .txt file of up to

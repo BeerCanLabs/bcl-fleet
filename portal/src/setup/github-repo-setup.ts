@@ -392,11 +392,11 @@ export interface RepoSetupState {
   /** Someone's authorization is being used for the product now, or its answer never came. Nothing can be started meanwhile. */
   working?: { unanswered: boolean; msLeft: number };
   /** What Flo set up on the main repo, as she last reported it. */
-  setUp?: { board?: string; sdlcCommit?: string; protected?: boolean | null; jobs?: { state: string; url?: string } };
+  setUp?: { sdlcCommit?: string; protected?: boolean | null; jobs?: { state: string; url?: string } };
   /** What came of the authorization this person gave a moment ago. */
   result?: RepoSetupOutcome;
-  /** What Flo does in the main repo of a product that was there before, while its board is not known. Connecting it is the yes for that. */
-  board?: string;
+  /** What Flo does in the main repo of a product that was there before, while its sdlc.yaml is not known. Connecting it is the yes for that. */
+  sdlc?: string;
   problem?: string;
 }
 

@@ -1,12 +1,12 @@
 // #202, #203: Save of a brand-new product wakes Flo in the factory with everything the onboard-product skill needs, and
-// the portal reports onboarding as succeeded only when Flo's result names the repo, the board and the sdlc.yaml commit.
+// the portal reports onboarding as succeeded only when Flo's result names the repo and the sdlc.yaml commit.
 // The factory is a fake fetch; no real factory, GitHub or token is used.
 import { wokenWith } from './helpers/woken-with.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { FactoryFlowRunner, SDLC_BOARD_PLACEHOLDER, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
+import { FactoryFlowRunner, needsOnboardingCheck, onboardingInput, onboardingReport } from '../src/setup/factory-flow.ts';
 import { InMemoryProductRegistry, type FlowRunRecord, type Product } from '../src/registry/product.ts';
 import { productPage } from '../src/ui/intake.ts';
 import { MemorySessionStore } from '../src/session.ts';
@@ -16,8 +16,8 @@ const DEFAULTS: NewProductDefaults = {
   github_org: 'example-org',
   repo_name_rule: '{scope_id}',
   repo_visibility: 'private',
-  board_title_rule: '{name} board',
-  board_columns: ['Backlog', 'In Progress', 'Done'],
+  
+  
   base_branch: 'main',
   required_checks: ['test'],
   backlog_tool: 'github',
@@ -25,8 +25,8 @@ const DEFAULTS: NewProductDefaults = {
 
 const ONBOARD_SKILL = readFileSync(new URL('../../skills/onboard-product/fleet-skill.yaml', import.meta.url), 'utf8');
 const SHA = '0123456789abcdef0123456789abcdef01234567';
-const GOOD = 'Done. Repo, board and sdlc.yaml are in place.\n\n```json\n' +
-  JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA } }) +
+const GOOD = 'Done. Repo and sdlc.yaml are in place.\n\n```json\n' +
+  JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, sdlcCommit: SHA } }) +
   '\n```\n';
 
 /** The repo was proven to be the team's before (test/repo-ownership.test.ts covers how). */
@@ -85,24 +85,20 @@ test('the wake input carries the onboarding Flo needs, computed from fleet confi
   assert.equal(o.repo, 'example-org/brand-new-notes');
   assert.equal(o.visibility, 'private');
   assert.equal(o.template, null);
-  assert.equal(o.boardTitle, 'Brand New Notes board');
-  assert.deepEqual(o.boardColumns, ['Backlog', 'In Progress', 'Done']);
-  assert.equal(o.boardTemplate, null);
   assert.equal(o.baseBranch, 'main');
   assert.equal(o.commitMessage, 'Add sdlc.yaml for Brand New Notes');
-  assert.equal(o.boardPlaceholder, SDLC_BOARD_PLACEHOLDER);
-  // The exact sdlc.yaml text, with the board placeholder the skill replaces.
+  // The exact sdlc.yaml text.
   const doc = parse(o.sdlcYaml) as Record<string, any>;
   assert.equal(doc.repo, 'example-org/brand-new-notes');
   assert.equal(doc.base_branch, 'main');
   assert.deepEqual(doc.required_checks, ['test']);
-  assert.equal(doc.backlog.project, SDLC_BOARD_PLACEHOLDER);
-  assert.equal(doc.product.backlog.board, SDLC_BOARD_PLACEHOLDER);
+  assert.equal(doc.backlog, undefined);
+  assert.equal(doc.product.backlog, undefined);
   assert.equal(doc.product.scope_id, 'brand-new-notes');
   assert.match(input.message, /onboard-product skill/);
   assert.equal(input.message, 'user:pat.po saved the brand-new product Brand New Notes in the Product Portal. Please onboard it for the fleet with the onboard-product skill.');
   const { order } = parse(ONBOARD_SKILL) as { order: string[] };
-  assert.match(order.join('\n'), /^create_product_repo with .*base_branch onboarding\.baseBranch, and onboarding\.mark and onboarding\.ownership.*\ncreate_linked_board with .*\ncommit_sdlc_yaml with .*\nend the final answer with one fenced json block \{"onboarding": \{"repo"/);
+  assert.match(order.join('\n'), /^create_product_repo with .*base_branch onboarding\.baseBranch, and onboarding\.mark and onboarding\.ownership.*\ncommit_sdlc_yaml with .*\nend the final answer with one fenced json block \{"onboarding": \{"repo"/);
   assert.equal(input.fleetConfiguration.github_org, 'example-org');
 });
 
@@ -110,10 +106,9 @@ test('DONE without a structured result: the run is failed and says plainly that 
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: 'handled 1 turn(s)' });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no repo was created, no board was created and sdlc.yaml was not committed for Brand New Notes. Start Flo again to finish onboarding; each step is safe to repeat.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no repo was created and sdlc.yaml was not committed for Brand New Notes. Start Flo again to finish onboarding; each step is safe to repeat.");
   assert.equal(flow.progress, "Flo's run run-1 in the factory finished without onboarding Brand New Notes.");
   assert.deepEqual(product.repos, []);
-  assert.equal(product.board, undefined);
   assert.equal(product.flowRun?.state, 'failed');
 });
 
@@ -144,28 +139,26 @@ test('DONE with only the repo: the repo is claimed, the run is failed and names 
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: '```json\n{"onboarding": {"repo": "example-org/brand-new-notes", "repoExisted": false}}\n```' });
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but no board was created and sdlc.yaml was not committed for Brand New Notes. The repo example-org/brand-new-notes is recorded. Start Flo again to finish onboarding; each step is safe to repeat.");
+  assert.equal(flow.failure, "Flo's run run-1 in the factory finished, but sdlc.yaml was not committed for Brand New Notes. The repo example-org/brand-new-notes is recorded. Start Flo again to finish onboarding; each step is safe to repeat.");
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
   assert.equal(product.sdlcCommit, undefined);
 });
 
 test('an answer that does not say whether the repo existed records nothing', async () => {
   const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
   assert.match(flow.failure!, /did not say whether example-org\/brand-new-notes existed before/);
   assert.deepEqual(product.repos, []);
 });
 
-test('DONE with the repo, board and commit: they are recorded and the run succeeded', async () => {
+test('DONE with the repo and commit: they are recorded and the run succeeded', async () => {
   const s = await setup();
   const { flow, product } = await finish(s, { state: 'DONE', result: GOOD });
   assert.equal(flow.state, 'succeeded');
-  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, board example-org/projects/7, sdlc.yaml commit 0123456789ab. "
+  assert.equal(flow.progress, "Flo's run run-1 in the factory onboarded Brand New Notes: repo example-org/brand-new-notes, sdlc.yaml commit 0123456789ab. "
     + `Warning: an agent may be able to merge its own work. Flo did not say whether the default branch is protected.`);
   assert.deepEqual(product.repos, ['example-org/brand-new-notes']);
-  assert.equal(product.board, 'example-org/projects/7');
-  assert.equal(product.boardUrl, 'https://github.com/orgs/example-org/projects/7');
   assert.equal(product.sdlcCommit, SHA);
   assert.equal(product.appVisibility, undefined, 'the portal on a factory does not claim what Cody and Rev can see');
   // Checked again later, an onboarded product's run is left as it is.
@@ -176,7 +169,7 @@ test('DONE with the repo, board and commit: they are recorded and the run succee
 test('whether the default branch is protected is recorded on the product and said plainly', async () => {
   for (const [branchProtected, said] of [[true, /The default branch is protected\.$/], [false, /The default branch is not protected; Flo's answer says why\.$/]] as const) {
     const s = await setup();
-    const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected } }) });
+    const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, sdlcCommit: SHA, branchProtected } }) });
     assert.equal(flow.state, 'succeeded', flow.failure);
     assert.match(flow.progress, said);
     assert.equal(product.branchProtected, branchProtected);
@@ -184,41 +177,32 @@ test('whether the default branch is protected is recorded on the product and sai
     assert.match(page, branchProtected ? /The default branch was protected/ : /Warning: The default branch was not protected when Flo set the repo up or was asked to protect it, so an agent may be able to merge its own work/);
   }
   const s = await setup();
-  const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA, branchProtected: 'yes' } }) });
+  const { product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, sdlcCommit: SHA, branchProtected: 'yes' } }) });
   assert.equal(product.branchProtected, undefined);
   assert.match(productPage({ company: 'Acme', principal: 'user:pat.po', isAdmin: false, product }), /role="alert">Warning: Nobody has confirmed that the default branch of every repo is protected/);
 });
 
-test('a board in another org than the plan is refused plainly, and nothing is recorded', async () => {
-  const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'other-org/projects/7', sdlcCommit: SHA } }) });
-  assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure, "Flo's run run-1 in the factory reported the board other-org/projects/7, but the board must be in example-org for Brand New Notes, so nothing was recorded. Start Flo again.");
-  assert.deepEqual(product.repos, []);
-});
-
 test('a malformed commit is not accepted', async () => {
   const s = await setup();
-  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: 'not-a-sha' } }) });
+  const { flow } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', repoExisted: false, sdlcCommit: 'not-a-sha' } }) });
   assert.equal(flow.state, 'failed');
   assert.match(flow.failure!, /but sdlc\.yaml was not committed for Brand New Notes/);
 });
 
 test('a repo other than the planned one is refused plainly, naming both, and is not claimed', async () => {
   const s = await setup();
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: SHA } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'example-org/someone-elses-repo', repoExisted: false, sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'failed');
   assert.equal(flow.failure, "Flo's run run-1 in the factory reported the repo example-org/someone-elses-repo, but onboarding asked for example-org/brand-new-notes for Brand New Notes, so nothing was recorded. Start Flo again.");
   assert.deepEqual(product.repos, []);
-  assert.equal(product.board, undefined);
 });
 
 test('the planned repo matches without case, and the plan is kept on the run record', async () => {
   const s = await setup();
   await s.registry.recordRepo(s.product.productId, { repoOwnership: proof('example-org/brand-new-notes') });
-  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'Example-Org/Brand-New-Notes', repoExisted: true, board: 'Example-Org/projects/7', sdlcCommit: SHA } }) });
+  const { flow, product } = await finish(s, { state: 'DONE', result: JSON.stringify({ onboarding: { repo: 'Example-Org/Brand-New-Notes', repoExisted: true, sdlcCommit: SHA } }) });
   assert.equal(flow.state, 'succeeded', flow.failure);
-  assert.deepEqual(flow.onboarding?.planned, { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' });
+  assert.deepEqual(flow.onboarding?.planned, { org: 'example-org', repo: 'example-org/brand-new-notes' });
   assert.match(flow.progress, /repo Example-Org\/Brand-New-Notes \(it already existed; Flo did not create it\)/);
   assert.deepEqual(product.repos, ['Example-Org/Brand-New-Notes']);
 });
@@ -235,7 +219,7 @@ test('a result longer than 2000 characters: the report is read from the whole re
   // An old succeeded record that only kept the cut result, but has the stored report, is re-checked from the report.
   const s2 = await setup();
   const stored: FlowRunRecord = { runId: 'run-9', state: 'succeeded', progress: 'x', result: long.slice(0, 2000), startedBy: 'user:pat.po', purpose: 'onboarding',
-    onboarding: { planned: { org: 'example-org', repo: 'example-org/brand-new-notes', boardTitle: 'Brand New Notes board' }, report: flow.onboarding!.report! } };
+    onboarding: { planned: { org: 'example-org', repo: 'example-org/brand-new-notes' }, report: flow.onboarding!.report! } };
   await s2.registry.recordFlowRun(s2.product.productId, stored);
   const saved = (await s2.registry.get(s2.product.productId))!;
   const again = await s2.runner.refreshRun(saved.flowRun!, s2.auth, saved);
@@ -294,7 +278,7 @@ test('fleet configuration that is not filled in: Flo is not woken and the run sa
 });
 
 test('onboardingReport reads the last json block, a bare object, or an object result', () => {
-  assert.deepEqual(onboardingReport(GOOD), { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', boardUrl: 'https://github.com/orgs/example-org/projects/7', sdlcCommit: SHA, repoExisted: false });
+  assert.deepEqual(onboardingReport(GOOD), { repo: 'example-org/brand-new-notes', sdlcCommit: SHA, repoExisted: false });
   assert.equal(onboardingReport({ onboarding: { repo: 'a/b', repoExisted: false } }).repo, 'a/b');
   assert.equal(onboardingReport('first ```json\n{"onboarding":{"repo":"a/old","repoExisted":false}}\n``` then ```json\n{"onboarding":{"repo":"a/new","repoExisted":false}}\n```').repo, 'a/new');
   assert.equal(onboardingReport('All set: {"onboarding": {"repo": "a/b", "sdlcCommit": "abcdef1"}} Thanks.').sdlcCommit, 'abcdef1');
@@ -302,13 +286,12 @@ test('onboardingReport reads the last json block, a bare object, or an object re
   assert.deepEqual(onboardingReport(undefined), {});
 });
 
-test('onboardingInput: a template repo and board template pass through; Jira is refused', () => {
+test('onboardingInput: a template repo passes through; Jira is refused', () => {
   const p = { productId: 'brand-new-notes', name: 'Brand New Notes', kind: 'new', repos: [], techLead: 't', pm: 'p', createdAt: '', team: [] } as unknown as Product;
-  const o = onboardingInput(p, { ...DEFAULTS, repo_template: 'example-org/service-template', board_template_project: 'example-org/projects/2' });
+  const o = onboardingInput(p, { ...DEFAULTS, repo_template: 'example-org/service-template' });
   assert.ok(o.ready);
   if (o.ready) {
     assert.equal(o.template, 'example-org/service-template');
-    assert.equal(o.boardTemplate, 'example-org/projects/2');
   }
   const jira = onboardingInput(p, { ...DEFAULTS, backlog_tool: 'jira' });
   assert.deepEqual(jira, { ready: false, missing: ['jira'], jiraNotBuilt: true });
@@ -353,53 +336,51 @@ test('an existing product: only a yes sends Flo the protection request, and what
   assert.doesNotMatch(s.fake.wakes[0]!.input.message, /protect_default_branch|said yes/);
 });
 
-test('the board of an existing product: asked for while none is known, recorded from what her tool said, and without one the run has failed with the reason', async () => {
+test('the sdlc.yaml of an existing product: asked for while none is known, recorded from what her tool said, and without one the run has failed with the reason', async () => {
   const wake = async (defaults: NewProductDefaults, more: object = {}) => {
     const s = await setup();
     const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
-    await s.runner.start({ product: { ...product, ...more }, authorization: s.auth, defaults, askBoard: true });
+    await s.runner.start({ product: { ...product, ...more }, authorization: s.auth, defaults, askSdlc: true });
     return { s, product, input: s.fake.wakes[0]!.input };
   };
-  const { input } = await wake({ ...DEFAULTS, board_template_project: 'example-org/projects/2' });
-  assert.deepEqual(Object.keys(input.boardSetup), ['repo', 'title', 'columns', 'template_project', 'product', 'registered']);
-  assert.match(ONBOARD_SKILL, /call find_or_make_board with everything boardSetup holds, each value unchanged/);
-  assert.deepEqual(input.boardSetup.product, { scope_id: 'widget-shop', name: 'Widget Shop', pm: 'user:pat.po', tech_lead: 'user:pat.po' });
+  const { input } = await wake(DEFAULTS);
+  assert.deepEqual(Object.keys(input.sdlcSetup), ['repo', 'product', 'registered']);
+  assert.match(ONBOARD_SKILL, /call find_or_add_sdlc_yaml with everything sdlcSetup holds, each value unchanged/);
+  assert.deepEqual(input.sdlcSetup.product, { scope_id: 'widget-shop', name: 'Widget Shop', pm: 'user:pat.po', tech_lead: 'user:pat.po' });
   assert.ok(input.branchCheck && input.fleetWorkflows, 'the rest of what she looks at stays');
-  // What only a new repo needs may be missing in the fleet configuration. With Jira she only reads.
-  assert.equal((await wake({})).input.boardSetup.title, 'Widget Shop');
-  assert.deepEqual((await wake({ ...DEFAULTS, backlog_tool: 'jira' })).input.boardSetup, { repo: SHOP, registered: true });
-  assert.equal((await wake(DEFAULTS, { board: 'example-org/projects/3' })).input.boardSetup, undefined);
-  assert.equal((await wake(DEFAULTS, { mainRepo: 'example-org/other', reposToProve: ['example-org/other'] })).input.boardSetup, undefined, 'the main repo is not the team\'s yet');
+  // What only a new repo needs may be missing in the fleet configuration.
+  assert.deepEqual(Object.keys((await wake({})).input.sdlcSetup), ['repo', 'product', 'registered']);
+  assert.equal((await wake(DEFAULTS, { sdlcCommit: SHA })).input.sdlcSetup, undefined);
+  assert.equal((await wake(DEFAULTS, { mainRepo: 'example-org/other', reposToProve: ['example-org/other'] })).input.sdlcSetup, undefined, 'the main repo is not the team\'s yet');
 
-  const ready = { repo: SHOP, branch: 'main', state: 'ready', board: 'other-org/projects/3', boardUrl: 'https://github.com/orgs/other-org/projects/3', commit: SHA };
-  for (const [said, board, failure] of [
-    [ready, 'other-org/projects/3', undefined],
-    [{ ...ready, repo: 'example-org/another' }, undefined, /did not say which board example-org\/widget-shop uses/],
-    [{ ...ready, commit: 'not a commit' }, undefined, /did not say which board/],
-    [{ repo: SHOP, state: 'failed', reason: 'sdlc.yaml names\nno board.' }, undefined, /^sdlc\.yaml names no board\.$/],
-    [undefined, undefined, /did not say which board/],
+  const ready = { repo: SHOP, branch: 'main', state: 'ready', commit: SHA };
+  for (const [said, found, failure] of [
+    [ready, true, undefined],
+    [{ ...ready, repo: 'example-org/another' }, false, /did not say whether example-org\/widget-shop has an sdlc/],
+    [{ ...ready, commit: 'not a commit' }, false, /did not say whether/],
+    [{ repo: SHOP, state: 'failed', reason: 'sdlc.yaml cannot\nbe read.' }, false, /^sdlc\.yaml cannot be read\.$/],
+    [undefined, false, /did not say whether/],
   ] as const) {
     const { s, product } = await wake(DEFAULTS);
-    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { branches: [{ repo: SHOP, protected: true }], boardSetup: said } }) };
+    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { branches: [{ repo: SHOP, protected: true }], sdlcSetup: said } }) };
     const saved = (await s.registry.get(product.productId))!;
     const flow = await s.runner.refreshRun(saved.flowRun!, s.auth, saved);
     const now = (await s.registry.get(product.productId))!;
-    assert.deepEqual([now.board, flow.state, now.branchLook?.protected], [board, board ? 'succeeded' : 'failed', true], 'what she saw of the branch is kept either way');
+    assert.deepEqual([now.sdlcCommit, flow.state, now.branchLook?.protected], [found ? SHA : undefined, found ? 'succeeded' : 'failed', true], 'what she saw of the branch is kept either way');
     if (failure) assert.match(flow.failure!, failure);
-    else assert.deepEqual([now.boardUrl, now.sdlcCommit], [ready.boardUrl, SHA]);
   }
   // Her open pull request is kept with what it waits for, and the run is no failure. What she says next about the same one keeps the time.
   const { s, product } = await wake(DEFAULTS);
   const url = 'https://github.com/example-org/widget-shop/pull/4';
-  const after = async (boardSetup: object) => {
-    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { boardSetup } }) };
+  const after = async (sdlcSetup: object) => {
+    s.fake.run = { runId: 'run-1', state: 'DONE', result: JSON.stringify({ onboarding: { sdlcSetup } }) };
     const saved = (await s.registry.get(product.productId))!;
-    const flow = await s.runner.refreshRun({ ...saved.flowRun!, state: 'running', onboarding: { boardFor: product.productId } }, s.auth, saved);
-    return { state: flow.state, pull: (await s.registry.get(product.productId))!.boardPull };
+    const flow = await s.runner.refreshRun({ ...saved.flowRun!, state: 'running', onboarding: { sdlcFor: product.productId } }, s.auth, saved);
+    return { state: flow.state, pull: (await s.registry.get(product.productId))!.sdlcPull };
   };
   const first = await after({ repo: SHOP, state: 'pull-request', url, waits: 'checks', reason: 'Its checks still run.' });
   assert.deepEqual([first.state, first.pull], ['succeeded', { url, waits: 'checks', why: 'Its checks still run.', since: first.pull!.since, looks: 0 }]);
-  await s.registry.recordBoardPull(product.productId, { ...first.pull!, looks: 2, since: '2027-01-01T00:00:00.000Z' });
+  await s.registry.recordSdlcPull(product.productId, { ...first.pull!, looks: 2, since: '2027-01-01T00:00:00.000Z' });
   const next = await after({ repo: SHOP, state: 'pull-request', url, waits: 'person', reason: 'The branch asks for an approval.' });
   assert.deepEqual(next.pull, { url, waits: 'person', why: 'The branch asks for an approval.', since: '2027-01-01T00:00:00.000Z', looks: 2 });
   const over = await after({ repo: SHOP, state: 'closed', url, reason: 'It was closed.' });
@@ -424,16 +405,16 @@ test('Flo may merge sdlc.yaml only where an admin of the repo connected the prod
     [{ repoSetups: [setUp] }, true], [{ repoSetups: [{ ...setUp, refused: 'not_repo_admin' }] }, undefined], [{ repoSetups: [{ ...setUp, repo: 'example-org/else' }] }, undefined],
     [{ repoOwnership: oldProof }, undefined], [{ repoSetups: [oldSetUp] }, undefined], [{ repoOwnership: oldProof, repoSetups: [oldSetUp, setUp] }, true],
   ] as const) {
-    await s.runner.start({ product: { ...product, ...more } as Product, authorization: s.auth, defaults: DEFAULTS, askBoard: true });
-    assert.equal(s.fake.wakes.at(-1)!.input.boardSetup.admin_connected, may, JSON.stringify(more));
+    await s.runner.start({ product: { ...product, ...more } as Product, authorization: s.auth, defaults: DEFAULTS, askSdlc: true });
+    assert.equal(s.fake.wakes.at(-1)!.input.sdlcSetup.admin_connected, may, JSON.stringify(more));
   }
 });
 
-test('only a start that asks for a board needs the skills that can find one', async () => {
-  const s = await setup('STARTING', [{ id: 'rules', version: '0.4.15' }, { id: 'onboard-product', version: '0.6.7' }, { id: 'flow-ops', version: '9.0.0' }]);
+test('only a start that asks for sdlc.yaml needs the skills that can find it', async () => {
+  const s = await setup('STARTING', [{ id: 'rules', version: '0.4.15' }, { id: 'onboard-product', version: '0.6.11' }, { id: 'flow-ops', version: '9.0.0' }]);
   const product = await s.registry.register({ name: 'Widget Shop', kind: 'existing', repos: [SHOP], techLead: 'user:pat.po', pm: 'user:pat.po' });
-  const old = await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS, askBoard: true });
-  assert.match(old.failure!, /onboard-product 0\.6\.7 \(needs 0\.6\.8\)/);
+  const old = await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS, askSdlc: true });
+  assert.match(old.failure!, /rules 0\.4\.15 \(needs 0\.4\.22\)/);
   assert.equal((await s.runner.start({ product, authorization: s.auth, defaults: DEFAULTS })).state, 'running');
 });
 
@@ -506,7 +487,7 @@ test('a go that fails keeps what Flo saw, and without an answer an earlier one n
 
 test('a repo added to a brand-new product: Flo is told of that one only, and the others stay as they are known', async () => {
   const s = await setup();
-  const { product } = await finish(s, { state: 'DONE', result: '```json\n' + JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', board: 'example-org/projects/7', sdlcCommit: SHA, repoExisted: false, branchProtected: true } }) + '\n```' });
+  const { product } = await finish(s, { state: 'DONE', result: '```json\n' + JSON.stringify({ onboarding: { repo: 'example-org/brand-new-notes', sdlcCommit: SHA, repoExisted: false, branchProtected: true } }) + '\n```' });
   assert.equal(product.branchProtected, true);
   const id = product.productId;
   await s.registry.recordRepo(id, { reposToProve: [SHOP_API] });

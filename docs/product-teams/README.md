@@ -77,8 +77,7 @@ goes on from the one you approved last until you approve the change
 
 ## Following the work
 
-The fleet works online. Every epic and story is a GitHub issue. A project board shows each item, and the card
-moves when the work moves: not ready, ready, in progress, in review, done. Issues, pull requests and the board
+The fleet works online. Every epic and story is a GitHub issue. Issues and pull requests
 are written in plain words. Each issue and pull request says what is done, what is next and where the branch is,
 so anyone on the team can see the state of the work without asking an agent. Details:
 [`process/work-online.md`](../../process/work-online.md).

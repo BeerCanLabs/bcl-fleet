@@ -8,7 +8,6 @@
   var ORG = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
   var SLUG = /^[a-z][a-z0-9-]{0,62}$/;
   var BRANCH = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/;
-  var BOARD = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/projects\/[1-9][0-9]{0,8}$/;
 
   function slugify(name) {
     return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
@@ -326,8 +325,8 @@
   // what the fleet can't decide; everything else starts from these and can be changed under Advanced options in the
   // recap. Saved values stay as they are: only an empty setting is filled. The server applies the same defaults.
   var FLEET_DEFAULTS = {
-    environment: 'dev', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name}',
-    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], jira_project_key_rule: '{SCOPE}',
+    environment: 'dev', repo_name_rule: '{scope_id}', repo_visibility: 'private',
+    jira_project_key_rule: '{SCOPE}',
   };
   function applyFleetDefaults(s) {
     if (!s.cloud) s.cloud = { target: '', region: '', environment: '' };
@@ -341,8 +340,6 @@
     if (!s.cloud.environment) s.cloud.environment = FLEET_DEFAULTS.environment;
     if (!n.repo_name_rule) n.repo_name_rule = FLEET_DEFAULTS.repo_name_rule;
     if (!n.repo_visibility) n.repo_visibility = FLEET_DEFAULTS.repo_visibility;
-    if (!n.board_title_rule) n.board_title_rule = FLEET_DEFAULTS.board_title_rule;
-    if (!n.board_columns || !n.board_columns.length) n.board_columns = FLEET_DEFAULTS.board_columns.slice();
     if (!n.jira_project_key_rule) n.jira_project_key_rule = FLEET_DEFAULTS.jira_project_key_rule;
     if (!n.required_checks) n.required_checks = [];
     return s;
@@ -353,22 +350,20 @@
   function withoutFleetDefaults(s) {
     var n = s.new_product || {};
     if (s.cloud && s.cloud.environment === FLEET_DEFAULTS.environment) s.cloud.environment = '';
-    ['repo_name_rule', 'repo_visibility', 'board_title_rule', 'jira_project_key_rule'].forEach(function (k) {
+    ['repo_name_rule', 'repo_visibility', 'jira_project_key_rule'].forEach(function (k) {
       if (n[k] === FLEET_DEFAULTS[k]) n[k] = '';
     });
-    if ((n.board_columns || []).join('|') === FLEET_DEFAULTS.board_columns.join('|')) n.board_columns = [];
     return s;
   }
 
   // The questions the chat asks: only what the fleet can't decide.
   function fleetQuestions() {
-    return ['company', 'cloud', 'region', 'org', 'repoCreators', 'boardTool', 'draftingTable', 'thanos'];
+    return ['company', 'cloud', 'region', 'org', 'repoCreators', 'backlogTool', 'draftingTable', 'thanos'];
   }
   // The fleet defaults, shown under Advanced options in the recap and never asked unless the admin picks Change.
   function advancedQuestions() {
     var q = ['environment', 'repoRule', 'visibility', 'template', 'branch', 'checks'];
     if (f.new_product.backlog_tool === 'jira') q.push('jiraKey');
-    else q.push('boardTitle', 'boardColumns', 'boardCopy');
     return q;
   }
   var openAdvanced = false;
@@ -439,13 +434,6 @@
       return 'Repos are named after the product ID with ' + around.join(' and ') + ', e.g. ' + ex;
     }
     return 'Repos are named like ' + ex + ' for a product called Widget Shop';
-  }
-  function boardTitleText(rule) {
-    if (!rule) return '(not set)';
-    var ex = expand(rule, 'widget-shop', 'Widget Shop');
-    if (rule === '{name}') return 'Boards are named after the product, e.g. "' + ex + '"';
-    if (rule === '{scope_id}') return 'Boards are named after the product ID, e.g. "' + ex + '"';
-    return 'Boards are named like "' + ex + '" for a product called Widget Shop';
   }
   function jiraKeyText(rule) {
     if (!rule) return '(not set)';
@@ -584,9 +572,9 @@
   FLEET.thanos = pickQuestion('thanos', 'thanos.deploys', 'Let Thanos create and deploy? Yes is your approval for him to create cloud infrastructure, deploy, and create or recreate the CI/CD job, for every product, also for those that are added later: in the cloud account of the fleet, or in the one recorded for a product. He does not ask again. That costs money in your cloud. A product whose own deploys are off is left alone. With no, he can still read, plan, and remove an environment when a person asks.', function () {
     return Object.keys(THANOS_DEPLOYS).map(function (k) { return { label: THANOS_DEPLOYS[k], value: k }; });
   }, { keepLabel: function (v) { return THANOS_DEPLOYS[v]; } });
-  FLEET.boardTool = pickQuestion('boardTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
-    return [{ label: 'GitHub Projects', value: 'github' }, { label: 'Jira', value: 'jira' }];
-  }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub Projects'; } });
+  FLEET.backlogTool = pickQuestion('backlogTool', 'new_product.backlog_tool', 'Where does a new product\'s backlog live?', function () {
+    return [{ label: 'GitHub issues', value: 'github' }, { label: 'Jira', value: 'jira' }];
+  }, { keepLabel: function (v) { return v === 'jira' ? 'Jira' : 'GitHub issues'; } });
   // DRAFT is required, so the DRAFT questions are the drafting table and whether DRAFT is already installed in it. A repo
   // name says nothing about what is in it, so the portal asks rather than guessing from the suggested name.
   FLEET.draftingTable = {
@@ -692,46 +680,15 @@
       markAsk();
     },
   };
-  FLEET.boardTitle = pickQuestion('boardTitle', 'new_product.board_title_rule', 'How should a new product\'s board be named?', function () {
-    return ['{name}', '{name} board', '{scope_id}'].map(function (r) { return { label: boardTitleText(r), value: r }; });
-  }, { keepLabel: boardTitleText });
-  FLEET.boardColumns = {
-    ask: function () {
-      say('Which columns should a new board have?');
-      var cur = f.new_product.board_columns || [];
-      var presets = [FLEET_DEFAULTS.board_columns, ['Backlog', 'In progress', 'Done']];
-      var list = [];
-      if (cur.length) list.push({ label: 'Keep "' + cur.join(', ') + '"', cls: 'keep', go: function () { fleetNext('boardColumns'); } });
-      presets.forEach(function (p) {
-        if (p.join('|') === cur.join('|')) return;
-        list.push({ label: p.join(', '), value: p.join(', '), go: function () { f.new_product.board_columns = p.slice(); fleetNext('boardColumns'); } });
-      });
-      chips(list);
-      markAsk();
-    },
-  };
-  FLEET.boardCopy = {
-    ask: function () {
-      say('This is optional. Should new boards copy their columns and fields from an existing board?');
-      var cur = f.new_product.board_template_project;
-      var list = keepButton(cur, '', function () { fleetNext('boardCopy'); });
-      list.push({ label: 'Don\'t copy a board', value: '', cls: cur ? '' : 'primary', go: function () { f.new_product.board_template_project = ''; fleetNext('boardCopy'); } });
-      chips(list);
-      nameField({ label: 'Board to copy (org/projects/number)', check: function (v) { return BOARD.test(v) ? '' : 'A board is org/projects/number, like acme/projects/3.'; },
-        go: function (v) { f.new_product.board_template_project = v; fleetNext('boardCopy'); } });
-      markAsk();
-    },
-  };
   FLEET.jiraKey = pickQuestion('jiraKey', 'new_product.jira_project_key_rule', 'How should a new Jira project key be formed?', function () {
     return ['{SCOPE}', '{scope_id}'].map(function (r) { return { label: jiraKeyText(r), value: r }; });
   }, { keepLabel: jiraKeyText });
 
   var FLEET_LABELS = {
-    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', repoCreators: 'Who may create product repos', boardTool: 'Backlog',
+    company: 'Company name', cloud: 'Cloud', region: 'Cloud region', org: 'GitHub organization', repoCreators: 'Who may create product repos', backlogTool: 'Backlog',
     draftingTable: 'DRAFT drafting table', thanos: 'Let Thanos create and deploy',
     environment: 'Environment', repoRule: 'Repo names', visibility: 'Repo visibility', template: 'New repos', branch: 'Base branch',
-    checks: 'Required checks', boardTitle: 'Board names', boardColumns: 'Board columns',
-    boardCopy: 'Copy columns and fields from an existing board (optional)', jiraKey: 'Jira project keys',
+    checks: 'Required checks', jiraKey: 'Jira project keys',
   };
   function fleetValue(key) {
     var n = f.new_product;
@@ -753,7 +710,7 @@
         var before = (ctx.settings && ctx.settings.thanos) || {};
         return THANOS_DEPLOYS[th.deploys] + (before.deploys === th.deploys && before.answered_by ? ' (answered by ' + before.answered_by + ' on ' + String(before.answered_at).slice(0, 10) + ')' : '');
       }
-      case 'boardTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub Projects' : '(not set)');
+      case 'backlogTool': return n.backlog_tool === 'jira' ? 'Jira' : (n.backlog_tool ? 'GitHub issues' : '(not set)');
       case 'draftingTable': return f.draft.drafting_table
         ? f.draft.drafting_table + (f.draft.answer === 'already-adopted' ? ' (DRAFT is already installed there)' : ' (new: DRAFT is set up there)')
         : '(not set)';
@@ -765,9 +722,6 @@
       case 'checks': return (n.required_checks || []).length
         ? 'These checks must also pass before a change merges: ' + n.required_checks.join(', ') + '. ' + MERGE_GATE
         : 'No extra required checks. ' + MERGE_GATE;
-      case 'boardTitle': return boardTitleText(n.board_title_rule);
-      case 'boardColumns': return (n.board_columns || []).join(', ') || '(not set)';
-      case 'boardCopy': return n.board_template_project ? 'Copied from ' + n.board_template_project : 'Not copied: boards are built from the columns';
       case 'jiraKey': return jiraKeyText(n.jira_project_key_rule);
     }
     return '';
@@ -1393,7 +1347,7 @@
   function failureOf(run) {
     var o = run.onboarding || {};
     if (run.state === 'failed' && run.runId && o.planned && o.report && !Object.keys(o.report).length) {
-      return 'Flo\'s run ' + run.runId + ' ended without an answer, so the portal cannot tell whether she created ' + o.planned.repo + ', its board or sdlc.yaml. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.';
+      return 'Flo\'s run ' + run.runId + ' ended without an answer, so the portal cannot tell whether she created ' + o.planned.repo + ' or its sdlc.yaml. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.';
     }
     return run.failure;
   }
@@ -1402,7 +1356,7 @@
     if (!run || !run.state) return;
     if (run.state === 'succeeded') {
       var report = (run.onboarding && run.onboarding.report) || {};
-      say(report.repo ? 'Done. Flo set up the fleet\'s test product: repo ' + report.repo + (report.board ? ', board ' + report.board : '') + (report.sdlcCommit ? ', and sdlc.yaml' : '') + '.'
+      say(report.repo ? 'Done. Flo set up the fleet\'s test product: repo ' + report.repo + (report.sdlcCommit ? ', and sdlc.yaml' : '') + '.'
         : run.result || 'Flo finished setting up the fleet\'s test product.');
       sayProtection(run);
     } else if (mayStartFlowAgain(run)) say(failureOf(run) || run.progress || 'Flo could not finish setting up the fleet\'s test product.', { cls: 'warn' });
@@ -1510,7 +1464,7 @@
     var card = el('div', 'msg flow recap');
     card.appendChild(el('div', '', 'The fleet\'s test product is a brand-new product made from your saved new-product guidelines, with exactly the rules a product team\'s brand-new product gets. Thanos\'s environment and Tessa\'s tests are checked against it, so fleet setup can finish before any product team signs up. You are its product owner and tech lead. Product teams don\'t see it in their lists.'));
     var dl = el('dl');
-    [['Product', TEST_PRODUCT_NAME + ' (' + TEST_PRODUCT_ID + ')'], ['Repo', plan.repo + (plan.visibility ? ' (' + plan.visibility + ')' : '')], ['Board', plan.title],
+    [['Product', TEST_PRODUCT_NAME + ' (' + TEST_PRODUCT_ID + ')'], ['Repo', plan.repo + (plan.visibility ? ' (' + plan.visibility + ')' : '')],
       ['Cloud', plan.cloud ? (CLOUD_NAMES[plan.cloud.target] || plan.cloud.target) + ' / ' + plan.cloud.region + ' / ' + plan.cloud.environment : '(not set)']].forEach(function (row) {
       dl.appendChild(el('dt', '', row[0]));
       dl.appendChild(el('dd', '', row[1]));
@@ -1524,7 +1478,7 @@
       chips([{ label: 'Check again', cls: 'primary', go: function () { return showFleetTestProduct(); } }, backToReadiness()]);
       return markAsk();
     }
-    say('Create it? Flo then creates the repo ' + plan.repo + ', the board ' + plan.title + ' and the first commit of sdlc.yaml, as for any brand-new product.');
+    say('Create it? Flo then creates the repo ' + plan.repo + ' and the first commit of sdlc.yaml, as for any brand-new product.');
     chips([
       { label: 'Create the fleet\'s test product', cls: 'primary', go: function () { return createFleetTestProduct(); } },
       backToReadiness(),
@@ -1544,7 +1498,7 @@
     if (r.status === 201 || r.status === 200) {
       var p = (r.body && r.body.product) || {};
       var run = (r.body && r.body.flowRun) || {};
-      if (r.status === 201) say('Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '.' + (isGoing(run) ? ' Flo is creating its repo, board and sdlc.yaml.' : ''));
+      if (r.status === 201) say('Created the fleet\'s test product ' + (p.productId || TEST_PRODUCT_ID) + '.' + (isGoing(run) ? ' Flo is creating its repo and sdlc.yaml.' : ''));
       else if (isGoing(run)) say('Flo is on it. I\'ll show how it goes here.');
       await refreshContext();
       return showTestProductState(r.body || {});
@@ -1709,7 +1663,7 @@
     }
     if (q.kind === 'prove') {
       say((q.tried ? 'I could not see that ' + q.repo + ' is your team\'s, so it is not registered yet.' : 'Before I register ' + q.repo + ' for this product, show that it is your team\'s.')
-        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there.') + (q.board ? '\n' + q.board : ''));
+        + (p.connectUrl ? ' One sign-in with GitHub does that.' : ' I give you a one-time code, and someone who may write to the repo posts it there.') + (q.sdlc ? '\n' + q.sdlc : ''));
       chips([
         p.connectUrl ? { label: 'Connect on GitHub', cls: 'primary', go: function () { goTo(p.connectUrl); } } : { label: 'Get a code', cls: 'primary', go: function () { return getRepoCode(p, q); } },
         { label: 'Use another repo', go: function () { return askOtherRepo(p, q); } },

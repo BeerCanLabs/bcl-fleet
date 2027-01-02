@@ -17,7 +17,7 @@ import { createPortal, unconfiguredInspector } from '../src/server.ts';
 import { MemorySessionStore, SESSION_COOKIE } from '../src/session.ts';
 import { FairUse } from '../src/fair-use.ts';
 import { InMemoryKnownPeopleStore } from '../src/setup/known-people.ts';
-import { boardConsent } from '../src/setup/board-looks.ts';
+import { sdlcConsent } from '../src/setup/sdlc-looks.ts';
 import { MapLockStore } from '../src/maps/lock.ts';
 import { KnownFleetStore } from '../src/setup/known-fleet.ts';
 import { FactoryReadiness } from '../src/setup/factory-readiness.ts';
@@ -213,7 +213,7 @@ withWorld('a new product: the person creates the repo with one authorization, th
 
 withWorld('an existing repo: Flo by hand, then one sign-in adds the others, registers the repo without a code and starts Flo', { offers: true }, async (w) => {
   const saved = await w.save({ kind: 'existing', repos: ['acme/old-shop'] });
-  assert.deepEqual(saved.json.repoQuestion, { kind: 'prove', repo: 'acme/old-shop', signIn: 'https://portal.test/ui/products/widget-shop/github', board: boardConsent('acme/old-shop') }, 'the sign-in is enough, so no code is suggested');
+  assert.deepEqual(saved.json.repoQuestion, { kind: 'prove', repo: 'acme/old-shop', signIn: 'https://portal.test/ui/products/widget-shop/github', sdlc: sdlcConsent('acme/old-shop') }, 'the sign-in is enough, so no code is suggested');
   assert.match((await w.send('pat', 'POST', '/portal-api/products/widget-shop/repo', JSON.stringify({ action: 'retry' }))).json.errors[0], /An admin of the repo signs in with GitHub once: https:/);
   assert.equal(saved.json.connectUrl, '/ui/products/widget-shop/github');
   const first = (await w.page()).text;
@@ -233,7 +233,7 @@ withWorld('an existing repo: Flo by hand, then one sign-in adds the others, regi
   const p = (await w.registry.get('widget-shop'))!;
   assert.deepEqual([p.repos, p.reposToProve ?? []], [['acme/old-shop'], []]);
   assert.equal(w.wakes.length, 1);
-  assert.deepEqual([p.repoSetups![0]!.toldBoard, w.wakes[0]!.boardSetup.admin_connected], [true, true], 'the page said what Flo adds to the repo');
+  assert.deepEqual([p.repoSetups![0]!.toldBoard, w.wakes[0]!.sdlcSetup.admin_connected], [true, true], 'the page said what Flo adds to the repo');
   assert.match((await w.page()).text, /acme\/old-shop<\/strong>: All six agents are on it\./);
 });
 
@@ -343,7 +343,7 @@ const withAnother = async (w: World) => {
   await w.save();
   await w.back(await w.go());
   await w.registry.claimRepo('widget-shop', 'acme/widget-shop');
-  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/1', boardUrl: 'https://github.com/orgs/acme/projects/1', sdlcCommit: 'abcdef1', branchProtected: true });
+  await w.registry.recordNewProductSetup('widget-shop', { sdlcCommit: 'abcdef1', branchProtected: true });
   await w.registry.recordFlowRun('widget-shop', { runId: 'run-1', state: 'succeeded', progress: 'Done.', startedBy: 'user:pat', purpose: 'onboarding' });
 };
 
@@ -1008,10 +1008,10 @@ withWorld('Flo is not told to go on a map while the repo is being set up', { off
   assert.equal(go.status, 409, go.text);
   assert.match(go.text, /being set up on GitHub/);
   assert.equal(w.wakes.length, 0);
-  // It was never looked at, so nobody knows its board.
-  const noBoard = await w.send('pat', 'POST', `${map}/go`, '{}');
-  assert.deepEqual([noBoard.status, noBoard.json.error, w.wakes.length], [409, 'product_not_set_up', 0]);
-  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  // It was never looked at, so nobody knows of its sdlc.yaml.
+  const notSetUp = await w.send('pat', 'POST', `${map}/go`, '{}');
+  assert.deepEqual([notSetUp.status, notSetUp.json.error, w.wakes.length], [409, 'product_not_set_up', 0]);
+  await w.registry.recordNewProductSetup('widget-shop', { sdlcCommit: 'a'.repeat(40) });
   assert.equal((await w.send('pat', 'POST', `${map}/go`, '{}')).status, 200);
   assert.equal(w.wakes.length, 1);
 });
@@ -1347,11 +1347,11 @@ withWorld('what is left of an existing product with two repos: Flo by hand, one 
   let s = await stepsOf(w);
   const github = 'https://portal.test/ui/products/widget-shop/github';
   assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].ai, s['connect-github'].who], ['next', 'https://github.com/apps/acme-flow-app/installations/new', 'person only', 'repo admin']);
-  assert.equal(s['connect-github'].click, `Choose the organization if GitHub asks. Choose "Only select repositories", add acme/club-web and acme/club-api, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it. ${github} then shows "Sign in with GitHub" by itself: press it. ${boardConsent('acme/club-web')}`);
+  assert.equal(s['connect-github'].click, `Choose the organization if GitHub asks. Choose "Only select repositories", add acme/club-web and acme/club-api, keep those already chosen, and press Save. If GitHub shows "Request" instead of "Save", an organization owner has to approve it. ${github} then shows "Sign in with GitHub" by itself: press it. ${sdlcConsent('acme/club-web')}`);
   assert.deepEqual(['add-agents', 'tell-flo-to-go'].map((id) => s[id].state), ['later', 'later']);
   withFlo(w);
   s = await stepsOf(w);
-  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].click], ['next', github, 'Press "Sign in with GitHub". You have to be an admin of acme/club-web and acme/club-api. The missing agents are added at the same time. ' + boardConsent('acme/club-web')]);
+  assert.deepEqual([s['connect-github'].state, s['connect-github'].link, s['connect-github'].click], ['next', github, 'Press "Sign in with GitHub". You have to be an admin of acme/club-web and acme/club-api. The missing agents are added at the same time. ' + sdlcConsent('acme/club-web')]);
   await w.through(await w.go());
   s = await stepsOf(w);
   // Flo looks at the repos for the first time. What comes of it is not known before she is done.
@@ -1368,9 +1368,9 @@ withWorld('what is left of an existing product with two repos: Flo by hand, one 
   await w.registry.recordFlowRun('widget-shop', { ...(await w.registry.get('widget-shop'))!.flowRun!, state: 'succeeded', progress: 'Done.' });
   await w.registry.recordRepo('widget-shop', { floTold: TWO.repos });
   s = await stepsOf(w);
-  assert.deepEqual([s['add-agents'].state, s['add-agents'].call], ['next', again], 'without a board she would stop at the first story');
-  assert.match(s['add-agents'].click, /The portal knows of no board/);
-  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].call], ['next', again], 'without sdlc.yaml she would stop at the first story');
+  assert.match(s['add-agents'].click, /The portal knows of no sdlc\.yaml/);
+  await w.registry.recordNewProductSetup('widget-shop', { sdlcCommit: 'a'.repeat(40) });
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title], ['done', 'Add the agents to the repos: acme/club-web and acme/club-api']);
   // Her run on a map says nothing about the repos.
@@ -1389,7 +1389,7 @@ async function withApprovedMap(w: World): Promise<string> {
   return map;
 }
 const RETRY = { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } };
-const failed = (more: object = {}) => ({ runId: '', state: 'failed' as const, progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat', purpose: 'onboarding' as const, ...more });
+const failed = (more: object = {}) => ({ runId: '', state: 'failed' as const, progress: 'Flo stopped.', failure: 'sdlc.yaml was not committed.', startedBy: 'user:pat', purpose: 'onboarding' as const, ...more });
 
 withWorld('a go does not hide that Flo did not finish setting a new product up', { offers: true }, async (w) => {
   const map = await withApprovedMap(w);
@@ -1401,19 +1401,19 @@ withWorld('a go does not hide that Flo did not finish setting a new product up',
   const wakes = w.wakes.length;
   const no = await go();
   assert.deepEqual([no.status, no.json.error, w.wakes.length], [409, 'product_not_set_up', wakes], no.text);
-  assert.match(no.json.errors[0], /No board was created\. Start her again first/);
-  assert.equal((await w.registry.get('widget-shop'))!.flowRun!.failure, 'No board was created.', 'the failure is still there');
-  assert.match(await page(), /id="flow-go-not-yet"[\s\S]*No board was created/);
+  assert.match(no.json.errors[0], /sdlc\.yaml was not committed\. Start her again first/);
+  assert.equal((await w.registry.get('widget-shop'))!.flowRun!.failure, 'sdlc.yaml was not committed.', 'the failure is still there');
+  assert.match(await page(), /id="flow-go-not-yet"[\s\S]*sdlc\.yaml was not committed/);
   assert.doesNotMatch(await page(), /id="flow-go"/);
   assert.deepEqual((await stepsOf(w))['add-agents'].call, RETRY);
   // Set up: the same go is taken, and the page has the button.
-  await w.registry.recordNewProductSetup('widget-shop', { board: 'acme/projects/7', boardUrl: 'https://github.com/orgs/acme/projects/7', sdlcCommit: 'a'.repeat(40) });
+  await w.registry.recordNewProductSetup('widget-shop', { sdlcCommit: 'a'.repeat(40) });
   assert.match(await page(), /id="flow-go"/);
   const ok = await go();
   assert.equal(ok.status, 200, ok.text);
 });
 
-withWorld('an existing product without a board: Flo is asked for it, and one the agents work on already is left alone', { offers: true }, async (w) => {
+withWorld('an existing product without a recorded sdlc.yaml: Flo is asked for it, and one the agents work on already is left alone', { offers: true }, async (w) => {
   await w.registry.register({ name: 'Widget Shop', kind: 'existing', repos: ['acme/old-shop'], techLead: 'user:pat', pm: 'user:pat', team: [{ id: 'user:pat', role: 'product_owner' }] });
   for (const on of Object.values(w.installed)) on!.push('acme/old-shop');
   const map = '/api/products/widget-shop/maps/epic-40';
@@ -1421,30 +1421,30 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
   const go = () => w.send('pat', 'POST', `${map}/go`, '{}');
   await w.registry.recordFlowRun('widget-shop', failed({ failure: 'x' }));
   let s = await stepsOf(w);
-  assert.deepEqual([s['add-agents'].state, s['add-agents'].call, /Press "Start Flo again"\. If acme\/old-shop has no sdlc\.yaml, Flo creates a board/.test(s['add-agents'].click)], ['next', RETRY, true], 'a start is the yes, so it says for what');
+  assert.deepEqual([s['add-agents'].state, s['add-agents'].call, /Press "Start Flo again"\. If acme\/old-shop has no sdlc\.yaml, Flo adds that one file/.test(s['add-agents'].click)], ['next', RETRY, true], 'a start is the yes, so it says for what');
   const merge = 'A person merges it, because the rules of the branch ask for one.';
   const pull = { url: 'https://github.com/acme/old-shop/pull/10', waits: 'person' as const, why: merge, since: new Date().toISOString(), looks: 0 };
-  await w.registry.recordBoardPull('widget-shop', pull);
+  await w.registry.recordSdlcPull('widget-shop', pull);
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].call, s['add-agents'].ai], ['next', 'Merge Flo\'s pull request in acme/old-shop', pull.url, RETRY, 'person only']);
   assert.match(s['add-agents'].click, /^Press "Merge pull request" there.* the portal cannot wake Flo by itself, so she looks again only when somebody presses "Look now"/);
   // A person closed it: only a person can reopen it, so an AI is not sent round in circles.
-  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true, removed: true });
+  await w.registry.recordSdlcPull('widget-shop', { ...pull, closed: true, removed: true });
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].ai], ['next', 'Add sdlc.yaml to acme/old-shop again', 'person only']);
   assert.doesNotMatch(s['add-agents'].click, /Reopen/);
-  await w.registry.recordBoardPull('widget-shop', { ...pull, closed: true });
+  await w.registry.recordSdlcPull('widget-shop', { ...pull, closed: true });
   s = await stepsOf(w);
   assert.deepEqual([s['add-agents'].state, s['add-agents'].title, s['add-agents'].link, s['add-agents'].ai], ['next', 'Reopen and merge Flo\'s pull request in acme/old-shop', pull.url, 'person only']);
   assert.match(s['add-agents'].click, /^Press "Reopen pull request" there, then "Merge pull request"/);
-  assert.doesNotMatch(s['add-agents'].click, /creates a board/);
-  const consent = async () => /creates a board for the product/.test((await w.send('pat', 'GET', '/ui/products/widget-shop/github')).text);
+  assert.doesNotMatch(s['add-agents'].click, /adds that one file/);
+  const consent = async () => /Flo adds that one file/.test((await w.send('pat', 'GET', '/ui/products/widget-shop/github')).text);
   assert.equal(await consent(), false, 'a closed pull request is not opened again');
-  await w.registry.recordBoardPull('widget-shop', pull);
+  await w.registry.recordSdlcPull('widget-shop', pull);
   assert.equal(await consent(), true);
   const no = await go();
   assert.deepEqual([no.status, no.json.error, no.json.errors[0].includes(merge)], [409, 'product_not_set_up', true], no.text);
-  // From before the portal asked for a board: told to go already. Nothing is opened again and nothing is refused.
+  // From before the portal asked for sdlc.yaml: told to go already. Nothing is opened again and nothing is refused.
   const lock = w.locks.get('widget-shop', 'epic-40')!;
   w.locks.setFlow('widget-shop', 'epic-40', { ...lock.flow, runId: 'run-3', state: 'succeeded', progress: 'x' });
   await w.registry.recordFlowRun('widget-shop', { runId: 'run-2', state: 'succeeded', progress: 'x', startedBy: 'user:pat' });
@@ -1455,7 +1455,7 @@ withWorld('an existing product without a board: Flo is asked for it, and one the
 });
 
 withWorld('a new product at work is not held up by a later start of Flo that came to nothing', { offers: true }, async (w) => {
-  // From before the portal recorded a board: the agents are on its repo, and Flo was told to go on its first map.
+  // From before the portal recorded sdlc.yaml: the agents are on its repo, and Flo was told to go on its first map.
   const map = w.drafts.current('widget-shop')!.maps[0]!.json as { epic: object };
   w.drafts.publishFromArchie({ productId: 'widget-shop', sessionId: 's', actor: 'x', prdTitle: 'PRD', runId: 'r', epics: [{ epicNumber: 40, json: map }, { epicNumber: 50, json: { ...map, epic: { ...map.epic, id: 'EPIC-50', title: 'The second map' } } }] } as never);
   await withApprovedMap(w);
@@ -1495,7 +1495,7 @@ withWorld('a new product at work is not held up by a later start of Flo that cam
   }
 });
 
-withWorld('a new product without board and sdlc.yaml is not finished after a run on a map, and Flo can be started again', { offers: true }, async (w) => {
+withWorld('a new product without sdlc.yaml is not finished after a run on a map, and Flo can be started again', { offers: true }, async (w) => {
   await withApprovedMap(w);
   const handoff = { runId: 'run-7', progress: 'x', startedBy: 'user:pat', purpose: 'map-handoff' as const };
   for (const state of ['succeeded', 'failed', 'lost'] as const) {
@@ -1503,10 +1503,10 @@ withWorld('a new product without board and sdlc.yaml is not finished after a run
     await w.registry.recordFlowRun('widget-shop', { ...handoff, state, ...(state === 'lost' ? { runId: '' } : {}) });
     const add = (await stepsOf(w))['add-agents'];
     assert.deepEqual([add.state, add.call], ['next', RETRY], state);
-    assert.match(add.click, /The portal knows of no board and no sdlc\.yaml for it\./);
+    assert.match(add.click, /The portal knows of no sdlc\.yaml for it\./);
   }
   await w.registry.recordFlowRun('widget-shop', { ...handoff, state: 'succeeded' });
-  assert.match((await w.send('pat', 'GET', '/portal-api/products/widget-shop')).json.startAgain, /no board/);
+  assert.match((await w.send('pat', 'GET', '/portal-api/products/widget-shop')).json.startAgain, /no sdlc\.yaml/);
   const r = await w.send('pat', RETRY.method, RETRY.path, JSON.stringify(RETRY.body));
   assert.equal(r.status, 200, r.text);
   assert.ok(w.wakes.at(-1)!.onboarding, 'she sets the product up');
@@ -1577,7 +1577,7 @@ withWorld('Flo cannot be started on the GitHub page: the answer says why and wha
 withWorld('a new product that Flo did not finish: the list and the GitHub page name the call that starts her again', { offers: true }, async (w) => {
   await w.save();
   await w.through(await w.go());
-  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat' });
+  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'sdlc.yaml was not committed.', startedBy: 'user:pat' });
   // The repo is there, but Flo never reported it: it is not to be created once more.
   let s = await stepsOf(w);
   assert.deepEqual([s['connect-github'].state, s['connect-github'].title, s['connect-github'].call.body], ['next', 'Start Flo again on acme/widget-shop', { action: 'retry' }]);
@@ -1586,7 +1586,7 @@ withWorld('a new product that Flo did not finish: the list and the GitHub page n
   assert.deepEqual([s['connect-github'].state, s['add-agents'].state, s['add-agents'].call], ['done', 'next', { method: 'POST', path: '/portal-api/products/widget-shop/repo', body: { action: 'retry' } }]);
   const no = await w.send('pat', 'POST', '/portal-api/products/widget-shop/github', JSON.stringify({ action: 'flo' }));
   assert.equal(no.status, 409);
-  assert.match(no.text, /No board was created\. Start her again: POST \/portal-api\/products\/widget-shop\/repo with/);
+  assert.match(no.text, /sdlc\.yaml was not committed\. Start her again: POST \/portal-api\/products\/widget-shop\/repo with/);
   const { call } = s['add-agents'];
   // A start that was never confirmed is the same, once the wait for it is over.
   const unsure = (since: string) => w.registry.recordFlowRun('widget-shop', { runId: '', state: 'unknown', progress: 'Not confirmed.', startedBy: 'user:pat', watch: { since } });
@@ -1616,7 +1616,7 @@ withWorld('the check of the repos for someone the factory does not show the apps
 withWorld('a repo that was created under the old name does not count for the new one', { offers: true }, async (w) => {
   await w.save();
   await w.through(await w.go());
-  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'No board was created.', startedBy: 'user:pat' });
+  await w.registry.recordFlowRun('widget-shop', { runId: '', state: 'failed', progress: 'Flo stopped.', failure: 'sdlc.yaml was not committed.', startedBy: 'user:pat' });
   await w.registry.recordRepo('widget-shop', { repoName: 'widget-two' });
   const s = (await stepsOf(w))['connect-github'];
   assert.equal(s.title, 'Connect GitHub: create the repo acme/widget-two');

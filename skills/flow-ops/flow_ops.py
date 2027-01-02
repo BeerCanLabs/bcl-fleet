@@ -208,12 +208,6 @@ def tools() -> list[dict]:
             "handler": _tool(flow_plan.save_phase, "repo", "epic", "phase", "title", "text", "replaces_sha256", "close"),
         },
         {
-            "name": "flow_ops_set_card",
-            "description": "Puts an epic, story or phase issue on the product's board (backlog.project in sdlc.yaml) in the column of its real state, and adds it to the board when it is not there. It never changes the board's columns or views.",
-            "parameters": {"type": "object", "properties": {"repo": repo, "number": {"type": "integer", "minimum": 1}, "state": {"type": "string", "enum": list(flow_plan.COLUMNS)}, "column": {"type": "string", "description": "The adopter's own name for that state, when it is not the usual one."}, **dry}, "required": ["repo", "number", "state"]},
-            "handler": _tool(flow_plan.set_card, "repo", "number", "state", "column"),
-        },
-        {
             "name": "flow_ops_check_ready",
             "description": "Asks the Product Portal whether stories are Ready. It reads the stories, their epic and the epic's map from GitHub, so give only their numbers. Only ready true counts; errors say what is missing.",
             "parameters": {"type": "object", "properties": {"repo": repo, "product_id": {"type": "string"}, "stories": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "integer", "minimum": 1}}, **dry}, "required": ["repo", "product_id", "stories"]},

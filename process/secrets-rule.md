@@ -5,7 +5,7 @@
 
 - A secret is any credential or key material: tokens, API keys, private keys, passwords, session cookies, connection
   strings with credentials, signed URLs, OAuth codes, installation tokens.
-- Forbidden destinations: repo files and commits, issues, PR bodies and comments, board fields, config files,
+- Forbidden destinations: repo files and commits, issues, PR bodies and comments, config files,
   environment files, logs, run transcripts, agent memory, knowledge bases, chat messages.
 - Allowed: the adopter's secret store, read at runtime by the access layer and passed only in memory or as a
   request header the agent never sees. On the Agent Factory that store is **Keymaster** (write-only credentials API

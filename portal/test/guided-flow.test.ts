@@ -12,8 +12,8 @@ import { GuidedFlowRunner, permissionReads } from '../src/setup/guided-flow.ts';
 import type { NewProductDefaults } from '../src/setup/new-product.ts';
 
 const DEFAULTS: NewProductDefaults = {
-  github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', board_title_rule: '{name} board',
-  board_columns: ['Backlog', 'Done'], base_branch: 'main', required_checks: ['test'], backlog_tool: 'github',
+  github_org: 'example-org', repo_name_rule: '{scope_id}', repo_visibility: 'private', 
+  base_branch: 'main', required_checks: ['test'], backlog_tool: 'github',
 };
 const NO_ANSWER = { summary: 'handled 1 turn(s)', archetype: 'purpose-built' };
 const block = (o: Record<string, unknown>) => 'Done.\n\n```json\n' + JSON.stringify({ onboarding: o }) + '\n```\n';
@@ -72,7 +72,7 @@ test('a run that ends without an answer says so plainly', async () => {
   const s = await setup(WITH);
   await s.start();
   const going = await s.later({ state: 'WORKING', stages: { workerStarted: 'x', firstModelCall: 'y' } });
-  assert.equal(going.progress, 'Flo is working on the repo, the board and sdlc.yaml. (run run-1)');
+  assert.equal(going.progress, 'Flo is working on the repo and sdlc.yaml. (run run-1)');
   const run = await s.later({ state: 'DONE', result: NO_ANSWER });
   assert.equal(run.state, 'failed');
   assert.equal(run.onboarding?.report?.noAnswer, true);
@@ -124,7 +124,7 @@ test('after onboarding, nobody is asked to change Flo\'s app', async () => {
   const s = await setup(WITH);
   s.fake.live = { currentApp: 'flow-new' };
   await s.start();
-  const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, board: 'example-org/projects/7', sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
+  const run = await s.later({ state: 'DONE', result: block({ repo: 'example-org/notes', repoExisted: false, sdlcCommit: '0123456789abcdef0123456789abcdef01234567' }) });
   assert.equal(run.state, 'succeeded', run.failure);
   assert.equal(run.onboarding?.permission, undefined);
   assert.doesNotMatch(run.progress, /Administration/);

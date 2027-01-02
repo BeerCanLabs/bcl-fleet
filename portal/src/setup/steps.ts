@@ -9,7 +9,7 @@ import { nothingToApprove, waitText } from '../../../installer/src/approvals.ts'
 import type { FleetApprovalsView } from './fleet-approvals.ts';
 import { ONLY_SELECTED } from './app-permissions.ts';
 import type { FleetAppRow } from './factory-readiness.ts';
-import { boardConsent, nextLookText, type BoardLook } from './board-looks.ts';
+import { sdlcConsent, nextLookText, type SdlcLook } from './sdlc-looks.ts';
 import type { Onboarding } from './flow-run.ts';
 import { listOf, repoSetupPath, type RepoSetupState } from './github-repo-setup.ts';
 import type { ReadinessItem } from './guided.ts';
@@ -297,9 +297,9 @@ export interface ProductFacts {
   /** How Flo's setup of a brand-new product goes, while it is not set up. */
   setup?: Onboarding;
   /** When Flo looks next at the pull request the setup waits for. */
-  boardLook?: BoardLook;
-  /** The main repo of a product that was there before and has no known board yet. */
-  boardFor?: string;
+  sdlcLook?: SdlcLook;
+  /** The main repo of a product that was there before and has no known sdlc.yaml yet. */
+  sdlcFor?: string;
   /** Why Flo's run, whatever it is about, gets no further by itself. */
   held?: string;
   /** The sign-in created its repo, which is the product's only once Flo reported it. */
@@ -321,7 +321,7 @@ export function productSteps(f: ProductFacts): Step[] {
   const waiting = p.reposToProve ?? [];
   const connected = p.repos.length > 0 && !waiting.length;
   /** Connecting the product is the yes for it, so it is said where that is done. */
-  const consent = f.boardFor ? ` ${boardConsent(f.boardFor)}` : '';
+  const consent = f.sdlcFor ? ` ${sdlcConsent(f.sdlcFor)}` : '';
 
   /** Flo did not finish setting a brand-new product up: her reason, and the call that starts her again. Null when that is not so. */
   const startAgain = (step: Draft): Draft | null => {
@@ -331,14 +331,14 @@ export function productSteps(f: ProductFacts): Step[] {
     const why = `Flo did not finish setting the product up: ${s.why}`;
     // No call here: it would be refused.
     if (s.state === 'held' || f.mayNotStart) return { ...page, click: HELD_CLICK, ...blocked(`${why}${s.state === 'failed' ? ` To start her again: ${f.mayNotStart}` : ''}`) };
-    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".${s.board ? ` ${boardConsent(s.board)}` : ''}` };
+    return { ...page, call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } }, state: 'open', click: `${why} Press "Start Flo again".${s.sdlc ? ` ${sdlcConsent(s.sdlc)}` : ''}` };
   };
 
   /** Flo's pull request with sdlc.yaml is open: she waits for its checks, or a person merges it. */
-  const boardPull = (step: Draft): Draft | null => {
+  const sdlcPull = (step: Draft): Draft | null => {
     const pull = f.setup?.state === 'failed' ? f.setup.pull : undefined;
     if (!pull) return null;
-    const look = f.boardLook ?? { off: true as const };
+    const look = f.sdlcLook ?? { off: true as const };
     const text = `${pull.why} ${nextLookText(pull, look)}`;
     const now = { call: { method: 'POST', path: `/portal-api/products/${id}/repo`, body: { action: 'retry' } } };
     if (pull.waits === 'checks' && look.at !== undefined && !pull.trouble) return { ...step, title: `Flo waits for the checks of ${pull.url}`, ...working(text, Math.min(300, Math.max(AGENT_WAIT, Math.ceil((look.at - (look.now ?? 0)) / 1000)))) };
@@ -408,9 +408,9 @@ export function productSteps(f: ProductFacts): Step[] {
       return { ...step, title, state: 'open', ...(first?.url ? { link: first.url } : {}), click: `Choose "Only select repositories", pick the repo and press Save, for each: ${each('missing')}. ${githubPage} has each link.` };
     }
     if (on('not-installed').length) return { ...step, ...blocked(`Not installed on the organization: ${each('not-installed')}. A GitHub owner installs them. That is part of fleet setup.`) };
-    // The repo is connected and the agents are on it, and yet the product has no board or no sdlc.yaml.
+    // The repo is connected and the agents are on it, and yet the product has no sdlc.yaml.
     if (f.setup?.state === 'working') return { ...step, ...working(f.setup.why, AGENT_WAIT) };
-    const again = boardPull({ ...step, state: 'open' }) ?? startAgain({ ...step, state: 'open' });
+    const again = sdlcPull({ ...step, state: 'open' }) ?? startAgain({ ...step, state: 'open' });
     if (again) return again;
     if (on('unknown').length) return { ...step, ...blocked(`The portal can't see whether these are on the repo: ${each('unknown')}. A fleet admin can look.`) };
     if (g.problem || !repos.length) return { ...step, ...blocked(g.problem ?? 'The portal can\'t see the agents on the repo.') };

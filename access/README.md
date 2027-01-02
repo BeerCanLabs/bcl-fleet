@@ -7,8 +7,7 @@ How the fleet gets GitHub access and secrets, behind one interface, without ever
 ```
 token_for(identity, repos, permissions) -> { token, expires_at, repos, permissions }
 token_for_org(identity, org, permissions) -> { token, expires_at, org, permissions }
-create_org_repo(identity, { org, name, visibility }) -> { fullName, htmlUrl, defaultBranch, nodeId }
-create_linked_board(identity, { org, repo, title, columns }) -> { board, url, number }
+create_org_repo(identity, { org, name, visibility }) -> { fullName, htmlUrl, defaultBranch }
 write_first_commit(identity, { repo, path, content }) -> { sha, branch }
 can_see_repo(identity, repo) -> { canSee }
 ```
@@ -25,7 +24,6 @@ can_see_repo(identity, repo) -> { canSee }
 - Creating a brand-new product repo uses `token_for_org`: the repo does not exist yet, so the token is
   installation-wide for that org with `administration: write`. That is the only token that may have it: `token_for` refuses it
   for every role, and the token is ended as soon as the repo is made. The portal and agents never paste a key.
-- Creating and linking that product's board uses `token_for_org` with `organization_projects: write`.
 - Writing `sdlc.yaml` as the first commit uses `token_for` with `contents: write` after the product claims the repo.
 - Checking whether Cody and Rev can see the repo uses each app's JWT against `GET /repos/{repo}/installation`.
   The check records yes or no; it never stores a token.

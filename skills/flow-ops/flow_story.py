@@ -550,14 +550,6 @@ def _merged(e, s: dict, pull: dict, heard: dict, sync) -> None:
     if read_issue(e.repo, n).get("state") == "open":
         _change(e.repo, n, {"state": "closed"})
     e.did.append(f"story #{n} is done")
-    _card(e, n, "done")
-
-
-def _card(e, n: int, state: str) -> None:
-    try:
-        flow_plan.set_card(e.repo, n, state)
-    except GateReadError:
-        pass  # the board only shows it; what it shows is so without its card
 
 
 def by_tester(post: dict, author: str) -> bool:
@@ -687,7 +679,6 @@ def close_done(e, issue: dict, shape: dict, stories: list[dict], green: set[str]
             else:
                 continue
             e.did.append(f"{'closed' if done else 'opened'} the phase issue #{n}{'' if done else ' again'}")
-            _card(e, n, "done" if done else "in_progress")
         except GateReadError as err:
             unread = err  # the next look does it; a phase issue holds up no story
     if unread and every:
@@ -698,11 +689,9 @@ def close_done(e, issue: dict, shape: dict, stories: list[dict], green: set[str]
             e._write(e.number, EPIC_DONE, key, "Every story and every demo of this epic is done, so Flo closes it.")
         _change(e.repo, e.number, {"state": "closed"})
         e.did.append(f"closed epic #{e.number}")
-        _card(e, e.number, "done")
     elif not every and issue.get("state") != "open":
         reopen(e.repo, e.number)
         e.did.append(f"opened epic #{e.number} again")
-        _card(e, e.number, "in_progress")
     return every
 
 

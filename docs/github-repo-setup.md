@@ -1,8 +1,8 @@
 # A product's repo, created and opened to the fleet by the person who asks for it
 
 When someone saves a product, they authorize once on GitHub. With their authorization the repo is created, and the fleet's
-six GitHub Apps are added to that one repo. They become its admin, and GitHub decides whether they may. Flo then makes the
-board, `sdlc.yaml` and the branch rules as before. For repos that are there already, the apps are added and the repos are
+six GitHub Apps are added to that one repo. They become its admin, and GitHub decides whether they may. Flo then makes
+`sdlc.yaml` and the branch rules as before. For repos that are there already, the apps are added and the repos are
 connected to the product. Everything after that is done by each agent's own app, never with the person's sign-in.
 
 **Status.** The portal side and the factory side are built and tried against each other with a stand-in for GitHub. The step is
@@ -41,14 +41,14 @@ repo as before, and the same page shows one link for each app that is not on the
 
 ## The main repo
 
-The first repo the team asked for is the product's main repo. `sdlc.yaml`, the board, the epics and stories, and the test and
+The first repo the team asked for is the product's main repo. `sdlc.yaml`, the epics and stories, and the test and
 deploy jobs of Tessa and Thanos are there. When it cannot be connected yet and another repo is, it stays the main one: Flo does not
 start before it is connected or the person leaves it out, and the page says so. Left out, the next one is the main repo. The
 agents can work in every repo of the product. A repo that was there keeps its own branch rules.
 
 ## A repo that is added later
 
-Flo is told of that repo only, also for a product that began as a brand-new one: its own repo, board and `sdlc.yaml` stay. She looks
+Flo is told of that repo only, also for a product that began as a brand-new one: its own repo and `sdlc.yaml` stay. She looks
 at the branch rules of the added repo and changes nothing. The page and the product page name each repo whose default branch is
 not protected, or that nobody has looked at. When Flo could not be started, for example because the sign-in stopped halfway or the
 factory's answer did not arrive, both pages say which repo she does not know yet, with **Start Flo**. When the factory does not
@@ -57,10 +57,10 @@ offer the sign-in any more, the team shows that the repo is theirs with the one-
 
 ## What still needs Flo's run
 
-The board, `sdlc.yaml`, the test and deploy job files and the branch rules are plain code in Flo's tools; no AI decides what is in
+`sdlc.yaml`, the test and deploy job files and the branch rules are plain code in Flo's tools; no AI decides what is in
 them. They still run inside Flo's run, because the factory gives the key of her app only to a run of hers, and the person's
 sign-in is used for nothing but the repo and the apps. To run them without an agent, the factory would have to do them itself
-in `finish`, with Flo's installation token, in this order: board, `sdlc.yaml`, job files, branch rules.
+in `finish`, with Flo's installation token, in this order: `sdlc.yaml`, job files, branch rules.
 
 ## Who holds what
 

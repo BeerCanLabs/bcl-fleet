@@ -80,8 +80,8 @@ test('a new request cannot hide in the way it is written', (t) => {
     ['_TABLE["x"](repo)', listed, '_TABLE: dict = {"x": lambda repo: read(f"/repos/{repo}/issues/1/labels")}\n'],
     // GraphQL: a second operation, and data further down.
     ['_write("POST", "/graphql", {"query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { x } mergePullRequest(input: {pullRequestId: $id}) { x } }"})', /mergePullRequest has no permission/],
-    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){id} viewer{email}}"})', /viewer\.email has no permission/],
-    ['_write("POST", "/graphql", {"query": "query($l:String!){organization(login:$l){projectsV2(first:5){nodes{items(first:5){nodes{content{... on PullRequest{reviews(first:5){nodes{body}}}}}}}}}}"})', /organization…PullRequest has no permission/],
+    ['_write("POST", "/graphql", {"query": "query{viewer{login email}}"})', /viewer\.email has no permission/],
+    ['_write("POST", "/graphql", {"query": "query($o:String!,$n:String!){repository(owner:$o,name:$n){issues(first:5){nodes{timelineItems(first:5){nodes{... on PullRequest{reviews(first:5){nodes{body}}}}}}}}}"})', /repository…PullRequest has no permission/],
     ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){id}} query B{viewer{login}}"})', /more than one operation/],
     ['_write("POST", "/graphql", {"query": "query A($l:String!){organization(login:$l){...More projectsV2(first:5){nodes{id}}}}"})', /with a fragment/],
   ];
@@ -131,7 +131,7 @@ test('every call of a tool and every call an agent makes on its own is an action
     ['skills/agent-calls.txt', 'flow | GET /repos/{}/commits/{}/check-runs |', 'flow | PUT /repos/{}/pulls/{}/update-branch |', stale('stories')],
     ['skills/board-ops/pin_check.py', 'rec(read(f"/repos/{source}"))', 'rec(read(f"/repos/{source}/commits"))', stale('board-ops')],
     // A tool that writes, in a skill two agents have: both could make that write.
-    ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*updateProjectV2Field\) and flow and rev adopt it/],
+    ['installer/src/definition.ts', "skills: [skill('review'), skill('tally')", "skills: [skill('review'), skill('onboard-product'), skill('tally')", /onboard-product: its tools write to GitHub \(POST [\s\S]*PUT \/repos\/\{\}\/topics\) and flow and rev adopt it/],
     // Archie's calls are in a skill Flo has too, so a write only Archie makes would be Flo's as well.
     ['skills/agent-calls.txt', 'thanos | POST /repos/{}/issues |', 'archie | POST /repos/{}/pulls/{}/reviews |', /of archie is in the skill triage, so flow gets it too/],
   ];

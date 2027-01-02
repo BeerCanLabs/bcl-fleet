@@ -1,16 +1,7 @@
 // Work-online checker (process/work-online.md). Pure functions over a GitHub snapshot.
-// A local folder is never an input: resume reads issues, pull requests, branches, board columns and handoff notes.
+// A local folder is never an input: resume reads issues, pull requests, branches and handoff notes.
 
-export const BOARD_STATES = ['not_ready', 'ready', 'in_progress', 'in_review', 'done'] as const;
-export type BoardState = (typeof BOARD_STATES)[number];
-
-export const DEFAULT_COLUMNS: Record<BoardState, readonly string[]> = {
-  not_ready: ['Not Ready', 'Backlog'],
-  ready: ['Ready'],
-  in_progress: ['In Progress', 'In progress'],
-  in_review: ['In Review', 'In review'],
-  done: ['Done'],
-};
+export type ItemState = 'not_ready' | 'ready' | 'in_progress' | 'in_review' | 'done';
 
 export interface Handoff {
   done: string;
@@ -33,7 +24,6 @@ export interface ItemSnapshot {
   title: string;
   body: string;
   labels: string[];
-  boardColumn: string | null;
   ready: boolean;
   assigned: boolean;
   branch: string | null;
@@ -47,7 +37,6 @@ export interface RunSnapshot {
   remote: string | null;
   canPush: boolean;
   items: ItemSnapshot[];
-  columns?: Partial<Record<BoardState, string[]>>;
 }
 
 export interface PushDecision {
@@ -57,15 +46,9 @@ export interface PushDecision {
   code?: 'push_unavailable';
 }
 
-export interface ColumnMismatch {
-  number: number;
-  expected: BoardState;
-  actual: string | null;
-}
-
 export interface ResumeItem {
   number: number;
-  state: BoardState;
+  state: ItemState;
   handoff: Handoff;
   next: string;
   branch: string;
@@ -86,23 +69,13 @@ export function parseHandoff(text: string): Handoff | null {
   return { done, next, branch };
 }
 
-export function realState(item: ItemSnapshot): BoardState {
+export function realState(item: ItemSnapshot): ItemState {
   if (item.done || item.pull?.state === 'merged') return 'done';
   // A draft pull request on the first push is still implementation, not the review loop.
   if (item.pull && item.pull.state === 'open' && !item.pull.draft) return 'in_review';
   if (item.assigned && item.branchPushed && item.branch) return 'in_progress';
   if (item.ready) return 'ready';
   return 'not_ready';
-}
-
-export function columnsFor(state: BoardState, mapping?: Partial<Record<BoardState, string[]>>): readonly string[] {
-  return mapping?.[state] ?? DEFAULT_COLUMNS[state];
-}
-
-export function columnMatches(column: string | null, state: BoardState, mapping?: Partial<Record<BoardState, string[]>>): boolean {
-  if (!column) return false;
-  const want = columnsFor(state, mapping).map((c) => c.toLowerCase());
-  return want.includes(column.toLowerCase());
 }
 
 export function requirePush(remote: string | null | undefined, canPush: boolean): PushDecision {
@@ -113,17 +86,6 @@ export function requirePush(remote: string | null | undefined, canPush: boolean)
     return { ok: false, action: 'stop_and_ask', reason: 'this identity cannot push', code: 'push_unavailable' };
   }
   return { ok: true, action: 'continue' };
-}
-
-export function checkBoard(snapshot: RunSnapshot): { ok: boolean; mismatches: ColumnMismatch[] } {
-  const mismatches: ColumnMismatch[] = [];
-  for (const item of snapshot.items) {
-    const expected = realState(item);
-    if (!columnMatches(item.boardColumn, expected, snapshot.columns)) {
-      mismatches.push({ number: item.number, expected, actual: item.boardColumn });
-    }
-  }
-  return { ok: mismatches.length === 0, mismatches };
 }
 
 function itemHandoff(item: ItemSnapshot): Handoff | null {
@@ -166,13 +128,11 @@ export function resumeFromGitHub(snapshot: RunSnapshot): {
 export function checkRun(snapshot: RunSnapshot): {
   ok: boolean;
   push: PushDecision;
-  board: { ok: boolean; mismatches: ColumnMismatch[] };
   resume: { ok: boolean; errors: string[]; items: ResumeItem[] };
 } {
   const push = requirePush(snapshot.remote, snapshot.canPush);
-  const board = checkBoard(snapshot);
   const resume = resumeFromGitHub(snapshot);
-  return { ok: push.ok && board.ok && resume.ok, push, board, resume };
+  return { ok: push.ok && resume.ok, push, resume };
 }
 
 function flatten(text: string): string {
@@ -187,7 +147,6 @@ export function docsStateRules(files: Record<string, string>): string[] {
     ['Committed means pushed', work],
     ['draft pull request on the first push', work],
     ['Issues are the backlog', work],
-    ['project board', work],
     ['readable by the product team', work],
     ['what is done, what is next and where the branch is', work],
     ['stop and ask', work],

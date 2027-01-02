@@ -215,7 +215,7 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.doesNotMatch(c.lastSaid(), /recommend|suggest/i);
     await c.click('Any product team');
     assert.match(c.lastSaid(), /Where does a new product's backlog live\?/);
-    await c.click('GitHub Projects');
+    await c.click('GitHub issues');
     // DRAFT is required: the chat never asks whether the company uses it, only for the drafting table.
     assert.equal(c.lastSaid(), "DRAFT keeps the company's architecture work in a repo called the drafting table. I suggest acme/acme-drafting-table. If DRAFT is already installed in another repo, name that one instead.");
     assert.equal(c.chipLabels()[0], 'Use "acme/acme-drafting-table"');
@@ -242,9 +242,6 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     assert.match(text, /Repos are named after the product ID, e.g\. widget-shop/);
     assert.match(text, /New repos start empty/);
     assert.match(text, /No extra required checks\. The fleet's own merge gate still applies: Rev's review, the jury's tally, and whatever CI the repo runs\./);
-    assert.match(text, /Boards are named after the product, e.g\. "Widget Shop"/);
-    assert.match(text, /Backlog, Ready, In progress, In review, Done/);
-    assert.match(text, /Copy columns and fields from an existing board \(optional\)/);
     assert.match(text, /New products use the dev environment/);
     assert.doesNotMatch(c.p.log.textContent, /\{scope_id\}|\{name\}|\{SCOPE\}/, 'no raw rule string is shown');
     const adv = card.querySelector('details.advanced')!;
@@ -279,16 +276,13 @@ test('the fleet chat asks only what the fleet can\'t decide, shows its defaults 
     // the server fills it on read.
     assert.equal(saved.cloud.environment, '');
     assert.equal(saved.new_product.repo_visibility, '');
-    assert.deepEqual(saved.new_product.board_columns, []);
-    assert.equal(saved.new_product.board_title_rule, '');
     assert.deepEqual(saved.new_product.required_checks, []);
     // Saying DRAFT is not installed in the proposed drafting table records want-to-adopt.
     assert.deepEqual(saved.draft, { answer: 'want-to-adopt', drafting_table: 'acme/acme-drafting-table' });
 
     // Readiness: plain detail text, and chips that lead to the next setup step.
-    const read = await (await fetch(c.base + '/portal-api/fleet-settings', { headers: { cookie: c.cookie } })).json() as { settings: { cloud: { environment: string }; new_product: { board_columns: string[]; repo_name_rule: string } } };
+    const read = await (await fetch(c.base + '/portal-api/fleet-settings', { headers: { cookie: c.cookie } })).json() as { settings: { cloud: { environment: string }; new_product: { repo_name_rule: string } } };
     assert.equal(read.settings.cloud.environment, 'dev');
-    assert.deepEqual(read.settings.new_product.board_columns, ['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
     assert.equal(read.settings.new_product.repo_name_rule, 'app-{scope_id}', 'a chosen value is kept');
     const status = c.p.log.querySelectorAll('ul.status').pop()!;
     assert.doesNotMatch(status.textContent, /GA gap/);
@@ -325,7 +319,6 @@ test('a drafting table DRAFT is already installed in is named instead of the pro
     assert.match(text, /Let Thanos create and deployNo, Thanos creates and deploys nothing/);
     assert.match(text, /other-org\/architecture \(DRAFT is already installed there\)/);
     assert.match(text, /Jira keys are the product ID in capitals, e\.g\. WIDGETSHOP/);
-    assert.doesNotMatch(text, /Boards are named/, 'board defaults are for GitHub Projects only');
     c.recap().querySelector('button.save')!.click();
     await c.settle();
     // A product exists, so Thanos's product environment is offered.
@@ -511,8 +504,8 @@ const complete = {
   cloud: { target: 'aws', region: 'us-east-1', environment: 'dev' },
   new_product: {
     github_org: 'acme', repo_name_rule: '{scope_id}', repo_visibility: 'private', repo_template: '', base_branch: 'main',
-    required_checks: [], backlog_tool: 'github', board_title_rule: '{name}',
-    board_columns: ['Backlog', 'Ready', 'In progress', 'In review', 'Done'], board_template_project: '', jira_project_key_rule: '',
+    required_checks: [], backlog_tool: 'github', 
+    jira_project_key_rule: '',
   },
   draft: { answer: 'already-adopted', drafting_table: 'acme/drafting-table' },
   repo_creation: { who: 'any-product-team' },
@@ -673,8 +666,8 @@ test('the fleet\'s test product step shows the plan, confirms, creates it, and l
     assert.ok(c.calls.includes('GET /portal-api/new-product/plan?name=Fleet%20test%20product&scope_id=fleet-test-product'), c.calls.join('\n'));
     const card = c.p.log.querySelectorAll('div.recap').pop()!;
     assert.match(card.textContent, /Repoacme\/fleet-test-product \(private\)/);
-    assert.match(card.textContent, /BoardFleet test product/);
-    assert.match(c.lastSaid(), /^Create it\? Flo then creates the repo acme\/fleet-test-product, the board Fleet test product/);
+    assert.doesNotMatch(card.textContent, /Board/);
+    assert.match(c.lastSaid(), /^Create it\? Flo then creates the repo acme\/fleet-test-product/);
     assert.ok(!c.calls.includes('POST /portal-api/fleet-test-product'), 'nothing is made before the admin confirms');
     await c.click("Create the fleet's test product");
     assert.ok(c.calls.includes('POST /portal-api/fleet-test-product'));
@@ -735,7 +728,7 @@ for (const state of ['unknown', 'lost'] as const) {
 }
 
 // docs/guided-setup.md, "Every setup screen shows the next step" (#266).
-const planned = { org: 'acme', repo: 'acme/fleet-test-product', boardTitle: 'Fleet test product' };
+const planned = { org: 'acme', repo: 'acme/fleet-test-product' };
 const help = {
   kind: 'add', agent: 'Flo', app: 'flow-acme', org: 'acme', permissions: ['Administration: Read and write'], text: "Flo's GitHub App flow-acme needs Administration: Read and write.",
   links: [
@@ -975,7 +968,7 @@ function stoppingFlow() {
       const run: FlowRunRecord = {
         runId: `run-${starts.length}`, state: stop ? 'failed' : 'succeeded', progress: stop ? 'Stopped.' : `Flo onboarded ${p.name} on acme/${repoName}.`, startedBy: input.authorization.principal,
         ...(stop ? { failure: 'A repo named acme/pantry already exists.' } : {}), purpose: 'onboarding',
-        onboarding: { planned: { org: 'acme', repo: `acme/${repoName}`, boardTitle: p.name }, ...(stop ? { report: { stopped: 'repo_exists' } } : {}) },
+        onboarding: { planned: { org: 'acme', repo: `acme/${repoName}` }, ...(stop ? { report: { stopped: 'repo_exists' } } : {}) },
       };
       await registry.recordFlowRun(p.productId, run);
       return run;

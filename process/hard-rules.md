@@ -54,7 +54,6 @@ is changed by a reviewed PR first).
 ## 7. Work happens online
 
 Committed means pushed. A coder pushes after the first commit and after every fix round, and opens a draft pull
-request on the first push. Issues are the backlog. Every item moves on the product's project board as the work
-moves. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
+request on the first push. Issues are the backlog. Each issue and pull request says what is done, what is next and where the branch is. If there is no remote
 or no permission to push, the agent stops and asks. It never falls back to local-only. Full rule:
 [work-online.md](work-online.md).

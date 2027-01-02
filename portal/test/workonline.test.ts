@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkBoard,
   checkRun,
   docsStateRules,
   parseHandoff,
@@ -26,7 +25,6 @@ const story = (over: Partial<ItemSnapshot> = {}): ItemSnapshot => ({
   title: 'Show order history',
   body: '## Status\n\n**Done:** Nothing yet.\n**Next:** Implement the list.\n**Branch:** none\n',
   labels: ['story'],
-  boardColumn: 'Backlog',
   ready: false,
   assigned: false,
   branch: null,
@@ -50,9 +48,9 @@ test('handoff note parses Done, Next and Branch', () => {
   assert.equal(parseHandoff('no status here'), null);
 });
 
-test('real state follows the five board columns', () => {
+test('real state follows the five states', () => {
   assert.equal(realState(story()), 'not_ready');
-  assert.equal(realState(story({ ready: true, boardColumn: 'Ready' })), 'ready');
+  assert.equal(realState(story({ ready: true })), 'ready');
   assert.equal(
     realState(story({ ready: true, assigned: true, branch: 'cody/42', branchPushed: true })),
     'in_progress',
@@ -78,52 +76,6 @@ test('real state follows the five board columns', () => {
     'in_review',
   );
   assert.equal(realState(story({ done: true })), 'done');
-});
-
-test('during a run, every board column matches the real state', () => {
-  const run: RunSnapshot = {
-    repo: 'example-org/widget-shop',
-    remote: 'origin',
-    canPush: true,
-    items: [
-      story({ boardColumn: 'Backlog' }),
-      story({ number: 43, ready: true, boardColumn: 'Ready', body: '**Done:** Ready.\n**Next:** Assign.\n**Branch:** none\n' }),
-      story({
-        number: 44,
-        ready: true,
-        assigned: true,
-        branch: 'cody/44',
-        branchPushed: true,
-        boardColumn: 'In progress',
-        body: '**Done:** Branch pushed.\n**Next:** Finish the list.\n**Branch:** cody/44\n',
-        pull: { number: 8, draft: true, state: 'open', body: '', head: 'cody/44' },
-      }),
-      story({
-        number: 45,
-        ready: true,
-        assigned: true,
-        branch: 'cody/45',
-        branchPushed: true,
-        boardColumn: 'In review',
-        body: '**Done:** Ready for review.\n**Next:** Wait for Rev.\n**Branch:** cody/45\n',
-        pull: { number: 9, draft: false, state: 'open', body: '', head: 'cody/45' },
-      }),
-      story({
-        number: 46,
-        done: true,
-        boardColumn: 'Done',
-        body: '**Done:** Merged.\n**Next:** Show at the demo.\n**Branch:** cody/46\n',
-      }),
-    ],
-  };
-  const board = checkBoard(run);
-  assert.deepEqual(board.mismatches, []);
-  assert.equal(board.ok, true);
-
-  run.items[2]!.boardColumn = 'Ready';
-  const bad = checkBoard(run);
-  assert.equal(bad.ok, false);
-  assert.equal(bad.mismatches[0]?.number, 44);
 });
 
 test('a new session with no local files can resume from GitHub alone', () => {
@@ -164,10 +116,9 @@ test('a run with nowhere to push stops and asks', () => {
   assert.equal(run.push.action, 'stop_and_ask');
 });
 
-test('the fixture run is consistent: push, board and resume', () => {
+test('the fixture run is consistent: push and resume', () => {
   const run = checkRun(fixture);
   assert.equal(run.push.ok, true);
-  assert.equal(run.board.ok, true);
   assert.equal(run.resume.ok, true);
   assert.equal(run.ok, true);
 });

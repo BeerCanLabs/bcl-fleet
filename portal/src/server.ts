@@ -84,10 +84,9 @@ import {
 } from '../../harness/fleet.ts';
 import { fleetAgents } from '../../harness/registration.ts';
 import { unconfiguredRepoCreator } from '../../access/create-repo.ts';
-import { unconfiguredBoardCreator } from '../../access/create-board.ts';
 import { unconfiguredFirstCommitWriter } from '../../access/first-commit.ts';
 import { unconfiguredRepoVisibility } from '../../access/visibility.ts';
-import type { BoardCreator, FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
+import type { FirstCommitWriter, RepoCreator, RepoVisibilityChecker } from '../../access/interface.ts';
 import { AccessLayerError } from '../../access/errors.ts';
 import { confirmNewProduct, planNewProduct, repoClaimedText, repoNameProblem, type ConfirmNewProductInput, type NewProductDefaults } from './setup/new-product.ts';
 import { type AdminStanding, FactoryAdminCheck } from './admin/fleet-admin.ts';
@@ -169,8 +168,8 @@ interface BillingStoreLike {
 import { LocalFlowRunner, neverConfirmed, onboardingOf, type FlowRunner } from './setup/flow-run.ts';
 import { RepoOwnership, provenCheck, repoQuestion, sameRepo, type RepoQuestion } from './setup/repo-ownership.ts';
 import { maybeOldSkills } from './setup/skill-versions.ts';
-import { boardConsent, dueLook, nextLook, nextLookText, type BoardLook } from './setup/board-looks.ts';
-import { applyRunState, boardLookInput, type FactoryFlowRunner, flowAgentIdFromEnv, goAgainInput, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
+import { sdlcConsent, dueLook, nextLook, nextLookText, type SdlcLook } from './setup/sdlc-looks.ts';
+import { applyRunState, sdlcLookInput, type FactoryFlowRunner, flowAgentIdFromEnv, goAgainInput, isFactoryFlowRunner, needsOnboardingCheck, onboardingInput } from './setup/factory-flow.ts';
 import { GuidedFlowRunner, permissionReads } from './setup/guided-flow.ts';
 import { agentIdIsExplicit } from './setup/installed-agent.ts';
 import type { RepoVisibility } from '../../access/interface.ts';
@@ -237,13 +236,11 @@ export interface PortalDeps {
   fleet?: StartedFleet;
   /** Creates a brand-new product repo through an app installation token. */
   repoCreator?: RepoCreator;
-  /** Creates and links the product's project board in the repo that was just created. */
-  boardCreator?: BoardCreator;
   /** Writes sdlc.yaml as the first commit on that repo. */
   firstCommit?: FirstCommitWriter;
   /** Records whether Cody and Rev can see the new repo. */
   visibility?: RepoVisibilityChecker;
-  /** New-product GitHub and board defaults. When omitted, saved admin settings are used. */
+  /** New-product GitHub defaults. When omitted, saved admin settings are used. */
   newProductDefaults?: () => NewProductDefaults | Promise<NewProductDefaults>;
   sessions?: SessionStore;
   /** Codes and tokens of people's own AIs. Default: a new one. */
@@ -282,7 +279,7 @@ export interface PortalDeps {
   estimates?: EstimateStoreLike;
   factory?: unknown;
   roleAgents?: unknown;
-  /** Starts a Flo run with the signed-in person's authorization. The portal never creates repos or boards. */
+  /** Starts a Flo run with the signed-in person's authorization. The portal never creates repos. */
   flowRunner?: FlowRunner;
   /** Codes that prove a repo is a product team's (setup/repo-ownership.ts). Kept in the data folder by the running portal. */
   repoOwnership?: RepoOwnership;
@@ -1273,21 +1270,9 @@ export function defaultsFromAdmin(settings: FleetAdminSettings): NewProductDefau
     repo_name_rule: p.repo_name_rule,
     repo_visibility: visibility,
     repo_template: p.repo_template,
-    board_title_rule: p.board_title_rule,
-    board_columns: p.board_columns,
-    board_template_project: p.board_template_project,
     base_branch: p.base_branch,
     required_checks: p.required_checks,
     backlog_tool: p.backlog_tool,
-  };
-}
-
-function chatPlan(settings: FleetAdminSettings, input: { name: string; scope_id: string }) {
-  const plan = newProductPlan(settings, input);
-  if (!plan.configured) return plan;
-  return {
-    ...plan,
-    boardDescription: plan.boardDescription,
   };
 }
 
@@ -1379,7 +1364,6 @@ export function createPortal(deps: PortalDeps) {
     };
   }
   const creator = deps.repoCreator ?? unconfiguredRepoCreator;
-  const boards = deps.boardCreator ?? unconfiguredBoardCreator;
   const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
   const visibility = deps.visibility ?? unconfiguredRepoVisibility;
   const factoryUrl = (deps.factoryUrl ?? factorySignIn?.factoryOrigin ?? process.env.PORTAL_FACTORY_URL ?? '').trim();
@@ -1502,7 +1486,6 @@ export function createPortal(deps: PortalDeps) {
     : new LocalFlowRunner({
         registry: deps.registry,
     repoCreator: creator,
-    boardCreator: boards,
     firstCommit: commits,
         visibility,
       }));
@@ -1560,11 +1543,11 @@ export function createPortal(deps: PortalDeps) {
   /** Flo was told to go on it, or agents have built on it: what became of a later start of her does not hold it up. */
   const atWork = (p: Product): boolean => locks.list(p.productId).some((l) => l.flow.runId) || built(p);
   /** How Flo's setup of a product goes (setup/flow-run.ts), with what the portal knows about the work on it. */
-  const setupOf = (p: Product, begun = built(p)) => onboardingOf(p, begun, boardWanted(p));
-  /** An existing product without a known board, which the agents have not started on: Flo would stop at its first story. One she was told to go on is left alone. */
-  const boardWanted = (p: Product): boolean => isFactoryFlowRunner(flowRunner) && p.kind !== 'new' && !p.board && !atWork(p);
-  /** The main repo of such a product, where she looks for the board or adds it. */
-  const boardFor = (p: Product): string | undefined => (boardWanted(p) ? mainRepoWaited(p) ?? p.repos[0] : undefined);
+  const setupOf = (p: Product, begun = built(p)) => onboardingOf(p, begun, sdlcWanted(p));
+  /** An existing product without a known sdlc.yaml, which the agents have not started on. One she was told to go on is left alone. */
+  const sdlcWanted = (p: Product): boolean => isFactoryFlowRunner(flowRunner) && p.kind !== 'new' && !p.sdlcCommit && !atWork(p);
+  /** The main repo of such a product, where she looks for sdlc.yaml or adds it. */
+  const sdlcFor = (p: Product): string | undefined => (sdlcWanted(p) ? mainRepoWaited(p) ?? p.repos[0] : undefined);
   /** A start of Flo on it creates no repo and protects none, so the company's answer to who may does not matter. */
   const makesNoRepo = (p: Product): boolean => p.kind !== 'new' && p.repos.length > 0 && !p.branchProtectionYes;
   /** The repo a map says it is for, when it is none of the product's. '' when the map names none, or nobody knows the product's yet. */
@@ -1578,19 +1561,19 @@ export function createPortal(deps: PortalDeps) {
   /** Her last run ended well, and yet the product is not set up: the chat offers to start her again, and says why. */
   const startAgain = (p: Product): { startAgain?: string; lookNow?: string } => {
     const setup = setupOf(p);
-    if (setup?.pull) return { startAgain: `${setup.why} ${nextLookText(setup.pull, boardLook(p))}`, lookNow: setup.pull.url };
-    return setup?.unsure && setup.state === 'failed' ? { startAgain: `${setup.why}${setup.board ? ` ${boardConsent(setup.board)}` : ''}` } : {};
+    if (setup?.pull) return { startAgain: `${setup.why} ${nextLookText(setup.pull, sdlcLook(p))}`, lookNow: setup.pull.url };
+    return setup?.unsure && setup.state === 'failed' ? { startAgain: `${setup.why}${setup.sdlc ? ` ${sdlcConsent(setup.sdlc)}` : ''}` } : {};
   };
   /** Why Flo is not told to go yet: her run on the map would hide that she did not finish setting the product up. */
   const notSetUp = (p: Product): string => {
-    // A product with its own repos waits only for its board: the rest of what she looks at there she looks at again on the map.
-    if (p.kind !== 'new' && !boardWanted(p)) return '';
+    // A product with its own repos waits only for its sdlc.yaml: the rest of what she looks at there she looks at again on the map.
+    if (p.kind !== 'new' && !sdlcWanted(p)) return '';
     const setup = setupOf(p);
-    if (!setup && p.kind !== 'new' && p.repos.length && !p.flowRun) return `Flo was not started on ${p.name} yet, so no board is known for it. Start her first, on the product's page.`;
+    if (!setup && p.kind !== 'new' && p.repos.length && !p.flowRun) return `Flo was not started on ${p.name} yet, so no sdlc.yaml is known for it. Start her first, on the product's page.`;
     if (!setup) return '';
     if (setup.state !== 'working' && atWork(p)) return '';
     if (setup.state === 'working') return `${setup.why} Tell her to go when she is done.`;
-    if (setup.pull) return `${p.name} has no board yet. ${setup.why} Tell her to go once it is merged.`;
+    if (setup.pull) return `${p.name} has no sdlc.yaml yet. ${setup.why} Tell her to go once it is merged.`;
     return `Flo did not finish setting ${p.name} up: ${setup.why} ${setup.state === 'held' ? 'That has to be put right first.' : 'Start her again first, on the product\'s page.'}`;
   };
   /** The products with an approved map that agents work on since before the product had its team. */
@@ -1729,38 +1712,38 @@ export function createPortal(deps: PortalDeps) {
     if (product.flowRun?.purpose === 'map-handoff' && product.flowRun.runId === flow.runId) await deps.registry.recordFlowRun(productId, started);
     return answer;
   });
-  /** Flo looks again at each pull request of hers that a product's board waits for, when a look is due. */
-  const lookAtBoards = async (): Promise<void> => {
+  /** Flo looks again at each pull request of hers that a product's sdlc.yaml waits for, when a look is due. */
+  const lookAtSdlcPulls = async (): Promise<void> => {
     if (!flowHook?.ready() || flowHook.broken()) return;
     for (const productId of await deps.registry.listIds()) {
       try {
         await productLock.run(productId, async () => {
           const p = await deps.registry.get(productId);
-          const pull = p?.boardPull;
+          const pull = p?.sdlcPull;
           const look = pull && dueLook(pull, clockNow());
           // Without a service credential nobody reads a look until somebody opens the product, so that one does not hold up the next.
-          const unread = !serviceToken?.() && Object.keys(p?.flowRun?.onboarding ?? {}).join() === 'boardFor';
-          if (!p || !look || !p.repos.length || !boardWanted(p) || (isGoing(p) && !unread) || githubRepoSetup?.busy(productId)) return;
+          const unread = !serviceToken?.() && Object.keys(p?.flowRun?.onboarding ?? {}).join() === 'sdlcFor';
+          if (!p || !look || !p.repos.length || !sdlcWanted(p) || (isGoing(p) && !unread) || githubRepoSetup?.busy(productId)) return;
           const { trouble: _before, ...kept } = pull;
           // Noted before it is sent. The factory starts one run for one key, also when a second portal asks.
-          await deps.registry.recordBoardPull(productId, { ...kept, looks: look });
+          await deps.registry.recordSdlcPull(productId, { ...kept, looks: look });
           const by = p.flowRun?.startedBy ?? p.techLead;
           const team = await productTeams?.known(productId) ?? {};
           const answer: WakeAnswer & { state?: string } = team.wait ? { kind: 'refused', why: team.wait[0]!.toLowerCase() + team.wait.slice(1).replace(/\.$/, '') }
-            : await flowHook.wake(boardLookInput(p, by, (await deps.newProductDefaults?.()) ?? defaultsFromAdmin(withFleetDefaults(await adminStore.get()))), `board-look:${productId}:${pull.since}:${look}`, team.teamId);
-          if (answer.kind === 'refused') return void await deps.registry.recordBoardPull(productId, { ...kept, looks: look, trouble: answer.why });
+            : await flowHook.wake(sdlcLookInput(p, by), `sdlc-look:${productId}:${pull.since}:${look}`, team.teamId);
+          if (answer.kind === 'refused') return void await deps.registry.recordSdlcPull(productId, { ...kept, looks: look, trouble: answer.why });
           if (answer.kind !== 'started' || !answer.runId) return;
           await deps.registry.recordFlowRun(productId, applyRunState({
-            runId: answer.runId, state: 'queued', progress: '', startedBy: by, purpose: 'onboarding', onboarding: { boardFor: productId }, ...(team.teamId ? { teamId: team.teamId } : {}),
+            runId: answer.runId, state: 'queued', progress: '', startedBy: by, purpose: 'onboarding', onboarding: { sdlcFor: productId }, ...(team.teamId ? { teamId: team.teamId } : {}),
           }, { state: answer.state ?? 'QUEUED' }, (flowRunner as FactoryFlowRunner).flowAgentId, clockNow()));
         });
-      } catch (e) { console.log(`Boards: the pull request of ${productId} could not be looked at (${e instanceof Error ? e.message : String(e)})`); }
+      } catch (e) { console.log(`sdlc.yaml: the pull request of ${productId} could not be looked at (${e instanceof Error ? e.message : String(e)})`); }
     }
   };
-  /** When Flo looks next at the pull request the product's board waits for. */
-  const boardLook = (p: Product): BoardLook => {
+  /** When Flo looks next at the pull request the product's sdlc.yaml waits for. */
+  const sdlcLook = (p: Product): SdlcLook => {
     if (!flowHook?.ready() || flowHook.broken()) return { off: true };
-    const at = p.boardPull && nextLook(p.boardPull);
+    const at = p.sdlcPull && nextLook(p.sdlcPull);
     return at === undefined ? {} : { at, now: clockNow() };
   };
   /** What goes on with the map and what the portal does about it, for its page. */
@@ -2491,7 +2474,7 @@ export function createPortal(deps: PortalDeps) {
       const questionOf = (p: Product, connect: string): RepoQuestion | null => {
         const q = repoQuestion(p);
         if (q?.kind !== 'prove') return q;
-        return { ...q, ...(connect ? { signIn: portalAddress(req) + connect } : {}), ...(boardFor(p) === q.repo ? { board: boardConsent(q.repo) } : {}) };
+        return { ...q, ...(connect ? { signIn: portalAddress(req) + connect } : {}), ...(sdlcFor(p) === q.repo ? { sdlc: sdlcConsent(q.repo) } : {}) };
       };
       const askForRepos = (registration: RegistrationInput): RegistrationInput =>
         (isFactoryFlowRunner(flowRunner) && registration.kind !== 'new' && registration.repos.length
@@ -2533,7 +2516,7 @@ export function createPortal(deps: PortalDeps) {
           return { status: 201, body: { product, flowRun: null, repoQuestion: null, githubStepUrl: repoSetupPath(product.productId) } };
         }
         const flowRun = await productLock.run(product.productId, async () => flowRunner.start({
-          product, ...(boardWanted(product) ? { askBoard: true as const } : {}),
+          product, ...(sdlcWanted(product) ? { askSdlc: true as const } : {}),
           authorization: { principal: signedIn.principal, sessionId: signedIn.id },
           defaults: await defaults(),
         }));
@@ -2558,7 +2541,7 @@ export function createPortal(deps: PortalDeps) {
         return now;
       };
       /** Why Flo is not told to go on a map now, or ''. Only one that has a setup to wait for is asked about. */
-      const setupOpen = async (p: Product, signedIn: PortalSession): Promise<string> => (p.kind === 'new' || boardWanted(p) ? notSetUp(await onPage(withFreshFlowRun(p, signedIn), p)) : '');
+      const setupOpen = async (p: Product, signedIn: PortalSession): Promise<string> => (p.kind === 'new' || sdlcWanted(p) ? notSetUp(await onPage(withFreshFlowRun(p, signedIn), p)) : '');
       const freshFlowRun = async (saved: Product, signedIn: PortalSession): Promise<Product> => {
         // #203: a brand-new product's run shown as succeeded is checked against what onboarding promised.
         const unconfirmed = needsOnboardingCheck(saved);
@@ -2649,7 +2632,7 @@ export function createPortal(deps: PortalDeps) {
           const offered = await offeredFor(next[0]!);
           const look = saved.branchLook;
           const setUp: NonNullable<RepoSetupState['setUp']> = {
-            ...(saved.boardUrl ? { board: saved.boardUrl } : {}), ...(saved.sdlcCommit ? { sdlcCommit: saved.sdlcCommit } : {}),
+            ...(saved.sdlcCommit ? { sdlcCommit: saved.sdlcCommit } : {}),
             ...(look || saved.branchProtected !== undefined ? { protected: look ? look.protected : saved.branchProtected! } : {}),
             ...(saved.agentJobs ? { jobs: { state: saved.agentJobs.state, ...(saved.agentJobs.url ? { url: saved.agentJobs.url } : {}) } } : {}),
           };
@@ -2708,7 +2691,7 @@ export function createPortal(deps: PortalDeps) {
         const mayNotStart = setup?.state === 'failed' && !makesNoRepo(saved) ? repoCreationRefusal(settings, admin || await isAdmin(req)) : '';
         const cloud = await productCloud(stateDir, saved.productId, (await fleetTestProduct())?.productId, await thanosSwitches.answerFor(saved.productId));
         return productSteps({
-          ...(cloud ? { cloud } : {}), ...(waitingPrds.get(saved.productId) ? { kept: waitingPrds.get(saved.productId)! } : {}), base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { boardLook: boardLook(saved) } : {}), ...(boardFor(saved) ? { boardFor: boardFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
+          ...(cloud ? { cloud } : {}), ...(waitingPrds.get(saved.productId) ? { kept: waitingPrds.get(saved.productId)! } : {}), base: portalAddress(req), product: saved, github, question: repoQuestion(saved), maps, ...(setup ? { setup } : {}), ...(setup?.pull ? { sdlcLook: sdlcLook(saved) } : {}), ...(sdlcFor(saved) ? { sdlcFor: sdlcFor(saved)! } : {}), ...(made ? { repoMade: true as const } : {}), ...(saved.flowRun && isHeldUp(saved.flowRun) ? { held: heldUpText(saved.flowRun, 'Flo') } : {}), ...(mayNotStart ? { mayNotStart } : {}),
           ...(isProductMember(saved, signedIn.principal) ? {} : { outside: saved.team.map((m) => m.id) }),
           idea: !run ? { state: 'none' } : run.state === 'succeeded' ? { state: 'drawn' } : isUnfinished(run.state) || (run.state === 'unknown' && !neverConfirmed(run)) ? { state: 'working', detail: againText(run).trim() } : { state: 'failed', detail: run.failure || run.progress },
         });
@@ -3257,7 +3240,7 @@ export function createPortal(deps: PortalDeps) {
           }));
         }
         if (req.method === 'GET' && url.pathname === '/portal-api/new-product/plan') {
-          const plan = chatPlan(settings, {
+          const plan = newProductPlan(settings, {
             name: url.searchParams.get('name') ?? '',
             scope_id: url.searchParams.get('scope_id') ?? '',
           });
@@ -3318,7 +3301,7 @@ export function createPortal(deps: PortalDeps) {
           if (req.method === 'POST' && !String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
             return send(res, 415, { error: 'unsupported_media_type' });
           }
-          const plan = chatPlan(settings, { name: FLEET_TEST_PRODUCT_NAME, scope_id: FLEET_TEST_PRODUCT_ID });
+          const plan = newProductPlan(settings, { name: FLEET_TEST_PRODUCT_NAME, scope_id: FLEET_TEST_PRODUCT_ID });
           const permissionsHere = permissionReads();
           const viewOf = async (p: Product | null, status: number) => {
             const environment = p ? await productEnvironmentView(stateDir, p.productId) : null;
@@ -3436,7 +3419,7 @@ export function createPortal(deps: PortalDeps) {
             const start = async (product: Product, prove: boolean) => {
               const flowRun = await flowRunner.start({
                 product, authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults(),
-                ...(prove ? { proveOwnership: true as const } : {}), ...(boardWanted(product) ? { askBoard: true as const } : {}),
+                ...(prove ? { proveOwnership: true as const } : {}), ...(sdlcWanted(product) ? { askSdlc: true as const } : {}),
               });
               return answer(await deps.registry.get(product.productId) ?? product, { flowRun });
             };
@@ -3451,7 +3434,7 @@ export function createPortal(deps: PortalDeps) {
             if (input.action === 'code' || input.action === 'check') {
               if (!question || (saved.kind === 'new' && working)) return no(409, 'nothing_to_decide', 'There is nothing to decide about this repo now.');
               if (question.kind === 'claimed' || await claimedByOther(question.repo)) return no(409, 'repo_claimed', repoClaimedText(question.repo));
-              if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal, boardFor(saved) === question.repo) } });
+              if (input.action === 'code') return answer(saved, { proof: { repo: question.repo, ...repoOwnership.issue(saved.productId, question.repo, session.principal, sdlcFor(saved) === question.repo) } });
               if (working) return no(409, 'flow_running', 'Flo is still working on this product. Check again when she is done.');
               if (busy) return no(409, 'flow_running', REPO_BUSY);
               if (!provenCheck(saved, question.repo) && !repoOwnership.open(saved.productId, question.repo, session.principal)) {
@@ -3765,7 +3748,7 @@ export function createPortal(deps: PortalDeps) {
         const who = { company: settings.company_name, principal: session.principal, isAdmin: admin };
         const isReturn = url.pathname === GITHUB_REPO_CALLBACK_PATH;
         const page = (status: number, { product: p, ...view }: Partial<Omit<RepoSetupState, 'product'>> & { product?: Product }) => {
-          const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...(p && boardFor(p) && !p.boardPull?.closed ? { board: boardConsent(boardFor(p)!) } : {}), ...view };
+          const state: RepoSetupState = { ...(p ? { product: { id: p.productId, name: p.name, kind: p.kind ?? 'existing' } } : {}), repos: [], mayAddRepo: false, floWorking: false, ...(p && sdlcFor(p) && !p.sdlcPull?.closed ? { sdlc: sdlcConsent(sdlcFor(p)!) } : {}), ...view };
           return asJson ? send(res, status, req.method === 'GET' ? state : { ...(state.problem ? { error: 'github_step_refused', errors: [state.problem] } : {}), ...state }, noStore) : html(res, status, repoSetupPage({ ...who, state, ...(p ? { product: p, hasPrd: hasPrd(p.productId) } : {}), ...(url.searchParams.get('added') === '1' ? { added: true } : {}) }), noStore);
         };
         /** A PRD is kept, or one reached Archie: it is not asked for again. */
@@ -3796,7 +3779,7 @@ export function createPortal(deps: PortalDeps) {
         const startFlo = (still: (p: Product) => boolean | Promise<boolean>, mine = false) => productLock.run(productId, async () => {
           const now = await deps.registry.get(productId);
           if (!now || isGoing(now) || !isProductMember(now, session.principal) || (!mine && githubRepoSetup?.busy(productId)) || !await still(now)) return null;
-          return flowRunner.start({ product: now, ...(boardWanted(now) ? { askBoard: true as const } : {}), authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults() });
+          return flowRunner.start({ product: now, ...(sdlcWanted(now) ? { askSdlc: true as const } : {}), authorization: { principal: session.principal, sessionId: session.id }, defaults: await defaults() });
         });
         const stillCreates = (repo: string) => async (p: Product) => {
           const plan = isToCreate(p) ? await planFor(p) : null;
@@ -3853,7 +3836,7 @@ export function createPortal(deps: PortalDeps) {
               const createdNow = result?.createdNow ?? (finish.kind === 'problem' ? finish.createdNow : undefined);
               // The page the person came from, and what is left, said it.
               const before = await deps.registry.get(productId);
-              const toldBoard = Boolean(before && sameRepo(boardFor(before), repo));
+              const toldBoard = Boolean(before && sameRepo(sdlcFor(before), repo));
               try {
                 await deps.registry.recordRepo(productId, { repoSetup: {
                   repo, by: session.principal, ...(finish.login ? { githubLogin: finish.login } : {}), at: new Date().toISOString(),
@@ -3946,7 +3929,7 @@ export function createPortal(deps: PortalDeps) {
           const notNow = (): string => {
             const sign = `${portalAddress(req)}${repoSetupPath(productId)}`;
             const setup = setupOf(saved);
-            if (setup?.pull) return `Flo is started already. ${setup.why} ${nextLookText(setup.pull, boardLook(saved))}${asJson ? ` Look now: POST /portal-api/products/${productId}/repo with {"action":"retry"}.` : ''}`;
+            if (setup?.pull) return `Flo is started already. ${setup.why} ${nextLookText(setup.pull, sdlcLook(saved))}${asJson ? ` Look now: POST /portal-api/products/${productId}/repo with {"action":"retry"}.` : ''}`;
             if (setup?.state === 'failed') return `The product has its repo already, but Flo did not finish setting it up: ${setup.why} Start her again${asJson ? `: POST /portal-api/products/${productId}/repo with {"action":"retry"}.` : ' from the product\'s page.'}`;
             const waits = mainRepoWaited(saved) ? saved.reposToProve ?? [] : [];
             if (waits.length) return `${listOf(waits)} ${waits.length > 1 ? 'are' : 'is'} not connected to this product yet, and Flo starts after that. An admin of the repo connects it: ${sign}`;
@@ -4219,7 +4202,6 @@ export function createPortal(deps: PortalDeps) {
       }
 
       const creator = deps.repoCreator ?? unconfiguredRepoCreator;
-      const boards = deps.boardCreator ?? unconfiguredBoardCreator;
       const commits = deps.firstCommit ?? unconfiguredFirstCommitWriter;
       const visibility = deps.visibility ?? unconfiguredRepoVisibility;
 
@@ -4233,7 +4215,7 @@ export function createPortal(deps: PortalDeps) {
       if (req.method === 'POST' && url.pathname === '/api/setup/new-product/confirm') {
         return send(res, 409, {
           error: 'save_starts_flow',
-          errors: ['Save stores the product and starts a Flo run. The portal does not create repos or boards.'],
+          errors: ['Save stores the product and starts a Flo run. The portal does not create repos.'],
         });
       }
 
@@ -5281,7 +5263,7 @@ export function createPortal(deps: PortalDeps) {
       prds: sendWaitingPrds,
       ...(productTeams ? { teams: () => productTeams.goOn() } : {}),
       ...(lostWork ? { lostWork: () => lostWork.check() } : {}),
-      ...(flowHook ? { boards: lookAtBoards } : {}),
+      ...(flowHook ? { sdlcPulls: lookAtSdlcPulls } : {}),
       ...(deps.runChecks.clock ? { clock: deps.runChecks.clock } : {}),
       canRead: () => Boolean(deps.runChecks!.serviceToken()),
       saveNoted: async () => {
@@ -5434,7 +5416,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     fallbackProductId: process.env.PORTAL_FALLBACK_PRODUCT_ID ?? DEFAULT_FALLBACK_PRODUCT_ID,
     fleet,
     repoCreator: unconfiguredRepoCreator,
-    boardCreator: unconfiguredBoardCreator,
     firstCommit: unconfiguredFirstCommitWriter,
     visibility: unconfiguredRepoVisibility,
     // No override: Flo's run for a brand-new product uses the fleet configuration saved in the chat (#103).

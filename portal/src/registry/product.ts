@@ -73,7 +73,7 @@ export interface FlowRunRecord {
   startedBy: string;
   /**
    * 'onboarding': the run Save started to onboard a brand-new product (#202). The portal records it as succeeded only
-   * when Flo's result names the planned repo, a board in its org and the sdlc.yaml commit (#203).
+   * when Flo's result names the planned repo, and the sdlc.yaml commit (#203).
    * 'map-handoff': the run the owner's go on an approved map started. It is never checked as onboarding.
    */
   purpose?: 'onboarding' | 'map-handoff';
@@ -124,15 +124,13 @@ export interface RepoSetupRecord {
   createdNow?: boolean;
   /** Why it did not work: a code of docs/github-repo-setup.md, `no_answer`, `answer_unclear` or `unknown`. */
   refused?: string;
-  /** What Flo does in this repo for the product's board was said before (setup/board-looks.ts, boardConsent). Connections from before that text do not have it. */
+  /** What Flo does in this repo about sdlc.yaml was said before (setup/sdlc-looks.ts, sdlcConsent). Connections from before that text do not have it. */
   toldBoard?: true;
   apps: Array<{ name: string; result: string }>;
 }
 
 export interface FlowOnboardingReport {
   repo?: string;
-  board?: string;
-  boardUrl?: string;
   sdlcCommit?: string;
   repoExisted?: boolean;
   /** Whether GitHub showed the default branch rules in force after onboarding. */
@@ -140,7 +138,7 @@ export interface FlowOnboardingReport {
   /** What Flo saw on each repo she was asked to look at; null when GitHub did not say. */
   branches?: Array<{ repo: string; protected: boolean | null }>;
   jobs?: AgentJobsReport;
-  boardSetup?: BoardSetupReport;
+  sdlcSetup?: SdlcSetupReport;
   /** The error code of the tool that stopped onboarding, such as repo_exists. */
   stopped?: string;
   /** The run ended and its result held no onboarding answer. */
@@ -152,15 +150,15 @@ export interface FlowOnboardingReport {
 /** The two workflow files Tessa and Thanos start (docs/agent-ci-jobs.md), as Flo's tool found or put them. */
 export interface AgentJobsReport { repo: string; branch: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; url?: string }
 
-/** What Flo's tool found out or did about the board of an existing product. `ready`: sdlc.yaml on the default branch names it. */
-export interface BoardSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; board?: string; boardUrl?: string; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string; /** `closed`: it was merged, and the file was removed later. */ merged?: true }
+/** What Flo's tool found out or did about the sdlc.yaml of an existing product. `ready`: it is on the default branch. */
+export interface SdlcSetupReport { repo: string; state: 'ready' | 'pull-request' | 'closed' | 'failed'; commit?: string; url?: string; /** What the pull request waits for. */ waits?: 'checks' | 'person'; reason?: string; /** `closed`: it was merged, and the file was removed later. */ merged?: true }
 
-/** Flo's open pull request with sdlc.yaml, which names the product's board. `looks`: how many of the looks at it are behind her (setup/board-looks.ts). */
-export interface BoardPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** A person closed it, and she opens no other. */ closed?: true; /** With `closed`: it was merged, and sdlc.yaml was removed later, so it can't be opened again. */ removed?: true; /** Why she could not be woken for the last look. */ trouble?: string }
+/** Flo's open pull request with sdlc.yaml, for the product. `looks`: how many of the looks at it are behind her (setup/sdlc-looks.ts). */
+export interface SdlcPull { url: string; waits: 'checks' | 'person'; why: string; since: string; looks: number; /** A person closed it, and she opens no other. */ closed?: true; /** With `closed`: it was merged, and sdlc.yaml was removed later, so it can't be opened again. */ removed?: true; /** Why she could not be woken for the last look. */ trouble?: string }
 
 export interface FlowOnboardingRecord {
-  /** The existing product this run is to find or make the board of. */
-  boardFor?: string;
+  /** The existing product this run is to find or add the sdlc.yaml of. */
+  sdlcFor?: string;
   /** The product this run adds the workflow files of Tessa and Thanos for. */
   jobsFor?: string;
   /** The product whose repos' default branches this run was asked to look at, and to change nothing in. */
@@ -169,7 +167,7 @@ export interface FlowOnboardingRecord {
   ownershipBy?: string;
   /** The existing repo this run checks before it is registered. */
   checksRepo?: string;
-  planned?: { org: string; repo: string; boardTitle: string };
+  planned?: { org: string; repo: string };
   report?: FlowOnboardingReport;
   /** What to change on Flo's GitHub App, with links to GitHub. */
   permission?: PermissionHelp;
@@ -184,11 +182,8 @@ export interface Product extends RegistrationInput {
   costCenter?: string;
   costCenterOwner?: string;
   biller?: string;
-  /** `org/projects/N` of the board linked to the product repo. */
-  board?: string;
-  boardUrl?: string;
-  /** What the board of an existing product still waits for. */
-  boardPull?: BoardPull;
+  /** What the sdlc.yaml of an existing product still waits for. */
+  sdlcPull?: SdlcPull;
   /** SHA of the first commit that wrote sdlc.yaml. */
   sdlcCommit?: string;
   /** Whether the default branch was protected when Flo set the product up or was asked to protect it. Not known when left out. */
@@ -250,7 +245,7 @@ export interface RepoChange {
 
 const isRepo = (repo: string) => (r: string): boolean => r.toLowerCase() === repo.toLowerCase();
 
-/** The repo that is to be the product's main repo and is not connected yet. Flo waits for it, because the board, sdlc.yaml and the stories are there. */
+/** The repo that is to be the product's main repo and is not connected yet. Flo waits for it, because sdlc.yaml and the stories are there. */
 export function mainRepoWaited(p: Product): string | undefined {
   return p.mainRepo ?? (p.repos.length ? undefined : p.reposToProve?.[0]);
 }
@@ -299,8 +294,6 @@ function lookAtOthers(p: Product): BranchLook | undefined {
 }
 
 export interface NewProductSetupRecord {
-  board: string;
-  boardUrl: string;
   sdlcCommit: string;
   branchProtected?: boolean;
   /** Left out when it was not checked (a factory onboarding run cannot check what Cody and Rev can see). */
@@ -476,13 +469,13 @@ export class InMemoryProductRegistry implements ProductRegistry {
   /** Product ids in registration order. Recovery walks this with a cursor; it does not load every product's GitHub state. */
   async listIds(): Promise<string[]> { return [...this.products.keys()]; }
 
-  /** Records the board, first sdlc.yaml commit, and Cody/Rev visibility after a brand-new product repo is set up, and the board of an existing product. */
+  /** Records the first sdlc.yaml commit, and Cody/Rev visibility after a brand-new product repo is set up, and the sdlc.yaml of an existing product. */
   async recordNewProductSetup(productId: string, setup: NewProductSetupRecord): Promise<Product> {
     assertNoSecrets(setup);
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
     const next: Product = { ...current, ...setup };
-    delete next.boardPull;
+    delete next.sdlcPull;
     if (setup.branchProtected !== undefined) {
       const look = lookAtOthers(current);
       if (look) next.branchLook = look;
@@ -578,12 +571,12 @@ export class InMemoryProductRegistry implements ProductRegistry {
     return structuredClone(next);
   }
 
-  /** What the board of an existing product waits for, or null when it is no open pull request any more. */
-  async recordBoardPull(productId: string, pull: BoardPull | null): Promise<Product> {
+  /** What the sdlc.yaml of an existing product waits for, or null when it is no open pull request any more. */
+  async recordSdlcPull(productId: string, pull: SdlcPull | null): Promise<Product> {
     const current = this.products.get(productId);
     if (!current) throw new RegistrationError([`product id ${productId} does not exist`]);
-    const { boardPull: _before, ...rest } = current;
-    const next: Product = pull ? { ...rest, boardPull: pull } : rest;
+    const { sdlcPull: _before, ...rest } = current;
+    const next: Product = pull ? { ...rest, sdlcPull: pull } : rest;
     this.products.set(productId, next);
     return structuredClone(next);
   }
@@ -796,8 +789,8 @@ export class FileProductRegistry extends InMemoryProductRegistry {
     return this.change(() => super.claimAdminRepo(productId, repo));
   }
 
-  override async recordBoardPull(productId: string, pull: BoardPull | null): Promise<Product> {
-    return this.change(() => super.recordBoardPull(productId, pull));
+  override async recordSdlcPull(productId: string, pull: SdlcPull | null): Promise<Product> {
+    return this.change(() => super.recordSdlcPull(productId, pull));
   }
 
   override async claimRepo(productId: string, repo: string): Promise<Product> {

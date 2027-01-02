@@ -26,7 +26,7 @@ export interface PermissionHelp {
 
 const NAMES: Record<string, string> = {
   administration: 'Administration', installation_repositories: 'GitHub App installation repository access (organization permission)', contents: 'Contents', pull_requests: 'Pull requests', issues: 'Issues', checks: 'Checks',
-  statuses: 'Commit statuses', metadata: 'Metadata', workflows: 'Workflows', actions: 'Actions', organization_projects: 'Organization projects',
+  statuses: 'Commit statuses', metadata: 'Metadata', workflows: 'Workflows', actions: 'Actions',
 };
 /** "administration:write" as GitHub's page says it: "Administration: Read and write". */
 export function permissionWords(p: string): string {

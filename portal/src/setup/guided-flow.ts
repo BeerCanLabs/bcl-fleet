@@ -38,7 +38,7 @@ export function permissionReads(): <T>(work: () => T) => T {
 /** How far an onboarding run is, from the stages the factory records. */
 export function onboardingStage(run: Record<string, unknown>): string {
   const s = rec(run.stages);
-  if (s.firstModelCall) return 'Flo is working on the repo, the board and sdlc.yaml.';
+  if (s.firstModelCall) return 'Flo is working on the repo and sdlc.yaml.';
   if (s.workerStarted || s.containerStarted) return 'Flo has started and is getting ready.';
   if (run.state === 'STARTING') return 'The factory is starting Flo.';
   return '';
@@ -103,7 +103,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
         const run: FlowRunRecord = {
           runId: '', state: 'failed', progress: 'Flo was not started.', startedBy: auth.principal, purpose: 'onboarding',
           failure: `Flo was not started, because her GitHub App${appName(lacking)} does not have Administration (write), which she needs to create or set up ${plan.repo}. Add it on GitHub, accept the change on ${lacking.org}, then start Flo again.`,
-          onboarding: { planned: { org: plan.org, repo: plan.repo, boardTitle: plan.boardTitle }, report: { stopped: 'app_cannot_create_repos' }, permission: lacking },
+          onboarding: { planned: { org: plan.org, repo: plan.repo }, report: { stopped: 'app_cannot_create_repos' }, permission: lacking },
         };
         await this.opts.registry.recordFlowRun(p.productId, run);
         return run;
@@ -177,7 +177,7 @@ export class GuidedFlowRunner extends FactoryFlowRunner {
       ...run,
       failure: words
         ? `Flo's run ${run.runId} ended without an onboarding answer the portal can read, so nothing was recorded for ${p.name}. ${isHidden(words) ? words : `She said: "${words}"`} Put that right and start Flo again; each step is safe to repeat.`
-        : `${ended}, so the portal cannot tell whether she created ${planned.repo}, its board or sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
+        : `${ended}, so the portal cannot tell whether she created ${planned.repo} or its sdlc.yaml for ${p.name}. Nothing was recorded. Start Flo again; each step is safe to repeat. If it happens again, give this run id to a factory admin.`,
       onboarding: { ...o, report: { noAnswer: true } },
     };
   }
